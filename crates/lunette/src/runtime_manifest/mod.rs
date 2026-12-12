@@ -14,8 +14,8 @@ pub fn monado_stage_unmapped(setting: Option<&OsStr>) -> bool {
 }
 
 pub use discovery::{
-    Architecture, Environment, EnvironmentConfig, LoaderConfig, SearchConfig, SystemFileSystem,
-    select_manifest,
+    Architecture, Environment, EnvironmentConfig, FileSystem, LoaderConfig, SearchConfig,
+    SystemFileSystem, select_manifest,
 };
 
 #[cfg(test)]

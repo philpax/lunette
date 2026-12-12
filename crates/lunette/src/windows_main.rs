@@ -194,6 +194,7 @@ fn run_session(arguments: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             execution: arguments.luau_execution,
             gc_budget: arguments.luau_gc_budget_us,
         },
+        None,
     ))
 }
 

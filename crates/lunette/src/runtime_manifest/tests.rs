@@ -465,3 +465,30 @@ fn relative_current_directory_is_rejected() {
         Err(DiscoveryError::RelativeCurrentDirectory { .. })
     ));
 }
+
+#[test]
+fn the_runtime_library_resolves_as_the_loader_opens_it() {
+    for (library, expected) in [
+        ("/opt/runtime.so", "/opt/runtime.so"),
+        ("./lib/runtime.so", "/store/runtime/lib/runtime.so"),
+        ("../lib/runtime.so", "/store/runtime/../lib/runtime.so"),
+        ("runtime.so", "runtime.so"),
+    ] {
+        let contents = format!(
+            r#"{{"file_format_version":"1.0.0","runtime":{{"library_path":"{library}"}}}}"#
+        );
+        let mut filesystem = FakeFileSystem::default();
+        filesystem.insert("/store/runtime/manifest.json", contents.as_bytes());
+        filesystem.canonical.insert(
+            "/etc/openxr/1/active_runtime.json".into(),
+            "/store/runtime/manifest.json".into(),
+        );
+        assert_eq!(
+            selected(&filesystem, &config())
+                .runtime_library(&filesystem)
+                .expect("a valid library path"),
+            Path::new(expected),
+            "{library}"
+        );
+    }
+}

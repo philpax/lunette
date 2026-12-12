@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 #[derive(Clone, Debug)]
 pub struct LoaderConfig {
@@ -92,49 +92,72 @@ impl SelectedManifest {
         Ok(())
     }
 
+    /// The runtime library as the loader opens it. A bare file name stays bare, because the loader
+    /// resolves it through the dynamic linker's search path.
+    pub fn runtime_library(&self, filesystem: &impl FileSystem) -> Result<PathBuf, DiscoveryError> {
+        let runtime = self.runtime(filesystem)?;
+        let library = self.library_path(&runtime)?;
+        if library.contains('/') {
+            self.beside_manifest(library)
+        } else {
+            Ok(PathBuf::from(library))
+        }
+    }
+
     /// Relative libraries resolve beside the canonical manifest, never through global dlopen search.
     pub fn monado_library(
         &self,
         filesystem: &impl FileSystem,
     ) -> Result<Option<PathBuf>, DiscoveryError> {
-        self.validate(filesystem)?;
-        let root: Value =
-            serde_json::from_slice(self.contents()).map_err(|source| DiscoveryError::Json {
-                path: self.path.clone(),
-                source,
-            })?;
-        let invalid = |field| DiscoveryError::InvalidField {
-            path: self.path.clone(),
-            field,
-        };
-        if root.get("file_format_version").and_then(Value::as_str) != Some("1.0.0") {
-            return Err(invalid("file_format_version"));
-        }
-        let runtime = root
-            .get("runtime")
-            .and_then(Value::as_object)
-            .ok_or_else(|| invalid("runtime"))?;
-        runtime
-            .get("library_path")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty() && !value.contains('\0'))
-            .ok_or_else(|| invalid("runtime.library_path"))?;
+        let runtime = self.runtime(filesystem)?;
+        self.library_path(&runtime)?;
         let Some(monado) = runtime.get("MND_libmonado_path") else {
             return Ok(None);
         };
         let monado = monado
             .as_str()
             .filter(|value| !value.is_empty() && !value.contains('\0'))
-            .ok_or_else(|| invalid("runtime.MND_libmonado_path"))?;
-        let library = Path::new(monado);
-        if library.is_absolute() {
-            return Ok(Some(library.to_path_buf()));
+            .ok_or_else(|| self.invalid("runtime.MND_libmonado_path"))?;
+        self.beside_manifest(monado).map(Some)
+    }
+
+    fn runtime(&self, filesystem: &impl FileSystem) -> Result<Map<String, Value>, DiscoveryError> {
+        self.validate(filesystem)?;
+        let mut root: Value =
+            serde_json::from_slice(self.contents()).map_err(|source| DiscoveryError::Json {
+                path: self.path.clone(),
+                source,
+            })?;
+        if root.get("file_format_version").and_then(Value::as_str) != Some("1.0.0") {
+            return Err(self.invalid("file_format_version"));
         }
-        let directory = self
-            .path
+        match root.get_mut("runtime").map(Value::take) {
+            Some(Value::Object(runtime)) => Ok(runtime),
+            _ => Err(self.invalid("runtime")),
+        }
+    }
+
+    fn library_path<'a>(&self, runtime: &'a Map<String, Value>) -> Result<&'a str, DiscoveryError> {
+        runtime
+            .get("library_path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && !value.contains('\0'))
+            .ok_or_else(|| self.invalid("runtime.library_path"))
+    }
+
+    fn beside_manifest(&self, library: &str) -> Result<PathBuf, DiscoveryError> {
+        // Joining an absolute path replaces the directory.
+        self.path
             .parent()
-            .ok_or_else(|| invalid("manifest directory"))?;
-        Ok(Some(directory.join(library)))
+            .map(|directory| directory.join(library))
+            .ok_or_else(|| self.invalid("manifest directory"))
+    }
+
+    fn invalid(&self, field: &'static str) -> DiscoveryError {
+        DiscoveryError::InvalidField {
+            path: self.path.clone(),
+            field,
+        }
     }
 }
 

@@ -35,7 +35,10 @@ use mlua_sys as lua;
 use tracing::{debug, error, info, warn};
 
 pub(crate) use crate::boot::gc::GcBudget;
-use crate::boot::gc::{GcScheduler, Report as GcReport};
+use crate::{
+    boot::gc::{GcScheduler, Report as GcReport},
+    runtime_probe::RuntimeProbe,
+};
 
 /// The directories a session is loaded from.
 ///
@@ -87,6 +90,7 @@ pub fn run(
     control: Option<&ChunkQueue>,
     startup: Startup,
     options: RuntimeOptions,
+    runtimes: Option<&dyn RuntimeProbe>,
 ) -> ExitCode {
     let platform = match Platform::init() {
         Ok(platform) => platform,
@@ -108,7 +112,15 @@ pub fn run(
     let mut cookie: raw::Variant = unsafe { mem::zeroed() };
 
     let status = loop {
-        match run_session(paths, session, &mut driver, control, &mut cookie, options) {
+        match run_session(
+            paths,
+            session,
+            &mut driver,
+            control,
+            &mut cookie,
+            options,
+            runtimes,
+        ) {
             Outcome::Restart => (),
             Outcome::Exit { status } => break status,
         }
@@ -149,6 +161,7 @@ fn run_session(
     control: Option<&ChunkQueue>,
     cookie: &mut raw::Variant,
     options: RuntimeOptions,
+    runtimes: Option<&dyn RuntimeProbe>,
 ) -> Outcome {
     // SAFETY: LÖVR's boot sequence runs in order on a state this function exclusively owns. Each
     // cast converts between bindgen's and mlua-sys' declarations of the same C type.
@@ -268,15 +281,12 @@ fn run_session(
             promoter,
             gc: GcScheduler::new(options.gc_budget),
         };
-        let outcome = run_steps(
+        let running = RunningState {
             state,
             thread,
-            session,
-            driver,
-            between_frames,
-            cookie,
-            &lua_handle,
-        );
+            handle: &lua_handle,
+        };
+        let outcome = run_steps(running, session, driver, between_frames, cookie, runtimes);
 
         // `run_steps` closed the state, and dropping the handle would close it again.
         std::mem::forget(lua_handle);
@@ -329,6 +339,13 @@ impl BetweenFrames<'_> {
     }
 }
 
+/// A Lua state and the boot coroutine running in it.
+struct RunningState<'a> {
+    state: *mut lua::lua_State,
+    thread: *mut lua::lua_State,
+    handle: &'a Lua,
+}
+
 /// Executes `thread` one frame at a time until it restarts or exits, then
 /// tears the Lua state down.
 ///
@@ -337,14 +354,18 @@ impl BetweenFrames<'_> {
 /// `state` must be a live Lua state, `thread` the coroutine `boot.lua` returned
 /// from it, and the log callback must be installed against `thread`.
 unsafe fn run_steps(
-    state: *mut lua::lua_State,
-    thread: *mut lua::lua_State,
+    running: RunningState<'_>,
     session: &Rc<Session<LovrTexture>>,
     driver: &mut FrameDriver,
     mut between_frames: BetweenFrames<'_>,
     cookie: &mut raw::Variant,
-    lua_handle: &Lua,
+    runtimes: Option<&dyn RuntimeProbe>,
 ) -> Outcome {
+    let RunningState {
+        state,
+        thread,
+        handle: lua_handle,
+    } = running;
     let mut first_frame = true;
     loop {
         // The snapshot and events are installed together, so a `lun*` handler
@@ -380,7 +401,7 @@ unsafe fn run_steps(
                         has_session, headset_loaded, "first frame completed"
                     );
                     if let Err(error) =
-                        headset::report_fallback(lua_handle, headset_loaded, has_session)
+                        headset::report_fallback(lua_handle, headset_loaded, has_session, runtimes)
                     {
                         warn!("headset: the startup configuration could not be inspected: {error}");
                     }

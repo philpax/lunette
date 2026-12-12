@@ -5,6 +5,7 @@ mod check;
 mod cli;
 #[cfg(target_os = "linux")]
 mod runtime_manifest;
+mod runtime_probe;
 
 #[cfg(test)]
 mod log_capture;

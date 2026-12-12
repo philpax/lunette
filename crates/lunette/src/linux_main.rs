@@ -47,10 +47,17 @@ use lunette_lovr::raw;
 use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
+use crate::runtime_manifest::{
+    Architecture, Environment, EnvironmentConfig, SearchConfig, SystemFileSystem,
+    monado_stage_unmapped, select_manifest,
+};
 use crate::{
     boot::{self, SessionPaths},
     check,
     cli::{self, Cli},
+    runtime_manifest::LoaderConfig,
+    runtime_probe::{OpenVrConfig, SystemRuntimeProbe},
 };
 
 pub(super) fn run() -> ExitCode {
@@ -130,7 +137,11 @@ pub(super) fn run() -> ExitCode {
 
     let state_directory = state_directory(&StateDirectorySources::from_environment());
     let keymap_defaults = keymap_defaults_from_environment();
-    configure_runtime_recenter();
+    let loader_config = runtime_loader_config();
+    if let Some(config) = &loader_config {
+        configure_runtime_recenter(config);
+    }
+    let runtimes = SystemRuntimeProbe::new(loader_config, openvr_config());
 
     // SAFETY: no application worker has started, and nothing above spawns threads.
     let host_socket = unsafe { prepare_host_display() };
@@ -254,30 +265,31 @@ pub(super) fn run() -> ExitCode {
             execution: arguments.luau_execution,
             gc_budget: arguments.luau_gc_budget_us,
         },
+        Some(&runtimes),
     )
 }
 
+/// How the OpenXR loader finds its runtime, or `None` where its search cannot be reproduced.
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86")))]
-fn configure_runtime_recenter() {
+fn runtime_loader_config() -> Option<LoaderConfig> {
     warn!("runtime manifest: architecture has no discovery mapping; playspace reset is disabled");
+    None
 }
 
-/// Pins the manifest supplying Monado's optional control library before the first XR connection.
+/// How the OpenXR loader finds its runtime, or `None` where its search cannot be reproduced.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
-fn configure_runtime_recenter() {
+fn runtime_loader_config() -> Option<LoaderConfig> {
     let current_directory = match env::current_dir() {
         Ok(path) => path,
         Err(error) => {
             warn!(%error, "runtime manifest: current directory is unavailable; playspace reset is disabled");
-            return;
+            return None;
         }
     };
-    // SAFETY: getauxval reads the immutable process auxiliary vector and retains no pointers.
-    let secure = unsafe { libc::getauxval(libc::AT_SECURE) } != 0;
-    let environment = if secure {
-        crate::runtime_manifest::Environment::Ignore
+    let environment = if secure_execution() {
+        Environment::Ignore
     } else {
-        crate::runtime_manifest::Environment::Use(crate::runtime_manifest::EnvironmentConfig {
+        Environment::Use(EnvironmentConfig {
             xr_runtime_json: non_empty_path(env::var_os("XR_RUNTIME_JSON")),
             xdg_config_home: non_empty_path(env::var_os("XDG_CONFIG_HOME")),
             home: non_empty_path(env::var_os("HOME")),
@@ -285,28 +297,53 @@ fn configure_runtime_recenter() {
         })
     };
     #[cfg(target_arch = "x86_64")]
-    let architecture = crate::runtime_manifest::Architecture::X86_64;
+    let architecture = Architecture::X86_64;
     #[cfg(target_arch = "aarch64")]
-    let architecture = crate::runtime_manifest::Architecture::Aarch64;
+    let architecture = Architecture::Aarch64;
     #[cfg(target_arch = "x86")]
-    let architecture = crate::runtime_manifest::Architecture::I686;
-    let config = crate::runtime_manifest::LoaderConfig {
+    let architecture = Architecture::I686;
+    Some(LoaderConfig {
         current_directory,
         architecture,
         environment,
-        search: crate::runtime_manifest::SearchConfig::default(),
-    };
-    let filesystem = crate::runtime_manifest::SystemFileSystem;
-    let discovered =
-        crate::runtime_manifest::select_manifest(&config, &filesystem).and_then(|selected| {
-            selected
-                .map(|manifest| {
-                    manifest
-                        .monado_library(&filesystem)
-                        .map(|library| (manifest, library))
-                })
-                .transpose()
-        });
+        search: SearchConfig::default(),
+    })
+}
+
+/// The OpenVR loader reads these variables even under secure execution.
+fn openvr_config() -> OpenVrConfig {
+    OpenVrConfig {
+        runtime_override: non_empty_path(env::var_os("VR_OVERRIDE")),
+        config_override: non_empty_path(env::var_os("VR_CONFIG_PATH")),
+        log_override: non_empty_path(env::var_os("VR_LOG_PATH")),
+        registry_override: non_empty_path(env::var_os("VR_PATHREG_OVERRIDE")),
+        xdg_config_home: non_empty_path(env::var_os("XDG_CONFIG_HOME")),
+        home: non_empty_path(env::var_os("HOME")),
+    }
+}
+
+fn secure_execution() -> bool {
+    // SAFETY: getauxval reads the immutable process auxiliary vector and retains no pointers.
+    unsafe { libc::getauxval(libc::AT_SECURE) != 0 }
+}
+
+/// Pins the manifest supplying Monado's optional control library before the first XR connection.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86")))]
+fn configure_runtime_recenter(_: &LoaderConfig) {}
+
+/// Pins the manifest supplying Monado's optional control library before the first XR connection.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
+fn configure_runtime_recenter(config: &LoaderConfig) {
+    let filesystem = SystemFileSystem;
+    let discovered = select_manifest(config, &filesystem).and_then(|selected| {
+        selected
+            .map(|manifest| {
+                manifest
+                    .monado_library(&filesystem)
+                    .map(|library| (manifest, library))
+            })
+            .transpose()
+    });
     let (manifest, library) = match discovered {
         Ok(Some((manifest, Some(library)))) => (manifest, library),
         Ok(_) => return,
@@ -316,8 +353,7 @@ fn configure_runtime_recenter() {
         }
     };
     let stage_setting = env::var_os("OXR_RECENTER_STAGE");
-    let stage_unmapped =
-        !secure && crate::runtime_manifest::monado_stage_unmapped(stage_setting.as_deref());
+    let stage_unmapped = !secure_execution() && monado_stage_unmapped(stage_setting.as_deref());
     if !stage_unmapped {
         warn!(
             "runtime manifest: Monado STAGE mapping is enabled or unknown; playspace reset is disabled"
