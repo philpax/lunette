@@ -6,6 +6,7 @@ local test = testing.suite()
 type Fake = {
   level: foveation.Level,
   dynamic: boolean,
+  mode: foveation.Mode,
   overlay: boolean,
   supported: boolean,
   saved: { { [string]: unknown } },
@@ -18,20 +19,21 @@ local function fakes(supported: boolean): (any, foveation.Headset, Fake)
   local fake: Fake = {
     level = 'medium',
     dynamic = true,
+    mode = 'fixed',
     overlay = false,
     supported = supported,
     saved = {},
     cleanups = {},
   }
   local headset: foveation.Headset = {
-    getFoveation = function(): (foveation.Level, boolean)
-      return fake.level, fake.dynamic
+    getFoveation = function(): (foveation.Level, boolean, foveation.Mode)
+      return fake.level, fake.dynamic, fake.mode
     end,
-    setFoveation = function(level: foveation.Level, dynamic: boolean): boolean
+    setFoveation = function(level: foveation.Level, dynamic: boolean, mode: foveation.Mode): boolean
       if level ~= 'none' and not fake.supported then
         return false
       end
-      fake.level, fake.dynamic = level, dynamic
+      fake.level, fake.dynamic, fake.mode = level, dynamic, mode
       return true
     end,
     getFoveationOverlay = function(): boolean
@@ -69,6 +71,7 @@ test('attaching applies the saved settings without saving them again', function(
   local controller = foveation.attach(context, headset, { level = 'low', overlay = true })
   expect.equal(fake.level, 'low')
   expect.equal(fake.dynamic, false, 'the level is fixed')
+  expect.equal(fake.mode, 'eyetracked', 'the gaze is followed')
   expect.equal(fake.overlay, true)
   expect.equal(#fake.saved, 0)
   local status = controller:status()
@@ -117,13 +120,14 @@ test('a support report clears when the headset accepts a later request', functio
   expect.equal(status.levelUnavailable, false)
 end)
 
-test('the end of the context restores the previous level, dynamic mode, and overlay', function()
+test('the end of the context restores the previous level, dynamic setting, mode, and overlay', function()
   local context, headset, fake = fakes(true)
   local controller = foveation.attach(context, headset, { level = 'high', overlay = true })
   controller:setLevel 'low'
   finish(fake)
   expect.equal(fake.level, 'medium')
   expect.equal(fake.dynamic, true)
+  expect.equal(fake.mode, 'fixed')
   expect.equal(fake.overlay, false)
 end)
 

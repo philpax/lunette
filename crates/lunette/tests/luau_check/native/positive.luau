@@ -24,4 +24,8 @@ lunette.onProcessExited(function(event: lunette.ProcessExitedEvent)
   assert(dead)
 end)
 
+-- An overloaded constructor accepts options that omit optional fields.
+local texture: Texture = lovr.graphics.newTexture(1, 1, { mipmaps = true })
+texture:release()
+
 return { exercise = exercise, seat = seat }

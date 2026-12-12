@@ -54,8 +54,6 @@ jobs:
     name: build (${{ matrix.half }})
     runs-on: ubuntu-latest
     env:
-      # Keeps cmake off the network.
-      LUNETTE_JOLTPHYSICS_SRC: ${{ github.workspace }}/.jolt
       # The exit-status tests boot a session, which needs both directories.
       # A runner sets neither, and the tests remove HOME.
       XDG_RUNTIME_DIR: ${{ github.workspace }}/.runtime
@@ -112,14 +110,6 @@ jobs:
 
       - name: Make the runtime directories
         run: mkdir -p .runtime .state && chmod 700 .runtime
-
-      # The tag must match the GIT_TAG in deps/joltc/CMakeLists.txt.
-      - name: Fetch JoltPhysics
-        uses: actions/checkout@v4
-        with:
-          repository: jrouwe/JoltPhysics
-          ref: v5.5.0
-          path: .jolt
 
       - uses: Swatinem/rust-cache@v2
         with:

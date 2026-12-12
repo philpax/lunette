@@ -292,7 +292,8 @@ opaque = function(metadata: schema.Metadata, value: unknown?, active: { [Raw]: b
     return true
   end
   if plain(value) then
-    local raw, seen = value :: Raw, active or {}
+    local raw = value :: Raw
+    local seen: { [Raw]: boolean } = active or {}
     if seen[raw] then
       return true
     end

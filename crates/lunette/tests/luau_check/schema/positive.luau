@@ -74,8 +74,13 @@ local stringObject = schema.object { map = defaultStrings }
 local stringsInput: schema.Input<typeof(strings)> = { key = 'value' }
 local defaultStringsInput: schema.Input<typeof(defaultStrings)> = { key = 'value' }
 local stringObjectInput: schema.Input<typeof(stringObject)> = { map = { key = 'value' } }
+local everyWindow = function(_window: { read title: string }): boolean
+  return true
+end
+local defaultCallback = schema.object { filter = schema.default(schema.callback(everyWindow))(everyWindow) }
 return {
   accepts = accepts,
+  defaultCallback = defaultCallback,
   use = use,
   configure = configure,
   marker = marker,

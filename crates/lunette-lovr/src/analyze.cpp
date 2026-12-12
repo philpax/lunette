@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -141,8 +143,28 @@ struct PathResolver : Luau::FileResolver
     }
 };
 
+// Changes to subtyping that upstream is still rolling out, and that reject
+// programs the language accepts. Each is off until a Luau update makes it
+// usable, which removing it from this list tests.
+bool isRejected(const char* name)
+{
+    static constexpr std::string_view kRejected[] = {
+        // Stops a value whose type lacks a read-only optional property from
+        // satisfying the property, which contracts rely on. It also refuses a
+        // table literal that omits the property inside a union or as the
+        // argument of an overloaded function, so ordinary LÖVR calls such as
+        // `lovr.graphics.newTexture(1, 1, { mipmaps = true })` fail.
+        "LuauOnlyCheckWidthSubtypingForReadOnlyProperty",
+        // Reports ordinary calls of curried generic functions, such as
+        // `schema.default(schema.callback(f))(f)`, as too complex to check. Higher
+        // solver limits do not admit them.
+        "LuauReworkSubtypingSubstitutions2",
+    };
+    return std::find(std::begin(kRejected), std::end(kRejected), name) != std::end(kRejected);
+}
+
 // Matches luau-analyze's setLuauFlagsDefault, without which the checker
-// accepts a different language.
+// accepts a different language, except for the flags that `isRejected` names.
 //
 // The flags are process-global and checks may run concurrently, so they are
 // set once. A static initializer cannot, because the flags register from other
@@ -152,7 +174,7 @@ void enableDefaultFlags()
     static std::once_flag once;
     std::call_once(once, [] {
         for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag; flag = flag->next)
-            if (strncmp(flag->name, "Luau", 4) == 0 && !Luau::isAnalysisFlagExperimental(flag->name))
+            if (strncmp(flag->name, "Luau", 4) == 0 && !Luau::isAnalysisFlagExperimental(flag->name) && !isRejected(flag->name))
                 flag->value = true;
     });
 }

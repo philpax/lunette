@@ -219,8 +219,9 @@ function renderer.glyphs(resources: Resources): pack.Glyphs
       if failure then
         resources.report(failure)
       end
-      placement = found or false
-      known[id] = placement
+      local answer: pack.Glyph | false = found or false
+      known[id] = answer
+      return found
     end
     return placement or nil
   end

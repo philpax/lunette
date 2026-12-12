@@ -53,11 +53,9 @@ local function fingertip(hand: 'left' | 'right'): vector?
     -- No skeleton means a controller rather than a bare hand.
     return nil
   end
-  if headset.getHandPose then
-    local x, y, z = headset.getHandPose(hand, 'poke')
-    if x ~= 0 or y ~= 0 or z ~= 0 then
-      return vector.pack(x, y, z)
-    end
+  local tipDevice: 'hand/left/poke' | 'hand/right/poke' = if hand == 'left' then 'hand/left/poke' else 'hand/right/poke'
+  if headset.isTracked(tipDevice) then
+    return vector.pack(headset.getPosition(tipDevice))
   end
   local tip = skeleton[INDEX_TIP]
   if not tip then
@@ -97,7 +95,8 @@ function touch.update(
     local point = fingertip(name :: any)
     local candidates = if point then touch.candidates(panels, env, point) else nil
     state.markers[name] = nil
-    for _, candidate in candidates or {} do
+    local present: { poke.Candidate } = candidates or {}
+    for _, candidate in present do
       if candidate.panel == hand.panel then
         local panel = candidate.panel :: records.Panel
         state.markers[name] = {

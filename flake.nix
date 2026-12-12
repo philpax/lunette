@@ -21,21 +21,6 @@
           pkgs = nixpkgs.legacyPackages.${system};
           lavapipeIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${if system == "x86_64-linux" then "x86_64" else "aarch64"}.json";
 
-          # deps/joltc reaches JoltPhysics through FetchContent, which wants the
-          # network at configure time. Prefetching it and pointing
-          # FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS at the result is how the nixpkgs
-          # lovr derivation builds offline, and lunette does the same.
-          #
-          # The revision is the commit tag v5.5.0 names, which is what
-          # vendor/lovr/deps/joltc/CMakeLists.txt:173 declares as its GIT_TAG.
-          # It moves when the joltc submodule is bumped.
-          joltPhysicsSrc = pkgs.fetchFromGitHub {
-            owner = "jrouwe";
-            repo = "JoltPhysics";
-            rev = "23dadd0e603f1b321142d4c74df07fce85064989";
-            hash = "sha256-OQ3kqpd0NBKA0e/YRNCKaSR0wKIto1mcZ+X93CuJ+Dc=";
-          };
-
           # LOVR dlopens these rather than linking them, so rpath does not reach
           # them and LD_LIBRARY_PATH has to. libuuid is for the XR runtime
           # rather than LOVR: SteamVR's vrclient.so, which both the OpenXR and
@@ -105,8 +90,6 @@
               wayland
               wayland-protocols
             ];
-
-            LUNETTE_JOLTPHYSICS_SRC = joltPhysicsSrc;
 
             SHADERC_LIB_DIR = "${nixpkgs.lib.getLib pkgs.shaderc}/lib";
 

@@ -28,7 +28,7 @@ Set `LOVR_OPENVR_INPUT_TRACE=1` for a test launch to record the active controlle
 
 ## Nix
 
-The flake provides a development shell, not a package output. It prefetches JoltPhysics and supplies `FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS`; outside the shell CMake may fetch it. Flake sources need `submodules=1` to include vendored trees. direnv preserves the caller's `SHELL`; `nix develop` changes it, and spawned terminals inherit that value.
+The flake provides a development shell, not a package output. Flake sources need `submodules=1` to include vendored trees. direnv preserves the caller's `SHELL`; `nix develop` changes it, and spawned terminals inherit that value.
 
 On NixOS, an XR runtime from the system profile loads into the lunette process and uses the shell's glibc. A shell whose glibc is older than the runtime's cannot load it, and the session falls back to the simulator with the dynamic linker's error in the log. Updating the flake's nixpkgs to a revision at least as new as the system's resolves this.
 

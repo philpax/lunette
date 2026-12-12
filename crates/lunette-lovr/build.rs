@@ -13,12 +13,6 @@ use std::{
     process::ExitCode,
 };
 
-/// An optional prefetched JoltPhysics tree.
-///
-/// `deps/joltc` fetches JoltPhysics at configure time, so a prefetched tree
-/// keeps the build offline.
-const JOLT_SOURCE_VAR: &str = "LUNETTE_JOLTPHYSICS_SRC";
-
 /// The LÖVR compile definitions that apply in the default configuration,
 /// mirroring `vendor/lovr/CMakeLists.txt`.
 const LOVR_DEFINES: [&str; 3] = ["-DLOVR_VK", "-DLOVR_USE_GLSLANG", "-DLOVR_USE_GLFW"];
@@ -59,14 +53,6 @@ fn build() -> Result<(), BuildError> {
     let manifest_dir = PathBuf::from(required_var("CARGO_MANIFEST_DIR")?);
     let out_dir = PathBuf::from(required_var("OUT_DIR")?);
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    let jolt_source = env::var_os(JOLT_SOURCE_VAR);
-    if !windows && jolt_source.is_none() {
-        println!(
-            "cargo::warning={JOLT_SOURCE_VAR} is unset, so cmake fetches JoltPhysics over the \
-             network at configure time. Set it to a checkout of the revision \
-             `vendor/lovr/deps/joltc/CMakeLists.txt` declares to build offline."
-        );
-    }
     let lovr_source = manifest_dir.join("../../vendor/lovr");
     // CMake does not accept the verbatim drive paths produced by canonicalize on Windows.
     let lovr_dir = if windows {
@@ -75,14 +61,13 @@ fn build() -> Result<(), BuildError> {
         canonicalize(&lovr_source)?
     };
 
-    println!("cargo::rerun-if-env-changed={JOLT_SOURCE_VAR}");
     watch_lovr_sources(&lovr_dir)?;
 
     let shim = manifest_dir.join("src/analyze.cpp");
     println!("cargo::rerun-if-changed={}", shim.display());
     println!("cargo::rerun-if-changed=src/analyze_navigation.h");
 
-    let cmake_out = build_lovr(&lovr_dir, jolt_source.as_ref(), &shim, windows);
+    let cmake_out = build_lovr(&lovr_dir, &shim, windows);
     let lovr_build = find_lovr_build(&cmake_out, windows)?;
     if !windows {
         // The shim's Luau references require its link directives before liblovr.so.
@@ -116,7 +101,12 @@ fn watch_lovr_sources(lovr_dir: &Path) -> Result<(), BuildError> {
             }
         })?;
     }
-    for file in ["deps/luau/CMakeLists.txt", "deps/luau/Sources.cmake"] {
+    for file in [
+        "deps/jolt/Build/CMakeLists.txt",
+        "deps/joltc/CMakeLists.txt",
+        "deps/luau/CMakeLists.txt",
+        "deps/luau/Sources.cmake",
+    ] {
         println!("cargo::rerun-if-changed={}", lovr_dir.join(file).display());
     }
     for directory in [
@@ -165,12 +155,7 @@ fn is_generated_header(path: &Path) -> bool {
 ///
 /// The build targets `all`, not `install`, because phonon's install rule
 /// expects a `.dbg` file that a shared build does not produce.
-fn build_lovr(
-    lovr_dir: &Path,
-    jolt_source: Option<&OsString>,
-    shim: &Path,
-    windows: bool,
-) -> PathBuf {
+fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
     let configure = || {
         let mut config = cmake::Config::new(lovr_dir);
         // mlua links the Lua C API from `liblovr.so`, and `lunette check` runs
@@ -196,9 +181,6 @@ fn build_lovr(
         } else {
             // liblovr.so must resolve its dependencies from the staged bin/ directory itself.
             config.define("CMAKE_SHARED_LINKER_FLAGS", "-Wl,-rpath,\\$ORIGIN/bin");
-        }
-        if let Some(source) = jolt_source {
-            config.define("FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS", source);
         }
         config
             // LÖVR sets it only on the targets it links, and the define applies

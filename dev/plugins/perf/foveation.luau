@@ -6,13 +6,14 @@ local plugin = require '@lunette-plugin'
 local foveation = {}
 
 export type Level = 'none' | 'low' | 'medium' | 'high'
+export type Mode = 'fixed' | 'eyetracked'
 
 foveation.LEVELS = table.freeze { 'none', 'low', 'medium', 'high' } :: { Level }
 
 -- The headset calls the controller makes, so tests substitute a fake.
 export type Headset = {
-  read getFoveation: () -> (Level, boolean),
-  read setFoveation: (Level, boolean) -> boolean,
+  read getFoveation: () -> (Level, boolean, Mode),
+  read setFoveation: (Level, boolean, Mode) -> boolean,
   read getFoveationOverlay: () -> boolean,
   read setFoveationOverlay: (boolean) -> boolean,
 }
@@ -33,14 +34,14 @@ export type Controller = {
 
 function foveation.headset(): Headset
   return table.freeze {
-    getFoveation = function(): (Level, boolean)
+    getFoveation = function(): (Level, boolean, Mode)
       return lovr.headset.getFoveation()
     end,
-    setFoveation = function(level: Level, dynamic: boolean): boolean
+    setFoveation = function(level: Level, dynamic: boolean, mode: Mode): boolean
       if level == 'none' then
         return lovr.headset.setFoveation()
       end
-      return lovr.headset.setFoveation(level, dynamic)
+      return lovr.headset.setFoveation(level, dynamic, mode)
     end,
     getFoveationOverlay = function(): boolean
       return lovr.headset.getFoveationOverlay()
@@ -57,18 +58,19 @@ function foveation.attach(
   initial: { read level: Level, read overlay: boolean }
 ): Controller
   context:effect(function(): () -> ()
-    local level, dynamic = headset.getFoveation()
+    local level, dynamic, mode = headset.getFoveation()
     local overlay = headset.getFoveationOverlay()
     return function(): ()
-      headset.setFoveation(level, dynamic)
+      headset.setFoveation(level, dynamic, mode)
       headset.setFoveationOverlay(overlay)
     end
   end)
   local status: Status =
     { level = initial.level, overlay = initial.overlay, levelUnavailable = false, overlayUnavailable = false }
-  -- Fixed foveation: a dynamic level follows the runtime's load heuristics, which would hide what a level costs.
+  -- A dynamic level follows the runtime's load heuristics, which would hide what a level costs. The gaze is followed
+  -- where the headset tracks it.
   local function applyLevel(level: Level): ()
-    local applied = headset.setFoveation(level, false)
+    local applied = headset.setFoveation(level, false, 'eyetracked')
     status = {
       level = level,
       overlay = status.overlay,

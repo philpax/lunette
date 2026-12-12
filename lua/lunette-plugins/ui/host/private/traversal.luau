@@ -279,7 +279,7 @@ function traversal.controllers(state: Traversal, pointing: boolean): ()
     end
     local faces: { [string]: number } = { a = keys.CODES.enter, b = keys.CODES.escape }
     for button, code in faces do
-      local down = tracked and headset.isDown(device, button :: any)
+      local down = tracked and headset.isDown(device, button :: any) == true
       if down and not buttons[button] and active and not pointing then
         traversal.key(state, code, 'controller')
       end

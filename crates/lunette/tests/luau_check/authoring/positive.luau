@@ -49,4 +49,11 @@ local function useOwner(context: plugin.Context, caller: plugin.Owner)
   end)
 end
 
-return { definition = definition, instance = instance, useOwner = useOwner }
+-- A value whose type lacks a read-only optional property satisfies it, alone and inside a union.
+type Labelled = { read id: string, read label: string? }
+type Change = { read insert: Labelled, read after: string? } | { read disabled: true, read id: string }
+local unlabelled: { read id: string } = { id = 'fixture' }
+local labelled: Labelled = unlabelled
+local changes: { Change } = { { insert = { id = 'fixture' } }, { insert = labelled } }
+
+return { definition = definition, instance = instance, useOwner = useOwner, changes = changes }

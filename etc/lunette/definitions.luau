@@ -569,7 +569,7 @@ export type EventModule = {
   clear: () -> (),
   poll: () -> (() -> ()),
   push: (name: string, ...any) -> (),
-  quit: (code: number?) -> (),
+  quit: (code: number?, display: DisplayType?) -> (),
   restart: () -> (),
 }
 
@@ -599,6 +599,7 @@ end
 export type FilesystemModule = {
   append: (filename: string, content: string | Blob) -> (boolean, string?),
   createDirectory: (path: string) -> (boolean, string?),
+  exists: (path: string) -> boolean,
   getAppdataDirectory: () -> string?,
   getBundlePath: () -> (string?, string?),
   getDirectoryItems: (path: string) -> {string},
@@ -727,6 +728,7 @@ export type DefaultShader =
   | "cubemap"
   | "equirect"
   | "fill"
+  | "mask"
 
 export type DrawMode =
   | "points"
@@ -1359,6 +1361,10 @@ export type FoveationLevel =
   | "medium"
   | "high"
 
+export type FoveationMode =
+  | "fixed"
+  | "eyetracked"
+
 export type HandPose =
   | "grip"
   | "point"
@@ -1371,8 +1377,10 @@ export type HeadsetDriver =
   | "openxr"
 
 export type HeadsetOrigin =
-  | "head"
+  | "local"
   | "floor"
+  | "bounds"
+  | "world"
 
 export type PassthroughMode =
   | "opaque"
@@ -1423,6 +1431,7 @@ export type HeadsetModule = {
   getBoundsWidth: () -> number,
   getClipDistance: () -> (number, number),
   getDeltaTime: () -> number,
+  getDepthTexture: () -> Texture?,
   getDirection:
     & ((device: Device?) -> (number, number, number))
     & ((model: Model) -> (number, number, number)),
@@ -1431,20 +1440,21 @@ export type HeadsetModule = {
   getDisplayWidth: () -> number,
   getDriver: () -> string,
   getFeatures: () -> { read battery: boolean, read overlay: boolean, read proximity: boolean, read passthrough: boolean, read refreshRate: boolean, read depthSubmission: boolean, read eyeTracking: boolean, read handTracking: boolean, read handTrackingElbow: boolean, read keyboardTracking: boolean, read viveTrackers: boolean, read handModel: boolean, read controllerModel: boolean, read controllerSkeleton: boolean, read cubeBackground: boolean, read equirectBackground: boolean, read layerColor: boolean, read layerCurve: boolean, read layerDepthTest: boolean, read layerFilter: boolean },
-  getFoveation: () -> (FoveationLevel, boolean),
+  getFoveation: () -> (FoveationLevel, boolean, FoveationMode),
   getFoveationOverlay: () -> boolean,
+  getFoveationTexture: () -> Texture?,
   getFrameTiming: () -> { read interval: number, read work: number, read prediction: number, read skipped: number, read compositor: { read frame: number, read gpu: number, read cpu: number, read presents: number, read mispresented: number, read dropped: number, read reprojecting: boolean }? }?,
-  getHandOrientation: (hand: "left" | "right", pose: HandPose?) -> (number, number, number, number),
-  getHandPose: (hand: "left" | "right", pose: HandPose?) -> (number, number, number, number, number, number, number),
-  getHandPosition: (hand: "left" | "right", pose: HandPose?) -> (number, number, number),
   getHands: () -> {Device},
   getLayerLimit: () -> number,
   getLayers: () -> {Layer},
+  getMask: () -> Mesh?,
   getModelKeys: () -> {lightuserdata},
   getName: () -> string,
   getOrientation:
     & ((device: Device?) -> (number, number, number, number))
     & ((model: Model) -> (number, number, number, number)),
+  getOrigin: () -> HeadsetOrigin,
+  getOriginPose: (origin: HeadsetOrigin) -> (number, number, number, number, number, number, number),
   getPass: () -> Pass?,
   getPassthrough: () -> PassthroughMode,
   getPassthroughModes: () -> {},
@@ -1467,6 +1477,7 @@ export type HeadsetModule = {
   getViewAngles: (view: number) -> (number?, number?, number?, number?),
   getViewCount: () -> number,
   getViewPose: (view: number) -> (number?, number?, number?, number?, number?, number?, number?),
+  getWorldKey: () -> string?,
   isActive: () -> boolean,
   isDown: (device: Device?, button: DeviceButton) -> boolean?,
   isFocused: () -> boolean,
@@ -1495,7 +1506,7 @@ export type HeadsetModule = {
   setButton: (device: Device, button: DeviceButton, down: boolean) -> (),
   setClipDistance: (near: number, far: number) -> (),
   setFoveation:
-    & ((level: FoveationLevel, dynamic: boolean?) -> boolean)
+    & ((level: FoveationLevel, dynamic: boolean?, mode: FoveationMode?) -> boolean)
     & (() -> boolean),
   setFoveationOverlay: (enabled: boolean) -> boolean,
   setLayers:
@@ -1890,6 +1901,7 @@ declare extern type World extends Object with
   function isCollisionEnabledBetween(self, tag1: string, tag2: string): boolean
   function isDestroyed(self): boolean
   function isSleepingAllowed(self): boolean
+  function isTagStatic(self, tag: string): boolean
   function newBoxCollider(self, x: number?, y: number?, z: number?, width: number?, height: number?, depth: number?): Collider
   function newBoxCollider(self, position: vector?, size: vector?): Collider
   function newCapsuleCollider(self, x: number?, y: number?, z: number?, radius: number?, length: number?): Collider
@@ -2191,7 +2203,7 @@ export type VectorModule = {
   unpack: (v: vector) -> (number, number, number),
 }
 
-export type LovrConfiguration = { version: string, identity: string, saveprecedence: boolean, modules: { audio: boolean, data: boolean, event: boolean, graphics: boolean, headset: boolean, math: boolean, physics: boolean, system: boolean, task: boolean, thread: boolean, timer: boolean }, audio: { debug: boolean, samplerate: number?, read start: boolean, write start: boolean?, read reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }, write reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }? }, graphics: { debug: boolean, vsync: boolean, stencil: boolean, antialias: boolean, lowpower: boolean, hdr: boolean, shadercache: boolean }, headset: { backend: "auto" | "openxr" | "openvr", connect: boolean, start: boolean, hdr: boolean, debug: boolean, read supersample: boolean, write supersample: boolean | number | nil, seated: boolean, read mask: boolean, write mask: boolean?, read antialias: boolean, write antialias: boolean?, stencil: boolean, read dynamicresolution: boolean, write dynamicresolution: boolean?, submitdepth: boolean, read overlay: boolean, write overlay: boolean | number, read controllerskeleton: "none" | "controller" | "natural", write controllerskeleton: "none" | "controller" | "natural" | nil, extensions: {string}? }, math: { globals: boolean }, thread: { read workers: number, write workers: number? }, read window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }, write window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }? }
+export type LovrConfiguration = { version: string, identity: string, saveprecedence: boolean, modules: { audio: boolean, data: boolean, event: boolean, graphics: boolean, headset: boolean, math: boolean, physics: boolean, system: boolean, task: boolean, thread: boolean, timer: boolean }, audio: { debug: boolean, samplerate: number?, read start: boolean, write start: boolean?, read reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }, write reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }? }, graphics: { debug: boolean, vsync: boolean, stencil: boolean, antialias: boolean, lowpower: boolean, hdr: boolean, shadercache: boolean }, headset: { backend: "auto" | "openxr" | "openvr", connect: boolean, start: boolean, hdr: boolean, debug: boolean, read supersample: boolean, write supersample: boolean | number | nil, read origin: HeadsetOrigin, write origin: HeadsetOrigin?, compressedfoveation: boolean, read antialias: boolean, write antialias: boolean?, stencil: boolean, read dynamicresolution: boolean, write dynamicresolution: boolean?, submitdepth: boolean, read overlay: boolean, write overlay: boolean | number, read controllerskeleton: "none" | "controller" | "natural", write controllerskeleton: "none" | "controller" | "natural" | nil, extensions: {string}? }, math: { globals: boolean }, thread: { read workers: number, write workers: number? }, read window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }, write window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }? }
 
 declare lovr: {
   handlers: { [string]: ((...any) -> ...any)? },
@@ -2202,6 +2214,7 @@ declare lovr: {
   draw: ((pass: Pass) -> (boolean?, {Pass}?))?,
   errhand: ((message: string) -> (() -> any)?)?,
   filechanged: ((path: string, action: FileAction, oldpath: string?) -> ())?,
+  filedropped: ((path: string) -> ())?,
   focus: ((focused: boolean, display: DisplayType) -> ())?,
   keypressed: ((key: KeyCode, scancode: number, isrepeat: boolean, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?) -> ())?,
   keyreleased: ((key: KeyCode, scancode: number, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?) -> ())?,
@@ -2214,8 +2227,9 @@ declare lovr: {
   mousepressed: ((x: number, y: number, button: number) -> ())?,
   mousereleased: ((x: number, y: number, button: number) -> ())?,
   permission: ((permission: Permission, granted: boolean) -> ())?,
-  quit: (() -> boolean?)?,
+  quit: ((code: number, display: DisplayType) -> boolean?)?,
   recenter: (() -> ())?,
+  relocate: (() -> ())?,
   resize: ((width: number, height: number) -> ())?,
   restart: (() -> any)?,
   run: (() -> (() -> any))?,

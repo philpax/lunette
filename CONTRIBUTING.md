@@ -28,9 +28,9 @@ A behaviour change updates the relevant workflow or guarantee in the same change
 
 `crates/lunette-compositor/src/wayvr/` preserves upstream names, identifiers, formatting, and attribution so fixes remain comparable with WayVR. It is exempt from house style. Files outside that directory follow the conventions below. [PROVENANCE.md](crates/lunette-compositor/PROVENANCE.md) records the source revision and relocated fragments. `wlx-capture` is an external dependency from the WayVR monorepo; fixes go upstream, and the standalone repository is not the maintained source.
 
-Clone submodules recursively. [LÖVR integration](docs/development/native/lovr-integration.md) records the fork constraints. Keep patches narrow and additive, except for the documented internal OpenVR backend. Rebase the LÖVR patch branch onto upstream `dev` rather than merging it.
+Clone submodules recursively. [LÖVR integration](docs/development/native/lovr-integration.md) records the fork constraints. Keep patches narrow and additive, except for the documented internal OpenVR backend. Merge upstream into the LÖVR and Luau forks rather than rebasing them.
 
-A fork change requires a commit pushed to the fork and a pointer update here in the same change. An unpushed pointer breaks other clones. Keep recorded submodule URLs HTTPS for anonymous access; a contributor's push remote may use SSH. Preserve upstream remotes for rebases. [.gitmodules](.gitmodules) owns fork URLs and branches.
+A fork change requires a commit pushed to the fork and a pointer update here in the same change. An unpushed pointer breaks other clones. Keep recorded submodule URLs HTTPS for anonymous access; a contributor's push remote may use SSH. Preserve upstream remotes for merges. [.gitmodules](.gitmodules) owns fork URLs and branches.
 
 ## Lua conventions
 
@@ -73,7 +73,7 @@ These conventions apply to the Lua tree under `lua/`, the example configurations
 
 `make check-luau` runs the Luau checker against the generated definitions over `lua/lunette`, `lua/lunette-plugin`, `lua/lunette-contracts`, `lua/lunette-plugins`, `lua/lunette-desktop`, the shipped configuration, the configurations under `examples/`, and the development configuration and plugins under `dev/`. It skips every `tests` directory and `lua/testing`. The user-facing `lunette check` command uses the same checker. Session startup does not run the checker.
 
-The checker runs in strict mode. `etc/lunette/definitions.luau` declares the LÖVR runtime. `crates/lunette-generate-definitions` generates it from lovr-docs, so a missing `lovr` field is fixed in the metadata or the generator, not by editing the output. Luau declares the standard functions itself, and the runtime has no `io`, so neither is declared there. Lua modules carry their own service and configuration types. The checker checks those shapes but does not prove that a plugin graph is wired correctly; the plugin runtime validates declarations and providers.
+The checker runs in strict mode. It leaves off the subtyping changes that Luau is still rolling out and that reject valid contracts, which `isRejected` in `crates/lunette-lovr/src/analyze.cpp` lists; a Luau update retries each one. `etc/lunette/definitions.luau` declares the LÖVR runtime. `crates/lunette-generate-definitions` generates it from lovr-docs, so a missing `lovr` field is fixed in the metadata or the generator, not by editing the output. Luau declares the standard functions itself, and the runtime has no `io`, so neither is declared there. Lua modules carry their own service and configuration types. The checker checks those shapes but does not prove that a plugin graph is wired correctly; the plugin runtime validates declarations and providers.
 
 Test files and `lua/testing` are not checked. A test builds the windows, seats, and sources it needs as the smallest table each case requires, and the fake native API installs functions onto the `@lunette` table, while the handle types are exact. Checking tests would mean building a whole handle per case or casting each one, and both make the tests worse. A case that needs a real shape gets it from the module under test.
 

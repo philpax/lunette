@@ -37,6 +37,28 @@ local function draw(env: environment.Environment): (boolean, contract.DrawPasses
   return lovr.draw(env.native.events.pass)
 end
 
+test('the hidden area of the display is covered before any handler draws', function()
+  local env = environment.start()
+  local mask = lovr.graphics.newMesh(3) :: any
+  register(env, 'scene', function(main: Pass): ()
+    main:sphere()
+  end)
+  draw(env)
+  expect.equal(#env.native.events.draw, 1, 'a headset without a mask draws only the scene')
+  env.native.events.mask = mask
+  table.clear(env.native.events.draw)
+  draw(env)
+  local names = {}
+  for _, call in env.native.events.draw do
+    table.insert(names, call[1])
+  end
+  expect.equal(table.concat(names, ' '), 'push setShader setColor draw pop sphere')
+  expect.equal(env.native.events.draw[2][2], 'mask', 'the mask shader places the mesh at the near plane')
+  expect.equal(env.native.events.draw[4][2], mask)
+  mask:release()
+  env.session:close()
+end)
+
 test('preparatory passes follow phase, order, registration, and list order', function()
   local env = environment.start()
   local a, b, c, d, e = pass(), pass(), pass(), pass(), pass()

@@ -244,6 +244,8 @@ export type Events = {
   eyeTracked: boolean,
   -- The charge from 0 to 1 of each device that reports a battery.
   batteries: { [string]: number },
+  -- The position of each poke device that the runtime locates, such as `hand/left/poke`.
+  pokePoses: { [string]: vector },
   eyeTracking: boolean,
   -- Whether the headset composites curved layers, which `lovr.headset.getFeatures` reports.
   layerCurve: boolean,
@@ -251,8 +253,10 @@ export type Events = {
   eyePose: Mat4,
   mainSessionVisible: boolean,
   -- Foveation as the headset holds it. Set `foveationSupported` to false to make enabling either report false.
-  foveation: { level: string, dynamic: boolean, overlay: boolean },
+  foveation: { level: string, dynamic: boolean, mode: string, overlay: boolean },
   foveationSupported: boolean,
+  -- The mesh over the hidden area of the display, or nil for a headset without one.
+  mask: Mesh?,
   -- What `lovr.headset.getFrameTiming` answers: nil until a test sets it.
   frameTiming: { [string]: any }?,
   -- Whether GPU timing is enabled, and what `lovr.graphics.getTiming` answers while it is.
@@ -341,12 +345,13 @@ function native.new(): Fake
     window = { width = 800, height = 600, mouseMode = 'normal', view = { 0.8, 0.8, 0.65, 0.65 } },
     eyeTracked = false,
     batteries = {},
+    pokePoses = {},
     eyeTracking = false,
     layerCurve = true,
     headPose = lovr.math.newMat4():translate(0, 1.5, 0),
     eyePose = lovr.math.newMat4():translate(0, 1.5, 0),
     mainSessionVisible = false,
-    foveation = { level = 'none', dynamic = false, overlay = false },
+    foveation = { level = 'none', dynamic = false, mode = 'fixed', overlay = false },
     foveationSupported = true,
     frameTiming = nil,
     timingEnabled = false,
@@ -1032,6 +1037,9 @@ installLovr = function(events: Events)
       end
     end,
     isTracked = function(device: string): boolean
+      if device:find('/poke', 1, true) then
+        return events.pokePoses[device] ~= nil
+      end
       local state = controller(device)
       if state then
         return state.tracked
@@ -1054,6 +1062,10 @@ installLovr = function(events: Events)
       return x, y, z, angle, ax, ay, az
     end,
     getPosition = function(device: string): (number, number, number)
+      local poke = events.pokePoses[device]
+      if poke then
+        return poke:unpack()
+      end
       local state = controller(device)
       if state then
         return state.origin:unpack()
@@ -1085,17 +1097,21 @@ installLovr = function(events: Events)
       return 0, 0
     end,
     -- As in LÖVR, disabling foveation or the overlay succeeds even where neither is supported.
-    getFoveation = function(): (string, boolean)
-      return events.foveation.level, events.foveation.dynamic
+    getFoveation = function(): (string, boolean, string)
+      return events.foveation.level, events.foveation.dynamic, events.foveation.mode
     end,
-    setFoveation = function(level: string?, dynamic: boolean?): boolean
+    getMask = function(): Mesh?
+      return events.mask
+    end,
+    setFoveation = function(level: string?, dynamic: boolean?, mode: string?): boolean
       if level == nil or level == 'none' then
-        events.foveation.level, events.foveation.dynamic = 'none', false
+        events.foveation.level, events.foveation.dynamic, events.foveation.mode = 'none', false, 'fixed'
         return true
       elseif not events.foveationSupported then
         return false
       end
       events.foveation.level, events.foveation.dynamic = level, dynamic ~= false
+      events.foveation.mode = mode or 'eyetracked'
       return true
     end,
     getFoveationOverlay = function(): boolean

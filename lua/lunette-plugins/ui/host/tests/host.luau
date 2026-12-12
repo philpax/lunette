@@ -103,7 +103,9 @@ test('a composite re-expands when its state changes', function()
   state.fixture:close()
 end)
 
-test('a tracked fingertip pushed into a node presses and activates it', function()
+-- Pushes a tracked right fingertip into a button and back, and returns the activations and the log. `place` puts the
+-- fingertip where the case reads it from, given the skeleton's index fingertip joint.
+local function pushFingertip(place: (fixture.State, { number }, vector) -> ()): (number, { string })
   local log: { string } = {}
   local activations = 0
   local state = fixture.boot {
@@ -143,12 +145,26 @@ test('a tracked fingertip pushed into a node presses and activates it', function
   for _, depth in { 0.06, 0.02, 0.008, -0.003, -0.005, 0.004 } do
     local x, y, z =
       pose:mul(bounds.x + bounds.width / 2 - width / 2, height / 2 - bounds.y - bounds.height / 2, raised + depth)
-    tip[1], tip[2], tip[3] = x, y, z
+    place(state, tip, vector.pack(x, y, z))
     state.fixture:step()
   end
   headset.getSkeleton = nil
-  expect.equal(activations, 1, `one activation: {table.concat(log, ' ')}`)
   state.fixture:close()
+  return activations, log
+end
+
+test('a tracked fingertip pushed into a node presses and activates it', function()
+  local activations, log = pushFingertip(function(_state: fixture.State, tip: { number }, point: vector): ()
+    tip[1], tip[2], tip[3] = point:unpack()
+  end)
+  expect.equal(activations, 1, `one activation: {table.concat(log, ' ')}`)
+end)
+
+test("the runtime's poke pose is preferred to the skeleton's fingertip", function()
+  local activations, log = pushFingertip(function(state: fixture.State, _tip: { number }, point: vector): ()
+    state.fixture.native.events.pokePoses['hand/right/poke'] = point
+  end)
+  expect.equal(activations, 1, `one activation: {table.concat(log, ' ')}`)
 end)
 
 local function pressable(log: { string }): (fixture.State, number, number)

@@ -390,6 +390,20 @@ local provider = plugin.provider<<Config, Settings, Service>> {
 }
 frame.definition = provider.definition
 
+-- Covers the pixels that the lenses hide at the near plane, so the depth test rejects everything drawn over them.
+local function drawMask(pass: Pass): ()
+  local mask = if lovr.headset then lovr.headset.getMask() else nil
+  if mask then
+    pass:push 'state'
+    protected.call('lovr.draw', function(): ()
+      pass:setShader 'mask'
+      pass:setColor(0, 0, 0, 1)
+      pass:draw(mask)
+    end)
+    pass:pop 'state'
+  end
+end
+
 -- Starts from `lovr.load` and stops after quit handlers. `lovr.quit` always returns false.
 function frame.install(hooks: Hooks): ()
   if type(hooks) ~= 'table' then
@@ -413,6 +427,7 @@ function frame.install(hooks: Hooks): ()
   end
 
   function lovr.draw(pass: Pass): (boolean, { Pass }?)
+    drawMask(pass)
     local current = bound
     return false, if current then current.draw(pass) else nil
   end

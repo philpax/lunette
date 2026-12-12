@@ -232,7 +232,7 @@ local function create(
     end
     local modifier = settings.modifierKeys[code]
     if modifier then
-      local set = if locks[modifier] then locked else latched
+      local set: { [lunette.ModifierName]: boolean } = if locks[modifier] then locked else latched
       set[modifier] = not set[modifier] or nil
       return true
     end

@@ -82,7 +82,7 @@ frozenCopy = function(value: unknown, metadata: schemaRuntime.Node?, visiting: {
     return value
   end
   local raw = value :: Raw
-  local active = visiting or {}
+  local active: { [Raw]: boolean } = visiting or {}
   if active[raw] then
     fail 'configuration contains a recursive table'
   end

@@ -2,25 +2,25 @@
 
 ## The fork
 
-`vendor/lovr` points at `philpax/lovr`'s `lunette` branch, rebased onto upstream `dev`. Clone recursively. Patches stay narrow and additive unless they fix an upstream defect. The internal OpenVR backend is a deliberate larger exception: LÖVR still owns every headset session, and OpenXR behavior and defaults must remain intact.
+`vendor/lovr` points at `philpax/lovr`'s `dev` branch, which carries lunette's patches and takes upstream's `dev` branch by merging. Clone recursively. Patches stay narrow and additive unless they fix an upstream defect. The internal OpenVR backend is a deliberate larger exception: LÖVR still owns every headset session, and OpenXR behavior and defaults must remain intact.
 
 Windows builds link the C++ analysis shim into the LÖVR DLL. Luau assigns AST class IDs through static registration, so the parser and shim must use the same registrations. The Rust bridge accesses the shim through its C interface.
 
-The nested Luau fork retains LÖVR's vector, quaternion, and Lua-ABI additions plus mlua requirements. Its upstream updates are merged rather than rebased. Both forks use a `lunette` branch. Their `.gitmodules` entries set `update = rebase` to preserve an attached branch during ordinary submodule updates; initial clones still require attaching the branch, and an explicit `--checkout` can detach it. Submodule commits must be pushed before parent pointers; unresolved pointers break fresh clones. [Contribution rules](../../../CONTRIBUTING.md) own fork workflow.
+The nested Luau fork uses `philpax/luau`'s `master` branch. It retains LÖVR's vector, quaternion, and Lua-ABI additions plus mlua requirements, and merges both Luau's releases and LÖVR's own Luau fork. An update merges a Luau release together with the mlua version whose bindings match it. Both forks keep upstream's branch names, and their `.gitmodules` entries set `update = merge` to preserve an attached branch during ordinary submodule updates; initial clones still require attaching the branch, and an explicit `--checkout` can detach it. Submodule commits must be pushed before parent pointers; unresolved pointers break fresh clones. [Contribution rules](../../../CONTRIBUTING.md) own fork workflow.
 
 ## The patch set
 
 The fork history is the patch inventory:
 
 ```sh
-git -C vendor/lovr log --oneline upstream/dev..lunette
+git -C vendor/lovr log --oneline --no-merges upstream/dev..dev
 ```
 
 No patches have been proposed upstream. Integration plumbing keeps one Luau implementation in `liblovr.so` for both mlua and analysis. Linking a second checker copy duplicates Luau flag registration and can loop during static initialization. The shared build exports native symbols and a registration-only audio table so declaration tests do not initialize miniaudio.
 
 Additive patches support foreign-image ownership, optional Vulkan extensions, runtime layer limits and session generations, overlay visibility, Luau entry files, physical modifier snapshots, shader-variable state restoration, stereo canvases that render each view into its own texture, CPU-written fragment density maps, and headset frame timing. Runtime declarations come from metadata and generation; call-site workarounds for wrong declarations can change behavior.
 
-Defect fixes cover Luau loader registration, configuration without a main file, native initialization, partial resource acquisition, and buffer arrays of vectors filled from flat numbers, which wrote only the first quarter of a vec4 array. Failure paths must retain or release every acquired resource. Optional-callback inference has focused regressions but the full updated upstream Luau unit suite still has failures beyond the fork baseline. LÖVR links CodeGen in lunette builds; compiling Lua functions remains an explicit per-VM request. The Luau and LÖVR forks add hot-function counting and promotion for [tiered compilation](tiered-compilation.md).
+Defect fixes cover Luau loader registration, configuration without a main file, native initialization, partial resource acquisition, and buffer arrays of vectors filled from flat numbers, which wrote only the first quarter of a vec4 array. Failure paths must retain or release every acquired resource. Optional-callback inference has focused regressions. LÖVR links CodeGen in lunette builds; compiling Lua functions remains an explicit per-VM request. The Luau and LÖVR forks add hot-function counting and promotion for [tiered compilation](tiered-compilation.md).
 
 ### Luau performance
 
@@ -90,7 +90,7 @@ Texture handoff runs under the queue guard and forbids graphics reentry. Destruc
 
 OpenVR uses native panel overlays and two projection-eye overlays, not scene-compositor submission. Each eye needs a separate two-dimensional image because the overlay descriptor cannot select an array layer. The scene pass renders both views into a two-layer array with Vulkan multiview. `ViewIndex` selects the matching camera and array layer. Submission copies each layer into its eye's overlay image before texture handoff. SteamVR samples a handed-off image while the next frame renders, so each eye rotates through three images. `lovr.headset.getPass` and `lovr.headset.getTexture` share the scene array. Runtime resolution changes require restart. There is no game-depth occlusion.
 
-Foveation stores each eye's fragment density map in the corresponding layer of one array texture. The maps are rebuilt every frame around the gaze that `GetEyeTrackedFoveationCenter` reports, or around the optical axis when there is none. The Frame reports gaze with Y pointing down. `lovr.headset.setFoveationOverlay` tints each eye by its density for diagnosis, and `lovr.headset.getFrameTiming` reports the backend's pacing alongside SteamVR's compositor timing.
+Foveation stores each eye's fragment density map in the corresponding layer of one array texture. The maps are rebuilt every frame around the gaze that `GetEyeTrackedFoveationCenter` reports, or around the optical axis when there is none or the foveation mode is `fixed`. The Frame reports gaze with Y pointing down. `lovr.headset.setFoveationOverlay` tints each eye by its density for diagnosis, and `lovr.headset.getFrameTiming` reports the backend's pacing alongside SteamVR's compositor timing.
 
 SteamVR composites overlays asynchronously, and each overlay call is a synchronous request to its compositor process. The backend therefore sets only the overlay properties that changed and never hides a visible overlay to update it, since a hidden overlay drops out of whichever frame SteamVR composites in the meantime. A failed update hides the overlay rather than show a partial configuration.
 

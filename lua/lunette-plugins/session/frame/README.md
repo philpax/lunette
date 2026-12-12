@@ -4,7 +4,7 @@ Dispatches LÖVR callbacks and physical-input batches. A consumed binding blocks
 
 `frame.install { start, stop }` installs the LÖVR callbacks once, before the plugin runtime starts. The callbacks do nothing while no frame provider is active, apart from runtime startup and shutdown.
 
-Draw handlers record the main Pass and may return preparatory passes in a plain dense array. The host submits those passes in handler order and then array order, before the main headset and desktop-window passes, in the same submission. Plugins do not submit passes or wait for graphics work. Nil and empty arrays add no preparatory passes. `lovr.draw` keeps its first result false and returns the collected passes as its second result, or nil when none exist.
+`lovr.draw` first covers the display area that the lenses hide, when the headset describes it, so nothing is shaded there. Draw handlers then record the main Pass and may return preparatory passes in a plain dense array. The host submits those passes in handler order and then array order, before the main headset and desktop-window passes, in the same submission. Plugins do not submit passes or wait for graphics work. Nil and empty arrays add no preparatory passes. `lovr.draw` keeps its first result false and returns the collected passes as its second result, or nil when none exist.
 
 The [frame contract](../../../lunette-contracts/frame.luau) defines the draw result. Results contain only distinct Pass objects and exclude the main Pass, including duplicates across handlers. An invalid result is reported at the handler boundary and contributes no passes; later handlers still run. Collection ends with each draw invocation and never carries work across frames or provider replacement.
 
