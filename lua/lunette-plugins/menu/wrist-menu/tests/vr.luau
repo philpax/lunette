@@ -101,6 +101,11 @@ local function size(env: Environment, name: string?): (number, number)
   return assert(env.panels:panel(name or PANEL)):size()
 end
 
+-- A panel of the menu's position in the world, the gauntlet by default.
+local function position(env: Environment, name: string?): vector
+  return vector.pack(assert(env.panels:panel(name or PANEL)):pose():getPosition())
+end
+
 test('the wrist button opens a list of live actions that run when clicked, and Close puts it away', function()
   local env = boot()
   local draft = register(env, 'session/draft', { label = 'Draft', selected = true })
@@ -212,6 +217,59 @@ test('an empty menu says that no actions are registered', function()
   env.running:close()
 end)
 
+test('the date sits under the time', function()
+  local env = boot()
+  local date = assert(env.panels:node(PANEL, 'date'), 'the date is shown')
+  expect.truthy(string.match(date.props.text, '^%a+ %d%d %a+$'), 'it reads as a weekday, day, and month')
+  local time = assert(env.panels:node(PANEL, 'time')):panelBounds()
+  expect.near(date:panelBounds().y, time.y + time.height, 1e-6, 'directly under the time')
+  expect.truthy(date:panelBounds().height < time.height, 'and smaller')
+  env.running:close()
+end)
+
+test('meters below the gauntlet show the batteries of devices that report one', function()
+  local METERS = 'desktop/menu/batteries'
+  local env = boot()
+  expect.falsy(shown(env, METERS), 'no meters without a battery')
+  env.running.native.events.batteries = { ['hand/left'] = 0.9, ['hand/right'] = 0.15 }
+  for _ = 1, 1200 do
+    env.running:step()
+    if shown(env, METERS) then
+      break
+    end
+  end
+  env.running:step()
+  expect.truthy(shown(env, METERS), 'a reported battery shows the meters')
+  local left = assert(env.panels:node(METERS, 'L'))
+  expect.equal(assert(env.panels:node(METERS, 'L/text')).props.text, 'L 90%', 'the percentage is over the bar')
+  expect.equal(left.props.level, 0.9, 'which is filled to it')
+  expect.equal(assert(env.panels:node(METERS, 'R')).props.color, 'danger', 'a low battery stands out')
+  local gauntlet = assert(env.panels:panel(PANEL))
+  local at = position(env, METERS)
+  local offset = vector.pack(lovr.math.mat4(gauntlet:pose()):invert():mul(at.x, at.y, at.z))
+  expect.near(offset.x, 0, 1e-6, 'centred on the gauntlet')
+  expect.truthy(offset.y < -0.05, 'below it')
+  env.running:tracked(env.hand, false)
+  env.running:step()
+  expect.falsy(shown(env, METERS), 'losing the wrist hides them')
+  env.running:close()
+end)
+
+test('two icon shortcuts fit side by side within a widened gauntlet', function()
+  local env = boot { shortcuts = { 'one', 'two' } }
+  for _, id in { 'one', 'two' } do
+    register(env, id, {}).registration:update { icon = '<svg xmlns="http://www.w3.org/2000/svg"/>' }
+  end
+  env.running:step()
+  env.running:step()
+  local first = assert(env.panels:node(PANEL, 'shortcuts/one')):panelBounds()
+  local second = assert(env.panels:node(PANEL, 'shortcuts/two')):panelBounds()
+  expect.truthy(first.x + first.width <= second.x, 'the buttons do not overlap')
+  expect.truthy(second.x + second.width <= (size(env)), 'and stay on the gauntlet')
+  expect.truthy((size(env)) < 0.07, 'which stays narrow')
+  env.running:close()
+end)
+
 test('the closed button and the open header show the time of day', function()
   local env = boot()
   local closed = assert(env.panels:node(PANEL, 'time'), 'the time is shown under the closed button')
@@ -236,11 +294,6 @@ test('losing the wrist hides the menu and closes the list', function()
   expect.falsy(shown(env, LIST), 'the list does not reopen')
   env.running:close()
 end)
-
--- A panel of the menu's position in the world, the gauntlet by default.
-local function position(env: Environment, name: string?): vector
-  return vector.pack(assert(env.panels:panel(name or PANEL)):pose():getPosition())
-end
 
 -- Drags the open menu by the empty part of its header with the pointing hand's trigger, `dx` metres to the right.
 local function dragHeader(env: Environment, dx: number): ()

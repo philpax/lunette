@@ -1,5 +1,5 @@
 -- Renders owner-scoped menu actions on a tracked wrist through the UI host and the standard kinds. A gauntlet stays on
--- the wrist with the shortcuts, the menu button, and the local time; the menu button opens the list beside it, as if
+-- the wrist with the shortcuts, the menu button, and the local time and date, and battery meters hang below it; the menu button opens the list beside it, as if
 -- expanded out of it. Grabbing the open list tears it off the wrist: it stays where it is released, as a world panel,
 -- until it is closed, when it returns beside the gauntlet. On the wrist, both fade as they turn away from the head.
 local plugin = require '@lunette-plugin'
@@ -12,11 +12,14 @@ local config = require '@self/config'
 local rows = require '@self/private/rows'
 local view = require '@self/private/view'
 local facing = require '@self/private/facing'
+local battery = require '@self/private/battery'
+local kinds = require '@self/private/kinds'
 
 export type Config = config.Config
 export type Settings = config.Settings
 
 local TIME_FORMAT = '%H:%M:%S'
+local DATE_FORMAT = '%a %d %b'
 -- The torn-off menu's name for placement memory.
 local PLACEMENT_KEY = 'desktop/menu'
 
@@ -49,6 +52,19 @@ local function wristPose(device: Device, offset: vector, size: number): Mat4
     :rotate(math.pi, -0.7071066, 0.0007963618, 0.7071066)
     :rotate(ROLL, 0, 0, 1)
     :translate(0, -size, LIFT)
+end
+
+-- Metres between the gauntlet's bottom edge and the battery meters.
+local METER_GAP = 0.006
+
+-- The pose of the meters, which hang below the gauntlet's bottom edge and face the way its centre does, rather than
+-- following its wrap round the wrist to where they would be seen edge-on.
+local function metersPose(pose: Mat4, gauntletHeight: number, metersHeight: number): Mat4
+  local radius = WRIST_RADIUS + LIFT
+  local angle = math.min(gauntletHeight / 2 / radius, math.pi / 2)
+  local edge = radius * math.sin(angle)
+  local depth = radius * (1 - math.cos(angle))
+  return lovr.math.newMat4(pose):translate(0, -(edge + METER_GAP + metersHeight / 2), -depth)
 end
 
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
@@ -85,20 +101,31 @@ return plugin.consumer<<Config, Settings>> {
       essential = true,
       visible = false,
     })
+    local meters = host:newPanel(context, {
+      name = 'desktop/menu/batteries',
+      size = 'content',
+      grabbable = false,
+      essential = true,
+      visible = false,
+    })
+    local constructors = kinds.register(host, context)
     -- The list is keyed only while it is torn off, so placement memory never moves it on the wrist.
     list:setPlacementKey(nil)
     local device: Device = if settings.hand == 'left' then 'hand/left' else 'hand/right'
     local tracked = false
     -- Set while the open list is torn off the wrist.
     local detached = false
-    local gauntletShown, listShown = false, false
+    local gauntletShown, listShown, metersShown = false, false, false
     -- The pose the menu last placed the list at beside the gauntlet, which a grab changes.
     local placed: { number }? = nil
     local opened = ui.store(false)
     local snapshot = ui.store(menuService:list() :: rows.Snapshot)
     local time = ui.store(os.date(TIME_FORMAT))
+    local date = ui.store(os.date(DATE_FORMAT))
+    local batteries = ui.store(battery.read(lovr.headset))
+    local sinceBatteries = 0
     local function live(): boolean
-      return context:active() and not gauntlet.dead and not list.dead
+      return context:active() and not gauntlet.dead and not list.dead and not meters.dead
     end
     local function setOpened(value: boolean): ()
       if not live() then
@@ -120,6 +147,12 @@ return plugin.consumer<<Config, Settings>> {
         list:setVisible(value)
       end
     end
+    local function showMeters(value: boolean): ()
+      if value ~= metersShown then
+        metersShown = value
+        meters:setVisible(value)
+      end
+    end
     local function showGauntlet(value: boolean): ()
       if value ~= gauntletShown then
         gauntletShown = value
@@ -132,6 +165,8 @@ return plugin.consumer<<Config, Settings>> {
         opened = opened,
         snapshot = snapshot,
         time = time,
+        date = date,
+        kinds = constructors,
         shortcuts = settings.shortcuts,
         size = settings.size,
         toggle = function(): ()
@@ -146,6 +181,11 @@ return plugin.consumer<<Config, Settings>> {
           end
         end,
       },
+      { components = components, owner = context }
+    )
+    ui.mount(
+      meters,
+      view.Batteries { batteries = batteries, kinds = constructors, size = settings.size },
       { components = components, owner = context }
     )
     ui.mount(
@@ -197,7 +237,7 @@ return plugin.consumer<<Config, Settings>> {
     frameService:onUpdate(context, {
       phase = 'scene',
       order = 1,
-      run = function(_dt: number): ()
+      run = function(dt: number): ()
         if not live() then
           return
         end
@@ -205,6 +245,12 @@ return plugin.consumer<<Config, Settings>> {
         local now = os.date(TIME_FORMAT)
         if now ~= time:get() then
           time:set(now)
+          date:set(os.date(DATE_FORMAT))
+        end
+        sinceBatteries += dt
+        if sinceBatteries >= battery.INTERVAL then
+          sinceBatteries = 0
+          batteries:set(battery.read(lovr.headset))
         end
         if not detached and placed and opened:get() and moved(list, placed) then
           detached = true
@@ -214,6 +260,7 @@ return plugin.consumer<<Config, Settings>> {
         tracked = lovr.headset.isTracked(device)
         if not tracked then
           showGauntlet(false)
+          showMeters(false)
           -- A list on the wrist closes with it; a torn-off list stays.
           if not detached and opened:get() then
             setOpened(false)
@@ -228,6 +275,15 @@ return plugin.consumer<<Config, Settings>> {
         local opacity = facing.opacity(facing.angle(pose, vector.pack(hx, hy, hz)), settings.facing)
         gauntlet:setOpacity(opacity)
         showGauntlet(true)
+        if #batteries:get() > 0 then
+          local _, gauntletHeight = gauntlet:size()
+          local _, metersHeight = meters:size()
+          meters:setPose(metersPose(pose, gauntletHeight, metersHeight))
+          meters:setOpacity(opacity)
+          showMeters(true)
+        else
+          showMeters(false)
+        end
         if detached then
           list:setOpacity(1)
         elseif opened:get() then

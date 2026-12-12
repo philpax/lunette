@@ -1,17 +1,26 @@
 -- The wrist menu's content: the gauntlet that stays on the wrist, with the shortcuts, the button that opens the list,
--- and the time; and the list, with a header showing the time and the registered actions.
+-- and the time and date; the battery meters that hang from it; and the list, with a header showing the
+-- time and the registered actions.
 local ui = require '@lunette-plugins/ui/react'
 local uiHost = require '@lunette-contracts/ui-host'
 local menu = require '@lunette-contracts/menu'
+local battery = require './battery'
+local kinds = require './kinds'
 local rows = require './rows'
 
 local view = {}
+
+-- The least height of a standard button, in metres.
+local BUTTON_HEIGHT = 0.03
 
 export type GauntletProps = {
   read opened: ui.Store<boolean>,
   read snapshot: ui.Store<rows.Snapshot>,
   -- The local time of day, as hh:mm:ss.
   read time: ui.Store<string>,
+  -- The local date, as a short weekday, day, and month.
+  read date: ui.Store<string>,
+  read kinds: kinds.Constructors,
   -- Action ids shown as buttons above the menu button, left to right.
   read shortcuts: { read [number]: string },
   -- The configured button size in metres. The menu button is a square half this wide.
@@ -19,6 +28,14 @@ export type GauntletProps = {
   -- Opens the list when it is closed and closes it when it is open.
   read toggle: () -> (),
   read shortcut: (menu.Descriptor) -> (),
+}
+
+export type BatteriesProps = {
+  -- The devices that report a battery.
+  read batteries: ui.Store<{ battery.Reading }>,
+  read kinds: kinds.Constructors,
+  -- The configured button size in metres. A meter is at least a quarter this wide.
+  read size: number,
 }
 
 export type ListProps = {
@@ -49,12 +66,14 @@ view.Gauntlet = ui.component('WristGauntlet', function(props: GauntletProps): ui
   local opened = ui.useStore(props.opened)
   local snapshot = ui.useStore(props.snapshot)
   local time = ui.useStore(props.time)
+  local date = ui.useStore(props.date)
   local shortcuts = shortcutActions(props.shortcuts, snapshot)
-  -- The shortcuts above and the time below are equally tall, so the menu button sits at the panel's centre, which is
-  -- the wrist point. The shortcut row keeps its height when it is empty.
-  local band = props.size / 4
+  -- The shortcuts above and the clock below are equally tall, so the menu button sits between them at the panel's
+  -- centre, which is the wrist point. The shortcut row keeps its height when it is empty.
+  local band = math.max(props.size / 4, BUTTON_HEIGHT)
   return c.Panel {
-    width = props.size / 2,
+    -- Shortcuts that need more room widen the gauntlet.
+    minWidth = props.size / 2,
     padding = 'xs',
     gap = 'xs',
     c.Row {
@@ -63,27 +82,18 @@ view.Gauntlet = ui.component('WristGauntlet', function(props: GauntletProps): ui
       gap = 'xs',
       ui.map(shortcuts, function(descriptor: menu.Descriptor): ui.Child
         local icon = descriptor.icon
-        -- Quiet buttons with muted ink read as secondary to the menu button. A toggle shows its state by its icon.
+        -- A selected action's icon draws in the accent.
         return c.Button {
           key = uiHost.keyOf(descriptor.id),
-          label = if icon then nil else descriptor.label,
-          variant = 'quiet',
+          label = descriptor.label,
+          icon = if icon then { kind = 'svg', data = icon } else nil,
+          active = descriptor.selected,
           disabled = not descriptor.enabled,
           disabledReason = descriptor.disabledReason,
           grow = 1,
           onActivate = function(): ()
             props.shortcut(descriptor)
           end,
-          if icon
-            then c.Image {
-              key = 'icon',
-              source = { kind = 'svg', data = icon },
-              tint = 'muted',
-              label = descriptor.label,
-              height = band * 0.6,
-              alignSelf = 'center',
-            }
-            else nil,
         }
       end),
     },
@@ -100,8 +110,28 @@ view.Gauntlet = ui.component('WristGauntlet', function(props: GauntletProps): ui
     c.Column {
       height = band,
       justify = 'center',
-      c.Text { key = 'time', text = time, style = 'readout', color = 'muted', align = 'center' },
+      props.kinds.Time { key = 'time', text = time },
+      props.kinds.Date { key = 'date', text = date },
     },
+  }
+end)
+
+-- The battery meters, side by side with nothing behind them.
+view.Batteries = ui.component('WristBatteries', function(props: BatteriesProps): ui.Child
+  local c = ui.useComponents()
+  local batteries = ui.useStore(props.batteries)
+  return c.Row {
+    gap = 'sm',
+    ui.map(batteries, function(reading: battery.Reading): ui.Child
+      return props.kinds.Meter {
+        key = reading.name,
+        level = reading.level,
+        color = battery.color(reading),
+        width = props.size / 4,
+        height = props.size / 8,
+        c.Text { key = 'text', text = battery.text(reading), style = 'readout', wrap = false },
+      }
+    end),
   }
 end)
 

@@ -27,6 +27,10 @@ local PANELS_SCHEMA = schema.object {
 type PanelsConfig = schema.Input<typeof(PANELS_SCHEMA)>
 type PanelsSettings = schema.Output<typeof(PANELS_SCHEMA)>
 
+-- A keyboard, drawn white so that a renderer's tint gives it its ink.
+local KEYBOARD_ICON =
+  [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15.5h8"/></svg>]]
+
 local keyboard = plugin.consumer<<Empty, Empty>>({
   name = 'desktop/actions/keyboard',
   requires = { menu.capability, display.capability },
@@ -37,6 +41,7 @@ local keyboard = plugin.consumer<<Empty, Empty>>({
       id = 'desktop/keyboard/toggle',
       label = 'Keyboard',
       group = 'Session',
+      icon = KEYBOARD_ICON,
       selected = displayService:isVisible(),
       run = function(): ()
         if context:active() then

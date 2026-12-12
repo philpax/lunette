@@ -242,6 +242,8 @@ export type Events = {
   -- The simulator window's size, cursor mode, and the view's half-angles in radians.
   window: { width: number, height: number, mouseMode: string, view: { number } },
   eyeTracked: boolean,
+  -- The charge from 0 to 1 of each device that reports a battery.
+  batteries: { [string]: number },
   eyeTracking: boolean,
   -- Whether the headset composites curved layers, which `lovr.headset.getFeatures` reports.
   layerCurve: boolean,
@@ -338,6 +340,7 @@ function native.new(): Fake
     headsetActive = true,
     window = { width = 800, height = 600, mouseMode = 'normal', view = { 0.8, 0.8, 0.65, 0.65 } },
     eyeTracked = false,
+    batteries = {},
     eyeTracking = false,
     layerCurve = true,
     headPose = lovr.math.newMat4():translate(0, 1.5, 0),
@@ -999,6 +1002,10 @@ installLovr = function(events: Events)
     end,
     getFeatures = function(): { read eyeTracking: boolean, read layerCurve: boolean }
       return { eyeTracking = events.eyeTracking, layerCurve = events.layerCurve }
+    end,
+    getBattery = function(device: string): (number?, boolean?)
+      local level = events.batteries[device]
+      return level, if level then false else nil
     end,
     isMainSessionVisible = function(): boolean
       return events.mainSessionVisible
