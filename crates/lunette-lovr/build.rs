@@ -185,7 +185,10 @@ fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
         config
             // LÖVR sets it only on the targets it links, and the define applies
             // it to every target.
-            .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON");
+            .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
+            // A CMake cache from before Jolt was a submodule names another copy, which
+            // overrides the submodule. An empty value clears it.
+            .define("FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS", "");
         config
     };
 
