@@ -18,7 +18,6 @@ export type TuningOverride = {
   read reachMinimum: number?,
   read reachMaximum: number?,
   read resizeMinimum: number?,
-  read resizeMaximum: number?,
 }
 export type Input = vocabulary.Input
 export type Surface = vocabulary.Surface

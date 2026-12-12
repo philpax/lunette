@@ -77,7 +77,6 @@ export type Tuning = {
   read reachMinimum: number,
   read reachMaximum: number,
   read resizeMinimum: number,
-  read resizeMaximum: number,
 }
 
 vocabulary.POINTER_BUTTONS = table.freeze { 'left', 'right', 'middle', 'back', 'forward' } :: { lunette.PointerButton }

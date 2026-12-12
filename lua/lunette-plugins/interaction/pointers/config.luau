@@ -28,7 +28,6 @@ local TUNING = schema.object {
   reachMinimum = schema.default(schema.number())(0.2),
   reachMaximum = schema.default(schema.number())(6),
   resizeMinimum = schema.default(schema.number())(0.15),
-  resizeMaximum = schema.default(schema.number())(4),
 }
 local function defaultCallback<F>(callback: F): schema.Schema<F?, F>
   return schema.default(schema.callback(callback))(callback)

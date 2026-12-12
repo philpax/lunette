@@ -174,7 +174,7 @@ function grab.new(host: Host): Methods
 
     local tuning = state.tuning
     local width = scaling.width * (separation / scaling.separation)
-    width = math.max(tuning.resizeMinimum, math.min(tuning.resizeMaximum, width))
+    width = math.max(tuning.resizeMinimum, width)
     if target.setSize then
       target:setSize(width)
     end
