@@ -185,6 +185,26 @@ test('a list longer than the menu scrolls to reach its last action', function()
   env.running:close()
 end)
 
+test('a ray moving from one button to the next ticks', function()
+  local env = boot()
+  local running = env.running
+  register(env, 'one', {})
+  register(env, 'two', {})
+  click(env, 'open')
+  local function aim(id: string): ()
+    running:aim(hostFixture.nodeGeometry(assert(env.panels:node(LIST, wristMenu.row(id)))), 0.5, 0.5, env.pointer)
+    running:step()
+  end
+  aim 'one'
+  aim 'one'
+  local before = running.native.events.haptics or 0
+  aim 'one'
+  expect.equal(running.native.events.haptics or 0, before, 'resting on a button is silent')
+  aim 'two'
+  expect.equal(running.native.events.haptics, before + 1, 'reaching the next one ticks once')
+  running:close()
+end)
+
 test('an empty menu says that no actions are registered', function()
   local env = boot()
   click(env, 'open')

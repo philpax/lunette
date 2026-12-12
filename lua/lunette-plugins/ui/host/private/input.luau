@@ -10,6 +10,8 @@ local input = {}
 -- Movement past this distance from the press point turns a press on a dragging node into a drag.
 local DRAG_THRESHOLD = 0.003
 local PRESS_HAPTIC = table.freeze { strength = 0.25, duration = 0.012 }
+-- The same tick a laser gives on reaching a panel, so moving between controls feels like arriving at one.
+local HOVER_HAPTIC = table.freeze { strength = 0.2, duration = 0.01 }
 -- A detent is a lighter, shorter tick than a press, so a sweep across several stays distinct.
 local DETENT_HAPTIC = table.freeze { strength = 0.18, duration = 0.006 }
 
@@ -499,7 +501,22 @@ local function route(
     -- flicker between hovered and not.
     local handed = state.handoff
     if not state.capture and (handed == nil or handed == panel) then
+      local previous = state.hovered
       setHovered(env, state, target, current)
+      -- A ray reaching a control that responds to hover ticks. One that enters the panel over the control does not,
+      -- because the laser already ticks on reaching the panel.
+      if
+        target
+        and target ~= previous
+        and event.kind == 'move'
+        and event.pointer.source == 'ray'
+        and current()
+        and state.hovered == target
+        and target.kind.registration.response
+        and env.haptics()
+      then
+        event.pointer.ray:vibrate(HOVER_HAPTIC)
+      end
     end
   elseif event.kind == 'press' then
     -- A new press supersedes any handoff left from an earlier one.
