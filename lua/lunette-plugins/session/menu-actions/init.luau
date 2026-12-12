@@ -4,11 +4,13 @@ local plugin = require '@lunette-plugin'
 local menu = require '@lunette-contracts/menu'
 local display = require '@lunette-contracts/keyboard-display'
 local panels = require '@lunette-contracts/panels'
+local frame = require '@lunette-contracts/frame'
 local uiHost = require '@lunette-contracts/ui-host'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local schema = require '@lunette-plugin/schema'
 
 local config = require '@self/config'
+local doubleTap = require '@self/private/double-tap'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -60,16 +62,18 @@ local HIDDEN_ICON =
   [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="13" height="11" rx="2" opacity="0.5"/><path d="M8 4h11a2 2 0 0 1 2 2v9" opacity="0.5"/><path d="M3 3l18 18"/></svg>]]
 
 -- Hides every window and monitor panel, every toolkit panel but the essential ones such as the wrist menu, and the
--- keyboard, including panels that open while they are hidden, until it is chosen again. The overrides are this
--- activation's own, so a panel another plugin hides stays hidden when they are shown, and the keyboard returns where
--- it was, if it was up. The toolkit and the keyboard are optional, so their outages leave the window panels' toggle working.
+-- keyboard, including panels that open while they are hidden, until it is chosen again. The menu action and a double
+-- tap of the left controller's upper face button both choose it. The overrides are this activation's own, so a panel
+-- another plugin hides stays hidden when they are shown, and the keyboard returns where it was, if it was up. The
+-- toolkit and the keyboard are optional, so their outages leave the window panels' toggle working.
 local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
   name = 'desktop/actions/panels',
   schema = PANELS_SCHEMA,
-  requires = { menu.capability, panels.capability },
+  requires = { menu.capability, panels.capability, frame.capability },
   init = function(context: plugin.Context, settings: PanelsSettings): ()
     local menuService: menu.Service = context:require(menu.capability)
     local panelService: panels.Service = context:require(panels.capability)
+    local frameService: frame.Service = context:require(frame.capability)
     local toolkit = plugin.connectOptional(context, 'desktop/actions/panels/toolkit', uiHost.capability)
     local keyboard = plugin.connectOptional(context, 'desktop/actions/panels/keyboard', display.capability)
     local overrides: { plugin.Effect } = {}
@@ -102,22 +106,32 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
       end
       toggle:update { selected = hidden, icon = if hidden then HIDDEN_ICON else SHOWN_ICON }
     end
+    local function choose(): ()
+      if context:active() then
+        setHidden(not hidden)
+        settings.remember(hidden)
+      end
+    end
     toggle = menuService:register(context, {
       id = 'desktop/panels/hide',
       label = 'Hide panels',
       group = 'Session',
       icon = SHOWN_ICON,
       selected = false,
-      run = function(): ()
-        if context:active() then
-          setHidden(not hidden)
-          settings.remember(hidden)
-        end
-      end,
+      run = choose,
     })
     if settings.hidden then
       setHidden(true)
     end
+    local taps = doubleTap.new()
+    frameService:onUpdate(context, {
+      phase = 'input',
+      run = function(dt: number): ()
+        if doubleTap.step(taps, doubleTap.read(), dt) then
+          choose()
+        end
+      end,
+    })
     panelService:onAdded(context, {
       run = function(panel: panels.Panel): ()
         if hidden and context:active() then
