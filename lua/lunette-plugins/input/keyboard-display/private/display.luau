@@ -30,6 +30,10 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
   -- The local target whose focus requested automatic visibility.
   local auto: focus.TargetHandle? = nil
   local currentTarget: focus.TargetHandle? = nil
+  -- Where a keyboard that has not been offered yet opened. Placement memory moves a surface to its saved placement the
+  -- first time it is offered, which can be far from the user, so the next scene update puts the keyboard back here and
+  -- keeps only the saved size. Nil for a keyboard restored at the start, which does return to where it was left.
+  local opening: Mat4? = nil
   local revision = 0
   -- Live suppress effects; while any holds, a visible keyboard is neither drawn nor offered.
   local suppressors = 0
@@ -103,12 +107,13 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     end)
     return target
   end
-  local function setVisible(show: boolean): boolean
+  local function setVisible(show: boolean, restoring: boolean?): boolean
     if not live() then
       return false
     end
     local target = board
-    if show and (not target or target.dead) then
+    local fresh = show and (not target or target.dead)
+    if fresh then
       target = newBoard()
     end
     if not target or target.dead then
@@ -120,16 +125,19 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     end
     if show then
       place(target, settings.placement)
+      if fresh or opening then
+        opening = if restoring then nil else lovr.math.newMat4(target.pose)
+      end
     end
     target:setVisible(show)
     return live() and not target.dead and target.visible == show
   end
-  local function show(): boolean
+  local function show(restoring: boolean?): boolean
     if not live() then
       return false
     end
     manual = true
-    return setVisible(true)
+    return setVisible(true, restoring)
   end
   hide = function(): boolean
     if not live() then
@@ -178,6 +186,11 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     order = 1,
     run = function(_dt: number): ()
       local target = board
+      -- Placement memory has already run in this phase, at order 0.
+      if opening and shown() and target and not target.dead then
+        target:setPose(opening)
+        opening = nil
+      end
       if bar then
         bar:sync(shown() and target ~= nil and not target.dead)
       end
@@ -188,7 +201,8 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     order = 1,
     run = function(pass: Pass): ()
       local target = board
-      if shown() and target and not target.dead then
+      -- An opening keyboard waits for its saved size, so it does not change size after it appears.
+      if shown() and not opening and target and not target.dead then
         target:draw(pass)
       end
     end,
@@ -250,7 +264,7 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
   -- A keyboard shown manually in the previous session or before a reload shows again, and placement memory returns it
   -- to where it was left.
   if settings.shown then
-    show()
+    show(true)
   end
   return table.freeze(service)
 end
