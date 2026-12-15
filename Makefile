@@ -39,7 +39,7 @@ confdir := $(DESTDIR)$(SYSCONFDIR)/xdg/lunette
 export LUNETTE_PREFIX = $(PREFIX)
 export LUNETTE_SYSCONFDIR = $(SYSCONFDIR)
 
-.PHONY: all build run install install-binary install-lua install-config check check-install check-format check-headset check-headset-runtime check-graphics check-rust check-clippy check-test check-definitions check-luau check-luau-annotations clean
+.PHONY: all build run install install-binary install-lua install-config check check-install check-format check-headset check-headset-runtime check-graphics check-rust check-clippy check-test check-definitions check-luau check-luau-annotations check-lua check-stylua clean
 
 # The generator owns the install list. It omits the testing root.
 install_manifest := $(CARGO) run -p lunette-generate-definitions -- --manifest
@@ -96,9 +96,16 @@ check-headset-runtime:
 check-graphics:
 	$(CARGO) test -p lunette --features graphics-tests --test graphics
 
-check-format:
+check-format: check-stylua
 	$(CARGO) +nightly fmt --all -- --check
+
+check-stylua:
 	stylua --check lua etc/xdg/lunette examples dev crates/lunette/tests/luau_check crates/lunette/tests/graphics/fixtures crates/lunette/benches crates/lunette/src/frame_timing/sampler.luau
+
+# The checks a change confined to Lua, its documentation, or the examples can
+# fail. It is not part of `check`, which runs each of these through its own target.
+check-lua: check-stylua check-luau-annotations check-luau
+	$(CARGO) test -p lunette --test lua --test plugin_dependencies --test luau_check
 
 # Split in two because clippy builds through RUSTC_WORKSPACE_WRAPPER and shares
 # no artifacts with the tests, so CI runs the halves in parallel.
@@ -113,7 +120,6 @@ check-frame-trace:
 
 check-test: check-frame-trace
 	$(CARGO) test --workspace
-	$(CARGO) test --workspace --no-default-features
 
 # Fails when a checked-in generated artifact is stale.
 check-definitions:

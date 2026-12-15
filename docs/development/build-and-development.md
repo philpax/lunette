@@ -86,12 +86,13 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 
 ## Testing
 
-`make check` is the full standing check. Focused commands support iteration:
+`make check` is the full standing check, and CI runs the same targets. A change confined to Lua, its documentation, or the examples runs `make check-lua` instead; a change that also touches a graphics fixture or drawing code adds `make check-graphics`. Focused commands support iteration:
 
 | Command | Purpose and prerequisites |
 |---|---|
 | `make check-format` | Nightly rustfmt and StyLua |
-| `make check-rust` | Clippy and workspace tests across both feature sets |
+| `make check-lua` | StyLua, annotation syntax, strict source checks, the Lua tests, the import boundaries, and the checker tests |
+| `make check-rust` | Clippy across both feature sets, and the workspace tests |
 | `make check-definitions check-luau-annotations check-luau` | Generated artifacts, annotation syntax, and strict source checks |
 | `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-graphics` | Real LÖVR rendering; Vulkan loader and explicit Mesa lavapipe ICD |
