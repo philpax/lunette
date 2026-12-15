@@ -1,7 +1,6 @@
 -- The session's theme: the resolved tokens that the UI toolkit lays out and draws with, which surfaces drawn outside
--- the toolkit, such as the virtual keyboard, the laser, the mouse cursor, and window outlines, also take their
--- colours from. The theme provider sits below the UI host, so those surfaces keep their appearance while the host is
--- disabled or broken.
+-- the toolkit, such as the laser, the mouse cursor, and window outlines, also take their colours from. The theme
+-- provider sits below the UI host, so those surfaces keep their appearance while the host is disabled or broken.
 
 local plugin = require '@lunette-plugin'
 

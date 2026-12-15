@@ -3,15 +3,14 @@ local expect = testing.expect
 local desktop = require '@lunette-desktop'
 local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
+local virtualKeyboard = require '@testing/virtual-keyboard'
 local wristMenu = require '@testing/wrist-menu'
 local uiHost = require '@lunette-contracts/ui-host'
 local menu = require '@lunette-contracts/menu'
 local display = require '@lunette-contracts/keyboard-display'
-local surfaces = require '@lunette-contracts/surfaces'
 
 type Session = testing.Session
 type Native = testing.Native
-type Board = desktop.Keyboard
 type Environment = {
   fixture: vrUi.Fixture,
   recorder: uiPanels.Recorder,
@@ -20,7 +19,6 @@ type Environment = {
   host: uiHost.Service,
   menu: menu.Service,
   display: display.Service,
-  surfaces: surfaces.Service,
 }
 
 local test = testing.suite()
@@ -54,7 +52,6 @@ local function boot(): Environment
     host = session:observe(uiHost.capability).service,
     menu = session:observe(menu.capability).service,
     display = session:observe(display.capability).service,
-    surfaces = session:observe(surfaces.capability).service,
   }
   fixture:pose('left', lovr.math.newMat4():translate(0, 1.2, -0.5))
   fixture:tracked('left', true)
@@ -77,29 +74,10 @@ local function open(env: Environment)
 end
 
 local function key(env: Environment, code: number)
-  local board: Board?
-  for _, candidate in env.surfaces:all() do
-    if candidate.keys and candidate.setVisible then
-      assert(board == nil, 'one shared keyboard is offered')
-      board = candidate
-    end
-  end
-  assert(board and board.visible, 'the shared keyboard is visible')
+  local board = assert(env.recorder:panel(virtualKeyboard.PANEL), 'the shared keyboard is shown')
   board:setPose(lovr.math.newMat4():translate(0, 0.6, -0.8))
-  for _, current in board:keys() do
-    if current.code == code then
-      env.fixture:click({
-        pose = board.pose,
-        width = board.width,
-        height = board.height,
-        logicalWidth = board.width,
-        logicalHeight = board.height,
-        visible = board.visible,
-      }, current.x + current.width / 2, current.y + current.height / 2, 'left')
-      return
-    end
-  end
-  error('missing shared keyboard code ' .. tostring(code))
+  env.fixture:step()
+  virtualKeyboard.click(env.fixture, board, code, 'right')
 end
 
 local function status(env: Environment): string

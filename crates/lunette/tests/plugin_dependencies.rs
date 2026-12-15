@@ -119,24 +119,23 @@ fn allowed(leaves: &BTreeSet<PathBuf>, source: &Path, target: &Path) -> bool {
     matches!(
         target.strip_prefix(owner).ok().and_then(Path::to_str),
         Some("init.luau" | "config.luau")
-    ) || [
-        "lua/lunette-plugins/input/keyboard/hooks.luau",
-        "lua/lunette-plugins/input/keyboard/legend.luau",
-        "lua/lunette-plugins/layout/arc/geometry.luau",
-    ]
-    .iter()
-    .any(|export| target == Path::new(export))
+    ) || target == Path::new("lua/lunette-plugins/layout/arc/geometry.luau")
 }
 
 #[test]
 fn ownership_rejects_unknown_exports_and_shared_implementation_imports() {
     let keyboard = Path::new("lua/lunette-plugins/input/keyboard");
     let other = Path::new("lua/lunette-plugins/input/display/init.luau");
-    let leaves = BTreeSet::from([keyboard.to_path_buf(), other.with_file_name("")]);
+    let arc = Path::new("lua/lunette-plugins/layout/arc");
+    let leaves = BTreeSet::from([
+        keyboard.to_path_buf(),
+        arc.to_path_buf(),
+        other.with_file_name(""),
+    ]);
     let permits = |source: &Path, module: &str| allowed(&leaves, source, &keyboard.join(module));
-    assert!(permits(other, "legend.luau"));
-    assert!(permits(&keyboard.join("legend.luau"), "legend-bounds.luau"));
-    assert!(!permits(other, "legend-bounds.luau"));
+    assert!(allowed(&leaves, other, &arc.join("geometry.luau")));
+    assert!(permits(&keyboard.join("init.luau"), "private/rows.luau"));
+    assert!(!permits(other, "private/rows.luau"));
     assert!(!permits(other, "undocumented.luau"));
     let contract = Path::new("lua/lunette-contracts/keyboard.luau");
     let library = Path::new("lua/lunette-plugins/input/library.luau");

@@ -4,6 +4,7 @@ local focus = require '@lunette-contracts/focus'
 local keyboard = require '@lunette-contracts/keyboard'
 local surfaces = require '@lunette-contracts/surfaces'
 local display = require '@lunette-contracts/keyboard-display'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local fields = require './support/fields'
 local expect = testing.expect
 local test = testing.suite()
@@ -15,7 +16,7 @@ type Environment = {
   surfaces: surfaces.Service?,
   display: display.Service?,
 }
-type Board = { read pose: Mat4, read setPose: (Board, Mat4) -> () }
+type Board = vocabulary.Surface
 
 local function start(): Environment
   local env: Environment = { fields = fields.new() }
@@ -41,7 +42,7 @@ end
 
 local function shown(env: Environment): Board?
   for _, candidate in env.surfaces:all() do
-    if candidate.setLayer then
+    if candidate.placementKey == 'desktop/keyboard' and not candidate.dead then
       return candidate
     end
   end
@@ -75,6 +76,7 @@ test('field focus shows one keyboard that field changes keep in place, and leavi
   local env = start()
   expect.equal(boards(env), 0, 'the keyboard is created on first use')
   expect.truthy(field(env, 'first'):focus())
+  env.session:update()
   local board = shown(env)
   expect.truthy(board, 'field focus shows a keyboard')
   board:setPose(lovr.math.newMat4():translate(3, 2, 1))
@@ -94,6 +96,7 @@ test('a manual show outlives the field, and hide ends editing and keeps the draf
   local env = start()
   local native = nativeTarget(env)
   expect.truthy(env.display:show())
+  env.session:update()
   local board = shown(env)
   expect.truthy(field(env, 'first'):focus())
   expect.truthy(native:focus())

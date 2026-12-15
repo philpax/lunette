@@ -126,7 +126,14 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     pressed = function(pressedPanel: records.Panel, node: records.Node?): ()
       for _, entry in table.clone(live) do
         local relation = entry.record.overlay
-        if relation and not entry.record.dead and not overlay.contains(entry.record, pressedPanel, node) then
+        -- Another panel's overlay may hold the field that an input method types into.
+        local kept = pressedPanel.inputMethod and presentation.owner(entry.record) ~= pressedPanel
+        if
+          relation
+          and not entry.record.dead
+          and not kept
+          and not overlay.contains(entry.record, pressedPanel, node)
+        then
           relation.portal.handle:emit 'onDismiss'
         end
       end

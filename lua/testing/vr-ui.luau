@@ -93,7 +93,6 @@ function vrUi.boot(entries: { session.Entry }?, options: session.Options?): Fixt
     'focus',
     'interaction',
     'laser',
-    'keyboard',
     'desktop/pointing',
   }, { native = fake })
   fixture.session = running

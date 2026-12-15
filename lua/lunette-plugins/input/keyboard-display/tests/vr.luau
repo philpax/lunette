@@ -3,19 +3,14 @@ local expect = testing.expect
 local focus = require '@lunette-contracts/focus'
 local display = require '@lunette-contracts/keyboard-display'
 local surfaces = require '@lunette-contracts/surfaces'
+local uiHost = require '@lunette-contracts/ui-host'
 local keyboard = require '@lunette-plugins/input/keyboard'
 local vrUi = require '@testing/vr-ui'
+local virtualKeyboard = require '@testing/virtual-keyboard'
 local uiPanels = require '@testing/ui-panels'
 local fields = require './support/fields'
 local test = testing.suite()
 
-type Board = {
-  read pose: Mat4,
-  read width: number,
-  read height: number,
-  read visible: boolean,
-  read keys: (Board) -> { keyboard.RenderedKey },
-}
 type Environment = {
   running: vrUi.Fixture,
   panels: uiPanels.Recorder,
@@ -23,10 +18,11 @@ type Environment = {
   focus: focus.Service,
   display: display.Service,
   surfaces: surfaces.Service,
+  host: uiHost.Service,
+  hostOwner: focus.Owner,
 }
 
 local FIELDS = 'Shared keyboard fields'
-local TITLEBAR = 'desktop/keyboard/titlebar'
 
 local function boot(): Environment
   local panels = uiPanels.new()
@@ -66,7 +62,10 @@ local function boot(): Environment
   }
   local session = assert(running.session)
   running:step()
+  local host = session:observe(uiHost.capability)
   return {
+    host = host.service,
+    hostOwner = host.context,
     running = running,
     panels = panels,
     fields = state,
@@ -76,31 +75,7 @@ local function boot(): Environment
   }
 end
 
-local function board(service: surfaces.Service): Board
-  for _, candidate in service:all() do
-    if candidate.grabbable and candidate.setVisible then
-      return candidate
-    end
-  end
-  error 'the shared keyboard is not offered'
-end
-
-local function clickKey(running: vrUi.Fixture, current: Board, kind: string)
-  for _, key in current:keys() do
-    if key.action and key.action.kind == kind then
-      running:click({
-        pose = current.pose,
-        width = current.width,
-        height = current.height,
-        logicalWidth = current.width,
-        logicalHeight = current.height,
-        visible = current.visible,
-      }, key.x + key.width / 2, key.y + key.height / 2, 'left')
-      return
-    end
-  end
-  error('the keyboard has no ' .. kind .. ' key')
-end
+local KEYBOARD = virtualKeyboard.PANEL
 
 local function position(pose: Mat4): vector
   return vector.pack(pose:getPosition())
@@ -111,67 +86,63 @@ test('controller clicks on fields share one keyboard that types, and its Hide ke
   local running = env.running
   expect.equal(running:keyboardCount(), 0, 'the display starts without a board')
   env.panels:click(running, FIELDS, 'body/first')
-  local current = board(env.surfaces)
+  running:step()
+  local panel = assert(env.panels:panel(KEYBOARD), 'field interaction shows the keyboard')
   expect.equal(running:keyboardCount(), 1, 'field interaction creates one keyboard')
-  clickKey(running, current, 'text')
+  virtualKeyboard.click(running, panel, 'Insert')
   expect.equal(env.fields.values.first, 'draft!', 'the left controller types into the right-selected field')
   env.panels:click(running, FIELDS, 'body/second')
-  expect.equal(board(env.surfaces), current, 'field switching reuses the board')
-  clickKey(running, current, 'hide')
+  expect.equal(env.panels:panel(KEYBOARD), panel, 'field switching reuses the board')
+  virtualKeyboard.click(running, panel, 'Hide')
   expect.equal(env.focus:focused(), nil, 'the keyboard Hide control ends editing')
   expect.falsy(env.display:isVisible())
   expect.equal(env.fields.values.first, 'draft!', 'hiding preserves the draft')
   env.panels:click(running, FIELDS, 'body/first')
-  expect.equal(board(env.surfaces), current, 'a fresh click resumes on the same board')
+  expect.equal(env.panels:panel(KEYBOARD), panel, 'a fresh click resumes on the same board')
   expect.equal(running:keyboardCount(), 1, 'no second desktop keyboard is created')
   running:close()
 end)
 
-test('the titlebar sits above the keyboard and closes it', function()
+test('Close in the keyboard header hides the keyboard and keeps the draft', function()
   local env = boot()
   local running = env.running
   env.panels:click(running, FIELDS, 'body/first')
-  local current = board(env.surfaces)
   running:step()
-  local bar = assert(env.panels:panel(TITLEBAR), 'the shown keyboard has a titlebar')
-  expect.truthy(env.panels:node(TITLEBAR, 'header'), 'the titlebar names the keyboard')
-  expect.falsy(env.panels:node(TITLEBAR, 'header/band/settings'), 'the keyboard titlebar has no Settings control')
-  local width, height = bar:size()
-  expect.truthy(width >= current.width - 1e-5, 'the titlebar spans the keyboard, and grows past a narrow one to fit')
-  local above = lovr.math.newMat4(current.pose):invert() * bar:pose()
-  local x, y, z = above:getPosition()
-  expect.near(x, 0, 1e-5, 'the titlebar is centred on the keyboard')
-  expect.truthy(y > current.height / 2 + height / 2 - 1e-5, 'the titlebar sits above the keyboard')
-  expect.truthy(math.abs(z) < 0.001, 'the titlebar lies in the keyboard plane')
-  local host = assert(running.session):observe(require('@lunette-contracts/ui-host').capability)
-  local theme = assert(running.session):observe(require('@lunette-contracts/theme').capability)
-  assert(theme.service):setMode 'light'
-  running:step()
-  expect.equal(assert(env.panels:node(TITLEBAR, 'header')).theme.mode, 'light', 'the mounted titlebar restyles')
-
-  env.panels:click(running, TITLEBAR, 'header/band/close')
+  expect.truthy(env.panels:pressable(KEYBOARD), 'the keyboard takes input')
+  env.panels:click(running, KEYBOARD, 'header/band/close')
   expect.falsy(env.display:isVisible(), 'Close hides the keyboard')
+  expect.falsy(env.panels:pressable(KEYBOARD), 'its panel hides with it')
   expect.equal(env.focus:focused(), nil, 'Close ends editing')
   expect.equal(env.fields.values.first, 'draft', 'Close keeps the field text')
-  for _, registration in assert(host.service):inspect().registrations do
-    if registration.name == TITLEBAR then
-      expect.falsy(registration.details.visible, 'the titlebar hides with the keyboard')
-    end
-  end
   running:close()
 end)
 
-test('a trigger drag on the titlebar carries the keyboard', function()
+test('suppressing the keyboard hides its panel and keeps the intent to show it', function()
+  local env = boot()
+  local running = env.running
+  expect.truthy(env.display:show())
+  running:step()
+  local owner = assert(running.session):observe(display.capability).context
+  local effect = env.display:suppress(owner)
+  running:step()
+  expect.falsy(env.panels:pressable(KEYBOARD), 'a suppressed keyboard takes no input')
+  expect.truthy(env.display:isVisible(), 'and is still wanted')
+  effect:dispose()
+  running:step()
+  expect.truthy(env.panels:pressable(KEYBOARD), 'it returns')
+  running:close()
+end)
+
+test('a trigger drag on the header carries the keyboard', function()
   local env = boot()
   local running = env.running
   env.panels:click(running, FIELDS, 'body/first')
-  local current = board(env.surfaces)
   running:step()
-  local bar = assert(env.panels:panel(TITLEBAR), 'the shown keyboard has a titlebar')
-  local width = bar:size()
-  -- The drag starts on the bar's empty space, left of its title.
-  local px, py, pz = position(current.pose).x, position(current.pose).y, position(current.pose).z
-  local origin = lovr.math.newMat4(bar:pose()):translate(-width / 2 + 0.005, 0, 0.5)
+  local panel = assert(env.panels:panel(KEYBOARD), 'the keyboard is shown')
+  local header = assert(env.panels:node(KEYBOARD, 'header/band'), 'the keyboard has a header')
+  local start = position(panel:pose())
+  -- The drag starts at the left end of the band, clear of its title and controls.
+  local origin = lovr.math.newMat4(header:pose()):translate(-header.bounds.width / 2 + 0.005, 0, 0.5)
   running:pose('right', origin)
   running:tracked('right', true)
   running:step()
@@ -183,12 +154,45 @@ test('a trigger drag on the titlebar carries the keyboard', function()
   running:button('right', 'trigger', false)
   running:step()
   -- The keyboard follows the controller's displacement in the world.
-  local delta = position(destination) - position(origin)
-  local moved = position(current.pose)
-  expect.near(moved.x, px + delta.x, 1e-4, 'the keyboard moves in x')
-  expect.near(moved.y, py + delta.y, 1e-4, 'the keyboard moves in y')
-  expect.near(moved.z, pz + delta.z, 1e-4, 'the keyboard moves in z')
+  local wanted = start + position(destination) - position(origin)
+  local moved = position(panel:pose())
+  expect.near(moved.x, wanted.x, 1e-4, 'the keyboard moves in x')
+  expect.near(moved.y, wanted.y, 1e-4, 'the keyboard moves in y')
+  expect.near(moved.z, wanted.z, 1e-4, 'the keyboard moves in z')
+  running:close()
+end)
 
+test('typing neither closes a popup nor waits for a session dialog', function()
+  local env = boot()
+  local running = env.running
+  expect.truthy(env.display:show())
+  running:step()
+  local panel = assert(env.panels:panel(KEYBOARD))
+  local function settingsOf(name: string): uiHost.Node?
+    return env.host:find(`{name}:header/band/settings/popup`)
+  end
+  env.panels:click(running, FIELDS, 'header/band/settings/gear')
+  expect.truthy(settingsOf(FIELDS), 'the popup opens')
+  virtualKeyboard.click(running, panel, 'Insert')
+  expect.truthy(settingsOf(FIELDS), 'a key leaves the popup of another panel open')
+  env.panels:click(running, KEYBOARD, 'header/band/settings/gear')
+  expect.truthy(settingsOf(FIELDS) and settingsOf(KEYBOARD), 'the keyboard opens its own beside it')
+  virtualKeyboard.click(running, panel, 'Insert')
+  expect.falsy(settingsOf(KEYBOARD), 'a key closes the popup of the keyboard')
+  env.panels:click(running, FIELDS, 'body/first')
+  expect.falsy(settingsOf(FIELDS), 'a press on an ordinary panel closes its popup')
+
+  local before = env.fields.values.first
+  env.host:newPanel(env.hostOwner, {
+    name = 'blocking dialog',
+    presentation = 'dialog',
+    modality = 'session',
+    width = 0.2,
+    height = 0.1,
+  })
+  running:step()
+  virtualKeyboard.click(running, panel, 'Insert')
+  expect.truthy(#env.fields.values.first > #before, 'the keyboard types while a dialog blocks the session')
   running:close()
 end)
 

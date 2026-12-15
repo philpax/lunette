@@ -194,6 +194,8 @@ export type Panel = {
   -- An essential panel stays shown while panels are hidden together; a suppressed one is hidden by that.
   essential: boolean,
   suppressed: boolean,
+  -- An input method's presses dismiss no overlays, and dialogs do not block it.
+  inputMethod: boolean,
   -- The follow presentation's current target, which it moves to only when the head turns far enough away.
   followTarget: Mat4?,
   -- Set for a world panel made without a pose, until the host places it ahead of the head or its owner poses it.

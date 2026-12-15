@@ -48,15 +48,15 @@ Desktop settings configure built-in entries by id. Patches replace, disable, or 
 
 ## Hooks
 
-A hook receives its normal arguments followed by `base`. Calling `base` retains the default behavior; omitting it replaces that behavior. Hooks are synchronous. [`examples/keyboard/split.luau`](../../examples/keyboard/split.luau) adds feedback while preserving key handling. Each provider documents its hook constraints.
+A hook receives its normal arguments followed by `base`. Calling `base` retains the default behavior; omitting it replaces that behavior. Hooks are synchronous. [`examples/keyboard/split.luau`](../../examples/keyboard/split.luau) restyles pressed keys and calls `base` for the others. Each provider documents its hook constraints.
 
 ## Extend the keyboard
 
-The [split keyboard](../../examples/keyboard/split.luau) changes layout through the existing provider. The public [hook types](../../lua/lunette-plugins/input/keyboard/hooks.luau) and [legend renderer](../../lua/lunette-plugins/input/keyboard/legend.luau) support custom key handling and drawing without access to private rendering code. The [tiny keyboard](../../examples/keyboard/tiny.luau) replaces the provider and implements the [keyboard contract](../../lua/lunette-contracts/keyboard.luau). Keyboards register resources on the requesting owner's lifetime and are offered and drawn by their consumer. See the [keyboard plugin](../../lua/lunette-plugins/input/keyboard/README.md).
+The [split keyboard](../../examples/keyboard/split.luau) changes layout through the existing provider. Its keys are UI host kinds, so a plugin restyles them with a visual and handles custom keys with a kind override. The [tiny keyboard](../../examples/keyboard/tiny.luau) replaces the provider and implements the [keyboard contract](../../lua/lunette-contracts/keyboard.luau). Keyboards register resources on the requesting owner's lifetime, and the consumer places and shows them. See the [keyboard plugin](../../lua/lunette-plugins/input/keyboard/README.md).
 
 ## Restyle the interface
 
-The [theme provider](../../lua/lunette-plugins/ui/theme/README.md) owns the session's one theme. Its settings and service choose the light or dark mode and the accent, and the accessibility settings apply high contrast and text scale. A plugin restyles the toolkit by overriding kinds and visuals, as [Extension](../development/ui/extension.md#visuals) describes. Surfaces drawn outside the toolkit, such as the virtual keyboard, the laser, the mouse cursor, and window outlines, read the [theme contract](../../lua/lunette-contracts/theme.luau) and follow its changes through `onChanged`.
+The [theme provider](../../lua/lunette-plugins/ui/theme/README.md) owns the session's one theme. Its settings and service choose the light or dark mode and the accent, and the accessibility settings apply high contrast and text scale. A plugin restyles the toolkit by overriding kinds and visuals, as [Extension](../development/ui/extension.md#visuals) describes. Surfaces drawn outside the toolkit, such as the laser, the mouse cursor, and window outlines, read the [theme contract](../../lua/lunette-contracts/theme.luau) and follow its changes through `onChanged`.
 
 ## Add a layout
 

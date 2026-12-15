@@ -102,7 +102,7 @@ Standard controls use a disabled reason to explain unavailable actions. The reas
 
 ## The virtual keyboard
 
-The keyboard service is independent of the toolkit host and draws its own keys. A caller places and draws it. Its keys preserve the focused destination, and key ownership and release follow the focus contract. It is not a toolkit panel that inherits all host kinds, depth response, or input-hint layouts automatically.
+The virtual keyboard is a host panel, and its keys are host nodes with a focus policy of `none`, so a press leaves the focused destination in place. The panel is an input method: its presses leave the overlays of other panels open, and dialogs do not block it, because either can hold the field being typed into. A key types once, on press. Layouts do not follow the input hints of the focused field.
 
 The [keyboard guide](../../../lua/lunette-plugins/input/keyboard/README.md) and [shared keyboard guarantees](../../../lua/lunette-contracts/panels-and-ui.md#keyboards) own that workflow. A complete text-entry path remains required without a physical keyboard.
 

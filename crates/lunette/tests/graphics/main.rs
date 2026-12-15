@@ -70,6 +70,7 @@ fn serial_fixtures(roots: &Roots) -> Result<(), String> {
         "ui-uploads",
         "buffer-data",
         "ui-gallery",
+        "virtual-keyboard",
         "backdrop-views",
     ] {
         fixture(roots, module)?;

@@ -1,12 +1,13 @@
 -- Owns one session keyboard's visibility. Local focus can request it without making it manually visible.
 local plugin = require '@lunette-plugin'
-local keyboard = require '@lunette-contracts/keyboard'
 local inspection = require '@lunette-contracts/inspection'
 
 local display = {}
 
 export type Owner = plugin.Owner
-export type Change = keyboard.VisibilityChange
+-- `user-hide` is a hide the user asked for on the keyboard itself.
+export type Reason = 'show' | 'hide' | 'user-hide' | 'destroy'
+export type Change = { read visible: boolean, read reason: Reason }
 export type Listener = { read run: (Change) -> () }
 export type Service = {
   read inspect: (Service) -> inspection.Snapshot,

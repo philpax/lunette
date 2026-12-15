@@ -433,6 +433,9 @@ export type PanelOptions = {
   -- An essential panel, such as the wrist menu, stays shown while panels are hidden together. Its overlays and
   -- dialogs are essential with it.
   read essential: boolean?,
+  -- A panel the user types with, such as a virtual keyboard. A press on it does not dismiss the overlays of other
+  -- panels, and dialogs do not block it, because it types into them.
+  read inputMethod: boolean?,
 }
 
 export type Panel = {

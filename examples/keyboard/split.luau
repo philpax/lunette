@@ -1,14 +1,18 @@
--- The keyboard uses evdev key positions, so seat keymaps provide its legends.
+-- A split layout for the built-in keyboard, and a plugin that restyles its keys. The rows name evdev key positions, so
+-- seat keymaps provide the legends.
 
+local plugin = require '@lunette-plugin'
 local keyboard = require '@lunette-plugins/input/keyboard'
-local drawing = require '@lunette-plugins/input/keyboard/legend'
+local keyboardContract = require '@lunette-contracts/keyboard'
 local keys = require '@lunette-contracts/keys'
+local uiHost = require '@lunette-contracts/ui-host'
 
 local codes = keys.CODES
 
+-- The space between the halves, in key units.
 local SPLIT = 1.5
 
-local FLASH = 0.15
+local PRESSED = { 1, 0.8, 0.3, 1 }
 
 -- The provider configuration checks each row against the schema input type.
 local letters: keyboard.Config = {
@@ -105,30 +109,33 @@ local numpad: keyboard.Config = {
   },
 }
 
--- Weak keys let pressed-state entries disappear when their row entries are released.
-local pressedAt: { [keyboard.Key]: number } = setmetatable({}, { __mode = 'k' })
-
 return {
   definition = keyboard.define {
     name = 'split-keyboard',
     rows = letters.rows,
     layers = { numpad = numpad.rows },
-    style = { keyUnit = 0.03 },
-    onKey = function(board: keyboard.Board, key: keyboard.RenderedKey, pointer: keyboard.Pointer, base: keyboard.Press)
-      pointer:vibrate { strength = 0.2, duration = 0.01 }
-      pressedAt[key.source] = lovr.timer.getTime()
-      base(board, key, pointer)
-    end,
-    drawKey = function(pass: Pass, key: keyboard.RenderedKey, state: keyboard.KeyState, base: keyboard.Paint)
-      local pressed = pressedAt[key.source]
-      if pressed and lovr.timer.getTime() - pressed < FLASH then
-        local style = state.style
-        pass:setColor(1, 0.8, 0.3, 1)
-        pass:plane(lovr.math.mat4(state.pose):scale(key.width - style.gap, key.height - style.gap, 1), 'fill', 1, 1)
-        drawing.legend(pass, key, state)
-        return
-      end
-      base(pass, key, state)
-    end,
+    keyUnit = 0.03,
   },
+  -- Requiring the keyboard makes this plugin start after it, so this visual layers over the built-in one.
+  style = plugin.consumer<<{}, {}>>({
+    name = 'split-keyboard-style',
+    requires = { uiHost.capability, keyboardContract.capability },
+    init = function(context: plugin.Context): ()
+      context:require(uiHost.capability):registerVisual(
+        context,
+        'keyboard/key',
+        function(node: uiHost.Node, draw: uiHost.Draw, base: (uiHost.Node, uiHost.Draw) -> ()): ()
+          if not node.state.pressed then
+            base(node, draw)
+            return
+          end
+          local gap, bounds, theme = node.props.gap, node.bounds, node.theme
+          draw:box(
+            { x = gap / 2, y = gap / 2, width = bounds.width - gap, height = bounds.height - gap },
+            { fill = PRESSED, radius = theme.radii.control, side = theme.colors.side, edges = true }
+          )
+        end
+      )
+    end,
+  }).definition,
 }

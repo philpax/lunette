@@ -97,7 +97,6 @@ Removed helper paths map to exact public libraries. Stable values map to neutral
 | `rules/policy` shared value validation and field classification | `@lunette-contracts/schemas/rules` |
 | `interaction/picking` | `@lunette-plugins/interaction/picking` remains a public library. |
 | `layout/arc/geometry` | `@lunette-plugins/layout/arc/geometry` remains a public extension. |
-| `keyboard/draw` legend drawing | `@lunette-plugins/input/keyboard/legend` |
-| `keyboard/board` hook types | `@lunette-plugins/input/keyboard/hooks` |
+| `keyboard/draw` legend drawing and `keyboard/board` hook types | Visual and kind overrides of `keyboard/key` through the [UI host](input/keyboard/README.md#customisation) |
 
 Only the named uses migrate to public exports. Rendering internals, rule evaluation, and other former implementation imports have no public replacement. A consumer uses a contract service or a configured callback instead of following an implementation path into its new location.

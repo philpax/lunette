@@ -28,6 +28,7 @@ function fields.definition(state: Fields, options: Options): adapter.Definition<
     local first, setFirst = ui.useState(state.values.first)
     local second, setSecond = ui.useState(state.values.second)
     return c.Panel {
+      title = 'Fields',
       c.Body {
         key = 'body',
         c.TextField {

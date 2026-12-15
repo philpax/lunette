@@ -37,7 +37,7 @@ end
 
 local function shown(env: Environment): Board?
   for _, candidate in env.surfaces:all() do
-    if candidate.setLayer then
+    if candidate.placementKey == 'desktop/keyboard' and not candidate.dead then
       return candidate
     end
   end
@@ -63,6 +63,7 @@ test('each show places the keyboard level in front of the head and tilted toward
     return 1, -0.2, 0
   end
   expect.truthy(env.display:show())
+  env.session:update()
   local board = shown(env)
   expectVector(vector.pack(board.pose:getPosition()), vector.pack(0.8, 1.25, 0), 'the position')
   expectVector(axis(board, 1, 0, 0), vector.pack(0, 0, 1), 'the horizontal axis')
@@ -96,6 +97,7 @@ test('a keyboard opened for the first time stays in front of the head and takes 
     return 0, 0, -1
   end
   expect.truthy(env.display:toggle(), 'toggle shows the keyboard')
+  env.session:update()
   local board = shown(env) :: any
   for _ = 1, 3 do
     env.session:update()

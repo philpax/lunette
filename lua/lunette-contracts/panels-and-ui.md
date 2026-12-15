@@ -22,7 +22,9 @@ An attached panel is placed on the target surface's top-edge frame from the surf
 
 ## Keyboards
 
-The caller places, offers, and draws its keyboard; the service does not draw globally or expose a second programmatic key-delivery path. Theme changes apply before the next input or draw, and visibility notifications follow actual changes. Drawing and hooks restore pass state even on error; legends do not write depth.
+A keyboard is a UI host panel that starts hidden. Its owner places and shows it, and the host offers and draws it. A hide key or the Close button asks the owner to hide the keyboard and hides nothing by itself. The service exposes no second programmatic key-delivery path. A key press types into the focused receiver and takes no focus. Hiding a keyboard, or a change of focus, releases its modifiers.
+
+A panel created with `inputMethod` can type into anything that is open: a press on it leaves the overlays of other panels open, and dialogs do not block it. A press still dismisses the overlays that the panel itself opened.
 
 ## UI host
 

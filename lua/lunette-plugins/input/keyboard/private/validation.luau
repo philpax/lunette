@@ -1,20 +1,16 @@
 -- Checks what the keyboard schema cannot express: references between rows and layers.
 
 local keyboard = require '@lunette-contracts/keyboard'
+local rows = require './rows'
 
 local validation = {}
-
-export type Checked = {
-  read rows: { read [number]: keyboard.KeyRow },
-  read layers: { read [string]: { read [number]: keyboard.KeyRow } },
-}
 
 local function fail(path: string, problem: string): never
   error(string.format('option %s %s', path, problem), 0)
 end
 
-local function checkRows(layers: { [string]: boolean }, path: string, rows: { read [number]: keyboard.KeyRow }): ()
-  for index, row in rows do
+local function checkRows(layers: { [string]: boolean }, path: string, given: { read [number]: keyboard.KeyRow }): ()
+  for index, row in given do
     for column, key in row do
       local keyPath = string.format('%s[%d][%d]', path, index, column)
       local action = key.action
@@ -28,17 +24,17 @@ local function checkRows(layers: { [string]: boolean }, path: string, rows: { re
   end
 end
 
-function validation.settings(settings: Checked): ()
+function validation.board(board: rows.Board): ()
   local layers: { [string]: boolean } = { base = true }
-  for layer, _ in settings.layers do
+  for layer, _ in board.layers do
     if layer == '' or layer == 'base' then
       fail('layers', 'names a layer with a non-empty string other than base, not ' .. layer)
     end
     layers[layer] = true
   end
-  checkRows(layers, 'rows', settings.rows)
-  for layer, rows in settings.layers do
-    checkRows(layers, 'layers.' .. layer, rows)
+  checkRows(layers, 'rows', board.rows)
+  for layer, given in board.layers do
+    checkRows(layers, 'layers.' .. layer, given)
   end
 end
 

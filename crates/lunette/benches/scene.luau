@@ -201,7 +201,7 @@ function scene.prepareEpoch(stable: any): any
     ['Accessibility'] = true,
     ['desktop/manager'] = true,
     ['desktop/backdrop/controls'] = true,
-    ['desktop/keyboard/titlebar'] = true,
+    ['desktop/keyboard'] = true,
     ['Widget gallery'] = true,
   }
   for index = 1, 8 do
@@ -222,10 +222,10 @@ function scene.prepareEpoch(stable: any): any
         :rotate(0.65 * math.sin(phase), 0, 1, 0),
     }
   end
-  local draws, text, meshes, textures = 0, 0, 0, 0
+  local draws, meshes, textures = 0, 0, 0
   local contentDraws = table.create(8, false)
   local frames = 0
-  local sawDraw, sawText, sawMeshes, sawWindows = false, false, false, false
+  local sawDraw, sawMeshes, sawWindows = false, false, false
   local update, draw = lovr.update, lovr.draw
   local pass = events.pass
   clearTraces()
@@ -274,7 +274,7 @@ function scene.prepareEpoch(stable: any): any
       submitted, submitCpu, waited = renderer.submit(cpuClock)
       renderer.stats()
     else
-      draws, text, meshes = #events.draw, 0, 0
+      draws, meshes = #events.draw, 0
       table.clear(contentDraws)
       for _, call in events.draw do
         if call[1] == 'draw' or call[1] == 'plane' then
@@ -284,14 +284,11 @@ function scene.prepareEpoch(stable: any): any
             contentDraws[window] = true
           end
         end
-        if call[1] == 'text' then
-          text += 1
-        elseif call[1] == 'draw' then
+        if call[1] == 'draw' then
           meshes += 1
         end
       end
       sawDraw = sawDraw or draws > 0
-      sawText = sawText or text > 0
       sawMeshes = sawMeshes or meshes > 0
     end
     textures = (events.textures or 0) - before
@@ -317,8 +314,8 @@ function scene.prepareEpoch(stable: any): any
     if renderer then
       renderer.validate()
     else
-      assert(draws > 0 and text > 0 and meshes > 0, 'benchmark: missing desktop drawing')
-      assert(sawDraw and sawText and sawMeshes, 'benchmark: missing window drawing')
+      assert(draws > 0 and meshes > 0, 'benchmark: missing desktop drawing')
+      assert(sawDraw and sawMeshes, 'benchmark: missing window drawing')
     end
     assert(#events.windows == 8 and #windowPanels:all() == 8, 'benchmark: wrong adopted window count')
     for index, window in events.windows do

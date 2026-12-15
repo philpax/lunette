@@ -60,7 +60,7 @@ local function build(
         assert(not current.dead)
       end
       local board: keyboard.Keyboard = keys:new(ctx)
-      board:setSize(nil, config.height)
+      board.panel:setSize(config.height, config.height)
       dropped:onDropped(ctx, {
         run = function(drop: drops.Drop)
           local surface = drop.surface

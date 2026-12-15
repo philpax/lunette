@@ -3,15 +3,14 @@
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
-local vocabulary = require '@lunette-contracts/vocabulary'
+local uiHost = require '@lunette-contracts/ui-host'
 
 local keyboard = {}
 
 export type Owner = plugin.Owner
-export type Surface = vocabulary.Surface
-export type Pointer = vocabulary.Pointer
 
--- The layer `base` names the rows. A `custom` action does nothing unless a hook handles it.
+-- The layer `base` names the rows. A `custom` action does nothing unless an override of the provider's key kind
+-- handles it.
 export type Action =
   { read kind: 'hide' }
   | { read kind: 'layer', read layer: string }
@@ -34,39 +33,20 @@ export type Key = {
 -- one unit.
 export type KeyRow = { read [number]: Key }
 
-export type VisibilityReason = 'show' | 'hide' | 'user-hide' | 'destroy'
-
-export type VisibilityChange = {
-  read visible: boolean,
-  read reason: VisibilityReason,
-}
-
--- Visibility callbacks belong to the owner.
 export type Options = {
-  read onVisibilityChanged: ((VisibilityChange) -> ())?,
-  -- The keyboard surface's placement key, so placement memory returns it to where the user left it.
-  read placementKey: string?,
+  -- The panel's name, which placement memory and the properties store remember it by.
+  read name: string?,
+  -- Runs when the user asks to hide the keyboard, by a hide key or the Close button. The owner decides whether to.
+  read onHide: (() -> ())?,
 }
 
--- A keyboard is a surface an owner places, offers, and draws. Its type repeats
--- the required fields because optional methods on `Surface` make calls ambiguous.
+-- A keyboard is a UI host panel, which the host offers and draws. Its owner places and shows it. It starts hidden.
 export type Keyboard = {
-  read attachFrame: ((Surface, Owner, vocabulary.FrameStyle) -> vocabulary.FrameAttachment)?,
-  read kind: nil,
   read dead: boolean,
-  read grabbable: boolean,
-  read placementKey: string?,
-  read pose: Mat4,
-  read width: number,
-  read height: number,
   read visible: boolean,
-  read raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
-  read project: ((Surface, vector, vector) -> (number?, number?, number?))?,
-  read onPointer: (Surface, vocabulary.PointerEvent) -> (),
-  read setPose: (Surface, Mat4) -> (),
-  read setSize: (Surface, number?, number?) -> (),
+  read panel: uiHost.Panel,
+  -- Hiding the keyboard also releases its modifiers.
   read setVisible: (Keyboard, boolean) -> (),
-  read draw: (Keyboard, Pass) -> (),
   read destroy: (Keyboard) -> boolean,
 }
 
@@ -79,7 +59,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/keyboard', version = 5 }
+local capability = plugin.capability<<Service>> { name = 'lunette/keyboard', version = 6 }
 
 keyboard.capability = capability
 

@@ -1,8 +1,8 @@
 -- Places the keyboard horizontally in front of the head only when it becomes visible.
-local keyboard = require '@lunette-contracts/keyboard'
+local uiHost = require '@lunette-contracts/ui-host'
 local config = require '../config'
 
-return function(target: keyboard.Keyboard, placement: config.Placement): ()
+return function(target: uiHost.Panel, placement: config.Placement): ()
   local head = vector.pack(lovr.headset.getPosition 'head')
   local forwardX, _, forwardZ = lovr.headset.getDirection 'head'
   local flat = vector.pack(forwardX, 0, forwardZ)

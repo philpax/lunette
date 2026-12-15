@@ -18,6 +18,7 @@ local config = require '../../config'
 local shell = require '../../private/presentation/shell'
 local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
+local virtualKeyboard = require '@testing/virtual-keyboard'
 local wristMenu = require '@testing/wrist-menu'
 
 type Services = {
@@ -208,28 +209,10 @@ function fixture.boot(additions: { testing.ComposeEntry }, saved: any?): Environ
     error 'manager panel is absent'
   end
   function env.key(self: Environment, label: string): ()
-    local board: keyboardProvider.Board?
-    for _, surface in self.services.surfaces:all() do
-      if surface.keys and surface.setVisible then
-        board = surface
-      end
-    end
-    assert(board, 'the shared keyboard is visible')
+    local board = assert(recorder:panel(virtualKeyboard.PANEL), 'the shared keyboard is shown')
     board:setPose(lovr.math.newMat4():translate(0, 0.8, -0.8))
-    for _, key in board:keys() do
-      if key.legend == label then
-        self.controls:click({
-          pose = board.pose,
-          width = board.width,
-          height = board.height,
-          logicalWidth = board.width,
-          logicalHeight = board.height,
-          visible = board.visible,
-        }, key.x + key.width / 2, key.y + key.height / 2, 'left')
-        return
-      end
-    end
-    error('keyboard has no key ' .. label)
+    self.controls:step()
+    virtualKeyboard.click(self.controls, board, label)
   end
   function env.close(self: Environment): ()
     self.running.runtime:close()

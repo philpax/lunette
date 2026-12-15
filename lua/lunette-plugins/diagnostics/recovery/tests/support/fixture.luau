@@ -122,7 +122,6 @@ function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?):
       'bindings',
       'interaction',
       'laser',
-      'keyboard',
       'desktop/pointing',
       'errors',
     }

@@ -12,7 +12,7 @@ A consumer must preserve both sufficient physical target size for touch and suff
 
 ## Token structure
 
-Kinds resolve shared appearance through theme tokens instead of hard-coding one palette and control size. Spacing and typography changes can require layout; colour changes require drawing updates. A theme remains available to surfaces outside the toolkit, including keyboard drawing, rays, cursors, and panel outlines.
+Kinds resolve shared appearance through theme tokens instead of hard-coding one palette and control size. Spacing and typography changes can require layout; colour changes require drawing updates. A theme remains available to surfaces outside the toolkit, including rays, cursors, and panel outlines.
 
 A caller that changes mode or accent requires the theme service explicitly. The host exposes `theme()` only to read the effective toolkit appearance: the current theme normally and the base theme during default appearance. It does not duplicate the theme's mutation methods.
 

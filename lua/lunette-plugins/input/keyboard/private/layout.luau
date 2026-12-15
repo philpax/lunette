@@ -1,57 +1,27 @@
--- Computes keyboard geometry and key legends.
+-- Computes key positions and legends from rows.
 local lunette = require '@lunette'
 local keyboard = require '@lunette-contracts/keyboard'
-local hooks = require '../hooks'
 
 local layout = {}
 
 export type Key = keyboard.Key
 export type KeyRow = keyboard.KeyRow
-export type Action = keyboard.Action
-export type RenderedKey = hooks.RenderedKey
 
-export type Placement = {
-  read keyUnit: number,
-  read modifierKeys: { read [number]: lunette.ModifierName },
-  read legendFor: (Key) -> string,
+-- A key in its place. Positions and sizes are in key units from the rows' top-left corner, with `y` downward.
+export type PlacedKey = {
+  -- The key's row and column, which name its node. A layer's key in the same place takes over the node.
+  read id: string,
+  read source: Key,
+  read x: number,
+  read y: number,
+  read width: number,
+  read height: number,
 }
 
-function layout.keysOf(rows: { read [number]: KeyRow }, placement: Placement): { RenderedKey }
-  local unit = placement.keyUnit
-  local keys: { RenderedKey } = {}
-  local y = 0
-  for rowIndex = 1, #rows do
-    local row = rows[rowIndex]
-    local x = 0
-    for column = 1, #row do
-      local entry = row[column]
-      x += (entry.x or 0) * unit
-      local width = (entry.width or 1) * unit
-      if entry.code ~= nil or entry.action ~= nil then
-        keys[#keys + 1] = {
-          source = entry,
-          code = entry.code,
-          action = entry.action,
-          modifier = if entry.code then placement.modifierKeys[entry.code] else nil,
-          legend = placement.legendFor(entry),
-          x = x,
-          y = y,
-          width = width,
-          height = (entry.height or 1) * unit,
-        }
-      end
-      x += width
-    end
-    y += layout.advanceOf(row) * unit
-  end
-  return keys
-end
-
 -- Rows advance by their shortest key height, or one unit when empty.
-function layout.advanceOf(row: KeyRow): number
+local function advanceOf(row: KeyRow): number
   local shortest: number? = nil
-  for column = 1, #row do
-    local entry = row[column]
+  for _, entry in row do
     local height = entry.height or 1
     if not shortest or height < shortest then
       shortest = height
@@ -60,30 +30,51 @@ function layout.advanceOf(row: KeyRow): number
   return shortest or 1
 end
 
+-- The keys of the rows, without their spacers.
+function layout.keysOf(rows: { read [number]: KeyRow }): { PlacedKey }
+  local keys: { PlacedKey } = {}
+  local y = 0
+  for rowIndex, row in rows do
+    local x = 0
+    for column, entry in row do
+      x += entry.x or 0
+      local width = entry.width or 1
+      if entry.code ~= nil or entry.action ~= nil then
+        keys[#keys + 1] = {
+          id = `{rowIndex}-{column}`,
+          source = entry,
+          x = x,
+          y = y,
+          width = width,
+          height = entry.height or 1,
+        }
+      end
+      x += width
+    end
+    y += advanceOf(row)
+  end
+  return keys
+end
+
+-- The width and height the rows take, in key units, with their spacers.
 function layout.extentOf(rows: { read [number]: KeyRow }): (number, number)
   local widest, lowest, y = 0, 0, 0
-  for rowIndex = 1, #rows do
-    local row = rows[rowIndex]
+  for _, row in rows do
     local x = 0
-    for column = 1, #row do
-      local entry = row[column]
+    for _, entry in row do
       x += (entry.x or 0) + (entry.width or 1)
       lowest = math.max(lowest, y + (entry.height or 1))
     end
     widest = math.max(widest, x)
-    y += layout.advanceOf(row)
+    y += advanceOf(row)
   end
   return widest, math.max(lowest, y)
 end
 
-function layout.keyAt(keys: { RenderedKey }, x: number, y: number): RenderedKey?
-  for _, entry in ipairs(keys) do
-    if x >= entry.x and x < entry.x + entry.width and y >= entry.y and y < entry.y + entry.height then
-      return entry
-    end
-  end
-  return nil
-end
+-- The modifiers that choose a character. Control, Alt, and Super make a key a command, for which a keymap answers a
+-- control character or nothing, so a legend ignores them.
+local LEGEND_MODIFIERS: { [lunette.ModifierName]: boolean } =
+  { shift = true, capsLock = true, numLock = true, mod5 = true }
 
 function layout.legendFor(entry: Key, seat: lunette.Seat?, modifiers: { read [number]: lunette.ModifierName }): string
   if entry.label then
@@ -106,18 +97,18 @@ function layout.legendFor(entry: Key, seat: lunette.Seat?, modifiers: { read [nu
   if not seat or not code then
     return ''
   end
-
-  local held = table.clone(modifiers) :: { lunette.ModifierName }
+  local held: { lunette.ModifierName } = {}
+  for _, name in modifiers do
+    if LEGEND_MODIFIERS[name] then
+      held[#held + 1] = name
+    end
+  end
   local text = seat:characterFor(code, held)
   if text and text ~= '' then
     return text
   end
-
   local symbol = seat:symbolFor(code, held)
-  if symbol then
-    return string.format('0x%x', symbol)
-  end
-  return ''
+  return if symbol then string.format('0x%x', symbol) else ''
 end
 
 return layout

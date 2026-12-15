@@ -116,11 +116,20 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
   end
 end
 
--- Whether presses on a panel are blocked by an open modal dialog.
-function presentation.blocked(panel: records.Panel, panels: { records.Panel }): boolean
-  local owner: records.Panel = panel
+-- The panel that a chain of overlays opened from, or the panel itself when it is not an overlay.
+function presentation.owner(panel: records.Panel): records.Panel
+  local owner = panel
   while owner.overlay do
     owner = owner.overlay.opener
+  end
+  return owner
+end
+
+-- Whether presses on a panel are blocked by an open modal dialog.
+function presentation.blocked(panel: records.Panel, panels: { records.Panel }): boolean
+  local owner = presentation.owner(panel)
+  if owner.inputMethod then
+    return false
   end
   for _, other in panels do
     if other.presentation == 'dialog' and not other.dead and other ~= owner then

@@ -58,9 +58,6 @@ local management = require '@lunette-plugin/management'
 
 local desktop = {}
 
-export type Keyboard = keyboard.Board
-export type RenderedKey = keyboard.RenderedKey
-
 type Options = {
   read patches: { plugin.Patch }?,
   read settings: settings.Config?,
@@ -79,9 +76,9 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'bindings', definition = bindings.definition },
   { id = 'interaction', definition = interaction.definition },
   { id = 'laser', definition = laser.definition },
-  { id = 'keyboard', definition = keyboard.definition },
   { id = 'ui-host', definition = uiHost.definition },
   { id = 'ui-standard', definition = uiStandard.definition },
+  { id = 'keyboard', definition = keyboard.definition },
   { id = 'notifications', definition = notifications.definition },
   { id = 'accessibility', definition = accessibilityProvider.definition },
   { id = 'menu', definition = menu.definition },

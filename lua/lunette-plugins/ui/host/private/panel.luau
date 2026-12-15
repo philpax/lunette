@@ -98,6 +98,7 @@ function panel.new(
   end
   local parent = record.parent
   record.essential = options.essential == true or (parent ~= nil and parent.essential)
+  record.inputMethod = options.inputMethod == true
   local env = provider.env
 
   local mount: uiHost.Mount = {
@@ -366,6 +367,7 @@ function panel.record(
     closing = false,
     essential = false,
     suppressed = false,
+    inputMethod = false,
     presentation = 'world',
     curve = 0,
     curveAxis = 0,
