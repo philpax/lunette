@@ -81,7 +81,6 @@ function overlays.register(service: uiHost.Service, owner: any): { [string]: uiH
         key = 'face',
         minWidth = props.minWidth,
         maxWidth = props.maxWidth,
-        if props.title then element('lunette/header', { key = 'header', title = props.title }) else nil,
         element('lunette/column', {
           key = 'content',
           gap = 'md',
@@ -96,6 +95,7 @@ function overlays.register(service: uiHost.Service, owner: any): { [string]: uiH
             })
             else nil,
         }),
+        if props.title then element('lunette/header', { key = 'header', title = props.title }) else nil,
       })
     end,
   })

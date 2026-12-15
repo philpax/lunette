@@ -314,7 +314,7 @@ function settings.control(
   local popup = if state.settingsOpen
     then element('lunette/portal', {
       key = 'popup',
-      placement = 'above',
+      placement = 'below',
       handoff = true,
       -- The popup is parented to the panel, so a bend does not turn or move the control being used.
       sticky = true,

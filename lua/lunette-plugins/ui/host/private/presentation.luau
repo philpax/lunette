@@ -50,15 +50,15 @@ function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolea
   if not target or target.dead or not target.pose then
     return false
   end
-  -- The panel sits tangent to the target's top edge, including when the target is curved.
+  -- The panel sits tangent to the target's bottom edge, including when the target is curved.
   local width, height = target.width or 0, target.height or 0
   local surface = curved.surface(width, height, target.curve or 0, target.curveAxis or 0)
-  local above = record.gap + record.height / 2
+  local below = record.gap + record.height / 2
   record.pose:set(
     lovr.math
       .mat4(target.pose)
-      :mul(curved.frame(surface, width / 2, 0, 0))
-      :translate(0, above, theme.elevation.contentOffset)
+      :mul(curved.frame(surface, width / 2, height, 0))
+      :translate(0, -below, theme.elevation.contentOffset)
   )
   return true
 end

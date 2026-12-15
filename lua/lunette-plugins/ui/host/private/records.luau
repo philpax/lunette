@@ -176,7 +176,7 @@ export type Panel = {
   curveAxis: number,
   -- A uniform zoom about the panel's centre. Layout stays in unscaled metres; drawing and hit testing scale them.
   scale: number,
-  -- The surface an attached panel sits above, and the gap between them.
+  -- The surface an attached panel sits below, and the gap between them.
   target: vocabulary.Surface?,
   gap: number,
   -- The fixed size last given to the native host root, to restyle it when the size changes.

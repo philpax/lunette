@@ -423,7 +423,7 @@ export type PanelOptions = {
   read locked: boolean?,
   -- The pointer grab path refuses to move or resize the panel; its owner still poses and sizes it.
   read transformLocked: boolean?,
-  -- An attached panel sits above the top edge of a surface, such as a window panel, is at least as wide as it,
+  -- An attached panel sits below the bottom edge of a surface, such as a window panel, is at least as wide as it,
   -- growing to fit content that needs more, and moves it when grabbed; `gap` is metres between the two.
   read target: vocabulary.Surface?,
   read gap: number?,
@@ -465,7 +465,7 @@ export type Panel = {
   read setSize: (Panel, number?, number?) -> (),
   -- Whether the grip and a header's trigger drag move a world or attached panel.
   read setGrabbable: (Panel, boolean) -> (),
-  -- Sets the gap above an attached panel's target.
+  -- Sets the gap between an attached panel and its target.
   read setGap: (Panel, number) -> (),
   -- Sets or clears the name placement memory remembers the panel by. A grabbable world panel starts with its own name.
   read setPlacementKey: (Panel, string?) -> (),

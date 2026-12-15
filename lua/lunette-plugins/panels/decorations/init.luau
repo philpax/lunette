@@ -1,4 +1,4 @@
--- Gives native panels without their own chrome a titlebar: a toolkit panel attached above the window or monitor
+-- Gives native panels without their own chrome a titlebar: a toolkit panel attached below the window or monitor
 -- panel, which moves it when grabbed and offers its close request and monitor actions, inside a joined outline.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -113,7 +113,7 @@ return plugin.consumer<<Config, Settings>> {
         -- The titlebar follows its target's curve and axis without committing, so the bar and the panel wrap
         -- together.
         current.panel:setCurve(target.curve, target.curveAxis, false)
-        -- A titlebar outside a joined outline leaves a small gap above its panel.
+        -- A titlebar outside a joined outline leaves a small gap below its panel.
         local joined = current.attachment ~= nil and current.attachment:isJoined()
         current.panel:setGap(if joined then 0 else theme.spacing.sm)
         current.panel:setVisible(not target.hidden)

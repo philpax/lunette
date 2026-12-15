@@ -13,20 +13,19 @@ local structure = {}
 
 local element = uiHost.element
 
--- The header band is square at the bottom and follows the panel's rounded corners at the top: a rounded box with a
--- square box over its lower half.
-local function topRounded(draw: uiHost.Draw, bounds: uiHost.Rect, radius: number, fill: uiHost.Color): ()
+-- The header band is square at the top and follows the panel's rounded corners at the bottom: a rounded box with a
+-- square box over its upper half.
+local function bottomRounded(draw: uiHost.Draw, bounds: uiHost.Rect, radius: number, fill: uiHost.Color): ()
   draw:box(bounds, { fill = fill, radius = radius })
-  local half = bounds.height / 2
-  draw:box({ x = bounds.x, y = bounds.y + half, width = bounds.width, height = bounds.height - half }, { fill = fill })
+  draw:box({ x = bounds.x, y = bounds.y, width = bounds.width, height = bounds.height / 2 }, { fill = fill })
 end
 
 function structure.register(service: uiHost.Service, owner: any): { [string]: uiHost.Constructor }
   local constructors: { [string]: uiHost.Constructor } = {}
 
-  -- Panel props: the container props, and the chrome. A title gives the panel its header band, which shows the
-  -- detail beside the title, a back button for onBack, a close button for onClose, and the children of any
-  -- HeaderActions child. The band's empty space is a handle, so a trigger drag on it moves a grabbable panel.
+  -- Panel props: the container props, and the chrome. A title gives the panel a header band along its bottom edge,
+  -- which shows the detail beside the title, a back button for onBack, a close button for onClose, and the children
+  -- of any HeaderActions child. The band's empty space is a handle, so a trigger drag on it moves a grabbable panel.
   constructors.Panel = service:registerKind(owner, {
     name = 'lunette/panel',
     props = shapes.container {
@@ -93,6 +92,7 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
         actions[#actions + 1] = control :: uiHost.Element
       end
       return {
+        content,
         element('lunette/header', {
           key = 'header',
           title = props.title,
@@ -101,7 +101,6 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
           onClose = props.onClose,
           actions,
         }),
-        content,
       }
     end,
   })
@@ -160,10 +159,9 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
   service:registerVisual(owner, 'lunette/header-band', function(node: uiHost.Node, draw: uiHost.Draw)
     local theme = node.theme
     local bounds = node.bounds
-    topRounded(draw, bounds, theme.radii.panel, theme.colors.header)
-    local rule = theme.sizes.headerRule
+    bottomRounded(draw, bounds, theme.radii.panel, theme.colors.header)
     draw:box(
-      { x = 0, y = bounds.height - rule, width = bounds.width, height = rule },
+      { x = 0, y = 0, width = bounds.width, height = theme.sizes.headerRule },
       { fill = theme.colors.headerRule }
     )
   end)
@@ -187,6 +185,13 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
       detail = optional(schema.string()),
       onBack = optional(shapes.activate),
       onClose = optional(shapes.activate),
+    },
+    layout = {
+      kind = 'container',
+      style = function(): lunette.LayoutStyle
+        -- The header keeps to the panel's bottom edge when the content is shorter than the panel.
+        return { flexDirection = 'column', alignItems = 'stretch', margin = { top = 'auto' } }
+      end,
     },
     role = 'heading',
     semantics = function(props: uiHost.Props, state: { read [string]: any }): uiHost.Semantics

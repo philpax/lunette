@@ -271,17 +271,17 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
   then
     local bodyBounds: geometry.Bounds = { x = 0, y = 0, width = target.width, height = target.height }
     local body = geometry.profile(bodyBounds, geometry.uniform(radius))
-    local bounds: geometry.Bounds =
-      { x = 0, y = -headerHeight, width = target.width, height = target.height + headerHeight }
+    -- A joined header extends the outline below the panel, so the outline takes the header's lower corners.
+    local bounds: geometry.Bounds = { x = 0, y = 0, width = target.width, height = target.height + headerHeight }
     local profile = body
     if header then
-      local top =
+      local bottom =
         geometry.profile({ x = 0, y = 0, width = target.width, height = headerHeight }, geometry.uniform(headerRadius))
       profile = {
-        topLeft = top.topLeft,
-        topRight = top.topRight,
-        bottomRight = body.bottomRight,
-        bottomLeft = body.bottomLeft,
+        topLeft = body.topLeft,
+        topRight = body.topRight,
+        bottomRight = bottom.bottomRight,
+        bottomLeft = bottom.bottomLeft,
       }
     end
     local points, triangles = geometry.ring(bounds, profile, thickness)
