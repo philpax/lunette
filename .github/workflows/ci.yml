@@ -1,6 +1,7 @@
 name: check
 
-# Each job runs a `make` target, so `make check` runs what CI runs.
+# Each job runs a `make` target, so `make check` runs what CI runs here.
+# native.yml runs `make check-native`, the rest of `make check-all`.
 
 # Only main on push, because a pull request's run checks the merge result.
 on:
@@ -124,9 +125,6 @@ jobs:
           # Iterating on a red CI otherwise recompiles everything.
           cache-on-failure: true
 
-      - run: make check-headset
-        if: matrix.half == 'test'
-
       - run: make check-install
         if: matrix.half == 'test'
 
@@ -140,9 +138,6 @@ jobs:
           env -u DISPLAY -u WAYLAND_DISPLAY VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd" make check-graphics check-benchmarks
 
       - run: make check-${{ matrix.half }}
-
-      - run: make check-codegen
-        if: matrix.half == 'test'
 
   windows:
     name: Windows x64 build and tests

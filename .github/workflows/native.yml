@@ -1,0 +1,43 @@
+name: native
+
+# The tests of the LÖVR and Luau forks, which `make check-native` builds with
+# CMake. No lunette source reaches them, so they run when the forks, the build
+# configuration in the Makefile, or this workflow change.
+on:
+  push:
+    branches: [main]
+    paths: ['vendor/**', Makefile, .github/workflows/native.yml]
+  pull_request:
+    paths: ['vendor/**', Makefile, .github/workflows/native.yml]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the submodules
+        run: git submodule update --init --recursive --depth 1 --jobs 8
+
+      # The same packages as ci.yml's build job, so the forks build against
+      # the libraries lunette links.
+      - name: Install the system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            cmake pkg-config python3 glslang-tools \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libxcb1-dev libxext-dev libxkbcommon-dev \
+            libx11-xcb-dev libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-x11-dev \
+            libvulkan-dev libgl1-mesa-dev libcurl4-openssl-dev \
+            libwayland-dev wayland-protocols \
+            libopenxr-dev
+
+      - run: make check-native

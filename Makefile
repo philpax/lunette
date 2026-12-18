@@ -39,7 +39,7 @@ confdir := $(DESTDIR)$(SYSCONFDIR)/xdg/lunette
 export LUNETTE_PREFIX = $(PREFIX)
 export LUNETTE_SYSCONFDIR = $(SYSCONFDIR)
 
-.PHONY: all build run install install-binary install-lua install-config check check-install check-format check-headset check-headset-runtime check-graphics check-rust check-clippy check-test check-definitions check-luau check-lua check-stylua clean
+.PHONY: all build run install install-binary install-lua install-config bench-desktop check check-all check-native check-install check-format check-stylua check-headset check-headset-runtime check-codegen check-graphics check-benchmarks check-rust check-clippy check-test check-frame-trace check-definitions check-luau check-lua clean
 
 # The generator owns the install list. It omits the testing root.
 install_manifest := $(CARGO) run -p lunette-generate-definitions -- --manifest
@@ -52,49 +52,18 @@ build:
 run:
 	LUNETTE_STDLIB_PATH="$(CURDIR)/lua" LUNETTE_CONFIG_PATH="$(CURDIR)/dev" $(CARGO) run -p lunette --bin lunette -- $(ARGS)
 
-.PHONY: bench-desktop check-benchmarks check-codegen
-
 # BENCH_ARGS accepts the custom harness options, such as --rounds 9 --frames 1200.
 bench-desktop:
 	$(CARGO) bench -p lunette --bench desktop -- $(BENCH_ARGS)
 
-# Offscreen validation uses the same explicit lavapipe selection as check-graphics.
-check-benchmarks:
-	$(CARGO) test -p lunette-ui --bench layout_compute -- --bench --smoke
-	$(CARGO) test -p lunette --bench graph_snapshot -- --bench --smoke
-	$(CARGO) test -p lunette --bench desktop -- --smoke
-	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen
-	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen --mode o2-interpreter --profile-output "$(abspath $(CARGO_TARGET_DIR)/desktop-profile-smoke.json)"
+# The standing checks a change in this repository can fail. check-all adds the
+# tests of the LÖVR and Luau forks, which CI runs when vendor/ or this Makefile
+# changes. .github/workflows/ci.yml runs the same targets.
+check: check-format check-install check-graphics check-rust check-benchmarks
 
-CODEGEN_BUILD_DIR ?= $(CARGO_TARGET_DIR)/luau-codegen-tests
+check-all: check check-native
 
-check-codegen:
-	cmake -S vendor/lovr/deps/luau -B $(CODEGEN_BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DLUAU_BUILD_TESTS=ON -DLUAU_BUILD_CLI=OFF -DLUAU_VECTOR_FOUR_WIDE=ON -DLUAU_VECTOR_DOUBLE=OFF
-	cmake --build $(CODEGEN_BUILD_DIR) --target Luau.Conformance Luau.UnitTest --parallel $${CMAKE_BUILD_PARALLEL_LEVEL:-4}
-	$(CODEGEN_BUILD_DIR)/Luau.Conformance --codegen
-	$(CODEGEN_BUILD_DIR)/Luau.UnitTest --test-suite=x64Assembly,A64Assembly,IrRegAllocX64
-	$(CODEGEN_BUILD_DIR)/Luau.UnitTest --test-case='QuaternionConstant*,A64Float4*'
-
-# The standing checks, in the order .github/workflows/ci.yml runs them.
-check: check-format check-install check-headset check-graphics check-rust check-codegen check-benchmarks
-
-check-install:
-	python3 crates/lunette/tests/fixtures/install.py
-
-check-headset:
-	cmake -S vendor/lovr -B $(CARGO_TARGET_DIR)/headset-tests -DLOVR_BUILD_HEADSET_TESTS=ON -DLOVR_ENABLE_OPENVR=ON -DLOVR_BUILD_EXE=OFF -DLOVR_BUILD_SHARED=OFF -DLOVR_ENABLE_AUDIO=OFF -DLOVR_ENABLE_DATA=OFF -DLOVR_ENABLE_PHYSICS=OFF -DLOVR_USE_GLFW=OFF -DLOVR_USE_LUAJIT=OFF -DLOVR_USE_GLSLANG=ON -DLOVR_USE_STEAM_AUDIO=OFF
-	cmake --build $(CARGO_TARGET_DIR)/headset-tests --target headset_native_tests
-	ctest --test-dir $(CARGO_TARGET_DIR)/headset-tests --output-on-failure -L headset
-
-check-headset-runtime:
-	@test -n "$(OPENVR_SCENE_PID)" || { printf '%s\n' 'make: OPENVR_SCENE_PID must name an already-running scene application' >&2; exit 1; }
-	cmake -S vendor/lovr -B $(CARGO_TARGET_DIR)/openvr-coexistence -DLOVR_BUILD_SHARED=ON -DLOVR_BUILD_EXE=OFF -DLOVR_BUILD_WITH_SYMBOLS=ON -DLOVR_ENABLE_OPENVR=ON -DLOVR_BUILD_OPENVR_COEXISTENCE=ON -DLOVR_ENABLE_AUDIO=OFF -DLOVR_ENABLE_PHYSICS=OFF -DLOVR_USE_GLFW=OFF -DLOVR_USE_LUAJIT=OFF -DLOVR_USE_GLSLANG=ON -DLOVR_USE_STEAM_AUDIO=OFF
-	cmake --build $(CARGO_TARGET_DIR)/openvr-coexistence --target lovr_openvr_coexistence
-	timeout --signal=TERM --kill-after=5s 90s $(CARGO_TARGET_DIR)/openvr-coexistence/runtime-tests/lovr_openvr_coexistence --expected-scene-pid "$(OPENVR_SCENE_PID)"
-
-# The caller selects Mesa lavapipe explicitly; the harness rejects an absent or hardware ICD.
-check-graphics:
-	$(CARGO) test -p lunette --test graphics
+check-native: check-headset check-codegen
 
 check-format: check-stylua
 	$(CARGO) +nightly fmt --all -- --check
@@ -102,9 +71,12 @@ check-format: check-stylua
 check-stylua:
 	stylua --check lua etc/xdg/lunette examples dev crates/lunette/tests/luau_check crates/lunette/tests/graphics/fixtures crates/lunette/benches crates/lunette/src/frame_timing/sampler.luau
 
-# The checks a change confined to Lua, its documentation, or the examples can fail.
-check-lua: check-stylua
-	$(CARGO) test -p lunette --test lua --test luau_check
+check-install:
+	python3 crates/lunette/tests/fixtures/install.py
+
+# The caller selects Mesa lavapipe explicitly; the harness rejects an absent or hardware ICD.
+check-graphics:
+	$(CARGO) test -p lunette --test graphics
 
 # Split in two because clippy builds through RUSTC_WORKSPACE_WRAPPER and shares
 # no artifacts with the tests, so CI runs the halves in parallel.
@@ -118,14 +90,13 @@ check-clippy:
 	$(CARGO) clippy -p lunette --test graphics -- -D warnings
 	$(CARGO) clippy --workspace --lib --bins -- -D warnings
 
-
-check-frame-trace:
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_analyze_frame_trace.py'
-
 # The workspace tests include the generated-file, strict Luau, import boundary,
 # and annotation checks that the focused targets below run alone.
 check-test: check-frame-trace
 	$(CARGO) test --workspace
+
+check-frame-trace:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_analyze_frame_trace.py'
 
 # Fails when a checked-in generated file is stale. `--workspace` resolves the
 # features `check-test` does, so the two share one build.
@@ -135,6 +106,40 @@ check-definitions:
 # The strict check, import boundaries, annotation check, and checker fixtures.
 check-luau:
 	$(CARGO) test -p lunette --test luau_check
+
+# The checks a change confined to Lua, its documentation, or the examples can fail.
+check-lua: check-stylua
+	$(CARGO) test -p lunette --test lua --test luau_check
+
+# Offscreen validation uses the same explicit lavapipe selection as check-graphics.
+check-benchmarks:
+	$(CARGO) test -p lunette-ui --bench layout_compute -- --bench --smoke
+	$(CARGO) test -p lunette --bench graph_snapshot -- --bench --smoke
+	$(CARGO) test -p lunette --bench desktop -- --smoke
+	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen
+	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen --mode o2-interpreter --profile-output "$(abspath $(CARGO_TARGET_DIR)/desktop-profile-smoke.json)"
+
+cmake_jobs = $${CMAKE_BUILD_PARALLEL_LEVEL:-$$(nproc)}
+
+check-headset:
+	cmake -S vendor/lovr -B $(CARGO_TARGET_DIR)/headset-tests -DLOVR_BUILD_HEADSET_TESTS=ON -DLOVR_ENABLE_OPENVR=ON -DLOVR_BUILD_EXE=OFF -DLOVR_BUILD_SHARED=OFF -DLOVR_ENABLE_AUDIO=OFF -DLOVR_ENABLE_DATA=OFF -DLOVR_ENABLE_PHYSICS=OFF -DLOVR_USE_GLFW=OFF -DLOVR_USE_LUAJIT=OFF -DLOVR_USE_GLSLANG=ON -DLOVR_USE_STEAM_AUDIO=OFF
+	cmake --build $(CARGO_TARGET_DIR)/headset-tests --target headset_native_tests --parallel $(cmake_jobs)
+	ctest --test-dir $(CARGO_TARGET_DIR)/headset-tests --output-on-failure -L headset
+
+check-headset-runtime:
+	@test -n "$(OPENVR_SCENE_PID)" || { printf '%s\n' 'make: OPENVR_SCENE_PID must name an already-running scene application' >&2; exit 1; }
+	cmake -S vendor/lovr -B $(CARGO_TARGET_DIR)/openvr-coexistence -DLOVR_BUILD_SHARED=ON -DLOVR_BUILD_EXE=OFF -DLOVR_BUILD_WITH_SYMBOLS=ON -DLOVR_ENABLE_OPENVR=ON -DLOVR_BUILD_OPENVR_COEXISTENCE=ON -DLOVR_ENABLE_AUDIO=OFF -DLOVR_ENABLE_PHYSICS=OFF -DLOVR_USE_GLFW=OFF -DLOVR_USE_LUAJIT=OFF -DLOVR_USE_GLSLANG=ON -DLOVR_USE_STEAM_AUDIO=OFF
+	cmake --build $(CARGO_TARGET_DIR)/openvr-coexistence --target lovr_openvr_coexistence --parallel $(cmake_jobs)
+	timeout --signal=TERM --kill-after=5s 90s $(CARGO_TARGET_DIR)/openvr-coexistence/runtime-tests/lovr_openvr_coexistence --expected-scene-pid "$(OPENVR_SCENE_PID)"
+
+CODEGEN_BUILD_DIR ?= $(CARGO_TARGET_DIR)/luau-codegen-tests
+
+check-codegen:
+	cmake -S vendor/lovr/deps/luau -B $(CODEGEN_BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DLUAU_BUILD_TESTS=ON -DLUAU_BUILD_CLI=OFF -DLUAU_VECTOR_FOUR_WIDE=ON -DLUAU_VECTOR_DOUBLE=OFF
+	cmake --build $(CODEGEN_BUILD_DIR) --target Luau.Conformance Luau.UnitTest --parallel $(cmake_jobs)
+	$(CODEGEN_BUILD_DIR)/Luau.Conformance --codegen
+	$(CODEGEN_BUILD_DIR)/Luau.UnitTest --test-suite=x64Assembly,A64Assembly,IrRegAllocX64
+	$(CODEGEN_BUILD_DIR)/Luau.UnitTest --test-case='QuaternionConstant*,A64Float4*'
 
 install: install-binary install-lua install-config
 

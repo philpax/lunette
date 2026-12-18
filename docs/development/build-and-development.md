@@ -86,7 +86,7 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 
 ## Testing
 
-`make check` is the full standing check, and CI runs the same targets. A change confined to Lua, its documentation, or the examples runs `make check-lua` instead; a change that also touches a graphics fixture or drawing code adds `make check-graphics`. Focused commands support iteration:
+`make check` is the standing check for a change to lunette. `make check-all` adds `make check-native`, the LÖVR and Luau forks' own tests, for a change to `vendor/` or the Makefile; CI runs those only then, and runs the rest on every change. A change confined to Lua, its documentation, or the examples runs `make check-lua` instead; a change that also touches a graphics fixture or drawing code adds `make check-graphics`. Focused commands support iteration:
 
 | Command | Purpose and prerequisites |
 |---|---|
@@ -95,9 +95,9 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 | `make check-rust` | Clippy over the test and shipped feature sets, and the workspace tests, which include the two checks below |
 | `make check-definitions` | Generated artifacts |
 | `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
-| `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-graphics` | Real LÖVR rendering; Vulkan loader and explicit Mesa lavapipe ICD |
 | `make check-install` | Actual installation rules; Python, C compiler, and patchelf |
+| `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-codegen` | Four-component Luau native conformance and focused assembler/allocator/compiler tests; CMake and a C++ compiler |
 
 Logic tests preserve the separation from LÖVR graphics. Compositor clients use an in-process socket pair rather than binding a host socket. Missing prerequisites fail their selected check rather than silently skipping. Hardware-free checks do not establish live capture, controller bindings, or presentation.
