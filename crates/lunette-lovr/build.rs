@@ -188,7 +188,13 @@ fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
             .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
             // A CMake cache from before Jolt was a submodule names another copy, which
             // overrides the submodule. An empty value clears it.
-            .define("FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS", "");
+            .define("FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS", "")
+            // Cargo's debug profile selects CMake's Debug configuration, which does
+            // not optimise. The Nix devshell's compiler wrapper adds -O2 for
+            // fortification, so elsewhere the Luau interpreter and type checker would
+            // run several times slower than in the devshell. Assertions stay on.
+            .define("CMAKE_C_FLAGS_DEBUG", "-g -O2")
+            .define("CMAKE_CXX_FLAGS_DEBUG", "-g -O2");
         config
     };
 
