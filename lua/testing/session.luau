@@ -21,7 +21,8 @@ export type Definition<C> = adapter.Definition<C>
 export type InspectionSnapshot = typeof(require('@lunette-contracts/inspection').snapshot {})
 export type InspectionDetails = typeof(require('@lunette-contracts/inspection').snapshot({}).state)
 export type InspectionRegistration = typeof(require('@lunette-contracts/inspection').snapshot({}).registrations[1])
-export type Options = { read native: native.Fake? }
+-- `save` receives what an entry saves with `context:save`, by instance id. Without it, a save answers false.
+export type Options = { read native: native.Fake?, read save: adapter.Saver? }
 export type Observed<T> = {
   instance: adapter.Instance<compose.Config>?,
   service: T?,
@@ -47,11 +48,11 @@ local Session = {}
 Session.__index = Session
 
 local entryOf: (Entry) -> compose.Entry
-local startSession: ({ Entry }, native.Fake?) -> Session
+local startSession: ({ Entry }, native.Fake?, adapter.Saver?) -> Session
 
 -- Starts entries in a new runtime without installing the fake native API.
 function session.start(entries: { Entry }): Session
-  return startSession(entries, nil)
+  return startSession(entries, nil, nil)
 end
 
 -- Installs the fake native API and binds LÖVR's callbacks for the session.
@@ -64,7 +65,7 @@ function session.boot(entries: { Entry }, options: Options?): Session
       current.runtime:close()
     end,
   }
-  current = startSession(entries, fake)
+  current = startSession(entries, fake, options and options.save)
   return current
 end
 
@@ -134,12 +135,12 @@ entryOf = function(entry: Entry): compose.Entry
   return { id = entry, definition = definition }
 end
 
-startSession = function(entries: { Entry }, fake: native.Fake?): Session
+startSession = function(entries: { Entry }, fake: native.Fake?, save: adapter.Saver?): Session
   local resolved: { compose.Entry } = {}
   for index, entry in ipairs(entries) do
     resolved[index] = entryOf(entry)
   end
-  local runtime = adapter.runtime()
+  local runtime = adapter.runtime(if save then { save = save } else nil)
   local instances: { [string]: adapter.Instance<compose.Config> } = {}
   local ok, failure = pcall(function()
     for _, entry in ipairs(plugin.compose(resolved)) do

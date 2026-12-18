@@ -21,10 +21,18 @@ export type Environment = {
   hostOwner: focusContract.Owner,
   board: keyboardContract.Keyboard,
   hides: number,
+  -- What the keyboard saved, in order.
+  saves: { { [string]: unknown } },
 }
 
+-- A configuration with one arrangement of the rows.
+function board.only(rows: { keyboard.KeyRow }): keyboard.Config
+  return { arrangements = { { name = 'Only', rows = rows } } }
+end
+
 function board.start(config: keyboard.Config?): Environment
-  local running = vrUi.boot {
+  local saves: { { [string]: unknown } } = {}
+  local running = vrUi.boot({
     'frame',
     'theme',
     'surfaces',
@@ -40,7 +48,11 @@ function board.start(config: keyboard.Config?): Environment
     'ui-standard',
     { id = 'keyboard', definition = keyboard.define(config or {}) },
     'desktop/pointing',
-  }
+  }, {
+    save = function(_instance: string, changes: { [string]: unknown }): ()
+      saves[#saves + 1] = changes
+    end,
+  })
   local session = assert(running.session)
   local observed = session:observe(keyboardContract.capability)
   local focus = session:observe(focusContract.capability)
@@ -55,6 +67,7 @@ function board.start(config: keyboard.Config?): Environment
     host = host.service,
     hostOwner = host.context,
     hides = 0,
+    saves = saves,
   } :: any
   env.board = env.service:new(env.owner, {
     onHide = function(): ()
@@ -90,6 +103,24 @@ end
 
 function board.click(env: Environment, wanted: number | string): ()
   virtualKeyboard.click(env.running, env.board.panel, wanted)
+end
+
+-- Clicks the node at a path in the keyboard's panel.
+function board.press(env: Environment, path: string): ()
+  local node = assert(env.board.panel:find(path), `the keyboard has no node at {path}`)
+  env.running:click(
+    { pose = node:pose(), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true },
+    0.5,
+    0.5,
+    'left'
+  )
+  env.running:step()
+end
+
+-- Opens the arrangement dropdown in the header and chooses the named arrangement.
+function board.arrange(env: Environment, name: string): ()
+  board.press(env, 'header/band/arrangement/trigger')
+  board.press(env, 'header/band/arrangement/menu/' .. uiHost.keyOf(name))
 end
 
 function board.held(received: Received): string

@@ -12,12 +12,17 @@ export type ShownKey = {
   read held: boolean,
 }
 
-export type Props = {
-  read keys: ui.Store<{ read [number]: ShownKey }>,
-  read kinds: kinds.Constructors,
-  -- The space the keys take, in key units, which every layer shares.
+-- The arrangement shown, and the space its keys take in key units, which every layer of it shares.
+export type Shape = {
+  read arrangement: string,
   read columns: number,
   read rows: number,
+}
+
+export type Props = {
+  read keys: ui.Store<{ read [number]: ShownKey }>,
+  read shape: ui.Store<Shape>,
+  read kinds: kinds.Constructors,
   -- Metres.
   read keyUnit: number,
   read gap: number,
@@ -25,22 +30,45 @@ export type Props = {
   read press: (ShownKey) -> (),
   read release: (ShownKey) -> (),
   read close: () -> (),
+  -- The names of the arrangements to choose from, in order, and the choice of one.
+  read arrangements: { read [number]: string },
+  read arrange: (string) -> (),
 }
+
+local function options(names: { read [number]: string }): { { id: string, label: string } }
+  local result = {}
+  for index, name in names do
+    result[index] = { id = name, label = name }
+  end
+  return result
+end
 
 view.Keyboard = ui.component('Keyboard', function(props: Props): ui.Child
   local c = ui.useComponents()
   local shown = ui.useStore(props.keys)
+  local shape = ui.useStore(props.shape)
   local unit, gap = props.keyUnit, props.gap
   return c.Panel {
     title = 'Keyboard',
     onClose = props.close,
+    c.HeaderActions {
+      if #props.arrangements > 1
+        then c.Dropdown {
+          key = 'arrangement',
+          value = shape.arrangement,
+          variant = 'band',
+          options = options(props.arrangements),
+          onChange = props.arrange,
+        }
+        else nil,
+    },
     c.Body {
       key = 'body',
       padding = 'md',
       props.kinds.Keys {
         key = 'keys',
-        width = props.columns * unit,
-        height = props.rows * unit,
+        width = shape.columns * unit,
+        height = shape.rows * unit,
         ui.map(shown, function(entry: ShownKey): ui.Child
           local place = entry.place
           return props.kinds.Key {

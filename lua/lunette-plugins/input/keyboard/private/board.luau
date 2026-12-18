@@ -11,6 +11,10 @@ local board = {}
 
 export type Options = {
   read layout: rows.Board,
+  -- The layer shown first, which falls back to `base` when the layout has no such layer.
+  read layer: string?,
+  -- Runs when a key changes the layer.
+  read layered: ((string) -> ())?,
   read modifierKeys: { read [number]: lunette.ModifierName },
   read locks: { read [number]: lunette.ModifierName },
   read source: focus.Source,
@@ -30,6 +34,8 @@ export type Board = {
   read follow: (Board) -> (),
   -- Releases every modifier and whatever the source holds.
   read clear: (Board) -> (),
+  -- Releases everything as `clear` does, and shows another layout at its base layer.
+  read arrange: (Board, rows.Board) -> (),
 }
 
 -- The space every layer fits in, so switching layers does not resize the board.
@@ -44,7 +50,8 @@ end
 
 function board.new(options: Options): Board
   local source = options.source
-  local layer = 'base'
+  local described = options.layout
+  local layer = if options.layer and described.layers[options.layer] then options.layer else 'base'
   -- The seat whose keymap gave the legends last read.
   local seatId: number? = nil
   local locks: { [lunette.ModifierName]: boolean } = {}
@@ -83,7 +90,7 @@ function board.new(options: Options): Board
     local seat, held = source:keymapSeat(), modifiers()
     seatId = if seat then seat.id else nil
     local result: { view.ShownKey } = {}
-    for _, place in layout.keysOf(if layer == 'base' then options.layout.rows else options.layout.layers[layer]) do
+    for _, place in layout.keysOf(if layer == 'base' then described.rows else described.layers[layer]) do
       result[#result + 1] = {
         place = place,
         legend = layout.legendFor(place.source, seat, held),
@@ -123,6 +130,9 @@ function board.new(options: Options): Board
       options.hide()
     elseif action.kind == 'layer' then
       layer = action.layer
+      if options.layered then
+        options.layered(layer)
+      end
     elseif action.kind == 'text' then
       use()
       source:text(action.text)
@@ -146,6 +156,14 @@ function board.new(options: Options): Board
     elseif action and action.kind == 'chord' then
       source:release(action.code)
     end
+  end
+
+  local function clear(): ()
+    table.clear(latched)
+    table.clear(locked)
+    table.clear(down)
+    table.clear(pressed)
+    source:reset()
   end
 
   return {
@@ -180,11 +198,12 @@ function board.new(options: Options): Board
       end
     end,
     clear = function(_self: Board): ()
-      table.clear(latched)
-      table.clear(locked)
-      table.clear(down)
-      table.clear(pressed)
-      source:reset()
+      clear()
+      options.changed(shown())
+    end,
+    arrange = function(_self: Board, given: rows.Board): ()
+      clear()
+      described, layer = given, 'base'
       options.changed(shown())
     end,
   }

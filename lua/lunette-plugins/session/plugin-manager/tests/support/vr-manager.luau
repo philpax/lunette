@@ -157,7 +157,7 @@ function fixture.boot(additions: { testing.ComposeEntry }, options: Options?): E
   local patches: { testing.Patch } = {
     { id = 'ui-host', definition = recorder.definition },
     { id = 'laser', config = { aim = { enabled = false }, triggerLock = { enabled = false } } },
-    { id = 'keyboard', definition = keyboardProvider.define { rows = rows, layers = {} } },
+    { id = 'keyboard', definition = keyboardProvider.define { arrangements = { { name = 'Test', rows = rows } } } },
     { id = MANAGER, definition = recordingManager(panels) },
     { insert = { id = 'manager-vr-observer', definition = observer } },
   }

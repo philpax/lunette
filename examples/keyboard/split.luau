@@ -14,8 +14,9 @@ local SPLIT = 1.5
 
 local PRESSED = { 1, 0.8, 0.3, 1 }
 
--- The provider configuration checks each row against the schema input type.
-local letters: keyboard.Config = {
+-- The provider configuration checks each arrangement against the schema input type.
+local letters: keyboard.Arrangement = {
+  name = 'Split',
   rows = {
     {
       { code = codes.digit1 },
@@ -78,7 +79,8 @@ local letters: keyboard.Config = {
 }
 
 -- The two-row `+` key leaves a spacer in the following row.
-local numpad: keyboard.Config = {
+local numpad: keyboard.Arrangement = {
+  name = 'Numpad',
   rows = {
     {
       { code = codes.digit7 },
@@ -112,8 +114,7 @@ local numpad: keyboard.Config = {
 return {
   definition = keyboard.define {
     name = 'split-keyboard',
-    rows = letters.rows,
-    layers = { numpad = numpad.rows },
+    arrangements = { { name = letters.name, rows = letters.rows, layers = { numpad = numpad.rows } } },
     keyUnit = 0.03,
   },
   -- Requiring the keyboard makes this plugin start after it, so this visual layers over the built-in one.

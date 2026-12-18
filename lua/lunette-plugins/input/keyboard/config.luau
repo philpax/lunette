@@ -30,6 +30,11 @@ local KEY = schema.object {
   x = schema.optional(schema.number { minimum = 0 }),
 }
 local ROWS = schema.array(schema.array(KEY))
+local ARRANGEMENT = schema.object {
+  name = schema.string(),
+  rows = ROWS,
+  layers = schema.optional(schema.map(ROWS)),
+}
 local MODIFIER_KEYS = schema.custom<<{ read [number]: lunette.ModifierName }>> {
   runtimeType = 'table',
   validate = function(value: unknown): { read [number]: lunette.ModifierName }
@@ -44,11 +49,14 @@ local MODIFIER_KEYS = schema.custom<<{ read [number]: lunette.ModifierName }>> {
     return value :: { read [number]: lunette.ModifierName }
   end,
 }
--- Rows and layers refer to one another, so they are checked together. Neither has a default here, because giving one
--- changes the other's: the default board comes from `rows.board`.
+-- Arrangements, their layers, and the saved choice refer to one another, so they are checked together. The default
+-- arrangements come from `rows.defaults`.
 local SCHEMA = schema.refine(schema.object {
-  rows = schema.optional(ROWS),
-  layers = schema.optional(schema.map(ROWS)),
+  -- The arrangements the arrangement button cycles, in order.
+  arrangements = schema.optional(schema.array(ARRANGEMENT)),
+  -- The arrangement and layer shown, by name. The keyboard saves both as they change, so they last across reloads.
+  arrangement = schema.optional(schema.string()),
+  layer = schema.optional(schema.string()),
   -- The size of a key of width one, and the space between two keys' faces, in metres.
   keyUnit = schema.default(schema.number { positive = true })(0.056),
   gap = schema.default(schema.number { minimum = 0 })(0.006),
@@ -57,11 +65,12 @@ local SCHEMA = schema.refine(schema.object {
   modifierKeys = schema.default(MODIFIER_KEYS)(keys.MODIFIER_KEYS),
   locks = schema.default(schema.array(MODIFIER))(lunette.lockingModifierNames()),
 })(function(settings: any): ()
-  validation.board(rows.board(settings.rows, settings.layers))
+  validation.arrangements(rows.arrangements(settings.arrangements), settings.arrangement, settings.layer)
   assert(settings.gap < settings.keyUnit, 'option gap is smaller than keyUnit')
 end)
 
 export type Config = schema.Input<typeof(SCHEMA)>
+export type Arrangement = schema.Input<typeof(ARRANGEMENT)>
 export type Settings = schema.Output<typeof(SCHEMA)>
 
 return { schema = SCHEMA }

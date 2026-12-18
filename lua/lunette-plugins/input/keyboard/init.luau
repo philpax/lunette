@@ -9,6 +9,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local build = require '@self/private/service'
 
 export type Config = config.Config
+export type Arrangement = config.Arrangement
 export type Settings = config.Settings
 export type Key = keyboard.Key
 export type KeyRow = keyboard.KeyRow

@@ -1,7 +1,10 @@
--- The default board: a 65% ANSI arrangement with Escape in the grave key's place, arrows at the bottom right, and a
--- navigation column, and an Fn layer with the keys that do not fit. Legends come from the seat keymap unless labelled.
+-- The arrangements a keyboard cycles. The first default is a 65% ANSI board with Escape in the grave key's place,
+-- arrows at the bottom right, and a navigation column, and an Fn layer with the keys that do not fit. Legends come from
+-- the seat keymap unless labelled.
 local keyboard = require '@lunette-contracts/keyboard'
 local keys = require '@lunette-contracts/keys'
+local fullSize = require './full-size'
+local symbols = require './symbols'
 
 local rows = {}
 
@@ -138,24 +141,37 @@ local function fnRows(): { keyboard.KeyRow }
 end
 
 export type Board = {
+  read name: string,
   read rows: { read [number]: keyboard.KeyRow },
   read layers: { read [string]: { read [number]: keyboard.KeyRow } },
 }
 
--- The board a configuration describes. Its layers add to the default board's, or replace them when it gives its own
--- rows, which do not reach the Fn layer.
-function rows.board(
-  given: { read [number]: keyboard.KeyRow }?,
-  layers: { read [string]: { read [number]: keyboard.KeyRow } }?
-): Board
-  if given then
-    return { rows = given, layers = layers or {} }
+-- An arrangement as a configuration gives it, whose layers are optional.
+export type Given = {
+  read name: string,
+  read rows: { read [number]: keyboard.KeyRow },
+  read layers: { read [string]: { read [number]: keyboard.KeyRow } }?,
+}
+
+-- The arrangements the arrangement button cycles when a configuration gives none, in order.
+function rows.defaults(): { Board }
+  return {
+    { name = '65%', rows = BASE, layers = { [FN] = fnRows() } },
+    { name = 'Full size', rows = fullSize.rows, layers = {} },
+    { name = 'Symbols', rows = symbols.rows, layers = {} },
+  }
+end
+
+-- The arrangements a configuration describes, or the defaults when it gives none.
+function rows.arrangements(given: { read [number]: Given }?): { Board }
+  if not given then
+    return rows.defaults()
   end
-  local combined: { [string]: { read [number]: keyboard.KeyRow } } = { [FN] = fnRows() }
-  for name, layer in layers or {} do
-    combined[name] = layer
+  local result: { Board } = {}
+  for index, arrangement in given do
+    result[index] = { name = arrangement.name, rows = arrangement.rows, layers = arrangement.layers or {} }
   end
-  return { rows = BASE, layers = combined }
+  return result
 end
 
 return rows

@@ -12,6 +12,7 @@ local codes = keys.CODES
 type Received = fixture.Received
 type Environment = fixture.Environment
 local start, receiver, click, held, typed = fixture.start, fixture.receiver, fixture.click, fixture.held, fixture.typed
+local only = fixture.only
 
 test('a ray press types the key once into the focused receiver, which keeps the focus', function()
   local env = start()
@@ -202,17 +203,15 @@ test('a focus change and hiding both release modifiers', function()
 end)
 
 test('action keys type text, send chords, and ask to hide, and Close asks too', function()
-  local env = start {
-    rows = {
-      {
-        { action = { kind = 'text', text = 'hi' } },
-        { action = { kind = 'chord', code = codes.t, modifiers = { 'control', 'alt' } }, label = 'term' },
-        { action = { kind = 'hide' } },
-        { action = { kind = 'custom', name = 'wave' } },
-        { code = codes.leftShift, label = 'shift' },
-      },
+  local env = start(only {
+    {
+      { action = { kind = 'text', text = 'hi' } },
+      { action = { kind = 'chord', code = codes.t, modifiers = { 'control', 'alt' } }, label = 'term' },
+      { action = { kind = 'hide' } },
+      { action = { kind = 'custom', name = 'wave' } },
+      { code = codes.leftShift, label = 'shift' },
     },
-  }
+  })
   local _, received = receiver(env, true)
   click(env, 'hi')
   expect.equal(received.texts[1], 'hi', 'a text key types its text')
@@ -237,9 +236,7 @@ test('action keys type text, send chords, and ask to hide, and Close asks too', 
 end)
 
 test('an override of the key kind handles custom keys and keeps the rest', function()
-  local env = start {
-    rows = { { { action = { kind = 'custom', name = 'wave' } }, { code = codes.y, label = 'y' } } },
-  }
+  local env = start(only { { { action = { kind = 'custom', name = 'wave' } }, { code = codes.y, label = 'y' } } })
   local _, received = receiver(env, true)
   local waves: { string } = {}
   env.host:overrideKind(env.hostOwner, 'keyboard/key', {

@@ -17,6 +17,7 @@ local view = require './view'
 type Record = {
   owner: keyboard.Owner,
   board: boards.Board,
+  shape: ui.WritableStore<view.Shape>,
   handle: keyboard.Keyboard,
 }
 
@@ -25,9 +26,53 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
   local host = context:require(uiHost.capability)
   local components = context:require(uiComponents.capability)
   local constructors = kinds.register(host, context)
-  local described = rows.board(settings.rows, settings.layers)
-  local columns, lines = boards.extentOf(described)
+  local arrangements = rows.arrangements(settings.arrangements)
+  -- The arrangement every keyboard shows, and the layer a new keyboard starts at, which the keyboard saves as they
+  -- change.
+  local chosen = 1
+  for index, arrangement in arrangements do
+    if arrangement.name == settings.arrangement then
+      chosen = index
+    end
+  end
+  local startLayer = settings.layer
   local records: { [keyboard.Keyboard]: Record } = {}
+
+  local function shapeOf(index: number): view.Shape
+    local columns, lines = boards.extentOf(arrangements[index])
+    return {
+      arrangement = arrangements[index].name,
+      columns = columns,
+      rows = lines,
+    }
+  end
+
+  local function layered(layer: string): ()
+    startLayer = layer
+    context:save { layer = layer }
+  end
+
+  local names: { string } = {}
+  for index, arrangement in arrangements do
+    names[index] = arrangement.name
+  end
+
+  -- Shows the named arrangement on every keyboard, at its base layer.
+  local function arrange(name: string): ()
+    local index = table.find(names, name)
+    if not index or index == chosen then
+      return
+    end
+    chosen = index
+    startLayer = nil
+    context:save { arrangement = arrangements[chosen].name, layer = 'base' }
+    for _, record in records do
+      if not record.handle.dead then
+        record.board:arrange(arrangements[chosen])
+        record.shape:set(shapeOf(chosen))
+      end
+    end
+  end
   context:require(frame.capability):onUpdate(context, {
     phase = 'scene',
     -- Before the UI host commits the frame's changes, at order -100.
@@ -76,8 +121,11 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
         source:destroy()
       end)
       local keys = ui.store({} :: { view.ShownKey })
+      local shape = ui.store(shapeOf(chosen))
       local board = boards.new {
-        layout = described,
+        layout = arrangements[chosen],
+        layer = startLayer,
+        layered = layered,
         modifierKeys = settings.modifierKeys,
         locks = settings.locks,
         source = source,
@@ -103,8 +151,13 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
         view.Keyboard {
           keys = keys,
           kinds = constructors,
-          columns = columns,
-          rows = lines,
+          shape = shape,
+          arrangements = names,
+          arrange = function(name: string): ()
+            if not state.dead then
+              arrange(name)
+            end
+          end,
           keyUnit = settings.keyUnit,
           gap = settings.gap,
           legendSize = settings.legendSize,
@@ -153,7 +206,7 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
         return true
       end
       handle = fields
-      records[handle] = { owner = owner, board = board, handle = handle }
+      records[handle] = { owner = owner, board = board, shape = shape, handle = handle }
       table.insert(disposers, function(): ()
         records[handle] = nil
       end)
@@ -179,7 +232,13 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
           record.owner,
           handle.panel.name,
           context:owns(record.owner) and not handle.dead,
-          { width = width, height = height, visible = handle.visible, layer = record.board:layer() }
+          {
+            width = width,
+            height = height,
+            visible = handle.visible,
+            arrangement = arrangements[chosen].name,
+            layer = record.board:layer(),
+          }
         )
       end
       return inspection.snapshot(result, nil, {})

@@ -42,13 +42,17 @@ local function boot(): Environment
     {
       id = 'keyboard',
       definition = keyboard.define {
-        rows = {
+        arrangements = {
           {
-            { label = 'Insert', action = { kind = 'text', text = '!' } },
-            { label = 'Hide', action = { kind = 'hide' } },
+            name = 'Test',
+            rows = {
+              {
+                { label = 'Insert', action = { kind = 'text', text = '!' } },
+                { label = 'Hide', action = { kind = 'hide' } },
+              },
+            },
           },
         },
-        layers = {},
       },
     },
     'desktop/pointing',
