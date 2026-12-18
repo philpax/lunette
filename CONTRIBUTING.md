@@ -85,6 +85,8 @@ The check catches a local referenced before its declaration (`Unknown global`) a
 
 A module's tests live in a `tests` directory beside it, never among its sources: `lua/lunette-plugins/pacing/service/tests/pacer.luau` covers `lua/lunette-plugins/pacing/service/private/pacer.luau`. Every `.luau` file directly inside a `tests` directory is a test file. Helpers shared by test files go in `tests/support/` and are required relatively, as `require './support/fixture'`. Any other file under a `tests` directory fails discovery, so a test file placed one directory too deep is reported rather than silently skipped. Scaffolding used by tests in more than one place goes in `lua/testing`, the development-only `@testing` root, and nowhere else.
 
+Each test file runs as one test in a fresh state, and the suite takes as long as its slowest file. Keep a file to about a second. Advance time with one larger `step(dt)` instead of many default frames when the code under test does not clamp the step, boot only the entries a case needs, and split a heavy file along the behaviours it covers.
+
 A test file returns a suite of named cases:
 
 ```luau

@@ -107,7 +107,7 @@ Logic tests preserve the separation from LÖVR graphics. Compositor clients use 
 
 ### Lua tests
 
-The Lua integration target runs files directly under module-local `tests/` directories in fresh states. Shared local helpers belong in `tests/support/`; cross-module scaffolding lives in `lua/testing`. The harness uses the real plugin runtime and LÖVR math with a fake native API. Unconsumed plugin failures and teardown failures fail a suite. Test discovery and harness implementation live in `crates/lunette/tests/lua/`.
+The Lua integration target runs files directly under module-local `tests/` directories in fresh states. Shared local helpers belong in `tests/support/`; cross-module scaffolding lives in `lua/testing`. The harness uses the real plugin runtime and LÖVR math with a fake native API. Unconsumed plugin failures and teardown failures fail a suite. Test discovery and harness implementation live in `crates/lunette/tests/lua/`. Each file is one test, so the suite takes as long as its slowest file.
 
 ```sh
 cargo nextest run -p lunette --test lua
