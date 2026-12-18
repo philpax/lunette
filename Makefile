@@ -39,7 +39,7 @@ confdir := $(DESTDIR)$(SYSCONFDIR)/xdg/lunette
 export LUNETTE_PREFIX = $(PREFIX)
 export LUNETTE_SYSCONFDIR = $(SYSCONFDIR)
 
-.PHONY: all build run install install-binary install-lua install-config bench-desktop check check-all check-native check-install check-format check-stylua check-headset check-headset-runtime check-codegen check-graphics check-benchmarks check-rust check-clippy check-test check-frame-trace check-definitions check-luau check-lua clean
+.PHONY: all build run install install-binary install-lua install-config bench-desktop check check-all check-native check-install check-format check-stylua check-headset check-headset-runtime check-codegen check-graphics check-benchmarks check-benchmark-layout check-benchmark-graph check-benchmark-desktop check-benchmark-offscreen check-rust check-clippy check-test check-frame-trace check-definitions check-luau check-lua clean
 
 # The generator owns the install list. It omits the testing root.
 install_manifest := $(CARGO) run -p lunette-generate-definitions -- --manifest
@@ -59,9 +59,17 @@ bench-desktop:
 # The standing checks a change in this repository can fail. check-all adds the
 # tests of the LÖVR and Luau forks, which CI runs when vendor/ or this Makefile
 # changes. .github/workflows/ci.yml runs the same targets.
-check: check-format check-install check-graphics check-rust check-benchmarks
+#
+# The checks are independent, so these run them in parallel and print each
+# one's output when it finishes. Cargo builds for one check at a time and runs
+# the checks' tests together.
+CHECKS := check-format check-install check-graphics check-rust check-benchmarks
 
-check-all: check check-native
+check:
+	@$(MAKE) --no-print-directory -j --output-sync=target $(CHECKS)
+
+check-all:
+	@$(MAKE) --no-print-directory -j --output-sync=target BENCHMARK_MODES=all $(CHECKS) check-native
 
 check-native: check-headset check-codegen
 
@@ -118,14 +126,22 @@ check-lua: check-stylua
 # Offscreen validation uses the same explicit lavapipe selection as check-graphics.
 # The recorded renderer samples BENCHMARK_MODES, natively compiled by default, and
 # the offscreen renderer and the profiler share one interpreted sample. check-all
-# and CI sample every execution mode and compare their results.
+# and CI sample every execution mode and compare their results. The benchmarks
+# are separate targets, so a parallel make runs them together.
 BENCHMARK_MODES ?= o2-native
-check-all: BENCHMARK_MODES = all
 
-check-benchmarks:
+check-benchmarks: check-benchmark-layout check-benchmark-graph check-benchmark-desktop check-benchmark-offscreen
+
+check-benchmark-layout:
 	$(CARGO) test --workspace --bench layout_compute -- --bench --smoke
+
+check-benchmark-graph:
 	$(CARGO) test -p lunette --bench graph_snapshot -- --bench --smoke
+
+check-benchmark-desktop:
 	$(CARGO) test -p lunette --bench desktop -- --smoke $(if $(filter all,$(BENCHMARK_MODES)),,--modes $(BENCHMARK_MODES))
+
+check-benchmark-offscreen:
 	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen --mode o2-interpreter --profile-output "$(abspath $(CARGO_TARGET_DIR)/desktop-profile-smoke.json)"
 
 cmake_jobs = $${CMAKE_BUILD_PARALLEL_LEVEL:-$$(nproc)}

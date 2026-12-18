@@ -86,7 +86,7 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 
 ## Testing
 
-`make check` is the standing check for a change to lunette. `make check-all` adds `make check-native`, the LÖVR and Luau forks' own tests, for a change to `vendor/` or the Makefile; CI runs those only then, and runs the rest on every change. A change confined to Lua, its documentation, or the examples runs `make check-lua` instead; a change that also touches a graphics fixture or drawing code adds `make check-graphics`. Focused commands support iteration:
+`make check` is the standing check for a change to lunette. It runs its checks in parallel and prints each one's output when that check finishes. `make check-all` adds `make check-native`, the LÖVR and Luau forks' own tests, for a change to `vendor/` or the Makefile; CI runs those only then, and runs the rest on every change. A change confined to Lua, its documentation, or the examples runs `make check-lua` instead; a change that also touches a graphics fixture or drawing code adds `make check-graphics`. Focused commands support iteration:
 
 | Command | Purpose and prerequisites |
 |---|---|
