@@ -83,7 +83,7 @@ name = "lua"
 path = "tests/lua/main.rs"
 harness = false
 
-# LÖVR's graphics state is process-global; one custom trial runs all fixtures serially.
+# LÖVR's graphics state is process-global, so a process runs its fixtures one at a time.
 # The tests require an explicitly selected software Vulkan driver, so `cargo test` leaves
 # them out and `make check-graphics` names them. A target rather than a feature keeps the
 # library's feature set, so the graphics tests share the workspace test build.

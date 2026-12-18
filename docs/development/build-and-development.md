@@ -151,7 +151,7 @@ Workspace tests run the boundary check through `make check-test` and CI. Dynamic
 
 ### Offscreen graphics tests
 
-The graphics target uses production LÖVR graphics without a window, headset, audio, filesystem, or compositor. Fixtures live under `crates/lunette/tests/graphics/fixtures/`. LÖVR modules are process-global, so the harness runs serially. Teardown must close Lua and release reachable GPU userdata before destroying native graphics.
+The graphics target uses production LÖVR graphics without a window, headset, audio, filesystem, or compositor. Fixtures live under `crates/lunette/tests/graphics/fixtures/`. LÖVR modules are process-global, so a process runs its fixtures one at a time; `make check-graphics` runs them through cargo-nextest, which gives each fixture a process. Teardown must close Lua and release reachable GPU userdata before destroying native graphics.
 
 The caller selects lavapipe explicitly; absent or hardware ICDs fail. The Nix software-driver shell sets the selection:
 

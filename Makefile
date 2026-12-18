@@ -75,8 +75,9 @@ check-install:
 	python3 crates/lunette/tests/fixtures/install.py
 
 # The caller selects Mesa lavapipe explicitly; the harness rejects an absent or hardware ICD.
+# nextest gives each fixture a process, so the fixtures render in parallel.
 check-graphics:
-	$(CARGO) test -p lunette --test graphics
+	$(CARGO) nextest run -p lunette --test graphics
 
 # Split in two because clippy builds through RUSTC_WORKSPACE_WRAPPER and shares
 # no artifacts with the tests, so CI runs the halves in parallel.

@@ -1,5 +1,6 @@
 //! Linux-only: renders offscreen fixtures through real LÖVR and software Vulkan.
-//! All GPU work belongs to one trial because LÖVR's modules are process-global.
+//! LÖVR's modules are process-global, so the trials of one process run one at a time. cargo
+//! nextest runs each trial in a process of its own, which lets the fixtures run in parallel.
 
 mod owner;
 #[path = "../lua/run.rs"]
@@ -16,64 +17,76 @@ use lunette_lovr::raw;
 
 use crate::{owner::Owner, state::Roots};
 
+/// The fixtures, each run as a trial on a fresh state. `pixels` runs after the failure fixtures
+/// in the harness trial.
+const FIXTURES: [&str; 13] = [
+    "multiview-overlay-copy",
+    "aurora-baseline",
+    "aurora-bands",
+    "aurora-onset-hues",
+    "aurora-transparency",
+    "aurora-reload",
+    "shader-specialization",
+    "ui-host",
+    "ui-uploads",
+    "buffer-data",
+    "ui-gallery",
+    "virtual-keyboard",
+    "backdrop-views",
+];
+
 fn main() -> ExitCode {
-    let arguments = Arguments::from_args();
+    let mut arguments = Arguments::from_args();
+    arguments.test_threads = Some(1);
     let roots = Roots::of_repository(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()
             .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")),
     );
-    let driver = env::var_os("VK_DRIVER_FILES")
+    let driver = software_driver();
+    let mut trials = vec![trial("harness-failure-propagation", &driver, {
+        let roots = roots.clone();
+        move || graphics_harness_failure_propagation(&roots)
+    })];
+    trials.extend(FIXTURES.into_iter().map(|module| {
+        let roots = roots.clone();
+        trial(module, &driver, move || fixture(&roots, module))
+    }));
+    libtest_mimic::run(&arguments, trials).exit_code()
+}
+
+/// A trial that fails without rendering when no software driver is selected.
+fn trial(
+    name: &str,
+    driver: &Result<(), String>,
+    run: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Trial {
+    let driver = driver.clone();
+    Trial::test(name, move || {
+        driver.and_then(|()| run()).map_err(Failed::from)
+    })
+}
+
+/// Whether the caller selected the Mesa lavapipe ICD, which the fixtures' pixels assume.
+fn software_driver() -> Result<(), String> {
+    let paths = env::var_os("VK_DRIVER_FILES")
         .or_else(|| env::var_os("VK_ICD_FILENAMES"))
         .ok_or_else(|| {
             "graphics: set VK_DRIVER_FILES to Mesa's lvp ICD JSON; no driver is selected".to_owned()
-        })
-        .and_then(|paths| {
-            for path in env::split_paths(&paths) {
-                let source = fs::read_to_string(&path)
-                    .map_err(|error| format!("graphics: ICD {}: {error}", path.display()))?;
-                if !source.contains("libvulkan_lvp") {
-                    return Err(format!(
-                        "graphics: ICD {} is not the Mesa lavapipe software driver",
-                        path.display()
-                    ));
-                }
-            }
-            if paths.is_empty() {
-                return Err("graphics: the software ICD selection is empty".to_owned());
-            }
-            Ok(())
-        });
-    libtest_mimic::run(
-        &arguments,
-        vec![Trial::test("graphics", move || {
-            driver?;
-            serial_fixtures(&roots).map_err(Failed::from)
-        })],
-    )
-    .exit_code()
-}
-
-fn serial_fixtures(roots: &Roots) -> Result<(), String> {
-    // The recovery check after the failures also renders the `pixels` fixture, so it is not
-    // listed again.
-    graphics_harness_failure_propagation(roots)?;
-    for module in [
-        "multiview-overlay-copy",
-        "aurora-baseline",
-        "aurora-bands",
-        "aurora-transparency",
-        "aurora-reload",
-        "shader-specialization",
-        "ui-host",
-        "ui-uploads",
-        "buffer-data",
-        "ui-gallery",
-        "virtual-keyboard",
-        "backdrop-views",
-    ] {
-        fixture(roots, module)?;
+        })?;
+    for path in env::split_paths(&paths) {
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("graphics: ICD {}: {error}", path.display()))?;
+        if !source.contains("libvulkan_lvp") {
+            return Err(format!(
+                "graphics: ICD {} is not the Mesa lavapipe software driver",
+                path.display()
+            ));
+        }
+    }
+    if paths.is_empty() {
+        return Err("graphics: the software ICD selection is empty".to_owned());
     }
     Ok(())
 }
