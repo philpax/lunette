@@ -6,7 +6,6 @@ local test = testing.suite()
 
 test('the configured settings start the store, and an invalid change is refused', function()
   local state = fixture.boot {
-    standard = true,
     plugins = {
       {
         definition = require('@lunette-plugins/ui/accessibility').definition,

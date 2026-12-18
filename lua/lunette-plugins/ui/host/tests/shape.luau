@@ -71,9 +71,13 @@ end)
 
 test('a ray beside a panel misses, and an unbounded projection still reports it', function()
   local target = panel(1)
-  local origin = vector.pack(5, 1.4, 0.2)
+  -- Half a panel-frame metre right of the centre, which is beyond the panel's half width but on the curved surface.
+  local origin = vector.pack(0.2 + 0.5 * target.scale, 1.4, 0.2)
   local localOrigin, localDirection = shape.localRay(target, origin, vector.pack(0, 0, -1))
   expect.equal(shape.ray(target, localOrigin, localDirection, true), nil)
+  local u, v, distance = shape.ray(target, localOrigin, localDirection, false)
+  assert(u and v and distance, 'an unbounded projection reports the hit beside the panel')
+  expect.truthy(u < 0 or u > target.width, `the hit lies outside the panel: {u}`)
 end)
 
 test('an elevated point on a panel bent away lies outside its surface', function()

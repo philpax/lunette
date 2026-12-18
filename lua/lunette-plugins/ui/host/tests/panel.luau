@@ -342,7 +342,28 @@ test('a surface answers whether a press begins a drag on a control', function()
   state.fixture:close()
 end)
 
-test('an attached panel sits on its target bottom edge, following the curve and axis', function()
+test('an attached panel hangs below a flat target, flush with its bottom edge', function()
+  local state = fixture.boot { width = 0.3, height = 0.2 }
+  local target: any = {
+    dead = false,
+    pose = lovr.math.newMat4():translate(0, 1, -1),
+    width = 0.4,
+    height = 0.3,
+  }
+  local title =
+    state.service:newPanel(state.owner, { name = 'titlebar', presentation = 'attach', target = target, height = 0.04 })
+  state.fixture:step()
+  local _, height = title:size()
+  local x, y, z = title:pose():getPosition()
+  local lift = state.service:theme().elevation.contentOffset
+  expect.near(x, 0, 1e-6, 'centred under the target')
+  expect.near(y, 1 - target.height / 2 - height / 2, 1e-6, 'the top edge meets the bottom edge')
+  expect.near(z, -1 + lift, 1e-6, 'in front of the target by the content offset')
+  title:destroy()
+  state.fixture:close()
+end)
+
+test('an attached panel stays tangent to a curved, tilted target at its bottom edge', function()
   local curved = require '@lunette-plugins/graphics/curved-surface'
   local state = fixture.boot { width = 0.3, height = 0.2 }
   local target: any = {
@@ -353,29 +374,30 @@ test('an attached panel sits on its target bottom edge, following the curve and 
     curve = 1,
     curveAxis = math.pi / 4,
   }
-  local title = state.service:newPanel(state.owner, {
-    name = 'titlebar',
-    presentation = 'attach',
-    target = target,
-    height = 0.04,
-  })
+  local title =
+    state.service:newPanel(state.owner, { name = 'titlebar', presentation = 'attach', target = target, height = 0.04 })
   state.fixture:step()
   local _, height = title:size()
   local surface = curved.surface(target.width, target.height, target.curve, target.curveAxis)
-  local expected = lovr.math
-    .mat4(target.pose)
-    :mul(curved.frame(surface, target.width / 2, target.height, 0))
-    :translate(0, -height / 2, state.service:theme().elevation.contentOffset)
-  local x, y, z = expected:getPosition()
-  local px, py, pz = title:pose():getPosition()
-  expect.near(px, x, 1e-5, 'the bottom-edge x')
-  expect.near(py, y, 1e-5, 'the bottom-edge y')
-  expect.near(pz, z, 1e-5, 'the bottom-edge z')
-  local fx, fy, fz = expected:mul(0, 0, 1, 0)
-  local tx, ty, tz = title:pose():mul(0, 0, 1, 0)
-  expect.near(tx, fx, 1e-5, 'the bottom-edge angle x')
-  expect.near(ty, fy, 1e-5, 'the bottom-edge angle y')
-  expect.near(tz, fz, 1e-5, 'the bottom-edge angle z')
+  local inverse = lovr.math.mat4(target.pose):invert()
+  local pose = title:pose()
+  -- The panel's top edge midpoint lies on the target's bottom edge midpoint, lifted off the surface.
+  local u, v, above = curved.toPanel(surface, inverse:mul(pose:mul(0, height / 2, 0)))
+  expect.near(u, target.width / 2, 1e-5, 'the top edge is at the bottom edge midpoint')
+  expect.near(v, target.height, 1e-5, 'on the target bottom edge')
+  expect.near(above, state.service:theme().elevation.contentOffset, 1e-5, 'lifted by the content offset')
+  -- The panel faces along the surface normal there, which the surface's own tangents determine.
+  local function at(du: number, dv: number): vector
+    local px, py, pz =
+      lovr.math.mat4(target.pose):mul(curved.frame(surface, target.width / 2 + du, target.height + dv, 0)):getPosition()
+    return vector.pack(px, py, pz)
+  end
+  local step = 1e-4
+  local right = at(step, 0) - at(-step, 0)
+  local down = at(0, step) - at(0, -step)
+  local facing = vector.normalize(vector.cross(down, right))
+  local fx, fy, fz = pose:mul(0, 0, 1, 0)
+  expect.near(vector.dot(vector.pack(fx, fy, fz), facing), 1, 1e-4, 'the panel faces along the surface normal')
   title:destroy()
   state.fixture:close()
 end)

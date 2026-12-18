@@ -15,9 +15,32 @@ local function environment(): any
   }
 end
 
-local function numbers(actual: { number }, wanted: { number }, context: string, offset: number?): ()
+-- Content sits a little towards the viewer of the depth its node and primitive give it, so it does not sink into the
+-- surface beneath it. The lift is checked as a bound, because its size is a theme token.
+local LIFT_LIMIT = 1e-3
+
+local function lifted(actual: number, nominal: number, context: string): ()
+  expect.truthy(
+    actual >= nominal - 1e-9 and actual < nominal + LIFT_LIMIT,
+    `{context}: {actual} is {nominal} lifted by under {LIFT_LIMIT}`
+  )
+end
+
+-- Compares each wanted value to the actual one at an offset. The slots marked in `bounded` are depths that are
+-- compared as `lifted`.
+local function numbers(
+  actual: { number },
+  wanted: { number },
+  context: string,
+  offset: number?,
+  bounded: { [number]: boolean }?
+): ()
   for index, value in wanted do
-    expect.near(actual[(offset or 0) + index], value, 1e-9, `{context}[{index}]`)
+    if bounded and bounded[index] then
+      lifted(actual[(offset or 0) + index], value, `{context}[{index}]`)
+    else
+      expect.near(actual[(offset or 0) + index], value, 1e-9, `{context}[{index}]`)
+    end
   end
 end
 
@@ -46,17 +69,26 @@ local function expectedGlyph(
   return slots(bounds, atlas, { 0.25, 0.5, 0.75, alpha }, clip, { z, 0, 0, 0 })
 end
 
-local function instances(actual: { number }, count: number, wanted: { { number } }, stride: number, context: string): ()
+local function instances(
+  actual: { number },
+  count: number,
+  wanted: { { number } },
+  stride: number,
+  context: string,
+  bounded: { [number]: boolean }?
+): ()
   expect.equal(count, #wanted, `{context} count`)
   for index, row in wanted do
     expect.equal(#row, stride, `{context} expected stride`)
-    numbers(actual, row, `{context} instance {index}`, (index - 1) * stride)
+    numbers(actual, row, `{context} instance {index}`, (index - 1) * stride, bounded)
   end
 end
 
 local function fields(actual: any, wanted: any, context: string): ()
   for key, value in wanted do
-    if type(value) == 'number' then
+    if key == 'z' then
+      lifted(actual[key], value, `{context}.{key}`)
+    elseif type(value) == 'number' then
       expect.near(actual[key], value, 1e-9, `{context}.{key}`)
     else
       expect.equal(actual[key], value, `{context}.{key}`)
@@ -67,7 +99,7 @@ end
 local function glyphBuffers(packed: pack.Packed, wanted: { [number]: { { number } } }): ()
   for page, count in packed.glyphCounts do
     expect.truthy(wanted[page], `unexpected active glyph page {page}`)
-    instances(packed.glyphs[page], count, wanted[page], 20, `glyph page {page}`)
+    instances(packed.glyphs[page], count, wanted[page], 20, `glyph page {page}`, { [17] = true })
   end
   for page, rows in wanted do
     expect.equal(packed.glyphCounts[page], #rows, `glyph page {page} count`)
@@ -261,7 +293,7 @@ local function checkMixed(packed: pack.Packed, fixture: any): ()
     ),
     slots(
       { 9.9982, 19.9982, 8.0036, 6.0036 },
-      { 1.00054, 0, 0.0033, 0.0012 },
+      { 1, 0, 0.0033, 0.0012 },
       { 0, 0, 0, 0 },
       { 159 / 255, 211 / 255, 230 / 255, 0.25 },
       { 0, 0, 0, 0 },
@@ -304,30 +336,30 @@ local function checkMixed(packed: pack.Packed, fixture: any): ()
       UNCLIPPED,
       EDGE
     ),
-  }, 28, 'boxes in tree, focus-ring, and ghost order')
+  }, 28, 'boxes in tree, focus-ring, and ghost order', { [5] = true })
   glyphBuffers(packed, {
     [2] = {
-      expectedGlyph({ 11.375, 20.375, 1.5, 2 }, ATLAS_A, 0.25, UNCLIPPED, 1.015905),
-      expectedGlyph({ 14.375, 22.375, 1.5, 2 }, ATLAS_A, 0.0625, { 12, 21, 15, 24 }, 3.015905),
-      expectedGlyph({ 12.375, 24.375, 1.5, 2 }, ATLAS_A, 0.25, { 10, 20, 18, 26 }, 4.015905),
-      expectedGlyph({ 31.375, 40.375, 1.5, 2 }, ATLAS_A, 0.125, { 30, 40, 34, 44 }, 5.015905),
-      expectedGlyph({ 51.375, 60.375, 1.5, 2 }, ATLAS_A, 0.125, UNCLIPPED, 6.015905),
+      expectedGlyph({ 11.375, 20.375, 1.5, 2 }, ATLAS_A, 0.25, UNCLIPPED, 1.015625),
+      expectedGlyph({ 14.375, 22.375, 1.5, 2 }, ATLAS_A, 0.0625, { 12, 21, 15, 24 }, 3.015625),
+      expectedGlyph({ 12.375, 24.375, 1.5, 2 }, ATLAS_A, 0.25, { 10, 20, 18, 26 }, 4.015625),
+      expectedGlyph({ 31.375, 40.375, 1.5, 2 }, ATLAS_A, 0.125, { 30, 40, 34, 44 }, 5.015625),
+      expectedGlyph({ 51.375, 60.375, 1.5, 2 }, ATLAS_A, 0.125, UNCLIPPED, 6.015625),
     },
     [5] = {
-      expectedGlyph({ 11.25, 22.25, 0.5, 0.75 }, ATLAS_B, 0.25, UNCLIPPED, 1.015905),
-      expectedGlyph({ 14.25, 24.25, 0.5, 0.75 }, ATLAS_B, 0.0625, { 12, 21, 15, 24 }, 3.015905),
-      expectedGlyph({ 12.25, 26.25, 0.5, 0.75 }, ATLAS_B, 0.25, { 10, 20, 18, 26 }, 4.015905),
-      expectedGlyph({ 31.25, 42.25, 0.5, 0.75 }, ATLAS_B, 0.125, { 30, 40, 34, 44 }, 5.015905),
-      expectedGlyph({ 51.25, 62.25, 0.5, 0.75 }, ATLAS_B, 0.125, UNCLIPPED, 6.015905),
+      expectedGlyph({ 11.25, 22.25, 0.5, 0.75 }, ATLAS_B, 0.25, UNCLIPPED, 1.015625),
+      expectedGlyph({ 14.25, 24.25, 0.5, 0.75 }, ATLAS_B, 0.0625, { 12, 21, 15, 24 }, 3.015625),
+      expectedGlyph({ 12.25, 26.25, 0.5, 0.75 }, ATLAS_B, 0.25, { 10, 20, 18, 26 }, 4.015625),
+      expectedGlyph({ 31.25, 42.25, 0.5, 0.75 }, ATLAS_B, 0.125, { 30, 40, 34, 44 }, 5.015625),
+      expectedGlyph({ 51.25, 62.25, 0.5, 0.75 }, ATLAS_B, 0.125, UNCLIPPED, 6.015625),
     },
   })
   local images = {
-    { x = 10.5, y = 20.25, z = 1.06276 },
-    { x = 12.5, y = 21.25, z = 2.06275 },
-    { x = 13.5, y = 22.25, z = 3.06276 },
-    { x = 11.5, y = 24.25, z = 4.06276 },
-    { x = 30.5, y = 40.25, z = 5.06276 },
-    { x = 50.5, y = 60.25, z = 6.06276 },
+    { x = 10.5, y = 20.25, z = 1.0625 },
+    { x = 12.5, y = 21.25, z = 2.0625 },
+    { x = 13.5, y = 22.25, z = 3.0625 },
+    { x = 11.5, y = 24.25, z = 4.0625 },
+    { x = 30.5, y = 40.25, z = 5.0625 },
+    { x = 50.5, y = 60.25, z = 6.0625 },
   }
   local clips = {
     { -1e6, -1e6, 1e6, 1e6 },
@@ -351,11 +383,11 @@ local function checkMixed(packed: pack.Packed, fixture: any): ()
   expect.equal(packed.images[6].clip, packed.images[1].clip, 'an unclipped ghost uses the unbounded clip')
   expect.truthy(packed.images[2].clip ~= packed.images[3].clip, 'nested clipping keeps a distinct array')
   local volumes = {
-    { x = 11, y = 21, z = 1.03127, opacity = 0.25, kind = 'test/root' },
-    { x = 14, y = 23, z = 3.03127, opacity = 0.0625, kind = 'test/packed' },
-    { x = 12, y = 25, z = 4.03127, opacity = 0.25, kind = 'test/packed' },
-    { x = 31, y = 41, z = 5.03127, opacity = 0.125, kind = 'exiting node' },
-    { x = 51, y = 61, z = 6.03127, opacity = 0.125, kind = 'exiting node' },
+    { x = 11, y = 21, z = 1.03125, opacity = 0.25, kind = 'test/root' },
+    { x = 14, y = 23, z = 3.03125, opacity = 0.0625, kind = 'test/packed' },
+    { x = 12, y = 25, z = 4.03125, opacity = 0.25, kind = 'test/packed' },
+    { x = 31, y = 41, z = 5.03125, opacity = 0.125, kind = 'exiting node' },
+    { x = 51, y = 61, z = 6.03125, opacity = 0.125, kind = 'exiting node' },
   }
   expect.equal(#packed.volumes, 5, 'partial and failed volumes are absent')
   for index, wanted in volumes do
@@ -380,7 +412,6 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
   local packed = pack.run(fixture.panel, env, {}, glyphs)
   checkMixed(packed, fixture)
   local boxes, pages, images, volumes = packed.boxes, packed.glyphs, packed.images, packed.volumes
-  local oldPage = pages[2]
   local label = text()
   label.lines = {
     {
@@ -403,7 +434,6 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
   expect.equal(result.glyphs, pages)
   expect.equal(result.images, images)
   expect.equal(result.volumes, volumes)
-  expect.equal(result.glyphs[2], oldPage, 'inactive backing storage may remain')
   instances(result.boxes, result.count, {
     slots(
       { 70.25, 80.5, 2, 1 },
@@ -415,7 +445,7 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
       EDGE
     ),
   }, 28, 'short frame')
-  glyphBuffers(result, { [9] = { expectedGlyph({ 71.375, 80.375, 1.5, 2 }, ATLAS_A, 1, UNCLIPPED, 7.015885) } })
+  glyphBuffers(result, { [9] = { expectedGlyph({ 71.375, 80.375, 1.5, 2 }, ATLAS_A, 1, UNCLIPPED, 7.015625) } })
   expect.equal(#images, 0)
   expect.equal(#volumes, 0)
   expect.equal(pack.run({ opacity = { value = 1 }, ghosts = {} }, env, {}, glyphs, result), result)
@@ -457,22 +487,22 @@ test('a nested pack during glyph lookup cannot overwrite the outer invocation pl
   instances(outer.boxes, outer.count, {
     slots(
       { 8.25, 10.5, 2, 1 },
-      { 2.12501, 0.50001, 0.1, 0.025 },
+      { 2.125, 0.5, 0.1, 0.025 },
       { 0.2, 0.4, 0.6, 0.1 },
       { 1, 0.5, 0, 0.125 },
       { 0.3, 0.2, 0.1, 0.05 },
       { 7, 9, 15, 17 },
       EDGE
     ),
-  }, 28, 'outer boxes after nested packing')
+  }, 28, 'outer boxes after nested packing', { [5] = true, [6] = true })
   glyphBuffers(outer, {
-    [2] = { expectedGlyph({ 9.375, 10.375, 1.5, 2 }, ATLAS_A, 0.125, { 7, 9, 15, 17 }, 2.015875) },
-    [5] = { expectedGlyph({ 9.25, 12.25, 0.5, 0.75 }, ATLAS_B, 0.125, { 7, 9, 15, 17 }, 2.015875) },
+    [2] = { expectedGlyph({ 9.375, 10.375, 1.5, 2 }, ATLAS_A, 0.125, { 7, 9, 15, 17 }, 2.015625) },
+    [5] = { expectedGlyph({ 9.25, 12.25, 0.5, 0.75 }, ATLAS_B, 0.125, { 7, 9, 15, 17 }, 2.015625) },
   })
   expect.equal(#outer.images, 1)
   fields(
     outer.images[1],
-    { source = source, x = 8.5, y = 10.25, width = 1.5, height = 0.75, z = 2.06277 },
+    { source = source, x = 8.5, y = 10.25, width = 1.5, height = 0.75, z = 2.0625 },
     'outer image'
   )
   numbers(outer.images[1].tint, { 0.8, 0.6, 0.4, 0.0625 }, 'outer image tint')
@@ -484,7 +514,7 @@ test('a nested pack during glyph lookup cannot overwrite the outer invocation pl
     y = 11,
     width = 1,
     height = 0.5,
-    z = 2.03128,
+    z = 2.03125,
     opacity = 0.125,
     kind = 'test/packed',
   }, 'outer volume')

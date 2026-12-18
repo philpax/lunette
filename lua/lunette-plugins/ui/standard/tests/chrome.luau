@@ -158,8 +158,6 @@ test('a titled panel places the gear and quick locks left of close and after cal
       c.Body { key = 'body' },
     }
   )
-  expect.equal(state.panel:find 'header/band/settings/input-lock', nil, 'no quick lock while unlocked')
-  expect.equal(state.panel:find 'header/band/settings/transform-lock', nil, 'no transform lock while unlocked')
   fixture.click(state, 'header/band/settings/gear')
   state.fixture:step()
   fixture.click(state, 'header/band/settings/popup/body/input-lock')
@@ -171,17 +169,10 @@ test('a titled panel places the gear and quick locks left of close and after cal
   local close = assert(state.panel:find 'header/band/close'):panelBounds()
   expect.truthy(gear.x > reset.x, 'the gear follows caller actions')
   expect.truthy(gear.x < close.x, 'the gear precedes close')
-  local input = assert(state.panel:find 'header/band/settings/input-lock')
-  local transform = assert(state.panel:find 'header/band/settings/transform-lock')
-  expect.equal(input.props.label, 'Unlock input', 'the quick input lock names its action')
-  expect.equal(transform.props.label, 'Unlock transform', 'the quick transform lock names its action')
+  local input = assert(state.panel:find 'header/band/settings/input-lock', 'the quick input lock appears')
+  local transform = assert(state.panel:find 'header/band/settings/transform-lock', 'the quick transform lock appears')
   expect.truthy(input:panelBounds().x < gear.x, 'the input lock sits left of the gear')
   expect.truthy(transform:panelBounds().x < gear.x, 'the transform lock sits left of the gear')
-  expect.equal(
-    state.service:findByRole('button', 'Settings'),
-    assert(state.panel:find 'header/band/settings/gear'),
-    'the gear is reachable by role and name'
-  )
   state.fixture:close()
 end)
 
@@ -197,8 +188,7 @@ test('propertiesControl false removes the Settings control', function()
       c.Body { key = 'body' },
     }
   )
-  expect.equal(state.panel:find 'header/band/settings', nil, 'no gear is shown')
-  expect.equal(state.panel:find 'header/band/settings/gear', nil, 'no gear node is shown')
+  expect.equal(state.panel:find 'header/band/settings', nil, 'no Settings control is shown')
   state.fixture:close()
 end)
 

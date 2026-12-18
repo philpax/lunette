@@ -32,9 +32,9 @@ test('toasts show up to the visible limit, queue the rest, and leave after their
   end
   expect.equal(titles(service), 'one,two')
   expect.equal(service:inspect().state.queued, 1)
-  for _ = 1, 70 do
-    state.fixture:step(0.016)
-  end
+  state.fixture:step(0.6)
+  expect.equal(titles(service), 'one,two', 'the toasts stay until their timeout')
+  state.fixture:step(0.6)
   expect.equal(titles(service), 'three', 'the first two timed out and the queued one took their place')
   expect.equal(#service.history:get(), 3, 'the history keeps every notification')
   state.fixture:close()
@@ -43,9 +43,7 @@ end)
 test('a toast with no timeout stays until it is dismissed', function()
   local state, service, owner = boot()
   local handle = service:notify(owner, { title = 'update', timeout = 0 })
-  for _ = 1, 120 do
-    state.fixture:step(0.016)
-  end
+  state.fixture:step(2)
   expect.equal(titles(service), 'update', 'the toast stays')
   handle:dismiss()
   expect.truthy(handle.dead)
@@ -81,13 +79,9 @@ test('the accessibility timing lengthens toasts, and each notification is announ
   expect.equal(heard[1].text, 'saved. The layout is saved.', 'the announcement reads the title and body')
   expect.equal(heard[1].politeness, 'polite')
   expect.equal(heard[2].politeness, 'assertive', 'an error interrupts')
-  for _ = 1, 70 do
-    state.fixture:step(0.016)
-  end
+  state.fixture:step(1.1)
   expect.equal(titles(service), 'saved,failed', 'the doubled timing keeps the toasts past one second')
-  for _ = 1, 70 do
-    state.fixture:step(0.016)
-  end
+  state.fixture:step(1.1)
   expect.equal(titles(service), '', 'the toasts leave after two seconds')
   state.fixture:close()
 end)

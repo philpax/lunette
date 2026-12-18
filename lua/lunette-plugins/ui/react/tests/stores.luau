@@ -44,6 +44,14 @@ local function counted<T>(initial: T): any
   return { store = store, counts = counts }
 end
 
+-- One booted session serves every combination of a case, with a new panel after one that ended.
+local function livePanel(state: fixture.State): ()
+  if state.panel.dead then
+    state.panel =
+      state.service:newPanel(state.owner, { name = 'host-test', pose = lovr.math.newMat4():translate(0, 1.5, -1) })
+  end
+end
+
 local function text(state: fixture.State): string?
   local node = state.panel:find ''
   return if node then node.props.text else nil
@@ -197,7 +205,7 @@ test('store updates between reading and subscribing reach the next render', func
   state.fixture:close()
 end)
 
-test('store notifications and value equality retain their existing rules', function()
+test('an unchanged store snapshot adds no render, and a notification renders even for an unchanged value', function()
   local state = boot()
   local initial = { value = 1 }
   local source = ui.store(initial)
@@ -323,10 +331,13 @@ test('an earlier effect changing a store cannot leave the rendered snapshot stal
 end)
 
 test('teardown during subscribe immediately releases the returned subscription', function()
+  local state = boot()
+  local ended: { any } = {}
   for _, destroyPanel in { false, true } do
     for _, cleanupFails in { false, true } do
-      local state = boot()
+      livePanel(state)
       local value = counted(1)
+      table.insert(ended, value)
       local reads = 0
       local handle: ui.MountHandle? = nil
       local store = {
@@ -363,17 +374,22 @@ test('teardown during subscribe immediately releases the returned subscription',
       expect.equal(value.counts.cleanupCalls, 1, 'the returned cleanup runs exactly once')
       expect.equal(reads, 1, 'the snapshot is not read after teardown')
       assert(handle):unmount()
-      state.fixture:close()
-      expect.equal(value.counts.cleanupCalls, 1, 'later teardown does not repeat the cleanup')
     end
+  end
+  state.fixture:close()
+  for _, value in ended do
+    expect.equal(value.counts.cleanupCalls, 1, 'later teardown does not repeat the cleanup')
   end
 end)
 
 test('teardown during the previous unsubscribe does not acquire a replacement', function()
+  local state = boot()
+  local ended: { any } = {}
   for _, destroyPanel in { false, true } do
     for _, cleanupFails in { false, true } do
-      local state = boot()
+      livePanel(state)
       local first, second = counted(1), counted(2)
+      table.insert(ended, first)
       local handle: ui.MountHandle? = nil
       local reads = 0
       local firstStore = {
@@ -424,9 +440,11 @@ test('teardown during the previous unsubscribe does not acquire a replacement', 
       expect.equal(second.counts.cleanupCalls, 0)
       expect.equal(reads, 1, 'the replacement snapshot is not read after teardown')
       assert(handle):unmount()
-      state.fixture:close()
-      expect.equal(first.counts.cleanupCalls, 1, 'later teardown does not repeat the previous cleanup')
     end
+  end
+  state.fixture:close()
+  for _, first in ended do
+    expect.equal(first.counts.cleanupCalls, 1, 'later teardown does not repeat the previous cleanup')
   end
 end)
 

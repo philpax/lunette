@@ -641,12 +641,12 @@ test('traversal walks past the rows a scroll view has materialised, scrolling th
   local host = state.service
   expect.truthy(host:nextPanel(), 'traversal enters the panel')
   state.fixture:step()
-  -- The view first materialises a few rows past its edge; walking further needs the rows that scrolling creates.
-  for _ = 1, 60 do
+  -- The view first materialises seven rows; walking more than twice that far needs the rows that scrolling creates.
+  for _ = 1, 16 do
     expect.truthy(host:navigate 'next', 'each step finds another row')
     state.fixture:step()
   end
-  local row = assert(state.panel:find 'body/items/row-61/button/face', 'the sixty-first row exists')
+  local row = assert(state.panel:find 'body/items/row-17/button/face', 'the seventeenth row exists')
   expect.truthy(row.state.focused, 'and holds focus')
   local view = assert(state.panel:find 'body/items')
   local box, area = row:panelBounds(), view:panelBounds()

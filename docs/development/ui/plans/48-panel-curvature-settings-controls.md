@@ -308,7 +308,7 @@ Add an optional final `git log --oneline` review to confirm the slices are coher
   - `a content node on an input-locked panel takes no focus and a focused one is blurred`: `focus.order` excludes content and `setLocked(true)` drops `panel.focused`.
   - `a scroll over locked content does not scroll it, and a trigger press on the locked header still starts a spatial grab`: the scroll bypass and `input.grabs` fallback are pinned.
   - `a content press in flight when the lock engages is cancelled and never activates`.
-  - New `ui/host/tests/touch.luau` `a touch press on locked content captures nothing and never activates`.
+  - New `ui/host/tests/host.luau` `a fingertip pushed into content on an input-locked panel never activates it`.
   - `a transform-locked toolkit panel refuses a grab and resize but its owner can pose and size`.
   - The UI host surface `transformLocked` updates on toggle.
 - Standard UI:
@@ -403,7 +403,7 @@ The shared maths is unit-tested in `graphics/tests/curved-surface.luau` and thro
 - AC.2: `settings.luau` `the Settings popup contains bend, axis, and both locks`, `the Settings menu is absent while closed and after a press outside`.
 - AC.3: `ui/standard/tests/curvature.luau`; `ui/standard/tests/chrome.luau` `the bend slider bends the panel`, `the axis slider turns the bend`, `a numeric entry sets the bend and the axis keeps the arc`, `an out-of-range numeric entry is clamped on submit`, `a press outside the curve popup closes it`, and `closing the popup reverts an uncommitted edit`.
 - AC.4: `settings.luau` `the quick locks and the Settings toggles share state` and `the gear commits on release and toggles on press, and a dismissed preview writes nothing` (toggle, step, re-read active/semantics).
-- AC.5: `ui/host/tests/input.luau` `an input-locked toolkit panel blocks content but keeps the header and Settings overlay usable`, `a content press in flight when the lock engages is cancelled`, `a scroll over locked content does not scroll it, and a trigger press on the locked header still starts a spatial grab`; new `ui/host/tests/touch.luau` `a touch press on locked content captures nothing and never activates`; `ui/host/tests/focus.luau` `a content node on an input-locked panel takes no focus and a focused one is blurred`.
+- AC.5: `ui/host/tests/input.luau` `an input-locked toolkit panel blocks content but keeps the header and Settings overlay usable`, `a content press in flight when the lock engages is cancelled`, `a scroll over locked content does not scroll it, and a trigger press on the locked header still starts a spatial grab`; new `ui/host/tests/host.luau` `a fingertip pushed into content on an input-locked panel never activates it`; `ui/host/tests/focus.luau` `a content node on an input-locked panel takes no focus and a focused one is blurred`.
 - AC.6: `decorations/tests/controls.luau` `the input lock keeps the titlebar and Settings usable`.
 - AC.7: `interaction/pointers/tests/locks.luau` `a transform-locked panel refuses grip and trigger grabs while content input still works`, `a two-handed resize of a transform-locked panel is refused`, `a grab in flight ends when the panel is transform-locked`; `ui/host/tests/input.luau` `a transform-locked toolkit panel refuses a grab and resize but its owner can pose and size`; `window/placement` `rule placement still positions a transform-locked panel`.
 - AC.8: `interaction/pointers/tests/locks.luau` `an input-locked panel still permits a spatial grab`, `a transform-locked panel leaves its content interactive`.

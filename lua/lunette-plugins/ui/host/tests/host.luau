@@ -104,8 +104,9 @@ test('a composite re-expands when its state changes', function()
 end)
 
 -- Pushes a tracked right fingertip into a button and back, and returns the activations and the log. `place` puts the
--- fingertip where the case reads it from, given the skeleton's index fingertip joint.
-local function pushFingertip(place: (fixture.State, { number }, vector) -> ()): (number, { string })
+-- fingertip where the case reads it from, given the skeleton's index fingertip joint. `locked` locks the panel's
+-- content input first.
+local function pushFingertip(place: (fixture.State, { number }, vector) -> (), locked: boolean?): (number, { string })
   local log: { string } = {}
   local activations = 0
   local state = fixture.boot {
@@ -126,6 +127,9 @@ local function pushFingertip(place: (fixture.State, { number }, vector) -> ()): 
       }),
     })
   )
+  if locked then
+    state.panel:setLocked(true)
+  end
   local node = assert(state.panel:find 'go')
   local bounds = node:panelBounds()
   local width, height = state.panel:size()
@@ -158,6 +162,16 @@ test('a tracked fingertip pushed into a node presses and activates it', function
     tip[1], tip[2], tip[3] = point:unpack()
   end)
   expect.equal(activations, 1, `one activation: {table.concat(log, ' ')}`)
+end)
+
+test('a fingertip pushed into content on an input-locked panel never activates it', function()
+  local activations, log = pushFingertip(function(_state: fixture.State, tip: { number }, point: vector): ()
+    tip[1], tip[2], tip[3] = point:unpack()
+  end, true)
+  expect.equal(activations, 0, `no activation: {table.concat(log, ' ')}`)
+  for _, entry in log do
+    expect.falsy(string.find(entry, 'press', 1, true), `the locked content takes no press: {entry}`)
+  end
 end)
 
 test("the runtime's poke pose is preferred to the skeleton's fingertip", function()
