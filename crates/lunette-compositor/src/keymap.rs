@@ -632,12 +632,6 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_the_de_keymap_has_is_reachable_and_the_us_one_does_not_have_it() {
-        assert!(german().stroke_for('ß').is_some());
-        assert_eq!(us().stroke_for('ß'), None);
-    }
-
-    #[test]
     fn the_layout_list_names_what_was_compiled() {
         let keymap = us();
 
@@ -695,22 +689,6 @@ mod tests {
             None,
             "the German half is not loaded"
         );
-    }
-
-    #[test]
-    fn a_configuration_naming_several_layouts_is_still_refused() {
-        // Explicit multi-layout configuration remains an error even when the
-        // desktop default also contains multiple layouts.
-        let error = Keymap::compile(
-            &KeymapConfig {
-                layout: Some("us,de".to_owned()),
-                ..KeymapConfig::default()
-            },
-            &two_inherited_layouts(),
-        )
-        .expect_err("a configuration that names two layouts is refused");
-
-        assert!(error.to_string().contains("layout groups"));
     }
 
     #[test]

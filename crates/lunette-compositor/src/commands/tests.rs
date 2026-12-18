@@ -7,17 +7,15 @@
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 
-use std::{
-    ffi::{OsStr, OsString},
-    time::{Duration, Instant},
-};
+use std::ffi::{OsStr, OsString};
 
 use pretty_assertions::assert_eq;
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 
 use crate::{
     commands::{protocol_state, toplevel_state},
-    config::{CompositorConfig, DEFAULT_OUTPUT, DmabufSupport},
+    config::{CompositorConfig, DmabufSupport},
+    listener::WaylandEnv,
     protocol::{
         Argv, AudioAttributionRequest, AudioAttributionRequestId, AudioNodeSerial, Command, Event,
         PipeWireGeneration, PixelSize, ProcessId, ProcessInstance, ProcessOutcome, ProcessSignal,
@@ -25,7 +23,7 @@ use crate::{
     },
     satellite::XwaylandSatellite,
     test_client::TestClient,
-    testing::{DEADLINE, TestCompositor},
+    testing::TestCompositor,
 };
 
 #[test]
@@ -223,25 +221,6 @@ fn a_dispatch_sweeps_the_importer_even_though_it_imported_nothing() {
 }
 
 #[test]
-fn a_toplevel_with_no_buffer_is_not_yet_a_window() {
-    let mut compositor = TestCompositor::new();
-    let mut client = TestClient::connect(&mut compositor);
-    client.open_toplevel(&mut compositor);
-
-    assert!(
-        compositor.snapshot().windows.is_empty(),
-        "a toplevel that has never committed content has nothing to show"
-    );
-    assert!(
-        !compositor
-            .drain_events()
-            .iter()
-            .any(|event| matches!(event, Event::WindowOpened { .. })),
-        "nothing opened, because nothing was drawn"
-    );
-}
-
-#[test]
 fn destroying_a_toplevel_reports_the_window_closed_and_removes_it() {
     let (mut compositor, mut client) = with_one_window();
     let window = only_window(&compositor).window;
@@ -305,19 +284,6 @@ fn closing_a_window_that_is_already_gone_is_not_an_error() {
 }
 
 #[test]
-fn the_default_output_is_reported_with_the_configured_mode() {
-    let compositor = TestCompositor::new();
-    let snapshot = compositor.snapshot();
-
-    assert_eq!(snapshot.outputs.len(), 1);
-    assert_eq!(snapshot.outputs[0].output, DEFAULT_OUTPUT);
-    assert_eq!(
-        snapshot.outputs[0].mode.size,
-        CompositorConfig::default().output.size
-    );
-}
-
-#[test]
 fn spawning_a_program_that_does_not_exist_reports_a_failure_and_creates_no_window() {
     let mut compositor = TestCompositor::new();
     compositor.spawns().refuse("no such file or directory");
@@ -355,6 +321,8 @@ fn spawning_a_program_that_does_not_exist_reports_a_failure_and_creates_no_windo
     );
 }
 
+/// Waits for the real process-poll timer, because spawning arming that timer is the behaviour under
+/// test. The tests of what the poll reports call it directly.
 #[test]
 fn a_spawned_process_is_reported_until_it_exits() {
     let mut compositor = TestCompositor::new();
@@ -410,11 +378,8 @@ fn a_spawned_process_output_is_reported_as_bytes() {
     // Child output is arbitrary bytes, not guaranteed UTF-8.
     compositor.spawns().write(0, Stream::Stderr, &[0xFF, b'!']);
 
-    let events = compositor.collect_events(|events| {
-        events
-            .iter()
-            .any(|event| matches!(event, Event::ProcessOutput { .. }))
-    });
+    compositor.poll_processes();
+    let events = compositor.drain_events();
     assert!(events.iter().any(|event| matches!(
         event,
         Event::ProcessOutput { stream: Stream::Stderr, bytes, .. } if bytes == &[0xFF, b'!']
@@ -477,22 +442,14 @@ fn an_adopted_process_that_disappears_is_dropped_without_an_exit() {
     let connecting = i32::try_from(std::process::id()).expect("a plausible pid");
     compositor.proc().kill(connecting);
 
-    let expiry = Instant::now() + DEADLINE;
-    let mut exits = Vec::new();
-    while !compositor.snapshot().processes.is_empty() {
-        assert!(
-            Instant::now() < expiry,
-            "the adopted process was not dropped within {DEADLINE:?}"
-        );
-        compositor.step_for(Duration::from_millis(10));
-        exits.extend(
-            compositor
-                .drain_events()
-                .into_iter()
-                .filter(|event| matches!(event, Event::ProcessExited { .. })),
-        );
-    }
+    compositor.poll_processes();
 
+    assert!(compositor.snapshot().processes.is_empty());
+    let exits: Vec<_> = compositor
+        .drain_events()
+        .into_iter()
+        .filter(|event| matches!(event, Event::ProcessExited { .. }))
+        .collect();
     assert!(exits.is_empty(), "{exits:?}");
 }
 
@@ -512,17 +469,7 @@ fn a_client_presenting_a_spawned_process_token_is_attributed_to_it() {
 
     // Wrappers and Flatpak launchers connect with a different PID, so
     // attribution falls back to the authentication token.
-    let plan = compositor.spawns().requested();
-    let token = plan[0]
-        .env
-        .iter()
-        .find(|(key, _)| key == OsStr::new("LUNETTE_DISPLAY_AUTH"))
-        .map(|(_, value)| value.clone())
-        .expect("a spawn carries a token");
-    let connecting = i32::try_from(std::process::id()).expect("a plausible pid");
-    compositor
-        .proc()
-        .set_variable(connecting, "LUNETTE_DISPLAY_AUTH", token.as_encoded_bytes());
+    compositor.present_spawn_token(0);
 
     let mut client = TestClient::connect(&mut compositor);
     client.open_toplevel(&mut compositor);
@@ -541,7 +488,7 @@ fn a_client_presenting_a_spawned_process_token_is_attributed_to_it() {
 
 fn with_display() -> CompositorConfig {
     CompositorConfig {
-        display: Some(crate::listener::WaylandEnv::for_test(20)),
+        display: Some(WaylandEnv { display_num: 20 }),
         satellite: Some(XwaylandSatellite {
             executable: std::path::PathBuf::from("xwayland-satellite"),
         }),

@@ -642,7 +642,10 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::testing::{ImportLog, recording_importer};
+    use crate::{
+        protocol::{Argv, ProcessId, ProcessSignal, SpawnRequest},
+        testing::{FakeInspector, FakeSpawner, ImportLog, SpawnLog, recording_importer},
+    };
 
     fn test_compositor_thread() -> CompositorHandle {
         spawn_with(
@@ -809,13 +812,49 @@ mod tests {
         compositor.shutdown().expect("the thread stops cleanly");
     }
 
+    /// Dropping the handle closes the command channel, which stops the loop. The
+    /// loop's state goes with it, and a managed child is asked to stop when its
+    /// registry is dropped, so the child's termination shows the thread has stopped.
     #[test]
-    fn dropping_the_handle_stops_the_thread() {
-        let compositor = test_compositor_thread();
-        let snapshots = compositor.snapshots().clone();
+    fn dropping_the_handle_stops_the_thread_and_ends_the_children_it_owned() {
+        let spawns = SpawnLog::default();
+        let compositor = spawn_with(
+            CompositorConfig::default(),
+            None,
+            recording_importer(ImportLog::default()),
+            Box::new(FakeSpawner {
+                log: spawns.clone(),
+            }),
+            Box::new(FakeInspector::default()),
+            PanicPolicy::Unwind,
+        )
+        .expect("the compositor thread starts");
+        compositor
+            .commands()
+            .try_send(Command::Spawn(SpawnRequest {
+                process: ProcessId::new(1).expect("non-zero"),
+                argv: Argv::new("wrapper", Vec::new()),
+                env: Vec::new(),
+                cwd: None,
+                output: None,
+                xwayland: false,
+            }))
+            .expect("the queue has room");
+        wait_until("the thread started the child", || spawns.pid(0).is_some());
+
         drop(compositor);
 
-        assert_eq!(snapshots.load().generation.get(), 1);
+        wait_until("the stopped thread asked its child to stop", || {
+            spawns.signals(0) == [ProcessSignal::Terminate]
+        });
+    }
+
+    fn wait_until(what: &str, ready: impl Fn() -> bool) {
+        let deadline = Instant::now() + DEADLINE;
+        while !ready() {
+            assert!(Instant::now() < deadline, "{what} did not happen in time");
+            thread::yield_now();
+        }
     }
 
     #[test]

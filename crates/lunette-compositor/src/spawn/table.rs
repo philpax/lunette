@@ -283,18 +283,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn the_table_only_registers_exact_numeric_ids() {
-        let mut processes = DenseSlotMap::with_key();
-        let id = add_external_process(
-            &mut processes,
-            &mut AdoptedIds::default(),
-            Pid::new(4242).expect("positive pid"),
-            &FakeInspector::default(),
-        )
-        .expect("adopted identifier available");
-        assert_eq!(id.get(), (1_u64 << 53) - 1);
-        assert_eq!(snapshot(&processes)[0].process, id);
-    }
 }

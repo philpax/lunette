@@ -43,8 +43,8 @@ use crate::{
         Stream,
     },
     spawn::{
-        AdoptedIds, ChildProcess, Liveness, ProcessInspector, ProcessSpawner, SpawnError,
-        SpawnPlan, add_external_process, find_environment_value, snapshot,
+        AUTH_VARIABLE, AdoptedIds, ChildProcess, Liveness, ProcessInspector, ProcessSpawner,
+        SpawnError, SpawnPlan, add_external_process, find_environment_value, snapshot,
     },
     surface::{BufferImporter, ImportFailed, PixelBuffer, ShmFormat, ShmLayout},
     thread::{
@@ -229,6 +229,21 @@ impl TestCompositor {
         self.event_loop
             .dispatch(timeout, &mut self.data)
             .expect("the event loop dispatches");
+        self.finish_round();
+    }
+
+    /// Runs the process poll that the 100 ms timer runs, so a test that needs
+    /// its result does not wait for the real timer. Only the test that checks
+    /// a spawn arms the timer waits for it.
+    ///
+    /// The timer stays registered. Polling again is harmless, so the extra
+    /// firing changes nothing a test observes.
+    pub fn poll_processes(&mut self) {
+        self.data.state.poll_processes();
+        self.finish_round();
+    }
+
+    fn finish_round(&mut self) {
         self.data.state.tick_events();
         self.data.state.sweep_imports();
         self.data.state.send_frame_callbacks();
@@ -245,25 +260,24 @@ impl TestCompositor {
         self.events.drain().collect()
     }
 
-    /// Steps until `ready` accepts the collected events or `DEADLINE` expires.
-    /// It polls the condition; it does not sleep for a fixed duration.
+    /// Collects events until `ready` accepts them or `DEADLINE` expires. Events
+    /// already queued are checked before the compositor is stepped, so a
+    /// condition that an earlier step satisfied returns without waiting. It
+    /// polls the condition; it does not sleep for a fixed duration.
     pub fn collect_events(&mut self, ready: impl Fn(&[Event]) -> bool) -> Vec<Event> {
         let expiry = std::time::Instant::now() + DEADLINE;
-        let mut collected = Vec::new();
+        let mut collected = self.drain_events();
 
-        loop {
-            self.step_for(Duration::from_millis(10));
-            collected.extend(self.drain_events());
-
-            if ready(&collected) {
-                return collected;
-            }
+        while !ready(&collected) {
             assert!(
                 std::time::Instant::now() < expiry,
                 "the compositor did not report the expected events within {DEADLINE:?}: \
                  {collected:?}"
             );
+            self.step_for(Duration::from_millis(10));
+            collected.extend(self.drain_events());
         }
+        collected
     }
 
     pub fn send(&self, command: Command) {
@@ -293,12 +307,30 @@ impl TestCompositor {
     pub fn cursor_image(&self, seat: SeatId) -> Option<CursorImage> {
         self.data
             .state
-            .cursor_image(seat)
+            .seats
+            .get(seat)
+            .map(|entry| crate::seat::cursor_image(entry.seat()))
             .map(|status| match status {
                 CursorImageStatus::Hidden => CursorImage::Hidden,
                 CursorImageStatus::Named(_) => CursorImage::Named,
                 CursorImageStatus::Surface(_) => CursorImage::Surface,
             })
+    }
+
+    /// Makes the next client this process connects attributable to the spawn at
+    /// `index`. A socket-pair peer reports the test process's pid, which the
+    /// fake child does not have, so attribution falls back to the spawn's
+    /// authentication token, as it does for a wrapper or a launcher.
+    pub fn present_spawn_token(&self, index: usize) {
+        let requested = self.spawns.requested();
+        let token = requested
+            .get(index)
+            .and_then(|plan| plan.env.iter().find(|(key, _)| key == AUTH_VARIABLE))
+            .map(|(_, value)| value)
+            .expect("the spawn was requested and carries a token");
+        let connecting = i32::try_from(std::process::id()).expect("a plausible pid");
+        self.proc
+            .set_variable(connecting, AUTH_VARIABLE, token.as_encoded_bytes());
     }
 
     /// Lets `skip` keymap uploads succeed, then fails the next `count` uploads.
@@ -549,7 +581,7 @@ impl ProcessSpawner for FakeSpawner {
             state.requested.push(plan.clone());
 
             if let Some(reason) = state.refusal.clone() {
-                return Err(SpawnError::for_test(
+                return Err(SpawnError::refused(
                     plan.argv.program().to_owned(),
                     io::Error::new(io::ErrorKind::NotFound, reason),
                 ));

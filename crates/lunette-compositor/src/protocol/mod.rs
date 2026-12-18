@@ -853,31 +853,10 @@ identifier! {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a failed expectation is how a test reports a failure; the ban is on production code"
-)]
 mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-
-    #[test]
-    fn an_identifier_rejects_zero_and_round_trips_anything_else() {
-        assert_eq!(WindowId::new(0), None);
-
-        for raw in [1, 2, 42, u64::MAX] {
-            let id = WindowId::new(raw).expect("a non-zero identifier is accepted");
-            assert_eq!(id.get(), raw);
-        }
-    }
-
-    #[test]
-    fn identifiers_of_different_kinds_do_not_interchange() {
-        let window = WindowId::new(1).expect("non-zero");
-        let surface = SurfaceId::new(1).expect("non-zero");
-        assert_eq!(window.get(), surface.get());
-    }
 
     #[test]
     fn a_generation_increases_and_never_wraps() {

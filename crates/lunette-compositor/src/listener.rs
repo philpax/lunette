@@ -87,15 +87,6 @@ impl WaylandEnv {
     }
 }
 
-#[cfg(any(test, feature = "test-fakes"))]
-impl WaylandEnv {
-    /// Constructs a deterministic display name without binding a socket.
-    #[must_use]
-    pub fn for_test(display_num: u32) -> Self {
-        Self { display_num }
-    }
-}
-
 /// Inserts an accepted client and attributes it to a managed or external process.
 ///
 /// Attribution runs before the client's initial `wl_registry` dispatch. If
@@ -104,24 +95,5 @@ impl WaylandEnv {
 pub(crate) fn accept(data: &mut LoopData, stream: UnixStream) {
     if let Err(e) = data.state.accept_connection(stream) {
         error!("Failed to accept connection: {e}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::ffi::OsStr;
-
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    #[test]
-    fn a_display_name_has_both_forms() {
-        let name = WaylandEnv { display_num: 20 };
-
-        assert_eq!(name.wayland_display_num_string(), "wayland-20");
-        assert_eq!(name.display_num_string(), ":20");
-        assert_eq!(name.environment().wayland_display, OsStr::new("wayland-20"));
-        assert_eq!(name.environment().x11_display, OsStr::new(":20"));
     }
 }

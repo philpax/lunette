@@ -334,12 +334,6 @@ impl SpawnError {
     pub(crate) fn refused(program: OsString, cause: io::Error) -> Self {
         Self { program, cause }
     }
-
-    #[cfg(any(test, feature = "test-fakes"))]
-    #[must_use]
-    pub fn for_test(program: OsString, cause: io::Error) -> Self {
-        Self { program, cause }
-    }
 }
 
 impl fmt::Display for SpawnError {

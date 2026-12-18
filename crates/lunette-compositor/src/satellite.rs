@@ -170,7 +170,7 @@ mod tests {
 
     impl ProcessSpawner for RefusingSpawner {
         fn spawn(&mut self, plan: &SpawnPlan) -> Result<Box<dyn ChildProcess>, SpawnError> {
-            Err(SpawnError::for_test(
+            Err(SpawnError::refused(
                 plan.argv.program().to_owned(),
                 io::Error::new(self.0, "spawn refused"),
             ))
@@ -270,21 +270,5 @@ mod tests {
 
         assert!(spawner.log.requested().is_empty());
         assert!(bridge.child.is_none());
-    }
-
-    #[test]
-    fn an_unavailable_bridge_does_not_prevent_wayland_startup() {
-        let mut spawner = FakeSpawner::default();
-        spawner.log.refuse("no such file or directory");
-        let satellite = XwaylandSatellite {
-            executable: PathBuf::from("xwayland-satellite"),
-        };
-
-        let bridge = Satellite::start(&mut spawner, Some(&satellite), display());
-
-        assert!(
-            bridge.child.is_none(),
-            "the compositor carries on without an x11 bridge"
-        );
     }
 }

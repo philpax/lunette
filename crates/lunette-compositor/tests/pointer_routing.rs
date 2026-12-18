@@ -256,86 +256,86 @@ fn with_pointer_over_a_window() -> (TestCompositor, TestClient, SinkId, WlPointe
 
 #[test]
 fn a_continuous_scroll_reaches_the_client_as_a_distance_on_the_axis_it_named() {
-    // Exercise both axes to detect routing that handles vertical scrolling but
-    // drops horizontal scrolling.
-    for (axis, distance) in [(ScrollAxis::Vertical, -15.0), (ScrollAxis::Horizontal, 7.5)] {
-        let (mut compositor, mut client, sink, pointer) = with_pointer_over_a_window();
+    // Scroll both axes in one session to detect routing that handles vertical
+    // scrolling but drops horizontal scrolling.
+    let scrolls = [(ScrollAxis::Vertical, -15.0), (ScrollAxis::Horizontal, 7.5)];
+    let (mut compositor, mut client, sink, pointer) = with_pointer_over_a_window();
 
+    for (axis, distance) in scrolls {
         compositor.send(Command::Scroll {
             seat: DEFAULT_SEAT,
             sink,
             axis,
             delta: ScrollDelta::Continuous(distance),
         });
-        client.settle(&mut compositor, |driver| {
-            driver
-                .events(&pointer)
-                .iter()
-                .any(|event| matches!(event, PointerEvent::Axis { .. }))
-        });
+    }
+    client.settle(&mut compositor, |driver| {
+        let events = driver.events(&pointer);
+        scrolls
+            .iter()
+            .all(|&(axis, value)| events.contains(&PointerEvent::Axis { axis, value }))
+    });
 
-        let events = client.driver().events(&pointer);
+    let events = client.driver().events(&pointer);
+    for (axis, value) in scrolls {
         assert!(
-            events.contains(&PointerEvent::Axis {
-                axis,
-                value: distance
-            }),
-            "a continuous {axis:?} scroll of {distance} did not arrive: {events:?}",
-        );
-        assert!(
-            events.contains(&PointerEvent::AxisSource {
-                source: AxisSource::Continuous
-            }),
-            "the source was not reported as continuous: {events:?}",
-        );
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, PointerEvent::AxisDiscrete { .. })),
-            "a continuous scroll was reported as notches: {events:?}",
+            events.contains(&PointerEvent::Axis { axis, value }),
+            "a continuous {axis:?} scroll of {value} did not arrive: {events:?}",
         );
     }
+    assert!(
+        events.contains(&PointerEvent::AxisSource {
+            source: AxisSource::Continuous
+        }),
+        "the source was not reported as continuous: {events:?}",
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, PointerEvent::AxisDiscrete { .. })),
+        "a continuous scroll was reported as notches: {events:?}",
+    );
 }
 
 #[test]
 fn a_discrete_scroll_reaches_the_client_as_notches_and_a_distance() {
     // Clients before `wl_pointer` version 5 receive only `axis`; each wheel
     // detent is reported as fifteen surface-local units, WayVR's value.
-    for (axis, steps) in [(ScrollAxis::Vertical, 2), (ScrollAxis::Horizontal, -1)] {
-        let (mut compositor, mut client, sink, pointer) = with_pointer_over_a_window();
+    // Both axes are scrolled in one session, as in the continuous case.
+    let scrolls = [(ScrollAxis::Vertical, 2), (ScrollAxis::Horizontal, -1)];
+    let (mut compositor, mut client, sink, pointer) = with_pointer_over_a_window();
 
+    for (axis, steps) in scrolls {
         compositor.send(Command::Scroll {
             seat: DEFAULT_SEAT,
             sink,
             axis,
             delta: ScrollDelta::Discrete(steps),
         });
-        client.settle(&mut compositor, |driver| {
-            driver
-                .events(&pointer)
-                .iter()
-                .any(|event| matches!(event, PointerEvent::AxisDiscrete { .. }))
-        });
+    }
+    client.settle(&mut compositor, |driver| {
+        let events = driver.events(&pointer);
+        scrolls
+            .iter()
+            .all(|&(axis, steps)| events.contains(&PointerEvent::AxisDiscrete { axis, steps }))
+    });
 
-        let events = client.driver().events(&pointer);
-        assert!(
-            events.contains(&PointerEvent::AxisDiscrete { axis, steps }),
-            "a discrete {axis:?} scroll of {steps} did not arrive: {events:?}",
-        );
+    let events = client.driver().events(&pointer);
+    for (axis, steps) in scrolls {
         assert!(
             events.contains(&PointerEvent::Axis {
                 axis,
                 value: f64::from(steps) * 15.0
             }),
-            "the notches carried no distance: {events:?}",
-        );
-        assert!(
-            events.contains(&PointerEvent::AxisSource {
-                source: AxisSource::Wheel
-            }),
-            "the source was not reported as a wheel: {events:?}",
+            "the {axis:?} notches carried no distance: {events:?}",
         );
     }
+    assert!(
+        events.contains(&PointerEvent::AxisSource {
+            source: AxisSource::Wheel
+        }),
+        "the source was not reported as a wheel: {events:?}",
+    );
 }
 
 #[test]

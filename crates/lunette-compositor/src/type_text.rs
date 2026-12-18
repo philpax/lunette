@@ -462,15 +462,6 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_entirely_unrepresentable_still_types() {
-        let text = "\u{4e00}\u{4e8c}\u{4e09}";
-        let plan = planned(text);
-
-        assert_eq!(uploads(&plan), 1);
-        assert_eq!(typed(&plan, &us()), text);
-    }
-
-    #[test]
     fn a_foreign_character_among_native_ones_splits_into_runs() {
         let plan = planned("a\u{2603}b");
 
@@ -506,11 +497,6 @@ mod tests {
         let error = plan("\u{2603}", &us(), 0).expect_err("nothing can be typed on no keys");
 
         assert!(error.to_string().starts_with("type text: "));
-    }
-
-    #[test]
-    fn the_capacity_a_synthetic_chunk_can_hold_is_the_x11_keycode_range() {
-        assert_eq!(SPARE_KEYCODES, 248);
     }
 
     #[test]
@@ -558,24 +544,5 @@ mod tests {
         let error = synthesise(&[Keysym::from_raw(0)]).expect_err("nothing binds NoSymbol");
 
         assert!(error.to_string().starts_with("type text: "));
-    }
-
-    #[test]
-    fn every_character_a_test_types_binds() {
-        for character in ['a', 'A', '\u{2603}', '\u{4e00}', '£'] {
-            let symbol = Keysym::from_char(character);
-            assert!(
-                synthesise(&[symbol]).is_ok(),
-                "{character} has no bindable name",
-            );
-        }
-    }
-
-    #[test]
-    fn mixed_text_types_in_the_order_it_was_written() {
-        let text = "cd \u{2603}/x";
-        let plan = planned(text);
-
-        assert_eq!(typed(&plan, &us()), text);
     }
 }

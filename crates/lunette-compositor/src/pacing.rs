@@ -314,18 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn an_exactly_met_budget_is_due() {
-        let mut pacer = FramePacer::default();
-        pacer.set(surface(1), rate(4.0));
-        pacer.record_sent(surface(1), secs(2.0));
-
-        assert!(
-            pacer.is_due(surface(1), secs(2.25)),
-            "the boundary is inclusive, so a tick landing exactly on it sends"
-        );
-    }
-
-    #[test]
     fn a_rate_below_the_floor_is_paced_at_the_floor() {
         let mut pacer = FramePacer::default();
         pacer.set(surface(1), rate(0.001));

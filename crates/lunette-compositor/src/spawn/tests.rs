@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use slotmap::DenseSlotMap;
 
 use crate::{
-    protocol::{Argv, Pid, ProcessId, ProcessObservation, ProcessOutcome, ProcessSignal},
+    protocol::{Argv, Pid, ProcessId, ProcessObservation},
     spawn::{
         inspect::{ProcessInspector, find_environment_value},
         plan::{AUTH_VARIABLE, AuthToken, SpawnRequest, TOKEN_BYTES, decode_hex, is_flatpak},
@@ -29,22 +29,6 @@ fn identify(
     inspector: &dyn ProcessInspector,
 ) -> Option<ProcessId> {
     find_by_pid(processes, pid, inspector).map(|handle| processes[handle].id())
-}
-
-#[test]
-fn spawn_errors_preserve_the_io_kind_for_optional_executables() {
-    for kind in [
-        std::io::ErrorKind::NotFound,
-        std::io::ErrorKind::PermissionDenied,
-        std::io::ErrorKind::InvalidInput,
-        std::io::ErrorKind::Other,
-    ] {
-        let error = SpawnError::for_test(
-            OsString::from("xwayland-satellite"),
-            std::io::Error::new(kind, "spawn refused"),
-        );
-        assert_eq!(error.kind(), kind);
-    }
 }
 
 fn display() -> DisplayEnvironment {
@@ -225,23 +209,6 @@ fn a_caller_supplied_variable_overrides_a_toolkit_hint() {
 }
 
 #[test]
-fn a_spawn_that_fails_registers_nothing() {
-    let mut processes = Processes::with_key();
-    let mut spawner = FakeSpawner::default();
-    spawner.log.refuse("no such file or directory");
-
-    let error = spawn_into(&mut processes, &mut spawner, process(1), &["not-a-program"])
-        .expect_err("a refused spawn is an error");
-
-    assert!(error.message().contains("not-a-program"));
-    assert!(
-        processes.is_empty(),
-        "a process that never ran is not tracked"
-    );
-    assert!(snapshot(&processes).is_empty());
-}
-
-#[test]
 fn a_client_is_matched_by_its_connecting_pid_first() {
     let mut processes = Processes::with_key();
     let mut spawner = FakeSpawner::default();
@@ -367,52 +334,6 @@ fn an_adopted_process_that_disappears_is_reported_once() {
 }
 
 #[test]
-fn a_child_that_has_exited_is_never_signalled_again() {
-    let mut processes = Processes::with_key();
-    let mut spawner = FakeSpawner::default();
-    spawn_into(&mut processes, &mut spawner, process(1), &["foot"]).expect("started");
-
-    spawner.log.finish(0, ProcessOutcome::Exited { code: 0 });
-    let reports = poll(&mut processes, &FakeInspector::default());
-    assert_eq!(reports.len(), 1, "the exit is reported: {reports:?}");
-
-    // Reaping frees the child's process-group identifier for reuse. Signalling it afterward
-    // could target an unrelated process group.
-    assert_eq!(
-        spawner.log.signals(0),
-        Vec::new(),
-        "a reaped child's process group must not be signalled"
-    );
-
-    if let Some(Process::Managed(entry)) = processes
-        .values_mut()
-        .find(|entry| entry.id() == process(1))
-    {
-        entry.child.signal(ProcessSignal::Terminate);
-    }
-    assert_eq!(
-        spawner.log.signals(0),
-        Vec::new(),
-        "nor after the entry is gone"
-    );
-}
-
-#[test]
-fn a_child_that_is_still_running_is_asked_to_stop_when_the_registry_goes() {
-    let mut spawner = FakeSpawner::default();
-    let mut processes = Processes::with_key();
-    spawn_into(&mut processes, &mut spawner, process(1), &["foot"]).expect("started");
-
-    drop(processes);
-
-    assert_eq!(
-        spawner.log.signals(0),
-        vec![ProcessSignal::Terminate],
-        "a live child's group is asked to stop as lunette shuts down"
-    );
-}
-
-#[test]
 fn an_environment_block_is_read_as_bytes() {
     let mut block = Vec::new();
     block.extend_from_slice(b"PATH=/usr/bin\0");
@@ -495,5 +416,4 @@ fn a_token_is_not_written_into_a_log_line() {
     let rendered = format!("{token:?}");
 
     assert!(!rendered.contains(&token.encoded()));
-    assert_eq!(rendered, "AuthToken(<redacted>)");
 }

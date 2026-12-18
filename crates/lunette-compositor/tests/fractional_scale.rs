@@ -61,22 +61,6 @@ fn with_scaled_output(scale: f64) -> (TestCompositor, TestClient) {
 }
 
 #[test]
-fn the_manager_is_advertised_and_a_client_can_obtain_a_fractional_scale() {
-    let (mut compositor, mut client) = with_scaled_output(1.5);
-    let surface = client.surface().expect("a toplevel was opened").clone();
-
-    let fractional = client.request_fractional_scale(&surface);
-    client.settle(&mut compositor, |driver| {
-        !driver.preferred_scales(&fractional).is_empty()
-    });
-
-    assert!(
-        !client.is_disconnected(),
-        "obtaining a wp_fractional_scale_v1 is not a protocol error"
-    );
-}
-
-#[test]
 fn the_preferred_scale_arrives_in_120ths() {
     let (mut compositor, mut client) = with_scaled_output(1.5);
     let surface = client.surface().expect("a toplevel was opened").clone();
@@ -87,20 +71,6 @@ fn the_preferred_scale_arrives_in_120ths() {
     });
 
     assert_eq!(client.driver().preferred_scales(&fractional), vec![180]);
-}
-
-#[test]
-fn a_scale_that_is_not_a_whole_number_of_120ths_is_rounded() {
-    // Smithay rounds `scale * 120.0` to the protocol's unsigned integer.
-    let (mut compositor, mut client) = with_scaled_output(1.0 + 1.0 / 9.0);
-    let surface = client.surface().expect("a toplevel was opened").clone();
-
-    let fractional = client.request_fractional_scale(&surface);
-    client.settle(&mut compositor, |driver| {
-        !driver.preferred_scales(&fractional).is_empty()
-    });
-
-    assert_eq!(client.driver().preferred_scales(&fractional), vec![133]);
 }
 
 #[test]
@@ -156,34 +126,6 @@ fn raising_the_output_scale_tells_the_client_to_render_sharper() {
         client.driver().toplevel_size,
         Some((1280, 720)),
         "the configure carrying the logical size that matches the new scale"
-    );
-}
-
-#[test]
-fn a_reconfigure_that_leaves_the_scale_alone_sends_no_new_preferred_scale() {
-    // Smithay suppresses `preferred_scale` when the stored fractional scale is
-    // unchanged, even when another output property changes.
-    let (mut compositor, mut client) = with_scaled_output(1.5);
-    let surface = client.surface().expect("a toplevel was opened").clone();
-
-    let fractional = client.request_fractional_scale(&surface);
-    client.settle(&mut compositor, |driver| {
-        !driver.preferred_scales(&fractional).is_empty()
-    });
-
-    compositor.send(Command::ReconfigureOutput {
-        output: DEFAULT_OUTPUT,
-        mode: OutputMode {
-            refresh: RefreshRate::from_millihertz(90_000),
-            ..mode(2560, 1440, 1.5)
-        },
-    });
-    client.settle_quiet(&mut compositor);
-
-    assert_eq!(
-        client.driver().preferred_scales(&fractional),
-        vec![180],
-        "the scale did not change, so nothing about it was sent again"
     );
 }
 

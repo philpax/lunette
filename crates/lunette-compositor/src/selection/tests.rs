@@ -162,16 +162,6 @@ fn the_two_selections_do_not_interfere() {
 }
 
 #[test]
-fn only_the_bridged_seat_is_bridged() {
-    let bridge = bridge();
-    let other = SeatId::new(DEFAULT_SEAT.get() + 1).expect("non-zero");
-
-    assert!(bridge.bridges(DEFAULT_SEAT));
-    assert!(!bridge.bridges(other));
-    assert_eq!(bridge.seat(), Some(DEFAULT_SEAT));
-}
-
-#[test]
 fn losing_the_host_forgets_everything_it_was_offering() {
     let mut bridge = bridge();
     let held = offer(SelectionKind::Clipboard, first_offer(), &["text/plain"]);

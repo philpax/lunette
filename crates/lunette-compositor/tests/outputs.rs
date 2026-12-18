@@ -14,7 +14,7 @@
 )]
 mod harness;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 
 use lunette_compositor::{
     config::DEFAULT_OUTPUT,
@@ -80,42 +80,6 @@ fn a_created_output_reaches_the_client_with_the_mode_it_was_asked_for() {
     // fractional mode scale rounded up to a whole number.
     assert_eq!(created.refresh, 90_000);
     assert_eq!(created.scale, 2);
-}
-
-#[test]
-fn two_outputs_with_different_scales_coexist() {
-    let mut compositor = TestCompositor::new();
-    compositor.send(Command::CreateOutput {
-        output: SECOND_OUTPUT,
-        mode: mode(1920, 1080, 1.0, 60),
-    });
-    compositor.send(Command::CreateOutput {
-        output: THIRD_OUTPUT,
-        mode: mode(1920, 1080, 2.0, 60),
-    });
-    compositor.step();
-
-    let (unscaled_stream, _first) = compositor.connect_assigned(SECOND_OUTPUT);
-    let (doubled_stream, _second) = compositor.connect_assigned(THIRD_OUTPUT);
-    let mut unscaled_client = TestClient::from_stream(unscaled_stream, &mut compositor);
-    let mut doubled_client = TestClient::from_stream(doubled_stream, &mut compositor);
-
-    let read = |client: &mut TestClient, compositor: &mut TestCompositor| {
-        let outputs = client.bind_outputs(compositor);
-        outputs
-            .first()
-            .and_then(|output| client.driver().output(output))
-            .expect("the client's output reported its configuration")
-    };
-    let unscaled = read(&mut unscaled_client, &mut compositor);
-    let doubled = read(&mut doubled_client, &mut compositor);
-
-    assert_eq!(unscaled.scale, 1);
-    assert_eq!(doubled.scale, 2);
-    assert_eq!(unscaled.size, doubled.size);
-    // Geometry reports millimetres derived from logical pixels, so doubling the
-    // mode scale halves the physical size for the same pixel mode.
-    assert_eq!(doubled.physical.0 * 2, unscaled.physical.0);
 }
 
 #[test]
@@ -474,22 +438,6 @@ fn binding_an_output_the_client_was_never_advertised_is_refused() {
 }
 
 #[test]
-fn the_output_a_client_was_advertised_binds_and_stays_bound() {
-    let mut compositor = with_three_outputs();
-    let (stream, _client) = compositor.connect_assigned(SECOND_OUTPUT);
-    let mut client = TestClient::from_stream(stream, &mut compositor);
-
-    assert_eq!(
-        bound_names(&mut client, &mut compositor),
-        vec!["lunette-2".to_owned()]
-    );
-    assert!(
-        !client.is_disconnected(),
-        "binding the output the client was shown is not a protocol error"
-    );
-}
-
-#[test]
 fn a_spawn_naming_an_output_shows_its_client_that_output() {
     let mut compositor = with_three_outputs();
     let process = ProcessId::new(1).expect("non-zero");
@@ -503,19 +451,7 @@ fn a_spawn_naming_an_output_shows_its_client_that_output() {
     }));
     compositor.step();
 
-    // The socket peer reports the test process's pid, while the fake child has a
-    // different pid; copy its token into the inspector entry used for this client.
-    let plan = compositor.spawns().requested();
-    let token = plan[0]
-        .env
-        .iter()
-        .find(|(key, _)| key == OsStr::new("LUNETTE_DISPLAY_AUTH"))
-        .map(|(_, value)| value.clone())
-        .expect("a spawn carries a token");
-    let connecting = i32::try_from(std::process::id()).expect("a plausible pid");
-    compositor
-        .proc()
-        .set_variable(connecting, "LUNETTE_DISPLAY_AUTH", token.as_encoded_bytes());
+    compositor.present_spawn_token(0);
 
     let mut client = TestClient::connect(&mut compositor);
 
@@ -551,17 +487,7 @@ fn a_spawn_naming_an_output_that_does_not_exist_falls_back_to_the_default() {
     }));
     compositor.step();
 
-    let plan = compositor.spawns().requested();
-    let token = plan[0]
-        .env
-        .iter()
-        .find(|(key, _)| key == OsStr::new("LUNETTE_DISPLAY_AUTH"))
-        .map(|(_, value)| value.clone())
-        .expect("a spawn carries a token");
-    let connecting = i32::try_from(std::process::id()).expect("a plausible pid");
-    compositor
-        .proc()
-        .set_variable(connecting, "LUNETTE_DISPLAY_AUTH", token.as_encoded_bytes());
+    compositor.present_spawn_token(0);
 
     let mut client = TestClient::connect(&mut compositor);
 

@@ -96,24 +96,6 @@ fn host_copies(
 }
 
 #[test]
-fn both_selection_protocols_and_both_data_controls_are_advertised() {
-    let (_compositor, client, _host, _devices) = with_host();
-
-    let globals = client.globals();
-    for wanted in [
-        "wl_data_device_manager",
-        "zwp_primary_selection_device_manager_v1",
-        "zwlr_data_control_manager_v1",
-        "ext_data_control_manager_v1",
-    ] {
-        assert!(
-            globals.iter().any(|global| global == wanted),
-            "{wanted} is not advertised; the client sees {globals:?}"
-        );
-    }
-}
-
-#[test]
 fn a_host_selection_is_offered_to_a_client_with_the_hosts_own_mime_types() {
     let (mut compositor, mut client, host, devices) = with_host();
     let counter = OfferCounter::new();

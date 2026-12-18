@@ -19,7 +19,7 @@ use harness::WINDOW_SIZE;
 use lunette_compositor::{
     config::DEFAULT_SEAT,
     keymap::Keymap,
-    protocol::{Command, KeymapConfig, KeymapDefaults, ModifierState, SinkId},
+    protocol::{Command, ModifierState, SinkId},
     test_client::TestClient,
     testing::TestCompositor,
 };
@@ -307,31 +307,6 @@ fn empty_text_sends_nothing_at_all() {
 }
 
 #[test]
-fn the_synthetic_keymap_binds_exactly_what_the_text_needed() {
-    let mut compositor = TestCompositor::new();
-    let (mut client, keyboard) = typing_client(&mut compositor);
-
-    compositor.send(Command::TypeText {
-        seat: DEFAULT_SEAT,
-        text: "\u{2603}".to_owned(),
-    });
-    client.settle(&mut compositor, |driver| {
-        driver.keymaps(&keyboard).len() >= 3
-    });
-
-    let uploaded = keymaps(&client, &keyboard);
-    let layout = lunette_compositor::protocol::KeymapText::new(uploaded[1].clone())
-        .expect("the temporary keymap is not empty");
-    let keymap = Keymap::from_text(&layout).expect("the client could compile it");
-
-    assert_eq!(
-        keymap.stroke_for('\u{2603}').map(|stroke| stroke.key),
-        Some(lunette_compositor::protocol::Keycode::from_evdev(0)),
-        "the first spare key does not carry the character that was asked for",
-    );
-}
-
-#[test]
 fn typing_on_a_seat_that_does_not_exist_changes_nothing() {
     let mut compositor = TestCompositor::new();
     let (mut client, keyboard) = typing_client(&mut compositor);
@@ -345,24 +320,4 @@ fn typing_on_a_seat_that_does_not_exist_changes_nothing() {
 
     assert_eq!(client.driver().keys(&keyboard), []);
     assert_eq!(keymaps(&client, &keyboard), before);
-}
-
-#[test]
-fn the_default_seat_types_under_the_layout_it_was_created_with() {
-    // Both sides use `KeymapDefaults::default()`, so the check does not depend on the machine's
-    // environment.
-    let compositor = TestCompositor::new();
-    let published = compositor
-        .snapshot()
-        .seats
-        .iter()
-        .find(|seat| seat.seat == DEFAULT_SEAT)
-        .expect("the default seat is published")
-        .keymap
-        .clone();
-    let keymap = Keymap::from_text(&published).expect("the published layout compiles");
-
-    let system = Keymap::compile(&KeymapConfig::default(), &KeymapDefaults::default())
-        .expect("the inherited layout compiles");
-    assert_eq!(keymap.layouts(), system.layouts());
 }

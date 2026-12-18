@@ -20,8 +20,6 @@ mod tests;
 
 use std::rc::Rc;
 
-#[cfg(any(test, feature = "test-fakes"))]
-use smithay::input::pointer::CursorImageStatus;
 use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     wayland::{
@@ -32,8 +30,6 @@ use smithay::{
 use tracing::{debug, info};
 
 pub(crate) use crate::commands::input::{KeymapUploadError, WheelDelta};
-#[cfg(any(test, feature = "test-fakes"))]
-use crate::protocol::SeatId;
 use crate::{
     config::DEFAULT_OUTPUT,
     output::logical_size,
@@ -308,15 +304,6 @@ impl Application {
 
 #[cfg(any(test, feature = "test-fakes"))]
 impl Application {
-    /// Returns the per-seat cursor state recorded by `SeatHandler::cursor_image`.
-    ///
-    /// The compositor does not render cursors, so tests read this state directly.
-    pub(crate) fn cursor_image(&self, seat: SeatId) -> Option<CursorImageStatus> {
-        self.seats
-            .get(seat)
-            .map(|entry| crate::seat::cursor_image(entry.seat()))
-    }
-
     /// Injects failures after `skip` successful keymap uploads for restoration tests.
     ///
     /// The normal upload path rejects invalid layouts alone, so tests cannot

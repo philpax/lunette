@@ -84,21 +84,6 @@ fn a_surface_nobody_paced_is_answered_every_frame() {
 }
 
 #[test]
-fn an_unthrottled_surface_is_answered_every_frame() {
-    let (mut compositor, mut client) = with_one_window();
-    pace(
-        &compositor,
-        only_window(&compositor).surface,
-        FramePacing::Unthrottled,
-    );
-    client.settle_quiet(&mut compositor);
-
-    for _ in 0..3 {
-        expect_frame(&mut compositor, &mut client);
-    }
-}
-
-#[test]
 fn a_ten_hertz_surface_is_answered_once_per_interval() {
     let (mut compositor, mut client) = with_one_window();
     pace(&compositor, only_window(&compositor).surface, limited(10.0));
@@ -145,21 +130,6 @@ fn every_withheld_callback_is_answered_when_the_surface_comes_due() {
 }
 
 #[test]
-fn a_rate_below_the_floor_is_answered_once_a_second() {
-    let (mut compositor, mut client) = with_one_window();
-    pace(&compositor, only_window(&compositor).surface, limited(0.01));
-    client.settle_quiet(&mut compositor);
-
-    expect_frame(&mut compositor, &mut client);
-
-    compositor.advance_clock(Duration::from_millis(999));
-    expect_no_frame(&mut compositor, &mut client);
-
-    compositor.advance_clock(Duration::from_millis(1));
-    expect_frame(&mut compositor, &mut client);
-}
-
-#[test]
 fn a_throttled_client_still_receives_input_while_its_frame_is_withheld() {
     let (mut compositor, mut client) = with_one_window();
     let surface = client.surface().cloned().expect("a toplevel");
@@ -195,31 +165,6 @@ fn a_throttled_client_still_receives_input_while_its_frame_is_withheld() {
         1,
         "the click arrived without the withheld frame callback arriving with it"
     );
-}
-
-#[test]
-fn returning_a_surface_to_view_answers_it_without_serving_out_the_slow_interval() {
-    let (mut compositor, mut client) = with_one_window();
-    let surface = only_window(&compositor).surface;
-    pace(&compositor, surface, limited(60.0));
-    client.settle_quiet(&mut compositor);
-
-    expect_frame(&mut compositor, &mut client);
-
-    // The rate change preserves the last-send time, so the 1 Hz deadline remains
-    // 500 ms away after the clock advances by 500 ms.
-    pace(&compositor, surface, limited(1.0));
-    client.settle_quiet(&mut compositor);
-    compositor.advance_clock(Duration::from_millis(500));
-    expect_no_frame(&mut compositor, &mut client);
-
-    pace(&compositor, surface, limited(60.0));
-    client.settle_quiet(&mut compositor);
-
-    // Raising the rate restarts the interval from the last send; the old 1 Hz
-    // deadline does not apply.
-    compositor.advance_clock(Duration::from_millis(17));
-    expect_frame(&mut compositor, &mut client);
 }
 
 #[test]

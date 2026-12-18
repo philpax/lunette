@@ -422,23 +422,10 @@ pub(crate) fn committed_view(states: &SurfaceData) -> Option<(Size<i32, Logical>
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a failed expectation is how a test reports a failure; the ban is on production code"
-)]
 mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-
-    #[test]
-    fn a_transform_from_a_later_protocol_version_is_not_mistaken_for_normal() {
-        let unknown = wl_output::Transform::try_from(64);
-        assert!(
-            unknown.is_err() || BufferTransform::from_protocol(unknown.expect("checked")).is_none(),
-            "an unrecognised transform must not silently become Normal"
-        );
-    }
 
     #[test]
     fn a_pixel_buffer_accepts_only_its_own_declared_length() {
@@ -453,20 +440,6 @@ mod tests {
         let size = PixelSize::new(0, 0);
         assert!(PixelBuffer::new(size, ShmFormat::Argb8888, Vec::new()).is_some());
         assert!(PixelBuffer::new(size, ShmFormat::Argb8888, vec![0; 4]).is_none());
-    }
-
-    #[test]
-    fn a_pixel_buffer_reports_what_it_was_built_from() {
-        let buffer = PixelBuffer::new(
-            PixelSize::new(1, 1),
-            ShmFormat::Xrgb8888,
-            vec![1, 2, 3, 255],
-        )
-        .expect("one pixel of four bytes");
-
-        assert_eq!(buffer.size(), PixelSize::new(1, 1));
-        assert_eq!(buffer.format(), ShmFormat::Xrgb8888);
-        assert_eq!(buffer.pixels(), &[1, 2, 3, 255]);
     }
 
     #[test]

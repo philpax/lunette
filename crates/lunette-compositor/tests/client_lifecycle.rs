@@ -193,46 +193,32 @@ fn a_window_with_a_scaled_buffer_is_its_buffer_divided_by_the_scale() {
 }
 
 #[test]
-fn a_window_with_a_quarter_turned_buffer_exchanges_its_axes() {
-    for transform in [
-        OutputTransform::_90,
-        OutputTransform::_270,
-        OutputTransform::Flipped90,
-        OutputTransform::Flipped270,
-    ] {
-        let mut compositor = TestCompositor::new();
-        let mut client = TestClient::connect(&mut compositor);
-        client.open_toplevel(&mut compositor);
+fn a_window_with_a_turned_buffer_exchanges_its_axes_only_for_a_quarter_turn() {
+    let mut compositor = TestCompositor::new();
+    let mut client = TestClient::connect(&mut compositor);
+    client.open_toplevel(&mut compositor);
 
+    // One surface takes each transform in turn. The steps alternate between
+    // exchanged and kept axes, so a transform that is not applied leaves the
+    // previous step's size and fails.
+    let kept = PixelSize::new(640, 480);
+    let exchanged = PixelSize::new(480, 640);
+    for (transform, expected) in [
+        (OutputTransform::_90, exchanged),
+        (OutputTransform::_180, kept),
+        (OutputTransform::_270, exchanged),
+        (OutputTransform::Flipped, kept),
+        (OutputTransform::Flipped90, exchanged),
+        (OutputTransform::Flipped180, kept),
+        (OutputTransform::Flipped270, exchanged),
+    ] {
         client.set_buffer_transform(transform);
         client.attach_buffer(&mut compositor, PixelSize::new(640, 480));
 
         assert_eq!(
             only_window(&compositor).size,
-            PixelSize::new(480, 640),
-            "{transform:?} turns the buffer a quarter"
-        );
-    }
-}
-
-#[test]
-fn a_window_with_a_half_turned_or_mirrored_buffer_keeps_its_axes() {
-    for transform in [
-        OutputTransform::_180,
-        OutputTransform::Flipped,
-        OutputTransform::Flipped180,
-    ] {
-        let mut compositor = TestCompositor::new();
-        let mut client = TestClient::connect(&mut compositor);
-        client.open_toplevel(&mut compositor);
-
-        client.set_buffer_transform(transform);
-        client.attach_buffer(&mut compositor, PixelSize::new(640, 480));
-
-        assert_eq!(
-            only_window(&compositor).size,
-            PixelSize::new(640, 480),
-            "{transform:?} keeps the buffer's axes"
+            expected,
+            "{transform:?} does not size the window as its turn requires"
         );
     }
 }

@@ -47,21 +47,12 @@ fn a_client_that_says_nothing_reports_none() {
 }
 
 #[test]
-fn a_client_saying_video_reports_video() {
+fn each_of_the_protocol_s_types_reaches_the_snapshot() {
     let (mut compositor, mut client) = with_one_window();
     let surface = surface(&client);
 
-    client.set_content_type(&mut compositor, &surface, ContentType::Video, true);
-
-    assert_eq!(only_window(&compositor).content_type, ContentType::Video);
-}
-
-#[test]
-fn each_of_the_protocol_s_types_reaches_the_snapshot() {
+    // One surface takes each type in turn, so a type that is replaced is covered as well.
     for content_type in [ContentType::Photo, ContentType::Video, ContentType::Game] {
-        let (mut compositor, mut client) = with_one_window();
-        let surface = surface(&client);
-
         client.set_content_type(&mut compositor, &surface, content_type, true);
 
         assert_eq!(only_window(&compositor).content_type, content_type);
