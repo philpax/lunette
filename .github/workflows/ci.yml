@@ -157,8 +157,10 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      # Shallow, as in the build job; the build reads no submodule history.
+      - name: Check out the submodules
+        run: git submodule update --init --recursive --depth 1 --jobs 8
 
       - name: Configure LLVM-MinGW and bindgen
         shell: pwsh
