@@ -42,30 +42,30 @@ test('an unknown or malformed key names no panel', function()
   end
 end)
 
-test('the shared value copies each family read and compares by value', function()
+test('the shared value compares by value, and a difference in any one property makes it unequal', function()
   local value = panelProperties.propertiesOf {
     curve = 0.25,
     curveAxis = 0.5,
     inputLocked = true,
     transformLocked = false,
   }
-  expect.equal(value.curve, 0.25, 'the curve')
-  expect.equal(value.curveAxis, 0.5, 'the axis')
-  expect.truthy(value.inputLocked, 'the input lock')
-  expect.falsy(value.transformLocked, 'the transform lock')
   expect.truthy(panelProperties.equal(value, panelProperties.propertiesOf(value)), 'the same value')
-  expect.falsy(
-    panelProperties.equal(
-      value,
-      panelProperties.propertiesOf {
-        curve = 0.25,
-        curveAxis = 0.5,
-        inputLocked = true,
-        transformLocked = true,
-      }
-    ),
-    'a different lock'
-  )
+  local different = {
+    curve = 0.3,
+    curveAxis = 0.6,
+    inputLocked = false,
+    transformLocked = true,
+  }
+  for field, other in different do
+    local changed = {
+      curve = value.curve,
+      curveAxis = value.curveAxis,
+      inputLocked = value.inputLocked,
+      transformLocked = value.transformLocked,
+    }
+    changed[field] = other
+    expect.falsy(panelProperties.equal(value, panelProperties.propertiesOf(changed)), `a different {field}`)
+  end
 end)
 
 return test

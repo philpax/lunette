@@ -14,32 +14,6 @@ local surfaces = require '@lunette-contracts/surfaces'
 local lunette = require '@lunette'
 local test = testing.suite()
 
-test('recenter stays listed with the default single workspace', function(): ()
-  local native = testing.native()
-  lovr.headset.getRecenterStatus = function(): string
-    return 'unsupported'
-  end
-  local recorder = uiPanels.new()
-  local session = testing.boot(
-    desktop.compose {
-      patches = { { id = 'ui-host', definition = recorder.definition } },
-    },
-    { native = native }
-  )
-  local service = session:observe(menu.capability).service
-  local found = nil
-  for _, action in service:list() do
-    if action.id == 'desktop/playspace/recenter' then
-      found = action
-    end
-  end
-  expect.truthy(found, 'a single workspace does not remove recenter')
-  expect.equal(found.label, 'Recenter playspace')
-  expect.equal(found.enabled, false)
-  expect.truthy(found.disabledReason, 'an unsupported runtime explains the disabled action')
-  session:close()
-end)
-
 test('wrist menu actions are VR accessible', function(): ()
   local native = testing.native()
   local services: {

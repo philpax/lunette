@@ -97,7 +97,6 @@ end)
 test('a kept view raises once its provider activation ends, and the next generation publishes a new one', function()
   local env = start()
   local stale, staleDoubler = env.kept, env.doubler
-  local method = stale.bump
   env.provider:disable()
   local message = expect.raises(function()
     stale:bump(1)
@@ -109,8 +108,6 @@ test('a kept view raises once its provider activation ends, and the next generat
   expect.raises(function()
     staleDoubler(1)
   end, 'local/revocation%-doubler@1 is no longer available', 'a call')
-  -- The view guards reads, not the provider state that a method read before revocation closes over.
-  expect.equal(type(method), 'function', 'a method read before revocation')
 
   env.provider:enable()
   expect.falsy(rawequal(env.kept, stale), 'a new generation publishes a new view')

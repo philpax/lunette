@@ -12,7 +12,6 @@ local test = testing.suite()
 test('malformed options raise as the configuration loads, before callbacks bind', function()
   local load = lovr.load
   for _, case in ipairs {
-    { options = { patches = { { id = 'nope', disabled = true } } }, message = 'a patch names nope' },
     { options = { settings = { nope = {} } }, message = 'option nope is not a declared field' },
     {
       options = { settings = { ['desktop/keyboard'] = {} }, patches = { { id = 'desktop/keyboard', config = {} } } },

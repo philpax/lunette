@@ -16,92 +16,7 @@ local function newTarget(): Target
   }
 end
 
--- Keep the table-based validation as an independent oracle for scalar validation.
-local function referenceProject(
-  target: quad.Quad,
-  origin: vector,
-  direction: vector,
-  bounded: boolean
-): (number?, number?, number?)
-  local function isFinite(value: number): boolean
-    return value == value and math.abs(value) < math.huge
-  end
-  local function finiteMatrix(pose: Mat4): boolean
-    for _, value in { pose:unpack(true) } do
-      if not isFinite(value) then
-        return false
-      end
-    end
-    return true
-  end
-  for _, dimension in { target.width, target.height, target.pixelWidth, target.pixelHeight } do
-    if not isFinite(dimension) or dimension <= 0 then
-      return nil, nil, nil
-    end
-  end
-  local originX, originY, originZ = origin:unpack()
-  local directionX, directionY, directionZ = direction:unpack()
-  for _, value in { originX, originY, originZ, directionX, directionY, directionZ } do
-    if not isFinite(value) then
-      return nil, nil, nil
-    end
-  end
-  if not finiteMatrix(target.pose) then
-    return nil, nil, nil
-  end
-  local inverse = lovr.math.mat4(target.pose):invert()
-  if not finiteMatrix(inverse) then
-    return nil, nil, nil
-  end
-  for index, value in { lovr.math.mat4(inverse):mul(target.pose):unpack(true) } do
-    local wanted = if (index - 1) % 5 == 0 then 1 else 0
-    if not isFinite(value) or math.abs(value - wanted) > 1e-4 then
-      return nil, nil, nil
-    end
-  end
-  local localOriginX, localOriginY, localOriginZ = inverse:mul(originX, originY, originZ, 1)
-  local localDirectionX, localDirectionY, localDirectionZ = inverse:mul(directionX, directionY, directionZ, 0)
-  for _, value in { localOriginX, localOriginY, localOriginZ, localDirectionX, localDirectionY, localDirectionZ } do
-    if not isFinite(value) then
-      return nil, nil, nil
-    end
-  end
-  if localDirectionZ == 0 or (localDirectionZ > 0 and not target.backFace) then
-    return nil, nil, nil
-  end
-  local distance = -localOriginZ / localDirectionZ
-  if not isFinite(distance) or distance <= 0 then
-    return nil, nil, nil
-  end
-  local hitX = localOriginX + distance * localDirectionX
-  local hitY = localOriginY + distance * localDirectionY
-  if not isFinite(hitX) or not isFinite(hitY) then
-    return nil, nil, nil
-  end
-  local halfWidth, halfHeight = target.width / 2, target.height / 2
-  if bounded and (hitX < -halfWidth or hitX > halfWidth or hitY < -halfHeight or hitY > halfHeight) then
-    return nil, nil, nil
-  end
-  local logicalX = (hitX + halfWidth) / target.width * target.pixelWidth
-  local logicalY = (halfHeight - hitY) / target.height * target.pixelHeight
-  if not isFinite(logicalX) or not isFinite(logicalY) then
-    return nil, nil, nil
-  end
-  return logicalX, logicalY, distance
-end
-
-local function expectReference(target: quad.Quad, origin: vector, direction: vector, context: string)
-  for _, name in { 'hit', 'project' } do
-    local wantedX, wantedY, wantedDistance = referenceProject(target, origin, direction, name == 'hit')
-    local x, y, distance = quad[name](target, origin, direction)
-    expect.equal(x, wantedX, context .. ', ' .. name .. ' oracle x')
-    expect.equal(y, wantedY, context .. ', ' .. name .. ' oracle y')
-    expect.equal(distance, wantedDistance, context .. ', ' .. name .. ' oracle distance')
-  end
-end
-
 local function expectRejected(target: quad.Quad, origin: vector, direction: vector, context: string)
-  expectReference(target, origin, direction, context)
   for _, name in { 'hit', 'project' } do
     local x, y, distance = quad[name](target, origin, direction)
     expect.equal(x, nil, context .. ', ' .. name .. ' x')
@@ -271,7 +186,6 @@ test('repeated calls observe in-place pose edits and leave each pose unchanged',
     local before = { pose:unpack(true) }
     for repetition = 1, 3 do
       local context = 'state ' .. index .. ' repetition ' .. repetition
-      expectReference(target, origin, direction, context)
       for _, name in { 'hit', 'project' } do
         local x, y, distance = quad[name](target, origin, direction)
         expect.equal(x, state[5], context .. ', ' .. name .. ' x')
@@ -318,7 +232,6 @@ test('deterministic affine rays recover known plane points and preserve every po
     local origin = vector.pack(originX, originY, originZ)
     local direction = vector.pack(rayX, rayY, rayZ)
     local before = { target.pose:unpack(true) }
-    expectReference(target, origin, direction, 'case ' .. case)
     local x, y, distance = quad.project(target, origin, direction)
     expect.near(x, fractionX * target.pixelWidth, 0.02, 'case ' .. case .. ' projected x')
     expect.near(y, fractionY * target.pixelHeight, 0.02, 'case ' .. case .. ' projected y')

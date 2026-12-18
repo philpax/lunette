@@ -1,10 +1,33 @@
 -- A dropped window leaves the arrangement, is saved, and is restored where it was dropped in the next session.
 local testing = require '@testing'
 local expect = testing.expect
-local desktop = require '@lunette-desktop'
 local panelsContract = require '@lunette-contracts/panels'
 
 local test = testing.suite()
+
+-- The shipped entries that adopt a window or a monitor, place and arrange its panel, and save and restore the
+-- arrangement. The arrangement does not follow a closed window without the panel renderer.
+local ENTRIES = {
+  'frame',
+  'theme',
+  'surfaces',
+  'panels',
+  'drops',
+  'menu',
+  'tags',
+  'rules',
+  'placement',
+  'adoption',
+  'layouts',
+  'layout/arc',
+  'desktop/render',
+  'desktop/workspaces',
+  'desktop/monitors',
+  'desktop/rules',
+  'desktop/persistence',
+  'desktop/arrange',
+  'desktop/adoption',
+}
 
 local function expectAt(panel: panelsContract.Panel, x: number, y: number, z: number, context: string)
   local px, py, pz = panel.pose:getPosition()
@@ -14,7 +37,7 @@ local function expectAt(panel: panelsContract.Panel, x: number, y: number, z: nu
 end
 
 test('a dropped window keeps its pose as others close, and the next session restores it', function()
-  local session = testing.boot(desktop.compose())
+  local session = testing.boot(ENTRIES)
   local native, events = session.native, session.native.events
   local panels = session:observe(panelsContract.capability).service
   local first, second, third = native.newWindow(1), native.newWindow(2), native.newWindow(3)
@@ -39,7 +62,7 @@ test('a dropped window keeps its pose as others close, and the next session rest
 
   local fake = testing.native()
   fake.events.saved = saved
-  session = testing.boot(desktop.compose(), { native = fake })
+  session = testing.boot(ENTRIES, { native = fake })
   panels = session:observe(panelsContract.capability).service
   local reopened = fake.newWindow(4)
   fake.events.windows = { reopened }
@@ -55,7 +78,7 @@ local function boot(saved: string?, monitors: { string }): (testing.Session, tes
   for _, id in monitors do
     table.insert(fake.events.monitors, fake.newMonitor(id))
   end
-  return testing.boot(desktop.compose(), { native = fake }), fake
+  return testing.boot(ENTRIES, { native = fake }), fake
 end
 
 local function mirrorOf(session: testing.Session, native: testing.Native, id: string): panelsContract.Panel

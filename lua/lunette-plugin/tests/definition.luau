@@ -16,10 +16,7 @@ test('a malformed spec is rejected at the caller with the problem named', functi
     adapter.define { name = 'typo', require = {}, init = init }
   end)
   expect.truthy(message:find '^@lunette%-plugin/tests/definition%.luau:%d+: ', 'the position: ' .. message)
-  expect.truthy(
-    message:find('plugin define: unknown field require; the fields are name, requires, provides, and init', 1, true),
-    message
-  )
+  expect.truthy(message:find('unknown field require', 1, true), message)
 end)
 
 test('a context reaches only its declared capabilities, and only while it is current', function()

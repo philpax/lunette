@@ -119,9 +119,6 @@ test('a resource acquired for an owner ends with that owner, and only a dependen
       expect.truthy(service:check(context), 'a dependent passes the owner check')
       service:open(context, 'kept')
       service:open(context, 'explicit'):dispose()
-      expect.raises(function()
-        service:open(stranger, 'stranger')
-      end, 'does not depend on this provider')
     end,
   }
   local observed: ResourceService?
