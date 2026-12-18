@@ -231,36 +231,33 @@ fn a_retired_image_is_destroyed_once_its_deferral_has_elapsed() {
     );
 }
 
+// The format table owns the alpha mapping; this pins that the description follows it.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_imported_x_format_is_described_as_opaque() {
-    let buffer = ImportedBuffer::Image(ImportedImage {
-        image: image(1),
-        size: PixelSize::new(8, 4),
-        format: smithay::backend::allocator::Fourcc::Xrgb8888,
-        modifier: smithay::backend::allocator::Modifier::Linear,
-    });
-
-    assert_eq!(
-        describe(&buffer),
-        TextureDescription {
+fn an_imported_image_is_described_with_its_formats_alpha_and_size() {
+    for (format, alpha) in [
+        (smithay::backend::allocator::Fourcc::Xrgb8888, Alpha::Opaque),
+        (
+            smithay::backend::allocator::Fourcc::Argb8888,
+            Alpha::Present,
+        ),
+    ] {
+        let buffer = ImportedBuffer::Image(ImportedImage {
+            image: image(1),
             size: PixelSize::new(8, 4),
-            alpha: Alpha::Opaque,
-        }
-    );
-}
+            format,
+            modifier: smithay::backend::allocator::Modifier::Linear,
+        });
 
-#[cfg(target_os = "linux")]
-#[test]
-fn an_imported_a_format_is_described_as_carrying_alpha() {
-    let buffer = ImportedBuffer::Image(ImportedImage {
-        image: image(1),
-        size: PixelSize::new(8, 4),
-        format: smithay::backend::allocator::Fourcc::Argb8888,
-        modifier: smithay::backend::allocator::Modifier::Linear,
-    });
-
-    assert_eq!(describe(&buffer).alpha, Alpha::Present);
+        assert_eq!(
+            describe(&buffer),
+            TextureDescription {
+                size: PixelSize::new(8, 4),
+                alpha,
+            },
+            "{format:?}"
+        );
+    }
 }
 
 #[test]

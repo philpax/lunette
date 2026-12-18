@@ -56,9 +56,9 @@ fn main() -> ExitCode {
 }
 
 fn serial_fixtures(roots: &Roots) -> Result<(), String> {
-    graphics_initialization_has_no_xr_or_window(roots)?;
+    // The recovery check after the failures also renders the `pixels` fixture, so it is not
+    // listed again.
     graphics_harness_failure_propagation(roots)?;
-    fixture(roots, "pixels")?;
     for module in [
         "multiview-overlay-copy",
         "aurora-baseline",
@@ -78,47 +78,43 @@ fn serial_fixtures(roots: &Roots) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs one fixture on a fresh state, after checking that the state opened no window and loaded
+/// no XR or host-device module.
 fn fixture(roots: &Roots, module: &str) -> Result<(), String> {
     let owner = Owner::new()?;
     let outcome = owner
         .configure(roots)
         .and_then(|()| owner.initialize())
         .map_err(|error| format!("graphics: initializing {module}: {error}"))
+        .and_then(|()| {
+            has_no_xr_or_window(&owner).map_err(|error| format!("graphics: {module}: {error}"))
+        })
         .and_then(|()| run::module(owner.lua(), module));
     owner.finish(outcome)
 }
 
-fn graphics_initialization_has_no_xr_or_window(roots: &Roots) -> Result<(), String> {
-    let owner = Owner::new()?;
-    let outcome = owner
-        .configure(roots)
-        .and_then(|()| owner.initialize())
-        .and_then(|()| {
-            owner
-                .lua()
-                .load(
-                    "assert(lovr.graphics.isInitialized(), 'graphics is not initialized') \
-                 assert(lovr.audio == nil and lovr.headset == nil and lovr.filesystem == nil \
-                 and lovr.system == nil, 'a host-device module is loaded') \
-                 assert(package.loaded['lovr.headset'] == nil, 'headset is cached') \
-                 local device = lovr.graphics.getDevice() \
-                 assert(device.name:lower():find('llvmpipe'), 'the GPU is not lavapipe')",
-                )
-                .exec()
-        })
-        .map_err(|error| format!("graphics_initialization_has_no_xr_or_window: {error}"))
-        .and_then(|()| {
-            // SAFETY: the platform is initialized. LÖVR's session generation
-            // accessor returns zero until an XR session has been created.
-            if unsafe { raw::os_window_is_open() } {
-                Err("graphics_initialization_has_no_xr_or_window: a window is open".to_owned())
-            } else if unsafe { raw::lovrHeadsetGetSessionGeneration() } != 0 {
-                Err("graphics_initialization_has_no_xr_or_window: an XR session exists".to_owned())
-            } else {
-                Ok(())
-            }
-        });
-    owner.finish(outcome)
+fn has_no_xr_or_window(owner: &Owner) -> Result<(), String> {
+    owner
+        .lua()
+        .load(
+            "assert(lovr.graphics.isInitialized(), 'graphics is not initialized') \
+             assert(lovr.audio == nil and lovr.headset == nil and lovr.filesystem == nil \
+             and lovr.system == nil, 'a host-device module is loaded') \
+             assert(package.loaded['lovr.headset'] == nil, 'headset is cached') \
+             local device = lovr.graphics.getDevice() \
+             assert(device.name:lower():find('llvmpipe'), 'the GPU is not lavapipe')",
+        )
+        .exec()
+        .map_err(|error| error.to_string())?;
+    // SAFETY: the platform is initialized. LÖVR's session generation accessor returns zero until
+    // an XR session has been created.
+    if unsafe { raw::os_window_is_open() } {
+        Err("a window is open".to_owned())
+    } else if unsafe { raw::lovrHeadsetGetSessionGeneration() } != 0 {
+        Err("an XR session exists".to_owned())
+    } else {
+        Ok(())
+    }
 }
 
 fn graphics_harness_failure_propagation(roots: &Roots) -> Result<(), String> {
@@ -129,18 +125,18 @@ fn graphics_harness_failure_propagation(roots: &Roots) -> Result<(), String> {
         .and_then(|()| owner.lua().load("error('partial setup failure')").exec())
         .map_err(|error| error.to_string());
     require_failure(owner.finish(partial), "partial setup failure")?;
-    fixture(roots, "pixels")?;
 
+    // Each failure runs on the state the one before it left behind, so a failure that corrupted
+    // the process-global state would change the next marker. The last one is followed by a fresh
+    // state that must compile, submit, and read pixels.
     for (module, marker) in [
         ("failure-assertion", "deliberate pixel assertion failure"),
         ("failure-shader", "deliberate_invalid_shader"),
         ("failure-load", "deliberate module load failure"),
     ] {
         require_failure(fixture(roots, module), marker)?;
-        // A fresh state must compile, submit, and read pixels after every failure.
-        fixture(roots, "pixels")?;
     }
-    Ok(())
+    fixture(roots, "pixels")
 }
 
 fn require_failure(result: Result<(), String>, marker: &str) -> Result<(), String> {

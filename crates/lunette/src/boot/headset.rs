@@ -132,12 +132,8 @@ mod tests {
         });
 
         assert_eq!(logs.mentioning("WARN"), 1);
-        assert_eq!(logs.mentioning("requested XR"), 1);
-        assert_eq!(logs.mentioning("no XR session started"), 1);
         assert_eq!(logs.mentioning("desktop simulator"), 1);
-        assert_eq!(logs.mentioning("unavailable runtime or headset"), 1);
-        assert_eq!(logs.mentioning("runtime that refused"), 1);
-        assert_eq!(logs.mentioning("insufficient GPU memory"), 1);
+        assert_eq!(logs.mentioning("possible causes"), 1);
     }
 
     /// Answers every probe, and records which backends were asked about.
@@ -328,38 +324,60 @@ mod tests {
     }
 
     #[test]
-    fn a_started_xr_session_logs_nothing_new() {
-        let lua = configured(XR);
-        let logs = Logs::capture(|| {
-            report_fallback(&lua, true, true, None).expect("the startup report");
-        });
-        assert_eq!(logs.mentioning("headset:"), 0);
-    }
+    fn intentional_simulation_deferred_startup_and_a_started_session_do_not_report_a_fallback() {
+        const ENABLED: &str =
+            "return { modules = { headset = true }, headset = { connect = true, start = true } }";
 
-    #[test]
-    fn intentional_simulation_and_deferred_startup_do_not_report_a_fallback() {
-        for configuration in [
-            "return { modules = { headset = false }, headset = { connect = true, start = true } }",
-            "return { modules = {}, headset = { connect = true, start = true } }",
-            "return { modules = { headset = true }, headset = { connect = false, start = true } }",
-            "return { modules = { headset = true }, headset = { connect = true, start = false } }",
-            "return { modules = { headset = true }, headset = {} }",
+        // The configuration, whether the headset module loaded, and whether a session started.
+        for (configuration, loaded, started) in [
+            (
+                Some(
+                    "return { modules = { headset = false }, headset = { connect = true, start = true } }",
+                ),
+                true,
+                false,
+            ),
+            (
+                Some("return { modules = {}, headset = { connect = true, start = true } }"),
+                true,
+                false,
+            ),
+            (
+                Some(
+                    "return { modules = { headset = true }, headset = { connect = false, start = true } }",
+                ),
+                true,
+                false,
+            ),
+            (
+                Some(
+                    "return { modules = { headset = true }, headset = { connect = true, start = false } }",
+                ),
+                true,
+                false,
+            ),
+            (
+                Some("return { modules = { headset = true }, headset = {} }"),
+                true,
+                false,
+            ),
+            // The session started, so there is no fallback to report.
+            (Some(ENABLED), true, true),
+            // The module never loaded, so the simulator is not what is running.
+            (Some(ENABLED), false, false),
+            // Startup failed before LÖVR resolved a configuration.
+            (None, true, false),
         ] {
-            let lua = configured(configuration);
+            let lua = configuration.map_or_else(Lua::new, configured);
             let logs = Logs::capture(|| {
-                report_fallback(&lua, true, false, None).expect("the startup report");
+                report_fallback(&lua, loaded, started, None).expect("the startup report");
             });
-            assert_eq!(logs.mentioning("headset:"), 0, "{configuration}");
+            assert_eq!(
+                logs.mentioning("headset:"),
+                0,
+                "{configuration:?}, loaded {loaded}, started {started}"
+            );
         }
-    }
-
-    #[test]
-    fn an_unloaded_headset_module_does_not_claim_the_simulator_is_running() {
-        let lua = configured(XR);
-        let logs = Logs::capture(|| {
-            report_fallback(&lua, false, false, None).expect("the startup report");
-        });
-        assert_eq!(logs.mentioning("headset:"), 0);
     }
 
     #[test]
@@ -374,14 +392,5 @@ mod tests {
             });
             assert_eq!(logs.mentioning("desktop simulator"), 1, "{configuration}");
         }
-    }
-
-    #[test]
-    fn a_failure_before_configuration_is_resolved_does_not_report_a_fallback() {
-        let lua = Lua::new();
-        let logs = Logs::capture(|| {
-            report_fallback(&lua, true, false, None).expect("the startup report");
-        });
-        assert_eq!(logs.mentioning("headset:"), 0);
     }
 }

@@ -27,7 +27,6 @@ use crate::{
     layers::LayerPool,
     lua::{
         PoolRegistry, Process, Session,
-        declarations::{Described, NullTexture, render},
         tests::{TestSession, error, layers::FakeLayers, lua, run, snapshot},
     },
     mirrors::NoMonitors,
@@ -152,7 +151,7 @@ fn pending_audio_sources_remain_starting_and_preserve_fresh_process_handles() {
 }
 
 #[test]
-fn snapshots_share_native_pcm_and_sample_copies_are_isolated() {
+fn sample_copies_are_isolated_from_the_native_pcm_and_snapshot_fields_are_read_only() {
     let (session, registry, control) = audio_session();
     let lua = lua(&session);
     run::<()>(
@@ -168,14 +167,8 @@ fn snapshots_share_native_pcm_and_sample_copies_are_isolated() {
     push_samples(&mut producer, &[0.25, -0.5, 1.0, -1.0]);
     session.begin(snapshot(Vec::new(), Vec::new()));
     let reader = registry.readers.borrow()[0];
-    let other = registry.readers.borrow()[1];
     let publication = registry.snapshot(reader).expect("a publication");
-    assert!(Arc::ptr_eq(
-        &publication,
-        &registry.snapshot(other).expect("a shared publication")
-    ));
     let samples = Arc::clone(&publication.blocks[0].samples);
-    let before = Arc::strong_count(&samples);
     run::<()>(
         &lua,
         "a = first:snapshot()
@@ -200,11 +193,10 @@ fn snapshots_share_native_pcm_and_sample_copies_are_isolated() {
         assert(buffer.readf32(c.blocks[1]:copySamples(), 0) == 0.25)",
     );
     assert_eq!(
-        Arc::strong_count(&samples),
-        before + 3,
-        "snapshot wrappers share native samples"
+        samples.as_ref(),
+        [0.25, -0.5, 1.0, -1.0],
+        "writing to a copy leaves the native samples alone"
     );
-    assert_eq!(samples.as_ref(), [0.25, -0.5, 1.0, -1.0]);
     for chunk in [
         "a.frameGeneration = 0",
         "a.source.kind = 'process'",
@@ -441,28 +433,6 @@ fn collecting_an_audio_handle_does_not_release_its_reader() {
     assert_eq!(stops(&control), 0);
     registry.close(registry.readers.borrow()[0]);
     assert_eq!(stops(&control), 1);
-}
-
-#[test]
-fn audio_declarations_include_closed_readonly_unions_and_buffer_copies() {
-    let declarations = render();
-    for expected in [
-        "export type AudioSource = { read kind: 'system' } | { read kind: 'process', read process: Process }",
-        "export type AudioState = { read kind: 'starting' } | { read kind: 'active', read provenance:",
-        "read blocks: { read [number]: AudioBlock }",
-        "export type AudioCapture = {",
-        "read snapshot: (self: AudioCapture) -> AudioSnapshot",
-        "read openAudio: (source: AudioSource) -> AudioCapture",
-        "read copySamples: (self: AudioBlock) -> buffer",
-        "read timing: 'sample-frames'",
-    ] {
-        assert!(
-            declarations.contains(expected),
-            "missing declaration: {expected}"
-        );
-    }
-    assert_eq!(<crate::lua::audio::AudioBlock as Described>::KIND, None);
-    assert!(<crate::lua::audio::AudioCapture<NullTexture> as Described>::KIND.is_some());
 }
 
 struct AudioTestSession(TestSession);

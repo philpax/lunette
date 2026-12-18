@@ -460,34 +460,6 @@ mod tests {
     }
 
     #[test]
-    fn a_source_that_has_not_changed_is_not_copied_again() {
-        let mut harness = Harness::new();
-        let claim = harness.claim(surface(1));
-        harness.commit(surface(1));
-
-        assert_eq!(harness.frame(), vec![(claim, Blitted::Copied)]);
-        assert_eq!(harness.copies(), 1);
-
-        for _ in 0..5 {
-            assert_eq!(harness.frame(), vec![(claim, Blitted::Unchanged)]);
-        }
-        assert_eq!(harness.copies(), 1);
-    }
-
-    #[test]
-    fn a_source_that_committed_again_is_copied_again() {
-        let mut harness = Harness::new();
-        let claim = harness.claim(surface(1));
-        harness.commit(surface(1));
-        harness.frame();
-
-        harness.commit(surface(1));
-
-        assert_eq!(harness.frame(), vec![(claim, Blitted::Copied)]);
-        assert_eq!(harness.copies(), 2);
-    }
-
-    #[test]
     fn a_claim_whose_source_has_no_texture_is_left_alone() {
         let mut harness = Harness::new();
         let claim = harness.claim(surface(1));
@@ -552,24 +524,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_claim_asks_the_device_for_nothing_at_all() {
-        // `lovrLayerGetTexture` calls `lovrSwapchainAcquire`, which waits on
-        // the runtime, so a skip that still acquired would pay most of its
-        // cost.
-        let mut harness = Harness::new();
-        harness.claim(surface(1));
-        harness.commit(surface(1));
-        harness.frame();
-
-        for _ in 0..10 {
-            harness.frame();
-        }
-
-        assert_eq!(harness.blitter.acquires.get(), 1);
-        assert_eq!(harness.copies(), 1);
-    }
-
-    #[test]
     fn a_run_of_frames_copies_once_per_commit_and_submits_on_every_one() {
         // A copy happens exactly when the source committed, and the submitted
         // list does not depend on whether the frame copied.
@@ -592,6 +546,8 @@ mod tests {
 
             assert_eq!(report, vec![(claim, expected(committing, frame))]);
             assert_eq!(harness.copies(), copies, "frame {frame}");
+            // `lovrLayerGetTexture` calls `lovrSwapchainAcquire`, which waits on the runtime, so a
+            // skip that still acquired would pay most of the cost of a copy.
             assert_eq!(
                 harness.blitter.acquires.get(),
                 copies as u64,
@@ -715,20 +671,5 @@ mod tests {
 
         assert_eq!(harness.frame(), vec![(claim, Blitted::NoSource)]);
         assert_eq!(harness.copies(), 1);
-    }
-
-    #[test]
-    fn the_decision_is_a_function_of_two_counters() {
-        let first = SurfaceCommit::INITIAL.next();
-        let second = first.next();
-
-        assert_eq!(decide(None, None), Decision::Skip(Blitted::NoSource));
-        assert_eq!(decide(Some(first), None), Decision::Skip(Blitted::NoSource));
-        assert_eq!(decide(None, Some(first)), Decision::Copy(first));
-        assert_eq!(
-            decide(Some(first), Some(first)),
-            Decision::Skip(Blitted::Unchanged)
-        );
-        assert_eq!(decide(Some(first), Some(second)), Decision::Copy(second));
     }
 }

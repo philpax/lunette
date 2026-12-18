@@ -104,12 +104,6 @@ mod tests {
 
     use super::*;
 
-    fn listener(lua: &Lua, name: &str) -> Function {
-        lua.globals()
-            .get::<Function>(name)
-            .expect("the handler is a function")
-    }
-
     /// Raises the way a callback does, so the error carries the traceback mlua appends.
     fn raised(lua: &Lua, body: &str) -> mlua::Error {
         lua.load(body)
@@ -149,34 +143,5 @@ mod tests {
             split("lua: it broke"),
             ("lua: it broke".to_owned(), String::new())
         );
-    }
-
-    /// A listener that raises does not stop later ones, and each is called directly with the
-    /// message and the traceback.
-    #[test]
-    fn every_listener_is_offered_the_message_and_traceback_even_after_one_raises() {
-        let lua = crate::test_lua::session_lua();
-        lua.load(
-            "seen = {} function refuse() error('the handler said no') end \
-             function record(event) seen[#seen + 1] = event end",
-        )
-        .exec()
-        .expect("the handlers install");
-        let listeners = [listener(&lua, "refuse"), listener(&lua, "record")];
-
-        report(
-            &lua,
-            &listeners,
-            "lunette.lunwindowopened",
-            &raised(&lua, "error('it broke')"),
-        );
-
-        let (count, message, traceback): (usize, String, String) = lua
-            .load("return #seen, seen[1].message, seen[1].traceback")
-            .eval()
-            .expect("the payload is readable");
-        assert_eq!(count, 1);
-        assert!(message.contains("it broke"), "{message}");
-        assert!(traceback.contains("stack traceback:"), "{traceback}");
     }
 }

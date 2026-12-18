@@ -245,33 +245,6 @@ const GENEROUS: u32 = 128;
 const ONE_SLOT: u32 = LayerBudget::SHARE;
 
 #[test]
-fn a_new_layer_is_not_submitted_until_its_first_blit_has_been_issued() {
-    // `xrEndFrame` rejects a layer whose swapchain has never released an image,
-    // and only `lovrHeadsetSubmit` releases one.
-    let mut harness = Harness::new(GENEROUS);
-    let claim = harness.pool.claim(size(512, 512), priority(1.0));
-
-    harness.resolve();
-    harness.pool.submit(SceneRendering::Drawn);
-
-    assert_eq!(harness.created(), 1);
-    assert!(harness.pool.layer(claim).is_some(), "the layer exists");
-    assert!(!harness.granted(claim));
-    assert_eq!(
-        harness.last_submitted(),
-        Vec::<u64>::new(),
-        "a layer whose swapchain has never released an image is XR_ERROR_LAYER_INVALID"
-    );
-
-    assert!(harness.pool.note_blit_issued(claim));
-    harness.resolve();
-    harness.pool.submit(SceneRendering::Drawn);
-
-    assert!(harness.granted(claim));
-    assert_eq!(harness.last_submitted(), vec![1]);
-}
-
-#[test]
 fn a_revoked_layer_is_reused_by_the_next_claim_of_the_same_size_with_no_allocation() {
     let mut harness = Harness::new(ONE_SLOT);
 

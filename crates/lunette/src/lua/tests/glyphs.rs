@@ -102,7 +102,7 @@ fn many_glyphs_generate_in_the_background_and_all_arrive() {
         &lua,
         r"
         local tree = lunette.newLayoutTree()
-        local text = 'The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        text = 'Quick fox 0123'
         tree:apply {
           { op = 'create', id = 1, kind = 'text', text = text, textStyle = { family = 'Iosevka', size = 0.01 } },
         }
@@ -136,7 +136,8 @@ fn many_glyphs_generate_in_the_background_and_all_arrive() {
             placed += 1
           end
         end
-        assert(placed > 40, 'the letters and digits are placed: ' .. placed)
+        local visible = #text:gsub('%s', '')
+        assert(placed == visible, 'every letter and digit is placed: ' .. placed .. ' of ' .. visible)
         ",
     );
 }

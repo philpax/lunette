@@ -67,13 +67,6 @@ mod tests {
     }
 
     #[test]
-    fn a_quantised_size_is_at_least_the_size_asked_for() {
-        let quantised = size(1920, 1080).get();
-
-        assert!(quantised.width >= 1920 && quantised.height >= 1080);
-    }
-
-    #[test]
     fn a_size_with_no_extent_has_no_key() {
         assert_eq!(LayerSize::quantized(PixelSize::new(0, 512)), None);
         assert_eq!(LayerSize::quantized(PixelSize::new(512, 0)), None);

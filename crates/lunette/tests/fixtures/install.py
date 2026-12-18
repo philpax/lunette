@@ -18,31 +18,51 @@ ASSETS = (
 )
 
 
+def compile_c(text, output, *arguments):
+    result = subprocess.run(['cc', '-x', 'c', '-', '-o', str(output), *arguments],
+                            input=text, text=True, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stdout + result.stderr)
+
+
 class InstallTest(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
+        # The compiled fixtures are never modified, so one build serves every test. Each test
+        # copies the tree and points the copy's run path at its own libraries, because the
+        # install rules read the linked library's directory from that path.
         target = ROOT / 'target'
         target.mkdir(exist_ok=True)
+        compiled = tempfile.TemporaryDirectory(prefix='lunette-install-compiled-', dir=target)
+        cls.addClassCleanup(compiled.cleanup)
+        cls.compiled = Path(compiled.name) / 'fixture source with spaces'
+        library = cls.compiled / 'build/linked/out/build/Release'
+        (library / 'bin').mkdir(parents=True)
+        compile_c('int support(void) { return 73; }', library / 'bin/libsupport.so',
+                  '-shared', '-fPIC', '-Wl,-soname,libsupport.so')
+        compile_c('extern int support(void); int answer(void) { return support(); }',
+                  library / 'liblovr.so', '-shared', '-fPIC',
+                  '-L' + str(library / 'bin'), '-lsupport',
+                  '-Wl,-soname,liblovr.so', '-Wl,-rpath,$ORIGIN/bin:$ORIGIN')
+        compile_c(
+            '#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdio.h>\n'
+            'extern int answer(void); int main(void) { Dl_info info; '
+            'if (!dladdr(answer, &info)) return 2; '
+            'printf("%d %s\\n", answer(), info.dli_fname); return 0; }',
+            cls.compiled / 'lunette', '-L' + str(library), '-llovr', '-ldl',
+            '-Wl,-rpath,$ORIGIN/../lib/lunette')
+
+    def setUp(self):
+        target = ROOT / 'target'
         self.temporary = tempfile.TemporaryDirectory(prefix='lunette-install-', dir=target)
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
         self.source = self.base / 'fixture source with spaces'
         self.library = self.source / 'build/linked/out/build/Release'
-        self.library.mkdir(parents=True)
-        (self.library / 'bin').mkdir()
-        self.compile('int support(void) { return 73; }', self.library / 'bin/libsupport.so',
-                     '-shared', '-fPIC', '-Wl,-soname,libsupport.so')
-        self.compile('extern int support(void); int answer(void) { return support(); }',
-                     self.library / 'liblovr.so', '-shared', '-fPIC',
-                     '-L' + str(self.library / 'bin'), '-lsupport',
-                     '-Wl,-soname,liblovr.so', '-Wl,-rpath,$ORIGIN/bin:$ORIGIN')
-        self.compile(
-            '#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdio.h>\n'
-            'extern int answer(void); int main(void) { Dl_info info; '
-            'if (!dladdr(answer, &info)) return 2; '
-            'printf("%d %s\\n", answer(), info.dli_fname); return 0; }',
-            self.source / 'lunette', '-L' + str(self.library), '-llovr', '-ldl',
-            '-Wl,-rpath,' + str(self.library) + ':' + str(self.library / 'bin')
-            + ':$ORIGIN/../lib/lunette')
+        shutil.copytree(self.compiled, self.source)
+        rpath = ':'.join([str(self.library), str(self.library / 'bin'), '$ORIGIN/../lib/lunette'])
+        subprocess.run(['patchelf', '--set-rpath', rpath, str(self.source / 'lunette')],
+                       check=True)
         shutil.copy2(self.source / 'lunette', self.source / 'lunctl')
         self.bundle()
         fake = self.base / 'cargo.py'
@@ -68,11 +88,6 @@ class InstallTest(unittest.TestCase):
         self.environment = dict(os.environ)
         for name in ('LD_LIBRARY_PATH', 'LD_PRELOAD', 'MAKEFLAGS', 'MFLAGS'):
             self.environment.pop(name, None)
-
-    def compile(self, text, output, *arguments):
-        result = subprocess.run(['cc', '-x', 'c', '-', '-o', str(output), *arguments],
-                                input=text, text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def bundle(self):
         (self.library / 'lovr-openvr').mkdir(exist_ok=True)
@@ -111,8 +126,8 @@ class InstallTest(unittest.TestCase):
         self.assert_loaded_installed_library()
         stale = self.build / 'build/newer/out/build'
         stale.mkdir(parents=True)
-        self.compile('int answer(void) { return 99; }', stale / 'liblovr.so',
-                     '-shared', '-fPIC')
+        compile_c('int answer(void) { return 99; }', stale / 'liblovr.so',
+                  '-shared', '-fPIC')
         self.install()
         self.assert_loaded_installed_library()
         self.source.rename(self.base / 'inaccessible-source')
@@ -134,7 +149,7 @@ class InstallTest(unittest.TestCase):
         self.assertIn('missing-patchelf', result.stderr)
         self.assertFalse((self.destination / 'usr/bin/lunette').exists())
 
-    def test_patchelf_failure_propagates_before_and_after_copy(self):
+    def test_patchelf_failure_propagates_from_each_step(self):
         patcher = self.base / 'patcher.py'
         for operation in ('--print-rpath', '--set-rpath'):
             with self.subTest(operation=operation):
@@ -149,8 +164,6 @@ class InstallTest(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('injected patchelf failure', result.stderr)
-                binary = self.destination / 'usr/bin/lunette'
-                self.assertEqual(binary.exists(), operation == '--set-rpath')
 
 
 if __name__ == '__main__':

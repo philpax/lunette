@@ -75,7 +75,6 @@ fn a_handle_round_trips_by_kind_and_id() {
 
 #[test]
 fn every_handle_kind_has_a_distinct_tag_and_name() {
-    assert_eq!(PROTOCOL_VERSION, 4);
     assert_eq!(HandleKind::AudioCapture.tag(), 8);
     assert_eq!(HandleKind::AudioCapture.as_str(), "audio-capture");
 
@@ -163,36 +162,11 @@ fn a_request_round_trips() {
     );
 }
 
+/// The request side is covered over a real socket by
+/// `a_chunk_from_another_protocol_version_is_named_rather_than_evaluated`.
 #[test]
-fn audio_handle_protocol_version_matrix_rejects_v3_and_v4_in_both_directions() {
-    const OLD_VERSION: u8 = 3;
-
-    let mut old_request_frame = Vec::new();
-    write_request(&mut old_request_frame, "return 1").expect("the request fits a frame");
-    old_request_frame[4] = OLD_VERSION;
-    let old_request =
-        read_request(&mut old_request_frame.as_slice()).expect("the old request frame decodes");
-    assert_eq!(
-        old_request.version_mismatch(PROTOCOL_VERSION),
-        Some(Reply::Incompatible {
-            session: PROTOCOL_VERSION,
-            client: OLD_VERSION,
-        }),
-        "a v4 session rejects a real v3 request frame",
-    );
-
-    let mut new_request_frame = Vec::new();
-    write_request(&mut new_request_frame, "return 1").expect("the request fits a frame");
-    let new_request =
-        read_request(&mut new_request_frame.as_slice()).expect("the v4 request frame decodes");
-    assert_eq!(
-        new_request.version_mismatch(OLD_VERSION),
-        Some(Reply::Incompatible {
-            session: OLD_VERSION,
-            client: PROTOCOL_VERSION,
-        }),
-        "a v3 session rejects a real v4 request frame",
-    );
+fn a_reply_from_another_protocol_version_is_named_rather_than_parsed() {
+    const OTHER_VERSION: u8 = PROTOCOL_VERSION - 1;
 
     let mut new_reply = Vec::new();
     write_reply(
@@ -202,26 +176,25 @@ fn audio_handle_protocol_version_matrix_rejects_v3_and_v4_in_both_directions() {
             id: Some(HandleId::Number(11)),
         })]),
     )
-    .expect("the v4 reply fits a frame");
+    .expect("the reply fits a frame");
     assert_eq!(
-        read_reply_for_version(&mut new_reply.as_slice(), OLD_VERSION)
-            .expect("the old reader reports its mismatch before parsing new tags"),
+        read_reply_for_version(&mut new_reply.as_slice(), OTHER_VERSION)
+            .expect("the reader reports its mismatch before parsing tags it does not know"),
         Reply::Incompatible {
             session: PROTOCOL_VERSION,
-            client: OLD_VERSION,
+            client: OTHER_VERSION,
         },
     );
 
     let mut old_reply = Vec::new();
     write_reply(&mut old_reply, &Reply::Busy).expect("the reply fits a frame");
-    old_reply[4] = OLD_VERSION;
+    old_reply[4] = OTHER_VERSION;
     assert_eq!(
-        read_reply(&mut old_reply.as_slice()).expect("the v4 reader reports the old version"),
+        read_reply(&mut old_reply.as_slice()).expect("the reader reports the other version"),
         Reply::Incompatible {
-            session: OLD_VERSION,
+            session: OTHER_VERSION,
             client: PROTOCOL_VERSION,
         },
-        "a v4 reader rejects a v3 reply",
     );
 }
 

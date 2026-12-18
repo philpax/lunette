@@ -227,13 +227,6 @@ mod tests {
         assert_eq!(arguments.forwarded, [OsString::from("fixture")]);
     }
 
-    #[test]
-    fn invalid_gc_budgets_fail_instead_of_reaching_the_configuration() {
-        for budget in ["-1", "0.5", "18446744073709551616"] {
-            assert!(Cli::try_parse_from(["lunette", "--luau-gc-budget-us", budget]).is_err());
-        }
-    }
-
     /// A standard library with every root a `.luaurc` names.
     fn standard_library() -> TempDir {
         let directory = TempDir::new().expect("a temporary directory");

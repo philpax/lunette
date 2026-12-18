@@ -697,41 +697,140 @@ pub fn style(table: Option<&Table>, context: &str) -> mlua::Result<Style> {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Debug;
-
     use mlua::Lua;
 
     use super::*;
 
+    /// Each case names the one style member a keyword sets, so a keyword read into the wrong
+    /// member, or mapped to a neighbouring value, differs from the expected style.
     #[test]
-    fn style_keywords_use_their_paired_native_values() -> mlua::Result<()> {
+    fn a_style_keyword_sets_exactly_the_native_value_it_names() -> mlua::Result<()> {
         let lua = Lua::new();
-        check_keywords(&lua, "display", DISPLAYS, |style| style.display)?;
-        check_keywords(&lua, "direction", DIRECTIONS, |style| style.direction)?;
-        check_keywords(&lua, "flexDirection", FLEX_DIRECTIONS, |style| {
-            style.flex_direction
-        })?;
-        check_keywords(&lua, "wrap", WRAPS, |style| style.flex_wrap)?;
-        check_keywords(&lua, "alignItems", ALIGN_ITEMS, |style| style.align_items)?;
-        check_keywords(&lua, "justifyItems", ALIGN_ITEMS, |style| {
-            style.justify_items
-        })?;
-        check_keywords(&lua, "alignContent", ALIGN_CONTENT, |style| {
-            style.align_content
-        })?;
-        check_keywords(&lua, "justifyContent", ALIGN_CONTENT, |style| {
-            style.justify_content
-        })?;
-        check_keywords(&lua, "position", POSITIONS, |style| style.position)?;
-        check_keywords(&lua, "overflow", OVERFLOWS, |style| style.overflow.x)?;
-        check_keywords(&lua, "overflow", OVERFLOWS, |style| style.overflow.y)?;
-        let table = lua.create_table()?;
-        for (name, value) in ALIGN_ITEMS {
-            table.set("alignSelf", *name)?;
-            table.set("justifySelf", *name)?;
-            let style = style(Some(&table), "layout test")?;
-            assert_eq!(style.align_self, Some(*value));
-            assert_eq!(style.justify_self, Some(*value));
+        let cases = [
+            (
+                "display",
+                "none",
+                Style {
+                    display: Display::None,
+                    ..Style::default()
+                },
+            ),
+            (
+                "display",
+                "grid",
+                Style {
+                    display: Display::Grid,
+                    ..Style::default()
+                },
+            ),
+            (
+                "direction",
+                "rtl",
+                Style {
+                    direction: Direction::Rtl,
+                    ..Style::default()
+                },
+            ),
+            (
+                "flexDirection",
+                "column-reverse",
+                Style {
+                    flex_direction: FlexDirection::ColumnReverse,
+                    ..Style::default()
+                },
+            ),
+            (
+                "wrap",
+                "wrap-reverse",
+                Style {
+                    flex_wrap: FlexWrap::WrapReverse,
+                    ..Style::default()
+                },
+            ),
+            (
+                "alignItems",
+                "start",
+                Style {
+                    align_items: AlignItems::START,
+                    ..Style::default()
+                },
+            ),
+            (
+                "alignItems",
+                "flex-start",
+                Style {
+                    align_items: AlignItems::FLEX_START,
+                    ..Style::default()
+                },
+            ),
+            (
+                "justifyItems",
+                "baseline",
+                Style {
+                    justify_items: AlignItems::BASELINE,
+                    ..Style::default()
+                },
+            ),
+            (
+                "alignSelf",
+                "center",
+                Style {
+                    align_self: Some(AlignItems::CENTER),
+                    ..Style::default()
+                },
+            ),
+            (
+                "justifySelf",
+                "end",
+                Style {
+                    justify_self: Some(AlignItems::END),
+                    ..Style::default()
+                },
+            ),
+            (
+                "alignContent",
+                "space-between",
+                Style {
+                    align_content: AlignContent::SPACE_BETWEEN,
+                    ..Style::default()
+                },
+            ),
+            (
+                "justifyContent",
+                "space-evenly",
+                Style {
+                    justify_content: AlignContent::SPACE_EVENLY,
+                    ..Style::default()
+                },
+            ),
+            (
+                "position",
+                "absolute",
+                Style {
+                    position: Position::Absolute,
+                    ..Style::default()
+                },
+            ),
+            (
+                "overflow",
+                "scroll",
+                Style {
+                    overflow: Point {
+                        x: Overflow::Scroll,
+                        y: Overflow::Scroll,
+                    },
+                    ..Style::default()
+                },
+            ),
+        ];
+        for (field, keyword, expected) in cases {
+            let table = lua.create_table()?;
+            table.set(field, keyword)?;
+            assert_eq!(
+                style(Some(&table), "layout test")?,
+                expected,
+                "{field}: {keyword}"
+            );
         }
         Ok(())
     }
@@ -744,21 +843,6 @@ mod tests {
             style(Some(&lua.create_table()?), "layout test")?,
             Style::default()
         );
-        Ok(())
-    }
-
-    fn check_keywords<T: Copy + Debug + PartialEq>(
-        lua: &Lua,
-        field: &str,
-        options: &[(&str, T)],
-        read: impl Fn(&Style) -> T,
-    ) -> mlua::Result<()> {
-        let table = lua.create_table()?;
-        for (name, value) in options {
-            table.set(field, *name)?;
-            let style = style(Some(&table), "layout test")?;
-            assert_eq!(read(&style), *value, "{field}: {name}");
-        }
         Ok(())
     }
 }

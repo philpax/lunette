@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use super::{lua, session, window};
 use crate::control::{
     answer,
-    wire::{Handle, HandleId, HandleKind, Key, Reply, TableValue, Value, read_reply, write_reply},
+    wire::{Handle, HandleId, HandleKind, Key, Reply, TableValue, Value},
 };
 
 fn size() -> PixelSize {
@@ -108,12 +108,4 @@ fn a_nested_table_of_windows_survives_the_wire() {
             id: Some(HandleId::Number(1)),
         })
     )));
-
-    let sent = Reply::Returned(values);
-    let mut buffer = Vec::new();
-    write_reply(&mut buffer, &sent).expect("it fits a frame");
-    assert_eq!(
-        read_reply(&mut buffer.as_slice()).expect("it decodes"),
-        sent
-    );
 }

@@ -63,9 +63,19 @@ fn a_snapshot_of_two_windows_becomes_two_handles_and_an_empty_one_none() {
 fn a_window_reports_the_identifier_it_keeps_for_its_whole_life() {
     let session = session(vec![window(7, "term", "foot", PixelSize::new(64, 32))]);
     let lua = lua(&session);
+    run::<()>(&lua, "held = lunette.windows()[1]");
+    let read = || run::<(u64, bool)>(&lua, "return held.id, held.dead");
 
-    assert_eq!(run::<u64>(&lua, "return lunette.windows()[1].id"), 7);
-    assert!(!run::<bool>(&lua, "return lunette.windows()[1].dead"));
+    assert_eq!(read(), (7, false));
+
+    session.begin(snapshot(
+        vec![window(7, "renamed", "foot", PixelSize::new(128, 64))],
+        Vec::new(),
+    ));
+    assert_eq!(read(), (7, false), "the identifier survives a frame");
+
+    session.begin(snapshot(Vec::new(), Vec::new()));
+    assert_eq!(read(), (7, true), "a dead handle keeps its identifier");
 }
 
 #[test]

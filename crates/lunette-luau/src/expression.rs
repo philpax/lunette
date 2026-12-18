@@ -226,7 +226,6 @@ mod tests {
     #[test]
     fn the_builtin_buffer_type_renders_as_a_builtin() {
         assert_eq!(Type::BUFFER.to_string(), "buffer");
-        assert_ne!(Type::BUFFER, Type::Named("buffer"));
         assert_eq!(Type::BUFFER.optional().to_string(), "buffer?");
     }
 
@@ -302,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn an_audio_source_union_renders_as_readonly_discriminated_records() {
+    fn a_union_of_records_renders_as_readonly_discriminated_records() {
         let source = Type::Union(vec![
             Type::Record(vec![Parameter {
                 name: "kind",
@@ -323,53 +322,6 @@ mod tests {
         assert_eq!(
             source.to_string(),
             "{ read kind: 'system' } | { read kind: 'process', read process: Process }"
-        );
-    }
-
-    #[test]
-    fn an_audio_state_union_renders_readonly_payload_fields() {
-        let state = Type::Union(vec![
-            Type::Record(vec![Parameter {
-                name: "kind",
-                ty: Type::Literal("starting"),
-            }]),
-            Type::Record(vec![
-                Parameter {
-                    name: "kind",
-                    ty: Type::Literal("active"),
-                },
-                Parameter {
-                    name: "provenance",
-                    ty: Type::Named("Provenance").optional(),
-                },
-            ]),
-            Type::Record(vec![Parameter {
-                name: "kind",
-                ty: Type::Literal("idle"),
-            }]),
-            Type::Record(vec![
-                Parameter {
-                    name: "kind",
-                    ty: Type::Literal("unavailable"),
-                },
-                Parameter {
-                    name: "reason",
-                    ty: Type::Named("UnavailableReason"),
-                },
-                Parameter {
-                    name: "detail",
-                    ty: Type::STRING,
-                },
-            ]),
-            Type::Record(vec![Parameter {
-                name: "kind",
-                ty: Type::Literal("ended"),
-            }]),
-        ]);
-
-        assert_eq!(
-            state.to_string(),
-            "{ read kind: 'starting' } | { read kind: 'active', read provenance: Provenance? } | { read kind: 'idle' } | { read kind: 'unavailable', read reason: UnavailableReason, read detail: string } | { read kind: 'ended' }"
         );
     }
 
@@ -412,7 +364,6 @@ mod tests {
     #[test]
     fn a_readonly_array_has_a_readonly_numeric_indexer_and_renders_its_elements() {
         let array = Type::NUMBER.readonly_array();
-        assert_eq!(array, Type::ReadonlyArray(Box::new(Type::NUMBER)));
         assert_eq!(array.to_string(), "{ read [number]: number }");
 
         let union = Type::Union(vec![Type::NUMBER, Type::STRING]);

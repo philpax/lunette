@@ -41,17 +41,18 @@ use mlua::{Lua, Table, Value};
 use pretty_assertions::assert_eq;
 
 use crate::{
-    events::RecordingEventSink,
-    host::NoHostSinks,
+    audio::NoAudioRegistry,
+    events::{EventSink, RecordingEventSink},
+    host::{HostSinks, NoHostSinks},
     layers::LayerPool,
     lua::{
-        LuaTexture, PoolRegistry, Session, install,
+        ClaimRegistry, LuaTexture, PoolRegistry, Session, install,
         tests::{
             layers::FakeLayers,
             monitors::{FakeMirrors, RecordingHost},
         },
     },
-    mirrors::NoMonitors,
+    mirrors::{MirrorRegistry, NoMonitors},
     texture::CopyableTexture,
 };
 
@@ -143,7 +144,7 @@ fn layered_session(
 ) {
     let sink = RecordingEventSink::default();
     let registry = Rc::new(PoolRegistry::new(LayerPool::new(FakeLayers::new(limit))));
-    let session = Session::new(
+    let session = session_without_audio(
         Box::new(sink.clone()),
         Rc::clone(&registry) as Rc<_>,
         Rc::new(NoMonitors) as Rc<_>,
@@ -163,7 +164,7 @@ fn mirrored_session(
         GENEROUS_LAYER_LIMIT,
     ))));
     let host = Rc::new(RecordingHost::default());
-    let session = Session::new(
+    let session = session_without_audio(
         Box::new(sink),
         registry as Rc<_>,
         Rc::clone(&monitors) as Rc<_>,
@@ -174,6 +175,24 @@ fn mirrored_session(
 }
 
 const GENEROUS_LAYER_LIMIT: u32 = 128;
+
+/// Creates a session whose audio registry has no backend, for tests that do not capture audio.
+fn session_without_audio(
+    sink: Box<dyn EventSink>,
+    claims: Rc<dyn ClaimRegistry>,
+    mirrors: Rc<dyn MirrorRegistry>,
+    host: Rc<dyn HostSinks>,
+) -> TestSession {
+    Session::new_with_audio(
+        sink,
+        claims,
+        mirrors,
+        host,
+        Rc::new(NoAudioRegistry::new(
+            "audio capture has no backend in this test",
+        )),
+    )
+}
 
 /// Creates a Lua session with the module and event dispatchers installed.
 fn lua(session: &TestSession) -> Lua {

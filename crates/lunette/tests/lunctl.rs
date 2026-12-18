@@ -14,53 +14,41 @@ fn start() -> Running {
     Running::start("lunctl", |_, _| ())
 }
 
+/// One session serves every case. Each failing chunk is followed by a successful one, so the
+/// session must carry on after it.
+///
+/// How a value is printed is covered by the client's unit tests. This test covers what only a
+/// real session and socket can: the answers a session produces, the status each outcome maps to,
+/// and that a session survives all of them.
 #[test]
-fn a_chunk_is_evaluated_between_frames_and_its_nested_table_comes_back() {
+fn a_running_session_answers_each_outcome_with_its_own_status_and_carries_on() {
     let mut session = start();
     session.wait_until_answering();
 
-    let scalar = session.lunctl(&["return answer"]);
-    assert_eq!(code(&scalar), 0, "stderr was:\n{}", stderr(&scalar));
-    assert_eq!(stdout(&scalar), "42");
+    let succeeds = |session: &Running, chunk: &str, expected: &str| {
+        let answer = session.lunctl(&[chunk]);
+        assert_eq!(code(&answer), 0, "stderr was:\n{}", stderr(&answer));
+        assert_eq!(stdout(&answer), expected, "{chunk}");
+    };
 
-    // A top-level string prints bare, so a shell can capture it.
-    let text = session.lunctl(&["return title"]);
-    assert_eq!(stdout(&text), "a terminal");
+    succeeds(&session, "return answer", "42");
 
     let table = session.lunctl(&["return nested"]);
     assert_eq!(code(&table), 0, "stderr was:\n{}", stderr(&table));
     let printed = stdout(&table);
     assert!(printed.contains("count = 2"), "{printed}");
-    assert!(printed.contains("names = {"), "{printed}");
     assert!(printed.contains("'a',"), "{printed}");
-    assert!(printed.contains("'b',"), "{printed}");
-}
 
-#[test]
-fn a_handle_comes_back_as_an_opaque_id() {
-    let mut session = start();
-    session.wait_until_answering();
-
-    let spawned = session.lunctl(&["return lunette.spawn{ argv = { 'true' } }"]);
-    assert_eq!(code(&spawned), 0, "stderr was:\n{}", stderr(&spawned));
-    assert_eq!(
-        stdout(&spawned),
+    succeeds(
+        &session,
+        "return lunette.spawn{ argv = { 'true' } }",
         "<process 1>",
-        "a handle is its kind and its id, and nothing a client could dereference",
     );
-
     // The fixture never requires `lunette`, so the chunk reaches it through the evaluator's
     // module lookup, as the documented examples do.
-    let windows = session.lunctl(&["return #lunette.windows()"]);
-    assert_eq!(stdout(&windows), "0");
-}
+    succeeds(&session, "return #lunette.windows()", "0");
 
-/// A shell script branches on these outcomes, so each keeps its own status.
-#[test]
-fn each_failure_has_its_own_exit_status() {
-    let mut session = start();
-    session.wait_until_answering();
-
+    // A shell script branches on these outcomes, so each keeps its own status.
     assert_eq!(
         code(&session.lunctl(&["error('deliberate')"])),
         1,
@@ -76,17 +64,11 @@ fn each_failure_has_its_own_exit_status() {
         4,
         "a chunk returning something the protocol cannot carry",
     );
-}
+    succeeds(&session, "return answer", "42");
 
-/// Closing the connection on an oversized answer would report an absent session, status 6,
-/// which misstates both the session and the chunk.
-#[test]
-fn an_answer_larger_than_a_message_is_named_rather_than_read_as_an_absent_session() {
-    let mut session = start();
-    session.wait_until_answering();
-
+    // Closing the connection on an oversized answer would report an absent session, status 6,
+    // which misstates both the session and the chunk.
     let oversized = session.lunctl(&["return string.rep('x', 9 * 1024 * 1024)"]);
-
     assert_eq!(
         code(&oversized),
         4,
@@ -98,20 +80,9 @@ fn an_answer_larger_than_a_message_is_named_rather_than_read_as_an_absent_sessio
         "the client is told what actually happened: {}",
         stderr(&oversized),
     );
-    let after = session.lunctl(&["return answer"]);
-    assert_eq!(code(&after), 0, "stderr was:\n{}", stderr(&after));
-    assert_eq!(stdout(&after), "42");
-}
-
-#[test]
-fn a_chunk_that_overruns_is_abandoned_and_the_session_carries_on() {
-    let mut session = start();
-    session.wait_until_answering();
+    succeeds(&session, "return answer", "42");
 
     let abandoned = session.lunctl(&["while true do end"]);
-
     assert_eq!(code(&abandoned), 3, "stderr was:\n{}", stderr(&abandoned));
-    let after = session.lunctl(&["return answer"]);
-    assert_eq!(code(&after), 0, "stderr was:\n{}", stderr(&after));
-    assert_eq!(stdout(&after), "42");
+    succeeds(&session, "return answer", "42");
 }

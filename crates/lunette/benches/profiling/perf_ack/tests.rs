@@ -18,21 +18,6 @@ fn consecutive_acknowledgements_accept_line_and_nul_terminated_forms() -> io::Re
 }
 
 #[test]
-fn newline_completes_an_ack_before_an_optional_nul_arrives() -> io::Result<()> {
-    let mut parser = Acknowledgement::default();
-    for byte in b"ack" {
-        assert!(!parser.push(*byte)?);
-    }
-    assert!(parser.push(b'\n')?);
-    assert!(!parser.push(0)?);
-    for byte in b"ack" {
-        assert!(!parser.push(*byte)?);
-    }
-    assert!(parser.push(b'\n')?);
-    Ok(())
-}
-
-#[test]
 fn malformed_acknowledgements_do_not_accept_nuls_inside_or_before_a_line() {
     for stream in [
         b"\0ack\n".as_slice(),

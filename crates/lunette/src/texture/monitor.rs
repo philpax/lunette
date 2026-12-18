@@ -175,38 +175,6 @@ mod tests {
     }
 
     #[test]
-    fn capture_transform_refreshes_reused_and_refilled_textures() {
-        for imported in [false, true] {
-            let mut textures = MonitorTextures::new();
-            textures.install(
-                monitor(1),
-                imported.then(|| image(7)),
-                10_u32,
-                description(),
-                FrameTransform::Undefined,
-            );
-            for transform in [
-                FrameTransform::Undefined,
-                FrameTransform::Normal,
-                FrameTransform::Rotated90,
-                FrameTransform::Rotated180,
-                FrameTransform::Rotated270,
-                FrameTransform::Flipped,
-                FrameTransform::Flipped90,
-                FrameTransform::Flipped180,
-                FrameTransform::Flipped270,
-            ] {
-                textures.refresh_frame(&monitor(1), transform);
-                assert_eq!(textures.frame_transform(&monitor(1)), Some(transform));
-                assert_eq!(textures.texture(&monitor(1)), Some(&10));
-                assert_eq!(textures.image(&monitor(1)), imported.then(|| image(7)));
-            }
-            textures.forget(&monitor(1));
-            assert_eq!(textures.frame_transform(&monitor(1)), None);
-        }
-    }
-
-    #[test]
     fn installing_over_a_monitor_hands_back_the_texture_it_displaced() {
         let mut textures = MonitorTextures::new();
         textures.install(

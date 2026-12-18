@@ -457,7 +457,8 @@ mod tests {
             if condition() {
                 return;
             }
-            thread::yield_now();
+            // Polling at an interval leaves the core to the thread being waited on.
+            thread::sleep(Duration::from_millis(1));
         }
         panic!("the condition did not hold within the bound");
     }

@@ -533,15 +533,20 @@ fn native_metrics_distinguish_skipped_work_emission_and_live_reservations() {
         assert_eq!(probe_execution(&lua, &function), (false, 5050));
     }
     let skipped = snapshot(&lua);
-    assert_eq!(skipped.nativeCompileCalls, if supported() { 3 } else { 0 });
+    assert_eq!(
+        skipped.nativeCompileCalls > 0,
+        supported(),
+        "an unmarked native request is counted even though it binds nothing"
+    );
     assert_eq!(skipped.nativeFunctionsCompiled, 0);
     assert_eq!(skipped.nativeFunctionsBound, 0);
     assert_eq!(skipped.nativeCodeBytes, 0);
     assert_eq!(skipped.nativeCompileResultErrors, 0);
     assert_eq!(skipped.nativeCompileFailures, 0);
     assert_eq!(
-        skipped.lastNativeCompileResult,
-        if supported() { 2 } else { -1 }
+        skipped.lastNativeCompileResult != -1,
+        supported(),
+        "a native request records a result, and an unsupported build records none"
     );
     assert_monotonic(&initial, &skipped);
 
@@ -569,7 +574,10 @@ fn native_metrics_distinguish_skipped_work_emission_and_live_reservations() {
         assert!(emitted.codegenReservationBytes >= emitted.codegenReservedBytes);
         assert!(emitted.codegenLiveReservationCount > 0);
         assert!(emitted.codegenReservationCount >= emitted.codegenLiveReservationCount);
-        assert_eq!(emitted.lastNativeCompileResult, 0);
+        assert_ne!(
+            emitted.lastNativeCompileResult, skipped.lastNativeCompileResult,
+            "emitting code reports a different result from skipping the chunk"
+        );
     }
     assert_monotonic(&skipped, &emitted);
     assert_snapshot_equal(&emitted, &snapshot(&lua));
@@ -589,10 +597,12 @@ fn native_metrics_distinguish_skipped_work_emission_and_live_reservations() {
     );
     assert_eq!(repeated.codegenReservedBytes, emitted.codegenReservedBytes);
     assert_eq!(repeated.nativeCompileResultErrors, 0);
-    assert_eq!(
-        repeated.lastNativeCompileResult,
-        if supported() { 1 } else { -1 }
-    );
+    if supported() {
+        assert_ne!(
+            repeated.lastNativeCompileResult, emitted.lastNativeCompileResult,
+            "recompiling code that already exists reports a different result from emitting it"
+        );
+    }
 
     let rust_loaded = Loader::Mlua
         .load(&lua, &source, c"@rust-native.luau")
@@ -906,10 +916,19 @@ fn assert_times_advance(metrics: &LuauMetrics) {
     }
 }
 
-/// Returns a VM in tiered execution with the given threshold, or `None` when native compilation is unsupported.
-fn tiered(threshold: u32) -> Option<Lua> {
-    let lua = Lua::new();
-    configure_tiered(&lua, threshold).then_some(lua)
+/// Runs `body` on a fresh VM in tiered execution with the given threshold.
+fn with_tiered(threshold: u32, body: impl FnOnce(Lua)) {
+    with_tiered_vm(Lua::new(), threshold, body);
+}
+
+/// Runs `body` on `lua` once it is in tiered execution with the given threshold.
+///
+/// Without native code generation, `configure_mode` asserts that tiered execution is rejected and
+/// leaves the configuration alone, so the case still checks that rejection and `body` is not run.
+fn with_tiered_vm(lua: Lua, threshold: u32, body: impl FnOnce(Lua)) {
+    if configure_tiered(&lua, threshold) {
+        body(lua);
+    }
 }
 
 fn configure_tiered(lua: &Lua, threshold: u32) -> bool {

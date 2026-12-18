@@ -93,12 +93,6 @@ impl NoAudioRegistry {
     }
 }
 
-impl Default for NoAudioRegistry {
-    fn default() -> Self {
-        Self::new("audio capture has no backend in this session")
-    }
-}
-
 impl AudioRegistry for NoAudioRegistry {
     fn pending_process(&self, process: ProcessId) {
         self.0.pending_process(process);

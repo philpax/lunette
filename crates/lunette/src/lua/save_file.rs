@@ -82,9 +82,7 @@ fn save_with_directory_sync(
         return Err(SaveFileError::Directory(directory.to_path_buf()));
     }
     let target = directory.join(name);
-    // The process id keeps two sessions sharing a save directory from writing one
-    // temporary file.
-    let temporary = directory.join(format!(".{name}.{}.tmp", std::process::id()));
+    let temporary = temporary_path(directory, name);
     let io = |step: &'static str, path: &Path| {
         let path = path.to_path_buf();
         move |source| SaveFileError::Io { step, path, source }
@@ -106,6 +104,13 @@ fn save_with_directory_sync(
         return Err(error);
     }
     sync_directory(directory).map_err(io("confirm durability after replacing", &target))
+}
+
+/// Where a save stages `name` before it replaces the target.
+///
+/// The process id keeps two sessions sharing a save directory from writing one temporary file.
+fn temporary_path(directory: &Path, name: &str) -> PathBuf {
+    directory.join(format!(".{name}.{}.tmp", std::process::id()))
 }
 
 /// Flushes the directory, so the rename itself survives a power loss.
@@ -234,12 +239,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         save(directory.path(), "settings", b"kept").expect("the first save");
         // A directory where the temporary file would go makes its creation fail.
-        fs::create_dir(
-            directory
-                .path()
-                .join(format!(".settings.{}.tmp", std::process::id())),
-        )
-        .expect("the blocking directory");
+        fs::create_dir(temporary_path(directory.path(), "settings"))
+            .expect("the blocking directory");
         assert!(save(directory.path(), "settings", b"lost").is_err());
         assert_eq!(
             fs::read(directory.path().join("settings")).expect("the kept file"),

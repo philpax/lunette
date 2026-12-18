@@ -489,21 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_extension_set_names_all_five() {
-        assert_eq!(
-            ImportExtensions::default().missing(),
-            vec![
-                "VK_KHR_external_memory",
-                "VK_KHR_external_memory_fd",
-                "VK_EXT_external_memory_dma_buf",
-                "VK_EXT_image_drm_format_modifier",
-                "VK_EXT_queue_family_foreign",
-            ]
-        );
-    }
-
-    #[test]
-    fn each_absent_extension_is_named_on_its_own() {
+    fn each_absent_extension_is_named_on_its_own_and_an_empty_set_names_all() {
         /// Clearing one flag, paired with the name that must then be reported.
         type Case = (fn(&mut ImportExtensions), &'static str);
 
@@ -527,10 +513,13 @@ mod tests {
             ),
         ];
 
+        let mut every_name = Vec::new();
         for (clear, expected) in cases {
             let mut extensions = all_present();
             clear(&mut extensions);
             assert_eq!(extensions.missing(), vec![expected]);
+            every_name.push(expected);
         }
+        assert_eq!(ImportExtensions::default().missing(), every_name);
     }
 }

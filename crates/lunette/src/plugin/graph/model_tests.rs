@@ -371,9 +371,12 @@ impl Model {
     }
 }
 
+/// The seed is fixed, so a run covers the same sequences every time. Each case checks every
+/// operation against the quadratic reference snapshot, which makes a larger count cost more than
+/// it explores.
 fn config() -> Config {
     Config {
-        cases: 2048,
+        cases: 256,
         failure_persistence: None,
         rng_seed: RngSeed::Fixed(0x006c_756e_6574_7465),
         ..Config::default()

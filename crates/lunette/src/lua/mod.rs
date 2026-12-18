@@ -62,7 +62,7 @@ pub use crate::lua::{
     window::Window,
 };
 use crate::{
-    audio::{AudioRegistry, NoAudioRegistry},
+    audio::AudioRegistry,
     callback_error::{self, TracedError},
     events::{
         ERROR, EventName, EventQueue, EventSink, LuaEvent, install_dispatchers,
@@ -180,23 +180,7 @@ pub struct Session<T> {
 }
 
 impl<T> Session<T> {
-    #[must_use]
-    pub fn new(
-        sink: Box<dyn EventSink>,
-        claims: Rc<dyn ClaimRegistry>,
-        mirrors: Rc<dyn MirrorRegistry>,
-        host: Rc<dyn HostSinks>,
-    ) -> Rc<Self> {
-        Self::new_with_audio(
-            sink,
-            claims,
-            mirrors,
-            host,
-            Rc::new(NoAudioRegistry::default()),
-        )
-    }
-
-    /// Constructs a session with an explicit audio registry. The default constructor opens no backend.
+    /// Constructs a session around an audio registry.
     #[must_use]
     pub fn new_with_audio(
         sink: Box<dyn EventSink>,

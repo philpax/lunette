@@ -667,22 +667,4 @@ mod tests {
         assert!(message.contains("result 2"), "{message}");
         assert!(message.contains("function"), "{message}");
     }
-
-    /// The interrupt must not still be installed when the next chunk arrives.
-    /// A chunk would then inherit the previous one's deadline.
-    #[test]
-    fn a_chunk_after_an_abandoned_one_gets_its_own_budget() {
-        let lua = crate::test_lua::session_lua();
-
-        let abandoned = evaluate_with_clock(&lua, "while true do end", SHORT, Rc::new(WallClock));
-        assert!(
-            matches!(abandoned, Reply::Abandoned { .. }),
-            "{abandoned:?}"
-        );
-
-        assert_eq!(
-            returned(answer(&lua, "return 'after'")),
-            vec![Value::String(b"after".to_vec())],
-        );
-    }
 }

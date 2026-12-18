@@ -588,7 +588,6 @@ mod tests {
         );
         // A reserved word is not a name, because `end = 1` does not parse.
         assert_eq!(key_text(&Key::String(b"end".to_vec())), "['end']");
-        assert_eq!(key_text(&Key::String(b"function".to_vec())), "['function']");
         assert_eq!(key_text(&Key::Integer(4)), "[4]");
         assert_eq!(key_text(&Key::Boolean(true)), "[true]");
     }

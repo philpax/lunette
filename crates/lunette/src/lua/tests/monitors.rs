@@ -609,7 +609,7 @@ fn a_monitor_pointer_event_keeps_the_named_seat_that_sent_it() {
 fn a_monitor_added_event_carries_the_handle_and_is_dropped_once_the_monitor_is_gone() {
     let sink = RecordingEventSink::default();
     let mirrors = FakeMirrors::one();
-    let session = Session::new(
+    let session = session_without_audio(
         Box::new(sink.clone()),
         Rc::new(PoolRegistry::new(LayerPool::new(FakeLayers::new(
             GENEROUS_LAYER_LIMIT,

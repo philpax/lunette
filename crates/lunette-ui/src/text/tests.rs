@@ -20,6 +20,12 @@ fn style() -> TextStyle {
     }
 }
 
+/// The height of one line of the tests' style, which takes its size and spacing from the defaults.
+fn line_height() -> f32 {
+    let defaults = TextStyle::default();
+    defaults.size * defaults.line_height
+}
+
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-5
 }
@@ -38,7 +44,7 @@ fn empty_text_keeps_one_line() {
     let mut block = TextBlock::new(&mut fonts, "", style()).expect("valid style");
     let (width, height) = block.measure(&mut fonts, None);
     assert_eq!(width, 0.0);
-    assert!(close(height, 0.012 * 1.3), "one line high, got {height}");
+    assert!(close(height, line_height()), "one line high, got {height}");
 }
 
 #[test]
@@ -77,7 +83,7 @@ fn a_line_limit_caps_the_height() {
     let (single, _) = block.measure(&mut fonts, None);
     let (_, height) = block.measure(&mut fonts, Some(single / 5.0));
     assert!(
-        close(height, 2.0 * 0.012 * 1.3),
+        close(height, 2.0 * line_height()),
         "two lines high, got {height}"
     );
 }
@@ -92,7 +98,7 @@ fn lines_report_glyphs_in_metres() {
     assert_eq!(glyphs.len(), 2);
     assert!(close(glyphs[0].x, 0.0));
     assert!(close(glyphs[1].x, glyphs[0].advance));
-    assert!(close(glyphs[0].size, 0.012));
+    assert!(close(glyphs[0].size, TextStyle::default().size));
     assert_eq!((glyphs[1].start, glyphs[1].end), (1, 2));
 }
 

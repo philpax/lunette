@@ -834,3 +834,59 @@ fn removing_a_child_releases_it_from_its_parent() {
     );
     assert!(!tree.contains(2));
 }
+
+// The recursive implementation is an independent oracle for traversal and reporting.
+fn recursive_compose(tree: &mut Tree, id: NodeId, u: f32, v: f32, changed: &mut Vec<Placement>) {
+    let node = tree
+        .nodes
+        .get_mut(&id)
+        .expect("public batches preserve children");
+    let placement = Placement {
+        id,
+        u: u + node.layout.location.x,
+        v: v + node.layout.location.y,
+        width: node.layout.size.width,
+        height: node.layout.size.height,
+        transform: node.transform,
+    };
+    if node.reported != Some(placement) {
+        node.reported = Some(placement);
+        changed.push(placement);
+    }
+    let children = node.children.clone();
+    for child in children {
+        recursive_compose(tree, child, placement.u, placement.v, changed);
+    }
+}
+
+fn assert_placements(actual: &[Placement], expected: &[Placement]) {
+    assert_eq!(ids(actual), ids(expected));
+    for (&actual, &expected) in actual.iter().zip(expected) {
+        assert_eq!(bits(actual), bits(expected), "node {}", actual.id);
+    }
+}
+
+fn assert_reports(actual: &Tree, expected: &Tree) {
+    assert_eq!(actual.nodes.len(), expected.nodes.len());
+    for (&id, node) in &actual.nodes {
+        assert_eq!(
+            node.reported.map(|p| (p.id, bits(p))),
+            expected.nodes[&id].reported.map(|p| (p.id, bits(p))),
+            "report {id}"
+        );
+    }
+}
+
+fn ids(placements: &[Placement]) -> Vec<NodeId> {
+    placements.iter().map(|p| p.id).collect()
+}
+fn bits(p: Placement) -> [u32; 6] {
+    [
+        p.u.to_bits(),
+        p.v.to_bits(),
+        p.width.to_bits(),
+        p.height.to_bits(),
+        p.transform.rotation.to_bits(),
+        p.transform.scale.to_bits(),
+    ]
+}

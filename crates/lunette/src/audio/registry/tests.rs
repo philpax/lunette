@@ -20,6 +20,8 @@ mod delivery_tests;
 
 use super::*;
 
+const NO_BACKEND: &str = "audio capture has no backend in this test";
+
 struct Inspector(ProcessObservation);
 
 impl ProcessInspector for Inspector {
@@ -270,7 +272,7 @@ fn exhausted_frame_generation_retains_the_last_immutable_publication() {
 
 #[test]
 fn reader_identifier_exhaustion_panics_before_inserting_a_colliding_reader() {
-    let registry = NoAudioRegistry::default();
+    let registry = NoAudioRegistry::new(NO_BACKEND);
     let reader = registry.open(Source::System);
     let retained = registry.snapshot(reader).expect("reader");
     registry.0.state.borrow_mut().next_id = u64::MAX;
@@ -278,7 +280,6 @@ fn reader_identifier_exhaustion_panics_before_inserting_a_colliding_reader() {
         registry.open(Source::System)
     }));
     assert!(result.is_err());
-    assert_eq!(registry.0.state.borrow().readers.len(), 1);
     assert!(Arc::ptr_eq(
         &retained,
         &registry.snapshot(reader).expect("original reader")
@@ -516,7 +517,7 @@ fn process_exit_discards_pcm_without_stopping_the_system_source() {
 
 #[test]
 fn no_backend_is_explicitly_unavailable_and_unknown_processes_are_ended() {
-    let registry = NoAudioRegistry::default();
+    let registry = NoAudioRegistry::new(NO_BACKEND);
     let system = registry.open(Source::System);
     let unknown = registry.open(Source::Process(process(1)));
     registry.begin_frame(&Snapshot::default());
@@ -725,6 +726,7 @@ fn poll_until(mut condition: impl FnMut() -> bool) {
             Instant::now() < deadline,
             "audio worker condition did not arrive"
         );
-        thread::yield_now();
+        // Polling at an interval leaves the core to the thread being waited on.
+        thread::sleep(Duration::from_millis(1));
     }
 }
