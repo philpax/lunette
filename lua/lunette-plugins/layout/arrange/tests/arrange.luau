@@ -6,7 +6,7 @@ local layoutsContract = require '@lunette-contracts/layouts'
 local placementContract = require '@lunette-contracts/placement'
 local panelsContract = require '@lunette-contracts/panels'
 local tagsContract = require '@lunette-contracts/tags'
-local desktop = require '@lunette-desktop'
+local builtinEntries = require '@testing/builtin-entries'
 
 type Probe = {
   owner: adapter.Context,
@@ -71,18 +71,29 @@ end)
 test(
   'a window in several tags is arranged by the first selected tag, and a window in no tag is arranged last',
   function()
-    local session = testing.boot(desktop.compose {
-      settings = {
-        ['desktop/rules'] = {
+    local session = testing.boot {
+      'frame',
+      'drops',
+      'theme',
+      'panels',
+      'tags',
+      'rules',
+      'placement',
+      'layouts',
+      'adoption',
+      {
+        id = 'desktop/rules',
+        definition = builtinEntries['desktop/rules'],
+        config = {
           rules = {
             { match = { appId = 'plain' }, properties = { tags = { 'main' } } },
             { match = { appId = 'mail' }, properties = { tags = { 'main', 'mail' } } },
           },
         },
-        ['desktop/arrange'] = { layout = 'line' },
       },
-      patches = { { id = 'desktop/workspaces', disabled = true } },
-    })
+      'desktop/adoption',
+      { id = 'desktop/arrange', definition = require('../').definition, config = { layout = 'line' } },
+    }
     local native = session.native
     local panels = session:observe(panelsContract.capability).service
     local tags = session:observe(tagsContract.capability)

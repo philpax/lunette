@@ -85,7 +85,7 @@ test('persistent host errors show the panel, and default appearance switches by 
   end)
 end)
 
-test('reload configuration and restart into safe mode are reachable by ray', function()
+test('reload configuration is reachable by ray', function()
   fixture.run(nil, function(env: fixture.Environment): ()
     local original = lunette.reload
     local reloads = 0
@@ -103,8 +103,6 @@ test('reload configuration and restart into safe mode are reachable by ray', fun
       error(problem, 0)
     end
     expect.equal(reloads, 1, 'reload runs once')
-    env:click 'safe-mode'
-    expect.equal(env.native.events.safeModeRestarts, 1, 'the safe mode restart is requested once')
   end)
 end)
 

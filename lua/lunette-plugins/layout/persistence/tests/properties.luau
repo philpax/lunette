@@ -30,8 +30,9 @@ type Environment = {
   disconnect: () -> (),
 }
 
-local ENTRIES =
-  { 'theme', 'frame', 'surfaces', 'drops', 'focus', 'interaction', 'panels', 'tags', 'rules', 'placement' }
+local NATIVE_ENTRIES = { 'theme', 'frame', 'panels', 'tags', 'rules' }
+-- Native panels need only the panel stack. The toolkit host also needs surfaces, drops, focus, and interaction.
+local TOOLKIT_ENTRIES = { 'theme', 'frame', 'surfaces', 'drops', 'focus', 'interaction', 'panels', 'tags', 'rules' }
 
 local function withStore(
   options: { storeText: string?, uiHost: boolean?, late: boolean? },
@@ -42,7 +43,7 @@ local function withStore(
     native.events.files[FILE] = options.storeText
   end
   local state = persist.new(persist.FILE)
-  local entries: { any } = table.clone(ENTRIES)
+  local entries: { any } = table.clone(if options.uiHost then TOOLKIT_ENTRIES else NATIVE_ENTRIES)
   if options.uiHost then
     table.insert(entries, { id = 'ui-host', definition = require('@lunette-plugins/ui/host').definition })
   end
@@ -232,16 +233,18 @@ test('a creator curve and axis each fill the other from the store', function()
   end)
 end)
 
-test('a store from a later version is refused and left alone', function()
+test('a store from a later version refuses both saves and is left alone', function()
   local text = versionedFile.render({}, properties.VERSION + 1)
   local native = withStore({ storeText = text }, function(env: Environment)
     local saved, message = env.binding:save()
     expect.equal(saved, false, 'the save is refused')
+    expect.truthy(message and message:find('panel properties', 1, true), tostring(message))
     expect.truthy(message and message:find('written by version', 1, true), tostring(message))
     env.panels:fromWindow(env.context, env.native.newWindow(1))
     expect.equal(env.native.events.fileWrites[FILE], nil, 'no store write happens')
   end)
   expect.equal(native.events.files[FILE], text, 'the file is untouched')
+  expect.equal(native.events.writes, 0, 'the arrangement is not written either')
 end)
 
 test('a save keeps the entries of panels that are no longer live', function()
@@ -256,15 +259,6 @@ test('a save keeps the entries of panels that are no longer live', function()
     local data = readStore(env.native)
     expect.truthy(data['window/terminal/1'], 'the closed application keeps its entry')
     expect.truthy(data['window/browser/1'], 'the live panel keeps its entry')
-  end)
-end)
-
-test('native properties persist with no ui-host', function()
-  withStore({}, function(env: Environment)
-    expect.equal(env.host, nil, 'no toolkit host is present')
-    local panel = env.panels:fromWindow(env.context, env.native.newWindow(1))
-    panel:setLocked(env.context, true)
-    expect.equal(env.native.events.fileWrites[FILE], 1, 'the native lock writes the store')
   end)
 end)
 
@@ -323,16 +317,6 @@ test('an attached, dialog, or follow toolkit panel receives no properties entry'
       panel:destroy()
     end
   end)
-end)
-
-test('a store from a later version refuses the arrangement save', function()
-  local text = versionedFile.render({}, properties.VERSION + 1)
-  local native = withStore({ storeText = text }, function(env: Environment)
-    local saved, message = env.binding:save()
-    expect.equal(saved, false, 'the arrangement is not saved without its properties')
-    expect.truthy(message and message:find('panel properties', 1, true), tostring(message))
-  end)
-  expect.equal(native.events.writes, 0, 'the arrangement file is untouched')
 end)
 
 test('a toolkit creator property wins over the store', function()
@@ -402,7 +386,7 @@ end)
 test('a provider restart restores native properties and keeps saving', function()
   local native = testing.native()
   local state = persist.new(persist.FILE)
-  local session = testing.boot(ENTRIES, { native = native })
+  local session = testing.boot(NATIVE_ENTRIES, { native = native })
   local panels, owner
   session:use(
     adapter.define {
@@ -470,7 +454,7 @@ end)
 test('a provider restart restores toolkit properties', function()
   local native = testing.native()
   local state = persist.new(persist.FILE)
-  local entries: { any } = table.clone(ENTRIES)
+  local entries: { any } = table.clone(TOOLKIT_ENTRIES)
   table.insert(entries, { id = 'ui-host', definition = require('@lunette-plugins/ui/host').definition })
   local session = testing.boot(entries, { native = native })
   local observed = session:observe(uiHost.capability)

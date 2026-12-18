@@ -38,7 +38,7 @@ test("an owner's selections and memberships are its own, and end with it", funct
   tag:setSelected(owner.owner, true)
   local borrowed = panel()
   tag:setSelected(borrower.owner, false)
-  expect.falsy(tag.selected, 'the most recent override decides')
+  expect.falsy(tag.selected, "the borrower's override applies over the owner's")
   expect.truthy(tag:add(borrower.owner, borrowed), "the borrower's membership")
   expect.truthy(tag:has(borrowed), 'the member')
   borrower.instance:disable()
@@ -103,6 +103,7 @@ test('the most recent live selection override decides, and disposing it reveals 
       heard[#heard + 1] = change.kind
     end,
   })
+  local other = watcher.tags:hold(watcher.owner, { name = 'other' })
   expect.falsy(owned.selected, 'a tag starts unselected')
   local selecting = owned:setSelected(first.owner, true)
   local clearing = owned:setSelected(second.owner, false)
@@ -112,10 +113,11 @@ test('the most recent live selection override decides, and disposing it reveals 
   expect.truthy(owned.selected, 'disposing an override reveals the next')
   selecting:dispose()
   expect.falsy(owned.selected, 'no override leaves the tag unselected')
+  other:setSelected(first.owner, true)
   expect.equal(
     table.concat(heard, ' '),
     'selection selection selection selection',
-    'a listener for one tag hears its changes'
+    'a listener for one tag hears its changes and not those of another'
   )
   session:close()
 end)

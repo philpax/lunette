@@ -81,17 +81,17 @@ test('a placed window takes its resolved properties over the defaults, joins the
   env.session:close()
 end)
 
-test('a placement that fails part way releases its panel and the tags it made', function()
+test('a placement that fails part way releases its panel, its memberships, and the tags it made', function()
   local env = start()
-  -- A log failure after panel creation exercises acquisition rollback.
-  lovr.log = function(): never
-    error 'injected report failure'
-  end
   expect.raises(function()
-    place(env)
-  end, 'injected report failure', 'the placement')
-  lovr.log = function() end
+    env.placement:place(env.owner, {
+      window = env.window,
+      properties = { tags = { 'primary', 'implicit', '' } },
+    })
+  end, 'tags hold: name is a non%-empty tag name', 'the placement')
   expect.equal(#env.panels:all(), 0, 'the panels after the rollback')
+  expect.equal(#env.placement:placed(), 0, 'the live placements after the rollback')
+  expect.equal(#env.primary:panels(), 0, 'the membership of a tag that was already there')
   expect.equal(env.tags:find 'implicit', nil, 'the tag made for the placement')
   env.session:close()
 end)

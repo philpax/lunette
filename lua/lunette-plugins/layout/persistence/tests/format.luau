@@ -251,14 +251,7 @@ test('lock toggles save the properties store, not the arrangement', function()
 end)
 
 test('a v2 input lock migrates into the store on first bind', function()
-  local text = format.render {
-    entries = {
-      { kind = 'window', key = 'terminal', slot = 1, pose = POSE, tags = {}, locked = true },
-      { kind = 'monitor', key = 'screen-a', slot = 1, pose = POSE, tags = {}, locked = false },
-    },
-  }
-  -- format.render writes version three without the migration field, so state the v2 shape explicitly.
-  text = "return { version = 2, entries = { { kind = 'window', key = 'terminal', slot = 1, pose = '"
+  local text = "return { version = 2, entries = { { kind = 'window', key = 'terminal', slot = 1, pose = '"
     .. POSE
     .. "', tags = {}, locked = true }, { kind = 'monitor', key = 'screen-a', slot = 1, pose = '"
     .. POSE
