@@ -243,6 +243,14 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
     return snapshot
   end
 
+  -- Reconciles the records for a caller that reads no instance. A snapshot copies the whole graph, and the plugin
+  -- manager reconciles several times a second while it is open.
+  local function settle(): lunette.PluginRuntimeStatus
+    local status = runtime:status()
+    reconcile(status)
+    return status
+  end
+
   local function recordFor(id: string): Record
     local record = records[id]
     if not record then
@@ -307,17 +315,17 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
   end
 
   local function change(action: () -> ()): ()
-    local snapshot = observe()
-    if changing or snapshot.draining then
+    local status = settle()
+    if changing or status.draining then
       fail 'entries cannot be changed while the runtime is draining'
     end
-    if snapshot.closed or snapshot.closing then
+    if status.closed or status.closing then
       fail 'the runtime is closed'
     end
     changing = true
     local ok, problem = pcall(action)
     changing = false
-    observe()
+    settle()
     if not ok then
       error(problem, 0)
     end
@@ -458,7 +466,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
       return observation(toolkit)
     end,
     catalog = function(_self: contract.Service): { read [number]: contract.KnownEntry }
-      observe()
+      settle()
       local result: { contract.KnownEntry } = {}
       for _, id in catalogOrder do
         local definition = sources[id].definition
@@ -728,7 +736,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
     runtime:close()
     error(problem, 0)
   end
-  observe()
+  settle()
   return table.freeze { runtime = runtime, service = service }
 end
 
