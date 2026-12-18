@@ -1,13 +1,9 @@
 local testing = require '@testing'
 local expect = testing.expect
 local lunette = require '@lunette'
-local focusContract = require '@lunette-contracts/focus'
-local interaction = require '@lunette-contracts/interaction'
-local keyboardContract = require '@lunette-contracts/keyboard'
 local keys = require '@lunette-contracts/keys'
 local uiHost = require '@lunette-contracts/ui-host'
 local virtualKeyboard = require '@testing/virtual-keyboard'
-local vrUi = require '@testing/vr-ui'
 local fixture = require './support/board'
 
 local test = testing.suite()
@@ -265,17 +261,22 @@ test('an override of the key kind handles custom keys and keeps the rest', funct
   env.running:close()
 end)
 
-test('a two-handed resize scales the board and its keys stay under the ray', function()
+test('a resized board moves its keys with it, and they still type', function()
   local env = start()
   local _, received = receiver(env, true)
   local surface: any = nil
   for _, candidate in env.session:observe(require('@lunette-contracts/surfaces').capability).service:all() do
     surface = candidate
   end
-  local width = surface.width
-  surface:setSize(width * 2)
+  local panel = env.board.panel
+  local function offset(): number
+    local centre = vector.pack(panel:pose():getPosition())
+    return vector.magnitude(vector.pack(virtualKeyboard.key(panel, 'm'):pose():getPosition()) - centre)
+  end
+  local before = offset()
+  surface:setSize(surface.width * 2)
   env.running:step()
-  expect.near(surface.width, width * 2, 1e-6, 'the board doubles')
+  expect.near(offset(), before * 2, 1e-4, 'the key moves out with the board')
   click(env, 'm')
   expect.equal(typed(received), tostring(codes.m), 'a key on the larger board types')
   env.running:close()

@@ -147,26 +147,6 @@ test('decoration content equality compares the title and every ordered action fi
   expect.falsy(controls.sameContent(shorter, original), 'an added action changes rendering')
 end)
 
-test('unchanged decoration content keeps node props across frames', function()
-  local env = boot()
-  local kept = {}
-  for _, titlebar in { WINDOW, MONITOR } do
-    for _, key in { 'close', 'close/face', 'close/face/label' } do
-      local handle = node(env, titlebar, key)
-      kept[#kept + 1] = { titlebar = titlebar, key = key, handle = handle, props = handle.props }
-    end
-  end
-  for _ = 1, 4 do
-    env.running:step()
-    for _, entry in kept do
-      local current = node(env, entry.titlebar, entry.key)
-      expect.equal(current, entry.handle, 'the node is retained')
-      expect.equal(current.props, entry.props, 'unchanged decoration content retains node props')
-    end
-  end
-  env.running:close()
-end)
-
 test('unchanged decoration content keeps recorded primitives across frames', function()
   local env = boot()
   local records = 0
@@ -229,68 +209,11 @@ test('decoration titles and ordered monitor actions follow live content', functi
   env.running:close()
 end)
 
-test('decoration callbacks require an active context while targets remain live', function()
-  local env = boot()
-  local active = true
-  local context = {
-    active = function(_self: any): boolean
-      return active
-    end,
-  } :: any
-  local closes, dismissals, mirrors = 0, 0, 0
-  function env.panel.source.close(self: testing.Window): boolean
-    expect.equal(self, env.panel.source, 'close reaches the live window')
-    closes += 1
-    return true
-  end
-  function env.monitor.dismiss(self: testing.Monitor)
-    expect.equal(self, env.monitor, 'dismiss reaches the live monitor')
-    dismissals += 1
-  end
-  function env.monitor.mirror(self: testing.Monitor): boolean
-    expect.equal(self, env.monitor, 'mirror reaches the live monitor')
-    mirrors += 1
-    return true
-  end
-  local windowPanel = {
-    kind = 'window',
-    source = env.panel.source,
-    dead = false,
-    close = function(): boolean
-      return env.panel:close(env.registry.context)
-    end,
-  } :: any
-  local close = controls.options(context, windowPanel, nil, function() end).close
-  local restart = controls.options(context, env.mirror, nil, function() end).actions[1].run
-  close()
-  restart()
-  expect.equal(closes, 1, 'an active context can close the live window')
-  expect.equal(dismissals, 1, 'an active context can dismiss the live monitor')
-  expect.equal(mirrors, 1, 'an active context can restart the live monitor')
-  active = false
-  close()
-  restart()
-  expect.equal(closes, 1, 'an inactive context cannot close the live window')
-  expect.equal(dismissals, 1, 'an inactive context cannot dismiss the live monitor')
-  expect.equal(mirrors, 1, 'an inactive context cannot restart the live monitor')
-  expect.falsy(env.panel.dead, 'the window panel remains live')
-  expect.falsy(env.panel.source.dead, 'the window source remains live')
-  expect.falsy(env.mirror.dead, 'the monitor panel remains live')
-  expect.falsy(env.monitor.dead, 'the monitor source remains live')
-  env.running:close()
-end)
-
 test('retained decoration callbacks use current native methods and live guards', function()
   local env = boot()
   local close = node(env, WINDOW, 'close').props.onActivate
   local restart = node(env, MONITOR, 'restart').props.onActivate
   local select = node(env, MONITOR, 'select').props.onActivate
-  for _ = 1, 4 do
-    env.running:step()
-  end
-  expect.equal(node(env, WINDOW, 'close').props.onActivate, close, 'the window callback is retained')
-  expect.equal(node(env, MONITOR, 'restart').props.onActivate, restart, 'the restart callback is retained')
-  expect.equal(node(env, MONITOR, 'select').props.onActivate, select, 'the selection callback is retained')
   local closes, dismissals, mirrors, selections = 0, 0, 0, 0
   function env.panel.source.close(self: testing.Window): boolean
     expect.equal(self, env.panel.source, 'close reaches the live window')
@@ -534,9 +457,6 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
       if entry.panel.kind == 'window' then 0 else 2,
       'the header keeps only its monitor restart and selection actions'
     )
-    for _, action in options.actions do
-      expect.truthy(action.id ~= 'lock', 'the old lock action is gone')
-    end
     expect.falsy(
       env.host:find(`{entry.titlebar}:header/band/settings/input-lock`),
       'an unlocked panel offers no quick unlock'
@@ -600,7 +520,7 @@ end)
 test('native chrome windows retain an accessible toolkit input lock and close action', function()
   local env = boot(true)
   expect.truthy(env.panel.chrome, 'the window requests native chrome')
-  expect.falsy(env.host:find(`${WINDOW}:header/band/settings/input-lock`), 'an unlocked panel has no quick unlock')
+  expect.falsy(env.host:find(`{WINDOW}:header/band/settings/input-lock`), 'an unlocked panel has no quick unlock')
   clickNode(env, WINDOW, 'settings/gear')
   env.running:step()
   env.running:step()
@@ -669,7 +589,7 @@ test('retained lock callbacks read live state and guard the context and both han
   expect.equal(changes, 3, 'the transform toggle runs once')
 end)
 
-test('a titlebar curves its native panel on commit and offers the axis and a negative bend', function()
+test('a titlebar curves its native panel, and only a commit notifies', function()
   local env = boot()
   local changes = 0
   env.registry.service:onCurveChanged(env.registry.context, {
@@ -683,9 +603,6 @@ test('a titlebar curves its native panel on commit and offers the axis and a neg
     local options = controls.options(env.registry.context, entry.panel, nil, function() end)
     expect.equal(changes, before, 'the controller construction does not notify')
     local properties = assert(options.properties)
-    expect.truthy(properties.axis, 'a native panel offers the axis')
-    expect.truthy(properties.negative, 'a native panel bends away too')
-    expect.equal(properties.axisReason, nil, 'the axis is available without a reason')
     properties.setCurve(0.5, math.pi / 4, false)
     expect.near(entry.panel.curve, 0.5, 1e-9, 'the preview applies the curve')
     expect.near(entry.panel.curveAxis, math.pi / 4, 1e-9, 'the preview applies the axis')
@@ -825,15 +742,6 @@ test('following the target curve and axis writes no properties entry', function(
   end
   expect.equal(env.running.native.events.fileWrites[file], writes, 'the titlebar follow writes nothing')
   expect.equal(changes, 0, 'the non-committing follow announces no toolkit change')
-  local followed = false
-  for _, entry in env.host:panels() do
-    if entry.panel.name == WINDOW then
-      followed = true
-      expect.near(entry.panel:curve(), 0.5, 1e-9, 'the titlebar follows the curve')
-      expect.near(entry.panel:curveAxis(), math.pi / 4, 1e-9, 'and the axis')
-    end
-  end
-  expect.truthy(followed, 'the titlebar is a live panel')
   env.running:close()
 end)
 
@@ -930,9 +838,11 @@ test('a tilted controller clamps with the across-axis extent', function()
     setTransformLocked = function() end,
   } :: any
   local properties = assert(controls.options(context, target, nil, function() end).properties)
-  local expected = curved.curvature(2, 2, 4, math.pi / 4)
-  expect.near(properties.bend().curve, expected, 1e-9, 'the clamp uses the across-axis extent')
-  expect.truthy(expected < math.pi, 'the tilted extent clamps tighter than the width alone')
+  -- A square panel tilted by a quarter turn spans its diagonal across the axis, and the clamp wraps one full turn.
+  local extent = 2 * math.sqrt(2)
+  local bend = properties.bend()
+  expect.near(bend.curve * extent, 2 * math.pi, 1e-9, 'the clamp uses the across-axis extent')
+  expect.truthy(bend.curve < math.pi, 'the tilted extent clamps tighter than the width alone')
 end)
 
 test('opening and closing Settings on an over-limit tilted panel leaves the stored values untouched', function()

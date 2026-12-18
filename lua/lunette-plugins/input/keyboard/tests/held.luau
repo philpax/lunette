@@ -1,6 +1,5 @@
 local testing = require '@testing'
 local expect = testing.expect
-local focusContract = require '@lunette-contracts/focus'
 local keys = require '@lunette-contracts/keys'
 local virtualKeyboard = require '@testing/virtual-keyboard'
 local fixture = require './support/board'
@@ -34,9 +33,7 @@ test('a key goes down at a window on press and up on release, so the window repe
   local events = window(env)
   virtualKeyboard.press(env.running, env.board.panel, 'backspace')
   expect.equal(table.concat(events, ','), 'mods:,14 down', 'the key goes down on press')
-  for _ = 1, 60 do
-    env.running:step()
-  end
+  env.running:step(1)
   expect.equal(#events, 2, 'the key stays down while the trigger is held')
   virtualKeyboard.release(env.running)
   expect.equal(table.concat(events, ','), 'mods:,14 down,14 up,mods:', 'the key comes up on release')
@@ -48,9 +45,7 @@ test('a lost ray lets a held key go', function()
   local events = window(env)
   virtualKeyboard.press(env.running, env.board.panel, 'backspace')
   env.running:tracked('left', false)
-  for _ = 1, 30 do
-    env.running:step()
-  end
+  env.running:step(1)
   expect.equal(events[#events - 1], '14 up', 'the cancelled press releases the key')
   env.running:close()
 end)
@@ -60,17 +55,13 @@ test('a held key repeats into a toolkit receiver until the trigger is released',
   local _, received = fixture.receiver(env, true)
   virtualKeyboard.press(env.running, env.board.panel, 'backspace')
   expect.equal(#received.keys, 1, 'the press types once')
-  for _ = 1, 30 do
-    env.running:step(0.025)
-  end
+  env.running:step(0.75)
   local count = #received.keys
   expect.truthy(count > 2, `the held key repeats after the delay, got {count} keys`)
   expect.truthy(received.keys[count].isRepeat, 'repeats are marked')
   virtualKeyboard.release(env.running)
   local released = #received.keys
-  for _ = 1, 10 do
-    env.running:step(0.025)
-  end
+  env.running:step(0.25)
   expect.equal(#received.keys, released, 'the release ends the repeat')
   env.running:close()
 end)

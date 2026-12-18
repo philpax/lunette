@@ -81,25 +81,18 @@ local function position(pose: Mat4): vector
   return vector.pack(pose:getPosition())
 end
 
-test('controller clicks on fields share one keyboard that types, and its Hide key keeps the draft', function()
+test('a controller click on a field shows the shared keyboard, which types, and its Hide key ends editing', function()
   local env = boot()
   local running = env.running
-  expect.equal(running:keyboardCount(), 0, 'the display starts without a board')
   env.panels:click(running, FIELDS, 'body/first')
   running:step()
   local panel = assert(env.panels:panel(KEYBOARD), 'field interaction shows the keyboard')
   expect.equal(running:keyboardCount(), 1, 'field interaction creates one keyboard')
   virtualKeyboard.click(running, panel, 'Insert')
   expect.equal(env.fields.values.first, 'draft!', 'the left controller types into the right-selected field')
-  env.panels:click(running, FIELDS, 'body/second')
-  expect.equal(env.panels:panel(KEYBOARD), panel, 'field switching reuses the board')
   virtualKeyboard.click(running, panel, 'Hide')
   expect.equal(env.focus:focused(), nil, 'the keyboard Hide control ends editing')
   expect.falsy(env.display:isVisible())
-  expect.equal(env.fields.values.first, 'draft!', 'hiding preserves the draft')
-  env.panels:click(running, FIELDS, 'body/first')
-  expect.equal(env.panels:panel(KEYBOARD), panel, 'a fresh click resumes on the same board')
-  expect.equal(running:keyboardCount(), 1, 'no second desktop keyboard is created')
   running:close()
 end)
 

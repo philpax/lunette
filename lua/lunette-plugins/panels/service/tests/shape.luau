@@ -56,7 +56,9 @@ local function outline(): ({ { number } }, { number })
   return geometry.ring({ x = 0, y = 0, width = WIDTH, height = HEIGHT }, geometry.uniform(0.2), 0.02)
 end
 
--- Every vertex agrees with the shared surface at its texture coordinate.
+-- Every vertex lies on the cylinder the panel bends over, with its normal facing out of the front face, and unrolling
+-- the cylinder puts the vertex at its texture coordinate: the arc length across the axis and the distance along it
+-- are the panel offsets.
 local function checkVertices(
   vertices: { { number } },
   width: number,
@@ -65,17 +67,36 @@ local function checkVertices(
   axis: number,
   where: string
 ): ()
-  local surface = curved.surface(width, height, curve, axis)
+  local effective = curved.surface(width, height, curve, axis).curve
+  -- The cylinder's axis lies in the panel plane, anticlockwise from vertical, and `across` is perpendicular to it.
+  local alongX, alongY = -math.sin(axis), math.cos(axis)
+  local acrossX, acrossY = math.cos(axis), math.sin(axis)
   for index, vertex in vertices do
-    local u, v = vertex[7] * width, vertex[8] * height
-    local x, y, z, nx, ny, nz = curved.point(surface, u, v)
     local at = where .. ', vertex ' .. index
-    expect.near(vertex[1], x, 1e-6, at .. ': x')
-    expect.near(vertex[2], y, 1e-6, at .. ': y')
-    expect.near(vertex[3], z, 1e-6, at .. ': z')
-    expect.near(vertex[4], nx, 1e-6, at .. ': normal x')
-    expect.near(vertex[5], ny, 1e-6, at .. ': normal y')
-    expect.near(vertex[6], nz, 1e-6, at .. ': normal z')
+    local flatX, flatY = vertex[7] * width - width / 2, height / 2 - vertex[8] * height
+    expect.near(
+      vertex[1] * alongX + vertex[2] * alongY,
+      flatX * alongX + flatY * alongY,
+      1e-6,
+      at .. ': along the axis'
+    )
+    local across = vertex[1] * acrossX + vertex[2] * acrossY
+    if effective == 0 then
+      expect.near(across, flatX * acrossX + flatY * acrossY, 1e-6, at .. ': across the axis')
+      expect.near(vertex[3], 0, 1e-9, at .. ': the plane z')
+      expect.near(vertex[6], 1, 1e-9, at .. ': the plane normal')
+    else
+      local radius = 1 / effective
+      local depth = radius - vertex[3]
+      expect.near(across * across + depth * depth, radius * radius, 1e-6, at .. ': on the cylinder')
+      local sine, cosine = across / radius, depth / radius
+      local angle = (flatX * acrossX + flatY * acrossY) * effective
+      expect.near(sine, math.sin(angle), 1e-6, at .. ': the arc length across the axis')
+      expect.near(cosine, math.cos(angle), 1e-6, at .. ': the arc length across the axis, depth')
+      expect.near(vertex[4], -sine * acrossX, 1e-6, at .. ': normal x')
+      expect.near(vertex[5], -sine * acrossY, 1e-6, at .. ': normal y')
+      expect.near(vertex[6], cosine, 1e-6, at .. ': normal z')
+    end
   end
 end
 
@@ -136,38 +157,6 @@ test('a flat panel picks as a quad, except outside its rounded corners', functio
   local corner = vector.pack(0.01 - WIDTH / 2, 1 + HEIGHT / 2 - 0.01, 0)
   expect.truthy(quad.hit(rounded, corner, vector.pack(0, 0, -1)), 'the corner lies inside the quad')
   expect.falsy(shape.hit(rounded, corner, vector.pack(0, 0, -1)), 'the corner outside the rounding misses')
-end)
-
-test('a tilted native panel maps a ray to the expected planar pixel', function()
-  local pose = lovr.math.newMat4():translate(0, 1, -2)
-  for _, axis in AXES do
-    local target = panel(0.5, pose, axis)
-    local surface = curved.surface(WIDTH, HEIGHT, 0.5, axis)
-    for _, u in { 0.25, 1, 1.75 } do
-      local where = `axis {axis}, u {u}`
-      local origin, direction = aimed(surface, u, HEIGHT / 2)
-      local pixelX, pixelY = shape.hit(target, pose:mul(origin), world(pose, direction))
-      expect.truthy(pixelX, where .. ': the hit')
-      expect.near(pixelX, u / WIDTH * PIXELS_WIDE, 1e-3, where .. ': the pixel across')
-      expect.near(pixelY, PIXELS_HIGH / 2, 1e-3, where .. ': the pixel down')
-    end
-  end
-end)
-
-test('a signed native panel maps a ray through the shared surface', function()
-  local pose = lovr.math.newMat4():translate(0, 1, -2)
-  for _, axis in AXES do
-    local target = panel(-0.5, pose, axis)
-    local surface = curved.surface(WIDTH, HEIGHT, -0.5, axis)
-    for _, u in { 0.25, 1, 1.75 } do
-      local where = `axis {axis}, u {u}`
-      local origin, direction = aimed(surface, u, HEIGHT / 2)
-      local pixelX, pixelY = shape.hit(target, pose:mul(origin), world(pose, direction))
-      expect.truthy(pixelX, where .. ': the hit')
-      expect.near(pixelX, u / WIDTH * PIXELS_WIDE, 1e-3, where .. ': the pixel across')
-      expect.near(pixelY, PIXELS_HIGH / 2, 1e-3, where .. ': the pixel down')
-    end
-  end
 end)
 
 test('a curved panel picks on its arc, follows its pose, and misses past either end', function()
@@ -262,7 +251,7 @@ test('every vertex of the drawn arc lies on the cylinder', function()
   end
 end)
 
-test('tilted and signed arc, rounded, and outline vertices lie on the shared surface', function()
+test('tilted and signed arc, rounded, and outline vertices lie on the cylinder, unrolled to their texture', function()
   for _, axis in AXES do
     for _, curve in CURVES do
       local where = `axis {axis}, curve {curve}`

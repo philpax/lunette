@@ -130,16 +130,22 @@ test('a drag icon is drawn at the hit point, facing the hand, at the hovered pan
   local state = calls[1].state
   expect.equal(state.setDepthTest[1], nil, 'the icon is an overlay, as the beam is')
   expect.equal(state.setBlendMode[2], 'premultiplied', 'client pixels are premultiplied')
-  expect.truthy(state.setShader[1] and state.setShader[1].fragment:find('pixel.a', 1, true), 'alpha conversion')
   recorder:assertRestored()
 end)
 
-test('an opaque icon uses the opaque conversion', function()
+test('an opaque icon draws with its own conversion, which is kept while the icon stays opaque', function()
   local env = fixture()
-  env.seat.drag = drag { opaque = true }
+  env.seat.drag = drag()
   env.target:update { env.panel }
-  local calls = drawn(env)
-  expect.equal(calls[1].state.setShader[1].fragment:find('pixel.a', 1, true), nil)
+  local translucent = drawn(env)[1].state.setShader[1]
+  expect.truthy(translucent, 'client pixels are drawn with a conversion shader')
+  env.seat.drag = drag { opaque = true }
+  local opaque = drawn(env)[1].state.setShader[1]
+  expect.truthy(
+    opaque and opaque ~= translucent,
+    'an opaque buffer has its own conversion, as its fourth component is padding'
+  )
+  expect.equal(drawn(env)[1].state.setShader[1], opaque, 'the conversion is reused')
 end)
 
 test('a cropped icon samples only its crop', function()
@@ -169,7 +175,7 @@ test('off every panel, the icon keeps the last scale at the end of the beam', fu
   local calls = drawn(env)
   local low, high = bounds(calls[1])
   expect.near(high.x - low.x, 0.08, 1e-6, 'forty pixels at the remembered scale')
-  expect.truthy(low.z < -3.0 or low.z > -3.0, 'the beam end is no longer the panel')
+  expect.near(low.z, -env.target.style.length, 1e-6, 'the icon sits at the end of the beam, not the panel')
 end)
 
 test('the icon mesh is replaced when the crop changes and released with the laser', function()

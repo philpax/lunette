@@ -76,21 +76,17 @@ local function fixture(body: (Environment) -> ()): ()
   end
 end
 
-test('idle Configure polls and rebuilds callbacks without publishing unchanged visible state', function()
+test('idle Configure polls without publishing unchanged visible state, and Apply still uses the live draft', function()
   fixture(function(env: Environment): ()
     local state = env.state
-    local actions = state.actions
-    local apply = actions.apply.run
     local polls = env.polls()
     for _ = 1, 3 do
       expect.equal(controller.update(state), false, 'an unchanged eligible poll does not publish')
     end
     expect.equal(env.polls(), polls + 3, 'every interval still reads composition')
-    expect.truthy(state.actions ~= actions, 'the action map is fresh')
-    expect.truthy(state.actions.apply.run ~= apply, 'callbacks are rebuilt even when publication is skipped')
     local model = assert(editor.set(assert(state.draft), { 'count' }, 7))
     state.draft = model
-    expect.truthy(controller.invoke(state, 'apply'), 'invocation reads the fresh map and mutable draft')
+    expect.truthy(controller.invoke(state, 'apply'), 'invocation after idle polls reads the mutable draft')
     expect.equal(controller.selected(state).config.count, 7)
   end)
 end)

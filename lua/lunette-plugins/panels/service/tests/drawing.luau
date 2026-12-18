@@ -378,19 +378,41 @@ test('a curved window keeps its composition layer only where the headset support
   session:close()
 end)
 
-test('only the axis rebuilds content, outline, and child meshes', function()
+test('an unchanged panel keeps its meshes, and a new axis bends the content, outline, and child meshes', function()
   local native, session, panels, owner, window = start { style = { windowRadius = 0.1 } }
   local panel = panels:fromWindow(owner, window, { height = 1, chrome = true, curve = 0.5 })
   local made = native.events.render.meshAcquisitions
+  -- The vertices of the meshes the panel still holds, one entry per mesh.
+  local function held(): { string }
+    local shapes: { string } = {}
+    for _, mesh in made do
+      if not mesh.released then
+        local numbers: { string } = {}
+        for _, vertex in mesh.vertices do
+          for _, value in vertex do
+            numbers[#numbers + 1] = string.format('%.6f', value)
+          end
+        end
+        shapes[#shapes + 1] = table.concat(numbers, ',')
+      end
+    end
+    return shapes
+  end
   window.children = { menu() }
   drawn(native, panel)
-  local first = #made
-  expect.equal(first, 3, 'the content, outline, and child meshes')
+  local first = held()
+  local acquired = #made
+  expect.truthy(#first > 1, 'the content and its decorations are drawn as meshes')
   drawn(native, panel)
-  expect.equal(#made, first, 'an unchanged panel keeps its meshes')
+  expect.equal(#made, acquired, 'an unchanged panel acquires no new meshes')
+  expect.equal(table.concat(held(), '|'), table.concat(first, '|'), 'and draws the same vertices')
   panel:setCurve(0.5, math.pi / 4, true)
   drawn(native, panel)
-  expect.equal(#made, first + 3, 'only the axis rebuilds all three meshes')
+  local tilted = held()
+  expect.equal(#tilted, #first, 'the tilted panel holds the same meshes')
+  for index, shape in tilted do
+    expect.truthy(shape ~= first[index], `mesh {index} bends over the new axis`)
+  end
   session:close()
 end)
 

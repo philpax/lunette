@@ -35,20 +35,13 @@ local function session(body: (fixture.Environment, ui.Store<number>) -> ()): ()
       ui.contribute(context, pluginManager.settings, Page, { components = context:require(uiComponents.capability) })
     end,
   }).definition
-  local env = fixture.boot { { id = 'publication-editor', definition = definition } }
-  local ok, problem = pcall(function()
+  fixture.session({ { id = 'publication-editor', definition = definition } }, function(env: fixture.Environment): ()
     env:open()
-    local path = 'main/browser/entries-box/entries/' .. uiHost.keyOf 'publication-editor'
-    env:reveal('main/browser/entries-box', path)
-    env:click(path)
+    env:select 'publication-editor'
     env:click 'main/sidebar/tabs/track/configure'
     env.controls:step()
     body(env, counter)
   end)
-  env:close()
-  if not ok then
-    error(problem, 0)
-  end
 end
 
 test(
@@ -73,9 +66,13 @@ test(
       expect.equal(env:node('main').props, appeared, 'the appearance change settles')
       env:click 'header/band/appearance'
       local interacted = env:node('main').props
+      expect.falsy(env.services.host:defaultAppearance(), 'the header switches default appearance off')
       expect.equal(env:node('header/band/appearance/face/label').props.text, 'Default look')
       poll(env)
       expect.equal(env:node('main').props, interacted, 'a direct interaction records the rendered appearance')
+      env:click 'header/band/appearance'
+      expect.truthy(env.services.host:defaultAppearance(), 'and on again')
+      expect.equal(env:node('header/band/appearance/face/label').props.text, 'Default look: on')
       env.services.composition:disable 'publication-editor'
       poll(env)
       local entry = env:node('main/browser/entries-box/entries/' .. uiHost.keyOf 'publication-editor')

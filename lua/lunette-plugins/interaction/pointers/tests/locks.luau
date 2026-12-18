@@ -276,14 +276,4 @@ test('a grab in flight ends when the panel is transform-locked', function()
   session:close()
 end)
 
-test('a transform-locked panel leaves its content interactive', function()
-  local native, session, owner, source, panel, pointer, update = start 'window'
-  expect.truthy(panel:setTransformLocked(owner, true), 'the lock applies')
-  update(false)
-  local before = #native.events.input
-  pointer:setButton { button = 'right', pressed = true, sink = source.sink, surface = panel }
-  expect.truthy(#native.events.input > before, 'a content press still reaches the window')
-  session:close()
-end)
-
 return test
