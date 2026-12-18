@@ -180,6 +180,72 @@ fn forward_lookup_answers_what_the_layout_defines() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_seat_names_its_layout_and_a_dead_seat_names_none() {
+    let session = session(Vec::new());
+    session.begin(seated(
+        Vec::new(),
+        vec![seat(1, "lunette", "us"), seat(70, "left", "de")],
+    ));
+    let lua = lua(&session);
+
+    let (us, de, dead): (String, String, Option<String>) = run(
+        &lua,
+        "local seats = lunette.seats()
+         local pending = lunette.newSeat { name = 'pending' }
+         return seats[1].layout, seats[2].layout, pending.layout",
+    );
+
+    assert_eq!(us, "English (US)");
+    assert_eq!(de, "German");
+    assert_eq!(
+        dead, None,
+        "a seat the compositor has not made has no layout"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chosen_keymap_is_queued_for_the_compositor_and_names_that_do_not_compile_are_refused() {
+    let session = us_session(Vec::new());
+    let lua = lua(&session);
+
+    run::<()>(
+        &lua,
+        "lunette.setKeymap { layout = 'de', variant = 'nodeadkeys' }",
+    );
+    match session.flush().as_slice() {
+        [Command::SetKeymap { keymap }] => assert_eq!(
+            **keymap,
+            KeymapConfig {
+                layout: Some("de".to_owned()),
+                variant: Some("nodeadkeys".to_owned()),
+                ..KeymapConfig::default()
+            }
+        ),
+        other => panic!("expected one keymap choice, got {other:?}"),
+    }
+
+    run::<()>(&lua, "lunette.setKeymap {}");
+    match session.flush().as_slice() {
+        [Command::SetKeymap { keymap }] => assert_eq!(**keymap, KeymapConfig::default()),
+        other => panic!("an empty choice returns to the desktop keymap, got {other:?}"),
+    }
+
+    let message = error(&lua, "lunette.setKeymap { layout = 'not-a-layout' }");
+    assert!(message.contains("setKeymap"), "{message}");
+    let message = error(&lua, "lunette.setKeymap { layout = 'us,de' }");
+    assert!(
+        message.contains("setKeymap"),
+        "a keymap carries one layout: {message}"
+    );
+    assert!(
+        session.flush().is_empty(),
+        "a refused choice queues nothing"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn forward_lookup_reports_nothing_for_a_key_that_types_nothing() {
     let session = us_session(Vec::new());
     let lua = lua(&session);

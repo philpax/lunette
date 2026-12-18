@@ -76,6 +76,24 @@ end
 local LEGEND_MODIFIERS: { [lunette.ModifierName]: boolean } =
   { shift = true, capsLock = true, numLock = true, mod5 = true }
 
+-- The marks of dead keys, which start an accent rather than type a character, as a printed key shows them. Keysym
+-- values are XKB's.
+local DEAD_KEYS: { [number]: string } = {
+  [0xfe50] = '`',
+  [0xfe51] = '´',
+  [0xfe52] = '^',
+  [0xfe53] = '~',
+  [0xfe54] = '¯',
+  [0xfe55] = '˘',
+  [0xfe56] = '˙',
+  [0xfe57] = '¨',
+  [0xfe58] = '˚',
+  [0xfe59] = '˝',
+  [0xfe5a] = 'ˇ',
+  [0xfe5b] = '¸',
+  [0xfe5c] = '˛',
+}
+
 function layout.legendFor(entry: Key, seat: lunette.Seat?, modifiers: { read [number]: lunette.ModifierName }): string
   if entry.label then
     return entry.label
@@ -108,7 +126,10 @@ function layout.legendFor(entry: Key, seat: lunette.Seat?, modifiers: { read [nu
     return text
   end
   local symbol = seat:symbolFor(code, held)
-  return if symbol then string.format('0x%x', symbol) else ''
+  if not symbol then
+    return ''
+  end
+  return DEAD_KEYS[symbol] or string.format('0x%x', symbol)
 end
 
 return layout

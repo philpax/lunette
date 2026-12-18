@@ -88,6 +88,28 @@ impl KeymapDefaults {
     pub const fn names(&self) -> &KeymapConfig {
         &self.0
     }
+
+    /// These defaults with a chosen keymap's names in place of theirs. An absent
+    /// name keeps the default, and the variant follows the layout, so a chosen
+    /// layout does not take a variant written for the default one.
+    #[must_use]
+    pub fn chosen(&self, chosen: &KeymapConfig) -> Self {
+        let fallback = &self.0;
+        let either = |named: &Option<String>, default: &Option<String>| {
+            named.clone().or_else(|| default.clone())
+        };
+        Self(KeymapConfig {
+            rules: either(&chosen.rules, &fallback.rules),
+            model: either(&chosen.model, &fallback.model),
+            layout: either(&chosen.layout, &fallback.layout),
+            variant: if chosen.layout.is_some() {
+                chosen.variant.clone()
+            } else {
+                either(&chosen.variant, &fallback.variant)
+            },
+            options: either(&chosen.options, &fallback.options),
+        })
+    }
 }
 
 impl Default for KeymapDefaults {

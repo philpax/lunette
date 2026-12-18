@@ -720,6 +720,100 @@ fn setting_a_seats_repeat_sends_its_bound_keyboards_the_new_repeat_info() {
     });
 }
 
+/// The name of the layout a seat publishes in its snapshot.
+fn published_layout(compositor: &mut TestCompositor, seat: SeatId) -> String {
+    let text = compositor
+        .snapshot()
+        .seats
+        .iter()
+        .find(|published| published.seat == seat)
+        .expect("the seat is in the snapshot")
+        .keymap
+        .clone();
+    Keymap::from_text(&text)
+        .expect("the published layout compiles")
+        .layouts()[0]
+        .as_str()
+        .to_owned()
+}
+
+fn choose(compositor: &mut TestCompositor, layout: &str) {
+    compositor.send(Command::SetKeymap {
+        keymap: Box::new(KeymapConfig {
+            layout: Some(layout.to_owned()),
+            ..KeymapConfig::default()
+        }),
+    });
+}
+
+#[test]
+fn a_chosen_keymap_reaches_seats_without_a_layout_of_their_own_and_seats_made_later() {
+    let mut compositor = TestCompositor::new();
+    let mut client = open_window(&mut compositor);
+    compositor.send(Command::CreateSeat {
+        seat: LEFT.0,
+        name: LEFT.1.to_owned(),
+        keyboard: Box::new(KeyboardConfig::default()),
+    });
+    compositor.send(Command::CreateSeat {
+        seat: RIGHT.0,
+        name: RIGHT.1.to_owned(),
+        keyboard: keyboard(),
+    });
+    await_seats(&mut compositor, &mut client, SEAT_COUNT);
+    let left = client.open_keyboard_for(&mut compositor, LEFT.1);
+    let right = client.open_keyboard_for(&mut compositor, RIGHT.1);
+
+    choose(&mut compositor, "de");
+    client.settle(&mut compositor, |driver| driver.keymaps(&left).len() == 2);
+    assert_eq!(published_layout(&mut compositor, LEFT.0), "German");
+    assert_eq!(
+        published_layout(&mut compositor, RIGHT.0),
+        "English (US)",
+        "a seat given its own layout keeps it"
+    );
+    assert_eq!(
+        client.driver().keymaps(&right).len(),
+        1,
+        "a seat whose keymap is unchanged receives no new one"
+    );
+
+    let later = seat_id(4);
+    compositor.send(Command::CreateSeat {
+        seat: later,
+        name: "later".to_owned(),
+        keyboard: Box::new(KeyboardConfig::default()),
+    });
+    await_seats(&mut compositor, &mut client, SEAT_COUNT + 1);
+    assert_eq!(published_layout(&mut compositor, later), "German");
+}
+
+#[test]
+fn a_chosen_keymap_that_does_not_compile_is_refused_and_the_previous_choice_stays() {
+    let mut compositor = TestCompositor::new();
+    let mut client = open_window(&mut compositor);
+    compositor.send(Command::CreateSeat {
+        seat: LEFT.0,
+        name: LEFT.1.to_owned(),
+        keyboard: Box::new(KeyboardConfig::default()),
+    });
+    await_seats(&mut compositor, &mut client, 2);
+    choose(&mut compositor, "de");
+    choose(&mut compositor, "not-a-layout");
+    compositor.send(Command::CreateSeat {
+        seat: RIGHT.0,
+        name: RIGHT.1.to_owned(),
+        keyboard: Box::new(KeyboardConfig::default()),
+    });
+    await_seats(&mut compositor, &mut client, SEAT_COUNT);
+    assert_eq!(published_layout(&mut compositor, LEFT.0), "German");
+    assert_eq!(
+        published_layout(&mut compositor, RIGHT.0),
+        "German",
+        "a seat made after the refused choice takes the previous one"
+    );
+}
+
 #[test]
 fn a_reset_seat_given_a_keyboard_uploads_its_layout_and_repeat_in_place() {
     let mut compositor = TestCompositor::new();

@@ -1,4 +1,5 @@
--- Checks what the keyboard schema cannot express: references between arrangements, their rows, and their layers.
+-- Checks what the keyboard schema cannot express: references between arrangements, their rows, and their layers, and
+-- the names of keymaps.
 
 local keyboard = require '@lunette-contracts/keyboard'
 local rows = require './rows'
@@ -61,6 +62,24 @@ function validation.arrangements(arrangements: { read [number]: rows.Board }, ar
   end
   if layer and layer ~= 'base' and not chosen.layers[layer] then
     fail('layer', string.format('names no layer of the %s arrangement: %s', chosen.name, layer))
+  end
+end
+
+-- Checks that keymap names are distinct and that the saved keymap names one of them.
+function validation.keymaps(keymaps: { read [number]: { read name: string } }, keymap: string?): ()
+  local named: { [string]: boolean } = {}
+  for index, given in keymaps do
+    local path = string.format('keymaps[%d].name', index)
+    if given.name == '' then
+      fail(path, 'is a non-empty string')
+    end
+    if named[given.name] then
+      fail(path, 'names another keymap too: ' .. given.name)
+    end
+    named[given.name] = true
+  end
+  if keymap and not named[keymap] then
+    fail('keymap', 'names no keymap: ' .. keymap)
   end
 end
 

@@ -416,6 +416,16 @@ export type SeatOptions = {
   options: string?,
 }
 
+-- What `lunette.setKeymap` takes: the RMLVO names libxkbcommon compiles a
+-- layout from. An absent one keeps the desktop's.
+export type KeymapOptions = {
+  rules: string?,
+  model: string?,
+  layout: string?,
+  variant: string?,
+  options: string?,
+}
+
 -- What `lunette.setKeyRepeat` takes.
 export type KeyRepeatOptions = {
   -- Seconds a key is held before it repeats.
@@ -467,6 +477,9 @@ export type Seat = {
   -- True before the compositor creates the seat and after the seat is
   -- destroyed.
   read dead: boolean,
+  -- The name of this seat's keyboard layout, such as `English (US)`, or nil
+  -- when the seat is dead. It changes when the seat's keymap does.
+  read layout: string?,
   -- Whether this seat's clipboard and primary selection are the host desktop's.
   -- At most one seat's are.
   read clipboardBridge: boolean,
@@ -868,6 +881,11 @@ export type Lunette = {
   -- 0.5-second delay and 50 repeats per second, and the policy is kept across a
   -- soft reload.
   read setKeyRepeat: (options: KeyRepeatOptions) -> (),
+  -- Chooses the keymap every seat takes the names it was not given from, in
+  -- place of the desktop's, including seats created later. An absent name keeps
+  -- the desktop's, so an empty table returns to the desktop keymap. A seat
+  -- given its own layout keeps it. The choice is kept across a soft reload.
+  read setKeymap: (options: KeymapOptions) -> (),
   -- Every seat, including the one each session starts with.
   read seats: () -> { Seat },
   -- The seat used when an input call omits its seat argument. Returns nil when

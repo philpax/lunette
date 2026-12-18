@@ -29,8 +29,8 @@ export type Board = {
   -- Presses a key, which the id names until its release.
   read press: (Board, string, keyboard.Key) -> (),
   read release: (Board, string) -> (),
-  -- Reads the legends again when their keymap's seat has changed. A keyboard restored at the start is shown before
-  -- the session has any seat.
+  -- Reads the legends again when their keymap's seat or its layout has changed. A keyboard restored at the start is
+  -- shown before the session has any seat, and a chosen keymap reaches the seat a frame or more after it is set.
   read follow: (Board) -> (),
   -- Releases every modifier and whatever the source holds.
   read clear: (Board) -> (),
@@ -52,8 +52,9 @@ function board.new(options: Options): Board
   local source = options.source
   local described = options.layout
   local layer = if options.layer and described.layers[options.layer] then options.layer else 'base'
-  -- The seat whose keymap gave the legends last read.
+  -- The seat and layout that gave the legends last read.
   local seatId: number? = nil
+  local seatLayout: string? = nil
   local locks: { [lunette.ModifierName]: boolean } = {}
   for _, name in options.locks do
     locks[name] = true
@@ -89,6 +90,7 @@ function board.new(options: Options): Board
   local function shown(): { view.ShownKey }
     local seat, held = source:keymapSeat(), modifiers()
     seatId = if seat then seat.id else nil
+    seatLayout = if seat then seat.layout else nil
     local result: { view.ShownKey } = {}
     for _, place in layout.keysOf(if layer == 'base' then described.rows else described.layers[layer]) do
       result[#result + 1] = {
@@ -193,7 +195,7 @@ function board.new(options: Options): Board
     end,
     follow = function(_self: Board): ()
       local seat = source:keymapSeat()
-      if (if seat then seat.id else nil) ~= seatId then
+      if (if seat then seat.id else nil) ~= seatId or (if seat then seat.layout else nil) ~= seatLayout then
         options.changed(shown())
       end
     end,

@@ -144,6 +144,14 @@ pub enum Command {
         seat: SeatId,
         keyboard: Option<Box<KeyboardConfig>>,
     },
+    /// Chooses the keymap that seats resolve their absent names from in place of
+    /// the desktop defaults. An absent name keeps the desktop default. Every seat,
+    /// and every seat created later, resolves its keymap again, and a seat whose
+    /// keymap changes uploads it to every bound `wl_keyboard`; a seat whose new
+    /// keymap does not compile keeps its own.
+    SetKeymap {
+        keymap: Box<KeymapConfig>,
+    },
     /// Replaces a seat's repeat policy, which every bound `wl_keyboard` receives
     /// as a new `repeat_info`.
     SetRepeat {

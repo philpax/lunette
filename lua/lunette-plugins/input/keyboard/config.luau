@@ -49,6 +49,14 @@ local MODIFIER_KEYS = schema.custom<<{ read [number]: lunette.ModifierName }>> {
     return value :: { read [number]: lunette.ModifierName }
   end,
 }
+local KEYMAP = schema.object {
+  name = schema.string(),
+  rules = schema.optional(schema.string()),
+  model = schema.optional(schema.string()),
+  layout = schema.optional(schema.string()),
+  variant = schema.optional(schema.string()),
+  options = schema.optional(schema.string()),
+}
 -- Arrangements, their layers, and the saved choice refer to one another, so they are checked together. The default
 -- arrangements come from `rows.defaults`.
 local SCHEMA = schema.refine(schema.object {
@@ -57,6 +65,11 @@ local SCHEMA = schema.refine(schema.object {
   -- The arrangement and layer shown, by name. The keyboard saves both as they change, so they last across reloads.
   arrangement = schema.optional(schema.string()),
   layer = schema.optional(schema.string()),
+  -- The keymaps the keymap dropdown chooses between, in order. Each gives the names a seat's keymap is compiled from,
+  -- and an absent name keeps the desktop's. Without keymaps, seats keep the desktop keymap.
+  keymaps = schema.optional(schema.array(KEYMAP)),
+  -- The chosen keymap, by name, which the keyboard saves as it changes.
+  keymap = schema.optional(schema.string()),
   -- The size of a key of width one, and the space between two keys' faces, in metres.
   keyUnit = schema.default(schema.number { positive = true })(0.056),
   gap = schema.default(schema.number { minimum = 0 })(0.006),
@@ -66,11 +79,13 @@ local SCHEMA = schema.refine(schema.object {
   locks = schema.default(schema.array(MODIFIER))(lunette.lockingModifierNames()),
 })(function(settings: any): ()
   validation.arrangements(rows.arrangements(settings.arrangements), settings.arrangement, settings.layer)
+  validation.keymaps(settings.keymaps or {}, settings.keymap)
   assert(settings.gap < settings.keyUnit, 'option gap is smaller than keyUnit')
 end)
 
 export type Config = schema.Input<typeof(SCHEMA)>
 export type Arrangement = schema.Input<typeof(ARRANGEMENT)>
+export type Keymap = schema.Input<typeof(KEYMAP)>
 export type Settings = schema.Output<typeof(SCHEMA)>
 
 return { schema = SCHEMA }

@@ -22,8 +22,8 @@ use tracing::{debug, info, warn};
 use crate::{
     keymap::{self, Keymap, XKB_KEYCODE_OFFSET},
     protocol::{
-        KeyboardConfig, Keycode, KeymapText, ModifierState, PixelPoint, PointerButton,
-        RepeatPolicy, ScrollAxis, ScrollDelta, SeatId, SinkId,
+        KeyboardConfig, Keycode, KeymapConfig, KeymapText, ModifierState, PixelPoint,
+        PointerButton, RepeatPolicy, ScrollAxis, ScrollDelta, SeatId, SinkId,
     },
     seat::{self, MouseState},
     type_text::{self, TypePlan, TypeStep},
@@ -273,27 +273,72 @@ impl Application {
     /// Replaces a seat's layout and repeat policy without replacing its
     /// keyboard, so every bound `wl_keyboard` receives the new keymap.
     fn replace_keyboard(&mut self, seat: SeatId, keyboard: &KeyboardConfig) {
-        let resolved = keymap::resolve(&keyboard.keymap, &self.config.keymap_defaults);
+        if !self.replace_layout(seat, &keyboard.keymap) {
+            return;
+        }
+        if let Some(entry) = self.seats.get_mut(seat) {
+            entry.set_configured(keyboard.keymap.clone());
+            entry
+                .seat_keyboard
+                .change_repeat_info(keyboard.repeat.rate.get(), keyboard.repeat.delay.millis());
+        }
+    }
+
+    /// Chooses the keymap seats resolve their absent names from, and gives each
+    /// seat whose keymap changes its new one. A choice that does not compile is
+    /// refused, so that it cannot keep a later seat from being made.
+    pub(crate) fn set_keymap_choice(&mut self, chosen: KeymapConfig) {
+        let defaults = self.config.keymap_defaults.chosen(&chosen);
+        if let Err(error) = Keymap::compile(&KeymapConfig::default(), &defaults) {
+            warn!(%error, "the chosen keymap stays as it was, because the new one does not compile");
+            return;
+        }
+        self.seats.choose_keymap(chosen);
+        let seats: Vec<(SeatId, KeymapConfig)> = self
+            .seats
+            .iter()
+            .map(|entry| (entry.id(), entry.configured().clone()))
+            .collect();
+        for (seat, configured) in seats {
+            self.replace_layout(seat, &configured);
+        }
+        info!("the chosen keymap changed");
+        self.touch();
+    }
+
+    /// Compiles a seat's names against the defaults and the chosen keymap, and
+    /// uploads the result when it differs from the seat's keymap. Answers false
+    /// when the seat keeps a keymap that differs from the names.
+    fn replace_layout(&mut self, seat: SeatId, names: &KeymapConfig) -> bool {
+        let defaults = self
+            .config
+            .keymap_defaults
+            .chosen(self.seats.chosen_keymap());
+        let resolved = keymap::resolve(names, &defaults);
         let compiled = match Keymap::compile_resolved(&resolved) {
             Ok(compiled) => compiled,
             Err(error) => {
                 warn!(%seat, %error, "the seat keeps its layout, because the new one does not compile");
-                return;
+                return false;
             }
         };
+        let unchanged = self.seats.get(seat).is_some_and(|entry| {
+            entry.uploaded().is_none() && entry.keymap().text() == compiled.text()
+        });
+        if unchanged {
+            return true;
+        }
         let Some(mut compositor) = self.seat_view(seat) else {
-            return;
+            return false;
         };
         if let Err(error) = compositor.upload_keymap(compiled.text()) {
             warn!(%seat, %error, "the seat keeps its layout, because the new one was refused");
-            return;
+            return false;
         }
-        compositor
-            .seat_keyboard
-            .change_repeat_info(keyboard.repeat.rate.get(), keyboard.repeat.delay.millis());
         if let Some(entry) = self.seats.get_mut(seat) {
             entry.replace_keymap(compiled);
         }
+        true
     }
 
     /// Replaces a seat's repeat policy in place.

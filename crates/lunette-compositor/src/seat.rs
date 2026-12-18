@@ -40,11 +40,22 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct SeatRegistry {
     seats: Vec<SeatEntry>,
+    /// The keymap chosen in place of the desktop defaults, from which seats
+    /// resolve their absent names.
+    chosen: KeymapConfig,
     /// How many drags have started, which mints each drag's identifier.
     drags: u64,
 }
 
 impl SeatRegistry {
+    pub(crate) const fn chosen_keymap(&self) -> &KeymapConfig {
+        &self.chosen
+    }
+
+    pub(crate) fn choose_keymap(&mut self, chosen: KeymapConfig) {
+        self.chosen = chosen;
+    }
+
     /// Creates a seat with one pointer, one keyboard, and a distinct
     /// `wl_seat.name`. It compiles the resolved keymap for this crate and for
     /// smithay; the copies must agree, and the text copy is required to answer
@@ -78,7 +89,8 @@ impl SeatRegistry {
             });
         }
 
-        let resolved = keymap::resolve(&keyboard.keymap, defaults);
+        let defaults = defaults.chosen(&self.chosen);
+        let resolved = keymap::resolve(&keyboard.keymap, &defaults);
         let keymap = Keymap::compile_resolved(&resolved).map_err(|error| SeatError {
             seat: id,
             kind: SeatErrorKind::Keymap { error },
@@ -105,6 +117,7 @@ impl SeatRegistry {
             seat,
             seat_pointer,
             seat_keyboard,
+            configured: keyboard.keymap.clone(),
             keymap,
             uploaded: None,
             mouse: None,
@@ -210,6 +223,9 @@ pub(crate) struct SeatEntry {
     /// in `src/wayvr/client.rs` run against.
     pub(crate) seat_pointer: PointerHandle<Application>,
     pub(crate) seat_keyboard: KeyboardHandle<Application>,
+    /// The names the seat was given, which it resolves again when the chosen
+    /// keymap changes.
+    configured: KeymapConfig,
     /// The keymap compiled in this crate for queries and restoration. Smithay
     /// compiles the same text in its own context because libxkbcommon keymaps
     /// are not thread-safe.
@@ -234,6 +250,14 @@ impl SeatEntry {
 
     pub(crate) const fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    pub(crate) const fn configured(&self) -> &KeymapConfig {
+        &self.configured
+    }
+
+    pub(crate) fn set_configured(&mut self, configured: KeymapConfig) {
+        self.configured = configured;
     }
 
     pub(crate) const fn uploaded(&self) -> Option<&Arc<KeymapText>> {

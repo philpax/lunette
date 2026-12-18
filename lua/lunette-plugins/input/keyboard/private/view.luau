@@ -15,6 +15,8 @@ export type ShownKey = {
 -- The arrangement shown, and the space its keys take in key units, which every layer of it shares.
 export type Shape = {
   read arrangement: string,
+  -- The chosen keymap's name, when the keyboard chooses keymaps.
+  read keymap: string?,
   read columns: number,
   read rows: number,
 }
@@ -33,6 +35,9 @@ export type Props = {
   -- The names of the arrangements to choose from, in order, and the choice of one.
   read arrangements: { read [number]: string },
   read arrange: (string) -> (),
+  -- The names of the keymaps to choose from, in order, and the choice of one.
+  read keymaps: { read [number]: string },
+  read chooseKeymap: (string) -> (),
 }
 
 local function options(names: { read [number]: string }): { { id: string, label: string } }
@@ -59,6 +64,15 @@ view.Keyboard = ui.component('Keyboard', function(props: Props): ui.Child
           variant = 'band',
           options = options(props.arrangements),
           onChange = props.arrange,
+        }
+        else nil,
+      if #props.keymaps > 1
+        then c.Dropdown {
+          key = 'keymap',
+          value = shape.keymap,
+          variant = 'band',
+          options = options(props.keymaps),
+          onChange = props.chooseKeymap,
         }
         else nil,
     },

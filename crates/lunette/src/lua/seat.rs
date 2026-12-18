@@ -20,7 +20,7 @@ use mlua::{Lua, Table, UserDataRef};
 use {
     lunette_compositor::{
         keymap::Keymap,
-        protocol::{Keycode, Keysym},
+        protocol::{Keycode, KeymapDefaults, Keysym},
     },
     mlua::Value,
 };
@@ -107,6 +107,20 @@ handle! {
 
     /// True before the compositor creates the seat and after the seat is destroyed.
     field dead(_lua, this) -> bool { Ok(!this.refresh()) }
+
+    /// The name of this seat's keyboard layout, such as `English (US)`, or nil when the seat is
+    /// dead. It changes when the seat's keymap does.
+    field layout(_lua, this) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        return Ok(this
+            .keymap()
+            .and_then(|keymap| keymap.layouts().first().map(|name| name.as_str().to_owned())));
+        #[cfg(windows)]
+        {
+            let _ = this;
+            Ok(None)
+        }
+    }
 
     /// Whether this seat's clipboard and primary selection are the host desktop's. At most one seat's are.
     field clipboardBridge(_lua, this) -> bool {
@@ -278,6 +292,31 @@ pub(crate) fn set_key_repeat<T: LuaTexture>(
     for seat in seats {
         session.queue(Command::SetRepeat { seat, repeat });
     }
+    Ok(())
+}
+
+/// `lunette.setKeymap{ layout = 'de' }`: the keymap every seat resolves the names it was not given
+/// from, in place of the desktop's, including seats created later. An absent name keeps the
+/// desktop's, so an empty table returns to the desktop keymap.
+///
+/// # Errors
+///
+/// The call fails when the names do not compile into a keymap with one layout, or when an option
+/// is not one this call takes.
+pub(crate) fn set_keymap<T: LuaTexture>(
+    session: &Rc<Session<T>>,
+    options: &Options<SetKeymap>,
+) -> mlua::Result<()> {
+    let keymap = read_keymap(options.table())?;
+    // The desktop's names fill the absent ones in the compositor; compiling against the fixed
+    // defaults checks the names given.
+    #[cfg(target_os = "linux")]
+    if let Err(error) = Keymap::compile(&keymap, &KeymapDefaults::default()) {
+        return Err(mlua::Error::runtime(format!("lunette: setKeymap: {error}")));
+    }
+    session.queue(Command::SetKeymap {
+        keymap: Box::new(keymap),
+    });
     Ok(())
 }
 
@@ -632,7 +671,7 @@ pub(crate) fn read_modifiers(names: Option<&[ModifierName]>) -> ModifierState {
     modifiers
 }
 
-/// The keymap a `lunette.newSeat` option table describes.
+/// The keymap a `lunette.newSeat` or `lunette.setKeymap` option table describes.
 fn read_keymap(options: &Table) -> mlua::Result<KeymapConfig> {
     Ok(KeymapConfig {
         rules: options.get("rules")?,
@@ -650,6 +689,18 @@ record! {
     options NewSeat as SeatOptions {
         /// What clients see on `wl_seat.name`. It must be non-empty and unused by another seat.
         name: String,
+        rules: Option<String>,
+        model: Option<String>,
+        layout: Option<String>,
+        variant: Option<String>,
+        options: Option<String>,
+    }
+}
+
+record! {
+    /// What `lunette.setKeymap` takes: the RMLVO names libxkbcommon compiles a layout from. An
+    /// absent one keeps the desktop's.
+    options SetKeymap as KeymapOptions {
         rules: Option<String>,
         model: Option<String>,
         layout: Option<String>,

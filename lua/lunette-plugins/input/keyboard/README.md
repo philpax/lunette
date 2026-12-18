@@ -8,7 +8,9 @@ The first default arrangement is a 65% board. Escape takes the place of the grav
 
 A key is held from its press to its release, so the receiver repeats it as the [focus](../focus/README.md) repeat policy sets. A press that is cancelled, such as one whose ray loses tracking, releases its key. A modifier key held down applies to the keys pressed while it is held; one tapped alone latches for the next key or toggles as a lock. A change of focus, hiding, and destruction all release held keys and modifiers, so they do not carry into another receiver. Legends come from the focused receiver's keymap unless a key has a label.
 
-[Options](config.luau) set the arrangements, key and legend sizes, and modifier keys. Each arrangement has a name, rows, and optional layers. Configured arrangements replace the defaults. Every layer of an arrangement shares the extent of the largest, so switching layers does not resize the panel; switching arrangement does.
+A keyboard configured with keymaps sets the session keymap from the chosen one through `lunette.setKeymap`, so every seat not given its own layout follows it: applications, the physical keyboard, and the legends, which come from the receiving seat's keymap. A second dropdown in the header lists the keymaps when there is more than one, and the choice is saved with the arrangement. Choosing releases held keys and modifiers first. A keymap that does not compile is reported, and the session keymap stays as it was. When the keyboard stops, the session returns to the desktop keymap. Without configured keymaps, the keyboard leaves the session keymap alone. A dead key, which starts an accent, shows the accent's mark.
+
+[Options](config.luau) set the arrangements, keymaps, key and legend sizes, and modifier keys. Each arrangement has a name, rows, and optional layers. Configured arrangements replace the defaults. Every layer of an arrangement shares the extent of the largest, so switching layers does not resize the panel; switching arrangement does.
 
 ## Customisation
 

@@ -10,6 +10,7 @@ local protected = require '@lunette-plugins/diagnostics/protected-call'
 local ui = require '@lunette-plugins/ui/react'
 local config = require '../config'
 local boards = require './board'
+local keymaps = require './keymaps'
 local kinds = require './kinds'
 local rows = require './rows'
 local view = require './view'
@@ -37,14 +38,37 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
   end
   local startLayer = settings.layer
   local records: { [keyboard.Keyboard]: Record } = {}
+  local keymap = keymaps.start(context, settings.keymaps, settings.keymap)
 
   local function shapeOf(index: number): view.Shape
     local columns, lines = boards.extentOf(arrangements[index])
     return {
       arrangement = arrangements[index].name,
+      keymap = keymap:current(),
       columns = columns,
       rows = lines,
     }
+  end
+
+  -- Sets the named keymap on every seat, after releasing what each keyboard holds under the previous one.
+  local function chooseKeymap(name: string): ()
+    if name == keymap:current() then
+      return
+    end
+    for _, record in records do
+      if not record.handle.dead then
+        record.board:clear()
+      end
+    end
+    if not keymap:choose(name) then
+      return
+    end
+    context:save { keymap = name }
+    for _, record in records do
+      if not record.handle.dead then
+        record.shape:set(shapeOf(chosen))
+      end
+    end
   end
 
   local function layered(layer: string): ()
@@ -158,6 +182,12 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
               arrange(name)
             end
           end,
+          keymaps = keymap.names,
+          chooseKeymap = function(name: string): ()
+            if not state.dead then
+              chooseKeymap(name)
+            end
+          end,
           keyUnit = settings.keyUnit,
           gap = settings.gap,
           legendSize = settings.legendSize,
@@ -237,6 +267,7 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
             height = height,
             visible = handle.visible,
             arrangement = arrangements[chosen].name,
+            keymap = keymap:current(),
             layer = record.board:layer(),
           }
         )

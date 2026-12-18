@@ -37,7 +37,19 @@ The wrist menu exposes session actions, including configuration reload, Recenter
 
 Double-tapping the upper face button of the left controller, Y on Touch controllers and B on Index controllers, hides every panel, and double-tapping it again shows them. The wrist menu's Hide panels action does the same, and is the way to do it on a controller without that button. The wrist menu stays available while panels are hidden.
 
-Focusing a UI text field shows the shared keyboard. Hiding it ends focus and keeps the text. The wrist menu's Keyboard action shows and hides it at any time. A key held down repeats. Shift, Ctrl, Alt, and Super apply to the next key when tapped, and to every key pressed while they are held, and Caps Lock stays on until it is pressed again. The `focus` entry's `repeatDelay` and `repeatRate` set how long a held key waits before it repeats and how often it repeats after, for the virtual keyboard and for applications' own keyboard input. The dropdown in the keyboard's header chooses between the 65% board, a full-size board, and a symbols and number pad, and the choice lasts across restarts. On the 65% board, Fn switches to the function keys, grave, Insert, Home, End, Page Up, and Page Down, and a second press switches back. The keyboard moves, resizes, and bends as other panels do. The [keyboard plugin](../../lua/lunette-plugins/input/keyboard/README.md) describes layouts and replacement.
+Focusing a UI text field shows the shared keyboard. Hiding it ends focus and keeps the text. The wrist menu's Keyboard action shows and hides it at any time. A key held down repeats. Shift, Ctrl, Alt, and Super apply to the next key when tapped, and to every key pressed while they are held, and Caps Lock stays on until it is pressed again. The `focus` entry's `repeatDelay` and `repeatRate` set how long a held key waits before it repeats and how often it repeats after, for the virtual keyboard and for applications' own keyboard input. The dropdown in the keyboard's header chooses between the 65% board, a full-size board, and a symbols and number pad, and the choice lasts across restarts. The `keyboard` entry's `keymaps` lists keyboard layouts to choose between, each with a name and the XKB `layout`, `variant`, and `options` it uses; with more than one, a second dropdown chooses between them. The chosen keymap applies to applications and to the physical keyboard as well as to the virtual keyboard's legends, and it lasts across restarts. A keymap with only a name is the desktop's own layout. On the 65% board, Fn switches to the function keys, grave, Insert, Home, End, Page Up, and Page Down, and a second press switches back. The keyboard moves, resizes, and bends as other panels do. The [keyboard plugin](../../lua/lunette-plugins/input/keyboard/README.md) describes layouts and replacement.
+
+A `keymaps` list with the desktop's layout first, then Swedish and Dvorak:
+
+```luau
+keyboard = {
+  keymaps = {
+    { name = 'Desktop' },
+    { name = 'Swedish', layout = 'se' },
+    { name = 'Dvorak', layout = 'us', variant = 'dvorak' },
+  },
+},
+```
 
 ## Windows, monitors, and workspaces
 

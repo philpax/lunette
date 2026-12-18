@@ -76,7 +76,10 @@ use crate::{
         keys::{KeyCodes, ModifierName, locking_modifier_names, modifier_names},
         monitor::{MonitorSelection, monitor_selection, monitors, select_monitors},
         output::{NewOutput, new_output, outputs},
-        seat::{KeyRepeat, NewSeat, default_seat, new_seat, seats, set_key_repeat},
+        seat::{
+            KeyRepeat, NewSeat, SetKeymap, default_seat, new_seat, seats, set_key_repeat,
+            set_keymap,
+        },
         subscribers::{Subscribers, SubscriptionId},
         values::{Cancel, ErrorListener},
     },
@@ -640,6 +643,11 @@ module! {
     /// Sets how long a held key waits before it repeats and how often it repeats after, for every seat, including seats created later. Seats start with a 0.5-second delay and 50 repeats per second, and the policy is kept across a soft reload.
     fn setKeyRepeat(_lua, session, options: Options<KeyRepeat>) -> () {
         set_key_repeat(session, &options)
+    }
+
+    /// Chooses the keymap every seat takes the names it was not given from, in place of the desktop's, including seats created later. An absent name keeps the desktop's, so an empty table returns to the desktop keymap. A seat given its own layout keeps it. The choice is kept across a soft reload.
+    fn setKeymap(_lua, session, options: Options<SetKeymap>) -> () {
+        set_keymap(session, &options)
     }
 
     /// Every seat, including the one each session starts with.

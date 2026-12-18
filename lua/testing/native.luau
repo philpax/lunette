@@ -118,6 +118,10 @@ export type Seat = {
   id: number,
   name: string?,
   dead: boolean,
+  -- The fake names a layout by the name it was chosen by, such as `de`, where the runtime names it as XKB does.
+  layout: string?,
+  -- The layout the seat was given, which a chosen keymap does not replace.
+  ownLayout: string?,
   focus: Sink?,
   drag: Drag?,
   setFocus: (Seat, Sink?) -> boolean,
@@ -224,6 +228,8 @@ export type Events = {
   seats: { Seat },
   -- The last policy `lunette.setKeyRepeat` received.
   keyRepeat: lunette.KeyRepeatOptions?,
+  -- The last keymap `lunette.setKeymap` received.
+  keymap: lunette.KeymapOptions?,
   windows: { Window },
   monitors: { [number | string]: Monitor },
   outputs: { Output },
@@ -329,6 +335,7 @@ function native.new(): Fake
     claims = {},
     seats = {},
     keyRepeat = nil,
+    keymap = nil,
     windows = {},
     monitors = {},
     outputs = {},
@@ -648,8 +655,26 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   lunette.setKeyRepeat = function(options: lunette.KeyRepeatOptions): ()
     events.keyRepeat = table.clone(options)
   end
+  local function chosenLayout(): string
+    local chosen = events.keymap
+    return chosen and chosen.layout or 'us'
+  end
+  lunette.setKeymap = function(options: lunette.KeymapOptions): ()
+    events.keymap = table.clone(options)
+    for _, seat in events.seats do
+      if not seat.ownLayout then
+        seat.layout = chosenLayout()
+      end
+    end
+  end
   lunette.newSeat = function(options: lunette.SeatOptions): Seat
-    local seat = { id = #events.seats + 1, name = options.name, dead = false }
+    local seat: Seat = {
+      id = #events.seats + 1,
+      name = options.name,
+      dead = false,
+      ownLayout = options.layout,
+      layout = options.layout or chosenLayout(),
+    } :: any
     events.seats[#events.seats + 1] = seat
     function seat.setFocus(self: Seat, sink: Sink?): boolean
       self.focus = sink
