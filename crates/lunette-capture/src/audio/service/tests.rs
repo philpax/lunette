@@ -1,3 +1,5 @@
+use lunette_compositor::protocol::ProcessId;
+
 use super::*;
 use crate::audio::{
     AudioFormat, PacketResult, PcmPacket, RecordedAudioCommand, RecordingAudioBackend,
@@ -228,4 +230,128 @@ fn ended_source_ignores_same_and_newer_epoch_active_events() {
             .state,
         CaptureState::Ended
     );
+}
+
+#[test]
+fn source_sharing_and_capacity_teardown() {
+    let (backend, control) = RecordingAudioBackend::new();
+    let mut service = AudioService::new(Box::new(backend), SourceLimits::default());
+    let first = service
+        .open(Source::System)
+        .unwrap_or_else(|_| unreachable!());
+    let second = service
+        .open(Source::System)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(control.commands().len(), 1);
+    service.close(first);
+    assert_eq!(control.commands().len(), 1);
+    service.close(second);
+    assert!(matches!(
+        control.commands()[1],
+        RecordedAudioCommand::Stop(_)
+    ));
+    for id in 1..=8 {
+        service
+            .open(Source::Process(
+                ProcessId::new(id).unwrap_or_else(|| unreachable!()),
+            ))
+            .unwrap_or_else(|_| unreachable!());
+    }
+    assert_eq!(
+        service.open(Source::System),
+        Err(AudioError::CapacityExceeded)
+    );
+    drop(service);
+    assert_eq!(
+        control
+            .commands()
+            .iter()
+            .filter(|command| matches!(command, RecordedAudioCommand::Stop(_)))
+            .count(),
+        9
+    );
+    assert!(matches!(
+        control.commands().last(),
+        Some(RecordedAudioCommand::Shutdown)
+    ));
+}
+
+#[test]
+fn an_ended_process_publishes_ended_discards_queued_pcm_and_reaches_the_backend() {
+    let (backend, control) = RecordingAudioBackend::new();
+    let mut service = AudioService::new(Box::new(backend), SourceLimits::default());
+    let process = crate::audio::tests_support::process();
+    let reader = service
+        .open(Source::Process(process))
+        .unwrap_or_else(|_| unreachable!());
+    let capture = match control.commands()[0] {
+        RecordedAudioCommand::Start(id, _) => id,
+        _ => unreachable!(),
+    };
+    let (mut producer, consumer) = audio_transport(PipeWireGeneration(1));
+    control.push_event(AudioBackendEvent::Transport {
+        capture,
+        generation: PipeWireGeneration(1),
+        consumer,
+    });
+    state(&control, capture, CaptureState::Active { provenance: None });
+    service.begin_frame();
+    push(&mut producer, 1.0);
+
+    service
+        .set_process_status(process, ProcessCaptureStatus::Ended)
+        .unwrap_or_else(|_| unreachable!());
+    service.begin_frame();
+
+    let publication = service.snapshot(reader).unwrap_or_else(|| unreachable!());
+    assert_eq!(publication.state, CaptureState::Ended);
+    assert!(publication.blocks.is_empty());
+    assert!(control.commands().iter().any(|command| matches!(
+        command,
+        RecordedAudioCommand::ProcessStatus(_, ProcessCaptureStatus::Ended)
+    )));
+}
+
+#[test]
+fn shared_readers_observe_one_immutable_publication() {
+    let (backend, control) = RecordingAudioBackend::new();
+    let mut service = AudioService::new(Box::new(backend), SourceLimits::default());
+    let first = service
+        .open(Source::System)
+        .unwrap_or_else(|_| unreachable!());
+    let second = service
+        .open(Source::System)
+        .unwrap_or_else(|_| unreachable!());
+    let capture = match control.commands()[0] {
+        RecordedAudioCommand::Start(id, _) => id,
+        _ => unreachable!(),
+    };
+    let (mut producer, consumer) = audio_transport(PipeWireGeneration(2));
+    control.push_event(AudioBackendEvent::Transport {
+        capture,
+        generation: PipeWireGeneration(2),
+        consumer,
+    });
+    control.push_event(AudioBackendEvent::State {
+        capture,
+        generation: PipeWireGeneration(2),
+        state: CaptureState::Active { provenance: None },
+    });
+    push(&mut producer, 0.0);
+    service.begin_frame();
+    let snapshot = service.snapshot(first).unwrap_or_else(|| unreachable!());
+    assert!(Arc::ptr_eq(
+        &snapshot,
+        &service.snapshot(second).unwrap_or_else(|| unreachable!())
+    ));
+    service.begin_frame();
+    assert_eq!(snapshot.blocks.len(), 1);
+    assert!(
+        service
+            .snapshot(first)
+            .unwrap_or_else(|| unreachable!())
+            .blocks
+            .is_empty()
+    );
+    assert_eq!(snapshot.frame_generation, 1);
 }

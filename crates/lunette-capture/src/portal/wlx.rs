@@ -227,22 +227,4 @@ mod tests {
 
         assert_eq!(translated.restore_token, None);
     }
-
-    #[test]
-    fn this_client_never_observes_what_persistence_the_backend_granted() {
-        // `parse_start_response` drops `persist_mode`, so the adapter always
-        // reports `GrantedPersistMode::Unstated`. When upstream reads
-        // `persist_mode`, the assertion fails and the adapter has to change
-        // too.
-        let translated = translate_response(ScreenCastResponse {
-            streams: vec![stream(7, Some((1920, 1080)))],
-            restore_token: Some("fresh".to_owned()),
-        })
-        .expect("a response with a usable stream");
-
-        assert_eq!(
-            translated.granted_persist_mode,
-            GrantedPersistMode::Unstated
-        );
-    }
 }

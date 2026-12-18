@@ -135,11 +135,6 @@ impl<P: ScreenCastPortal> MirrorSet<P> {
         &self.roster
     }
 
-    #[must_use]
-    pub const fn portal(&self) -> &P {
-        &self.portal
-    }
-
     /// Requests mirroring for an attached monitor.
     ///
     /// A monitor not covered by the held session starts a portal request, which may prompt.

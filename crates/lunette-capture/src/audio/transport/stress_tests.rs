@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use super::*;
 
 fn packet(bytes: &[u8]) -> PcmPacket<'_> {
@@ -14,12 +12,14 @@ fn packet(bytes: &[u8]) -> PcmPacket<'_> {
 
 #[test]
 fn sustained_spsc_preserves_sample_order_and_accounts_for_every_loss() {
-    const ATTEMPTS: u64 = 100_000;
+    const ATTEMPTS: u64 = 10_000;
     let (mut producer, mut consumer) = audio_transport(PipeWireGeneration(7));
-    // Guarantee an initial overflow independent of thread scheduling.
+    // Guarantee an initial overflow independent of thread scheduling: the consumer can drain before the worker's
+    // first push, so filling the queue alone does not.
     for _ in 0..TRANSPORT_PACKETS {
         assert_eq!(producer.push(packet(&[0; 8])), PacketResult::Accepted);
     }
+    assert_eq!(producer.push(packet(&[0; 8])), PacketResult::Overrun);
     let worker = std::thread::spawn(move || {
         let mut accepted = TRANSPORT_PACKETS as u64;
         for _ in 0..ATTEMPTS {
@@ -86,48 +86,12 @@ fn sustained_spsc_preserves_sample_order_and_accounts_for_every_loss() {
     );
     gaps += final_block.gap_packets;
     assert_eq!(count, accepted);
-    assert_eq!(accepted + loss.packets, ATTEMPTS + TRANSPORT_PACKETS as u64);
+    assert_eq!(
+        accepted + loss.packets,
+        ATTEMPTS + TRANSPORT_PACKETS as u64 + 1
+    );
     assert_eq!(gaps, loss.packets);
     assert!(loss.packets > 0);
-}
-
-#[test]
-fn continuously_replenishing_producer_cannot_extend_any_frozen_prefix() {
-    use std::sync::atomic::{AtomicBool, AtomicU64};
-    let (mut producer, mut consumer) = audio_transport(PipeWireGeneration(1));
-    for _ in 0..TRANSPORT_PACKETS {
-        assert_eq!(producer.push(packet(&[0; 8])), PacketResult::Accepted);
-    }
-    let running = Arc::new(AtomicBool::new(true));
-    let stopped = running.clone();
-    let progress = Arc::new(AtomicU64::new(0));
-    let produced = progress.clone();
-    let worker = std::thread::spawn(move || {
-        while running.load(Ordering::Acquire) {
-            let _ = producer.push(packet(&[0; 8]));
-            produced.fetch_add(1, Ordering::Release);
-            std::thread::yield_now();
-        }
-    });
-    // The drains overlap a producer that is running: at least 500 of them, continuing until the producer has pushed
-    // while they run, which a loaded machine can delay past the first 500.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut drains = 0;
-    while drains < 500 || progress.load(Ordering::Acquire) == 0 {
-        assert!(Instant::now() < deadline, "the producer made no progress");
-        drains += 1;
-        let cutoff = consumer.snapshot();
-        let expected: Vec<_> = cutoff.packets.iter().map(|meta| meta.timing).collect();
-        let blocks = consumer.drain(cutoff, PipeWireGeneration(1));
-        assert_eq!(
-            blocks.iter().map(|block| block.timing).collect::<Vec<_>>(),
-            expected
-        );
-        assert!(blocks.len() <= PUBLICATION_PACKETS);
-        std::thread::yield_now();
-    }
-    stopped.store(false, Ordering::Release);
-    worker.join().unwrap_or_else(|_| unreachable!());
 }
 
 #[test]

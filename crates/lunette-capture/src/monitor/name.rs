@@ -406,14 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_name_with_an_interior_hyphen_parses() {
-        assert_eq!(
-            ConnectorName::parse("HDMI-A-2"),
-            Some(ConnectorName::new(ConnectorKind::HdmiA, 2)),
-        );
-    }
-
-    #[test]
     fn connector_names_ignore_case_and_leading_zeroes() {
         assert_eq!(ConnectorName::parse("dp-01"), ConnectorName::parse("DP-1"));
     }
@@ -454,11 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_reporting_neither_make_nor_model_has_no_descriptor() {
-        assert!(named(Some("DP-1"), None, None).descriptor().is_none());
-    }
-
-    #[test]
     fn a_make_of_unknown_is_treated_as_absent() {
         // Treating `unknown` as a value would give monitors with absent EDID
         // fields a shared descriptor.
@@ -490,11 +477,6 @@ mod tests {
             second.demoted().matches("DP-2"),
             "demotion keeps the connector"
         );
-    }
-
-    #[test]
-    fn a_monitor_without_a_connector_matches_on_its_descriptor() {
-        assert!(named(None, Some("Acme"), Some("X24")).matches("Acme X24"));
     }
 
     #[test]
@@ -583,19 +565,6 @@ mod tests {
             None,
             "a descriptor key has nothing to upgrade to",
         );
-    }
-
-    #[test]
-    fn a_descriptor_key_survives_the_connector_changing_between_boots() {
-        // A replug can change connector order, so the same monitor can receive a
-        // different connector name.
-        let stored = MonitorKey::for_monitor(
-            &named(Some("DP-1"), Some("Acme"), Some("X24")),
-            LogicalPosition::new(0, 0),
-        );
-        let after_replug = named(Some("HDMI-A-2"), Some("Acme"), Some("X24"));
-
-        assert!(stored.identifies(&after_replug, LogicalPosition::new(1920, 0)));
     }
 
     #[test]

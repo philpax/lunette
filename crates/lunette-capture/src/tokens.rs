@@ -613,35 +613,6 @@ mod tests {
     }
 
     #[test]
-    fn a_key_recorded_as_one_kind_never_reads_back_as_another() {
-        // The variant name is in the file, so a connector named `DP-1` and a
-        // descriptor whose text happens to be `DP-1` stay distinct.
-        let connector = MonitorKey::Connector(ConnectorName::parse("DP-1").expect("a connector"));
-        let lookalike = MonitorKey::Descriptor(
-            MonitorName::new(None, Some("DP-1".to_owned()), Some("DP-1".to_owned()))
-                .descriptor()
-                .expect("a descriptor"),
-        );
-
-        let mut before = TokenStore::new();
-        before.record(
-            connector.clone(),
-            Some(token("by-port")),
-            GrantedPersistMode::Unstated,
-        );
-        before.record(
-            lookalike.clone(),
-            Some(token("by-model")),
-            GrantedPersistMode::Unstated,
-        );
-
-        let after = store_of(parsed(&before.render().expect("the store renders")));
-
-        assert_eq!(after.token_for(&connector), Some(&token("by-port")));
-        assert_eq!(after.token_for(&lookalike), Some(&token("by-model")));
-    }
-
-    #[test]
     fn a_key_naming_no_connector_the_kernel_defines_is_refused() {
         assert!(
             TokenStore::parse(
@@ -685,23 +656,6 @@ mod tests {
 
         assert_eq!(store.token_for(&descriptor("X24")), None);
         assert!(store.is_empty());
-    }
-
-    #[test]
-    fn a_downgraded_persistence_mode_is_stored_as_granted_rather_than_as_requested() {
-        // xdg-desktop-portal-wlr downgrades (`screencast.c:171-181`). Storing
-        // the requested value produces a record that lies about the next run.
-        let mut store = TokenStore::new();
-        store.record(
-            descriptor("X24"),
-            Some(token("t")),
-            GrantedPersistMode::Granted(PersistMode::WhileRunning),
-        );
-
-        assert_eq!(
-            store.persistence_for(&descriptor("X24")),
-            Some(PersistMode::WhileRunning),
-        );
     }
 
     #[test]

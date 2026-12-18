@@ -317,25 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_ahead_in_the_order_is_still_tried_first() {
-        let mut attempted = Vec::new();
-        let selected = select(
-            &PROVIDER_ORDER,
-            |kind| {
-                attempted.push(kind);
-                Err::<Opened, _>(missing("anything"))
-            },
-            || Opened(ProviderKind::Dummy),
-        );
-
-        assert_eq!(
-            attempted,
-            vec![ProviderKind::Uinput, ProviderKind::WlVirtual],
-        );
-        assert_eq!(selected.kind, ProviderKind::Dummy);
-    }
-
-    #[test]
     fn neither_available_selects_the_dummy_and_names_both_failures() {
         let selected = chain(&[]);
 

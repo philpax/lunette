@@ -279,12 +279,19 @@ mod tests {
     }
 
     #[test]
-    fn every_transform_round_trips_through_its_protocol_value() {
-        for &transform in SurfaceTransform::ALL {
-            assert_eq!(
-                SurfaceTransform::from_wl_output(transform.as_wl_output()),
-                Some(transform),
-            );
+    fn each_protocol_value_names_the_transform_the_protocol_assigns_it() {
+        for (value, transform) in [
+            (0, SurfaceTransform::Normal),
+            (1, SurfaceTransform::Rotate90),
+            (2, SurfaceTransform::Rotate180),
+            (3, SurfaceTransform::Rotate270),
+            (4, SurfaceTransform::Flipped),
+            (5, SurfaceTransform::Flipped90),
+            (6, SurfaceTransform::Flipped180),
+            (7, SurfaceTransform::Flipped270),
+        ] {
+            assert_eq!(SurfaceTransform::from_wl_output(value), Some(transform));
+            assert_eq!(transform.as_wl_output(), value);
         }
     }
 

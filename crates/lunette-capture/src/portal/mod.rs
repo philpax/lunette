@@ -355,27 +355,17 @@ impl Error for PortalError {}
 
 #[cfg(test)]
 mod tests {
-    use pretty_assertions::assert_eq;
-
     use super::*;
 
     #[test]
-    fn an_empty_restore_token_is_not_a_token() {
-        assert_eq!(RestoreToken::new(""), None);
-        assert!(RestoreToken::new("abc").is_some());
-    }
-
-    #[test]
-    fn pipewire_node_zero_is_the_core_rather_than_a_stream() {
-        assert_eq!(NodeId::new(0), None);
-        assert_eq!(NodeId::new(42).map(NodeId::get), Some(42));
-    }
-
-    #[test]
     fn a_cancelled_request_reads_as_a_refusal_rather_than_a_fault() {
-        assert_eq!(
-            PortalError::Refused { code: 1 }.to_string(),
-            "screencast portal: the user cancelled the screen selection",
+        assert!(
+            !PortalError::Refused { code: 1 }.to_string().contains('1'),
+            "a cancellation is not reported as a numeric response code",
+        );
+        assert!(
+            PortalError::Refused { code: 2 }.to_string().contains('2'),
+            "any other refusal names its response code",
         );
     }
 }

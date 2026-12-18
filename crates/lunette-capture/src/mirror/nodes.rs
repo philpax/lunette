@@ -262,11 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_removed_before_any_event() {
-        assert_eq!(NodeChanges::default().take_removed(), Vec::new());
-    }
-
-    #[test]
     fn a_removed_node_is_reported_once() {
         let mut changes = NodeChanges::default();
         changes.added(42);

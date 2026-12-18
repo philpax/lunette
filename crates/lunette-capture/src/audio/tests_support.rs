@@ -1,5 +1,8 @@
 //! Shared deterministic graph observations for audio tests.
 
+#[cfg(target_os = "linux")]
+use std::time::Duration;
+
 use lunette_compositor::protocol::{
     AudioNodeSerial, Pid, PipeWireGeneration, ProcessId, ProcessInstance, ProcessObservation,
 };
@@ -8,6 +11,16 @@ use crate::audio::{
     AttributionProvenance, ClientIdentity, ClientKind, ClientObservation, DefaultSink,
     NodeIdentity, NodeKind, NodeObservation, PortIdentity, PortObservation, RegistrySnapshot,
 };
+#[cfg(target_os = "linux")]
+use crate::audio::{AudioBackendEvent, GraphOps, driver::GraphDriver};
+
+#[cfg(target_os = "linux")]
+impl GraphDriver {
+    /// Reconciles at a supplied monotonic time without a registry refresh.
+    pub(crate) fn tick(&mut self, now: Duration, ops: &mut dyn GraphOps) -> Vec<AudioBackendEvent> {
+        self.tick_with_registry(now, ops, &mut |_| {})
+    }
+}
 
 pub(super) fn process() -> ProcessId {
     ProcessId::new(1).unwrap_or_else(|| unreachable!())

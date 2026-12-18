@@ -4,7 +4,7 @@
 mod driver;
 #[cfg(any(test, feature = "test-fakes"))]
 mod fake;
-#[cfg(all(target_os = "linux", any(test, feature = "test-fakes")))]
+#[cfg(all(target_os = "linux", test))]
 mod fake_graph;
 mod graph;
 mod service;
@@ -21,7 +21,7 @@ mod worker;
 pub use driver::{GraphFailure, GraphObjectId, GraphObjectState, GraphOps};
 #[cfg(any(test, feature = "test-fakes"))]
 pub use fake::{RecordedAudioCommand, RecordingAudioBackend, RecordingAudioControl};
-#[cfg(all(target_os = "linux", any(test, feature = "test-fakes")))]
+#[cfg(all(target_os = "linux", test))]
 pub use fake_graph::{RecordedGraphOperation, RecordingGraphOps};
 pub use graph::{
     AdditiveLink, AssertionStatus, ClientIdentity, ClientKind, ClientObservation, DefaultSink,

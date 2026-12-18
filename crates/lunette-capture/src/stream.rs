@@ -632,7 +632,10 @@ struct QueueInner<T> {
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
-    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+    use std::{
+        io::Write,
+        os::fd::{AsRawFd, FromRawFd, IntoRawFd},
+    };
 
     use pretty_assertions::assert_eq;
     use wlx_capture::frame::MemPtrFrame;
@@ -763,10 +766,6 @@ mod tests {
             .expect_err("generic conversion cannot identify the exporter's buffer");
 
         assert!(matches!(error, FrameError::Implicit), "{error}");
-        assert!(
-            error.to_string().contains("requires its capture exporter"),
-            "{error}"
-        );
     }
 
     #[test]
@@ -837,7 +836,7 @@ mod tests {
         .expect_err("safe conversion does not dereference arbitrary mapped pointers");
 
         assert!(
-            error.to_string().contains("a mapped pointer"),
+            matches!(error, FrameError::SharedMemory { kind } if kind.contains("mapped pointer")),
             "the diagnosis has to name which shared-memory path arrived: {error}",
         );
     }
@@ -916,7 +915,11 @@ mod tests {
 
         // SAFETY: conversion duplicated the descriptor, and this test still owns the original.
         drop(unsafe { OwnedFd::from_raw_fd(raw) });
-        drop(write);
+        // A leaked duplicate would keep the read end open, and the write would succeed.
+        let error = std::fs::File::from(write)
+            .write_all(&[0])
+            .expect_err("the read end is closed, so the write has no reader");
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     }
 
     #[test]

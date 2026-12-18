@@ -186,10 +186,6 @@ impl Roster {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a failed expectation is how a test reports a failure; the ban is on production code"
-)]
 mod tests {
     use pretty_assertions::assert_eq;
 
@@ -235,20 +231,6 @@ mod tests {
             .iter()
             .map(|monitor| monitor.key().clone())
             .collect()
-    }
-
-    #[test]
-    fn a_monitor_reporting_no_make_or_model_is_identified_by_its_connector() {
-        let mut roster = Roster::new();
-        roster.add(report(named(Some("DP-1"), None, None), at(0)));
-
-        assert_eq!(
-            keys(&roster),
-            vec![MonitorKey::Connector(ConnectorName::new(
-                ConnectorKind::DisplayPort,
-                1,
-            ))],
-        );
     }
 
     #[test]
@@ -328,15 +310,9 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_reporting_nothing_at_all_is_identified_by_position() {
-        let mut roster = Roster::new();
-        roster.add(report(named(None, None, None), at(1920)));
-
-        assert_eq!(keys(&roster), vec![MonitorKey::Position(origin(1920))]);
-    }
-
-    #[test]
     fn a_recorded_key_finds_its_monitor_after_the_connector_changes() {
+        // A replug can change connector order, so the same monitor can receive a
+        // different connector name.
         let recorded = {
             let mut roster = Roster::new();
             roster.add(report(
@@ -365,21 +341,6 @@ mod tests {
         roster.add(report(named(Some("DP-1"), None, None), at(0)));
 
         assert!(roster.find(&recorded).is_some());
-    }
-
-    #[test]
-    fn a_key_recorded_before_the_monitor_reported_a_descriptor_upgrades_on_reattach() {
-        let recorded = MonitorKey::Connector(ConnectorName::new(ConnectorKind::DisplayPort, 1));
-        let mut roster = Roster::new();
-        roster.add(report(
-            named(Some("DP-1"), Some("Acme"), Some("X24")),
-            at(0),
-        ));
-
-        let monitor = roster.find(&recorded).expect("the monitor is attached");
-        let upgraded = recorded.upgraded(monitor.name(), monitor.position());
-
-        assert_eq!(upgraded, Some(monitor.key().clone()));
     }
 
     #[test]

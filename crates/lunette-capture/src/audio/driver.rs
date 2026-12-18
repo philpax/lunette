@@ -136,10 +136,6 @@ impl GraphDriver {
 
     /// Production and recording tests call this same reconciliation path with a
     /// supplied monotonic time. Device events and registry updates enter via ops.
-    #[cfg(test)]
-    pub(crate) fn tick(&mut self, now: Duration, ops: &mut dyn GraphOps) -> Vec<AudioBackendEvent> {
-        self.tick_with_registry(now, ops, &mut |_| {})
-    }
     pub(crate) fn tick_with_registry(
         &mut self,
         now: Duration,
