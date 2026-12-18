@@ -13,18 +13,22 @@
 #include "Luau/TypePack.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <queue>
 #include <set>
 #include <stdexcept>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -513,105 +517,264 @@ lunette_luau_report* check_annotations_within(const lunette_luau_request* reques
     return finish(collected);
 }
 
-lunette_luau_report* check_within(const lunette_luau_request* request)
+// Runs the frontend's type-checking tasks on a fixed set of threads, as
+// luau-analyze does. Only checking runs on them: the frontend parses modules and
+// calls the resolvers on the thread that queued the check, so the resolvers need
+// no locks. The frontend captures an internal compiler error in a task and
+// raises it on the queuing thread; any other exception escapes the task and
+// terminates the process, as it does in luau-analyze.
+class Workers
 {
-    Collector collected;
+public:
+    explicit Workers(unsigned count)
+    {
+        for (unsigned index = 0; index < count; ++index)
+            threads.emplace_back([this] {
+                run();
+            });
+    }
 
-    if (request == nullptr)
-        return fail("no request was given", collected);
+    ~Workers()
+    {
+        {
+            std::lock_guard guard(mutex);
+            stopping = true;
+        }
+        ready.notify_all();
+        for (std::thread& thread : threads)
+            thread.join();
+    }
 
-    enableDefaultFlags();
+    Workers(const Workers&) = delete;
+    Workers& operator=(const Workers&) = delete;
 
+    void push(std::vector<std::function<void()>> batch)
+    {
+        {
+            std::lock_guard guard(mutex);
+            for (std::function<void()>& task : batch)
+                tasks.push(std::move(task));
+        }
+        ready.notify_all();
+    }
+
+private:
+    void run()
+    {
+        for (;;)
+        {
+            std::function<void()> task;
+            {
+                std::unique_lock guard(mutex);
+                ready.wait(guard, [this] {
+                    return stopping || !tasks.empty();
+                });
+                if (tasks.empty())
+                    return;
+                task = std::move(tasks.front());
+                tasks.pop();
+            }
+            task();
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::queue<std::function<void()>> tasks;
+    bool stopping = false;
+    std::vector<std::thread> threads;
+};
+
+// luau-analyze's default, which its authors cap until type checking scales further.
+unsigned workerCount()
+{
+    return std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+}
+
+// A frontend with the builtin globals and the request's definitions loaded.
+struct Checker
+{
+    DirectoryConfigResolver config;
+    PathResolver files;
+    Luau::Frontend frontend;
+
+    explicit Checker(const Luau::FrontendOptions& options)
+        : frontend(Luau::SolverMode::New, &files, &config, options)
+    {
+        Luau::registerBuiltinGlobals(frontend, frontend.globals);
+    }
+
+    // Loads the definitions, if the request names any, and freezes the globals.
+    // Returns the failure to report, or nothing when the frontend is ready.
+    std::optional<std::string> prepare(const lunette_luau_request& request, Collector& collected)
+    {
+        if (request.definitions != nullptr)
+        {
+            std::optional<std::string> source = slurp(request.definitions);
+            if (!source)
+                return std::string("the definitions file could not be read: ") + request.definitions;
+
+            Luau::LoadDefinitionFileResult loaded =
+                frontend.loadDefinitionFile(frontend.globals, frontend.globals.globalScope, *source, "@definitions", false);
+
+            if (!loaded.success)
+            {
+                const std::string module = request.definitions;
+                for (const Luau::ParseError& error : loaded.parseResult.errors)
+                    collected.add(LUNETTE_LUAU_SYNTAX_ERROR, module, error.getLocation(), error.getMessage());
+                if (loaded.module)
+                    for (const Luau::TypeError& error : loaded.module->errors)
+                        collected.add(LUNETTE_LUAU_TYPE_ERROR, module, error.location, Luau::toString(error));
+
+                return std::string("the definitions file could not be loaded");
+            }
+        }
+
+        Luau::freeze(frontend.globals.globalTypes);
+        return std::nullopt;
+    }
+
+    // Reports a checked root's own findings: unnamed capabilities and lints.
+    // Type errors are reported per module, because a root's dependencies are
+    // checked with it.
+    void collectRoot(const std::string& root, const Luau::LintResult& lints, Collector& collected)
+    {
+        Luau::ModulePtr module = frontend.moduleResolver.getModule(root);
+        const Luau::SourceModule* source = frontend.getSourceModule(root);
+        if (module && source && source->root)
+        {
+            UnnamedCapabilities unnamed(*module);
+            source->root->visit(&unnamed);
+            for (const Luau::Location& location : unnamed.found)
+                collected.add(LUNETTE_LUAU_TYPE_ERROR, root, location, kUnnamedCapability);
+        }
+
+        for (const Luau::LintWarning& warning : lints.errors)
+            collected.add(LUNETTE_LUAU_LINT_ERROR, root, warning.location, warning.text);
+        for (const Luau::LintWarning& warning : lints.warnings)
+            collected.add(LUNETTE_LUAU_LINT_WARNING, root, warning.location, warning.text);
+
+        // Lets a caller distinguish a passed file from a skipped one.
+        if (source != nullptr)
+            collected.addChecked(root);
+    }
+
+    void collectDependencies(Collector& collected)
+    {
+        for (const auto& [source, node] : frontend.sourceNodes)
+            for (const auto& [target, location] : node->requireLocations)
+                collected.dependencies.emplace(source, target);
+    }
+};
+
+void addErrors(const std::vector<Luau::TypeError>& errors, const std::string& fallback, Collector& collected)
+{
+    for (const Luau::TypeError& error : errors)
+    {
+        const std::string module = error.moduleName.empty() ? fallback : error.moduleName;
+        if (const Luau::SyntaxError* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
+            collected.add(LUNETTE_LUAU_SYNTAX_ERROR, module, error.location, syntax->message);
+        else
+            collected.add(LUNETTE_LUAU_TYPE_ERROR, module, error.location, Luau::toString(error));
+    }
+}
+
+Luau::FrontendOptions checkerOptions()
+{
     Luau::FrontendOptions options;
     options.runLintChecks = true;
     // The unnamed-capability check reads each expression's type after the
     // module is checked, and the frontend discards them otherwise.
     options.retainFullTypeGraphs = true;
+    return options;
+}
 
-    DirectoryConfigResolver config;
-    PathResolver files;
-    Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
-    Luau::registerBuiltinGlobals(frontend, frontend.globals);
+// Checks every root in one batch, on the worker threads. An internal compiler
+// error in any module abandons the batch by raising.
+lunette_luau_report* check_in_parallel(const lunette_luau_request& request, const std::vector<std::string>& roots, Collector& collected)
+{
+    Checker checker(checkerOptions());
+    if (std::optional<std::string> failure = checker.prepare(request, collected))
+        return fail(*failure, collected);
 
-    if (request->definitions != nullptr)
+    checker.frontend.queueModuleCheck(roots);
+    std::vector<Luau::ModuleName> checked;
     {
-        std::optional<std::string> source = slurp(request->definitions);
-        if (!source)
-            return fail(std::string("the definitions file could not be read: ") + request->definitions, collected);
-
-        Luau::LoadDefinitionFileResult loaded =
-            frontend.loadDefinitionFile(frontend.globals, frontend.globals.globalScope, *source, "@definitions", false);
-
-        if (!loaded.success)
-        {
-            const std::string module = request->definitions;
-            for (const Luau::ParseError& error : loaded.parseResult.errors)
-                collected.add(LUNETTE_LUAU_SYNTAX_ERROR, module, error.getLocation(), error.getMessage());
-            if (loaded.module)
-                for (const Luau::TypeError& error : loaded.module->errors)
-                    collected.add(LUNETTE_LUAU_TYPE_ERROR, module, error.location, Luau::toString(error));
-
-            return fail("the definitions file could not be loaded", collected);
-        }
+        Workers workers(workerCount());
+        checked = checker.frontend.checkQueuedModules(std::nullopt, [&workers](std::vector<std::function<void()>> tasks) {
+            workers.push(std::move(tasks));
+        });
     }
 
-    Luau::freeze(frontend.globals.globalTypes);
+    for (const Luau::ModuleName& name : checked)
+        if (std::optional<Luau::CheckResult> result = checker.frontend.getCheckResult(name, false))
+            addErrors(result->errors, name, collected);
 
-    for (size_t index = 0; index < request->root_count; ++index)
+    for (const std::string& root : roots)
+        if (std::optional<Luau::CheckResult> result = checker.frontend.getCheckResult(root, false))
+            checker.collectRoot(root, result->lintResult, collected);
+
+    checker.collectDependencies(collected);
+    return finish(collected);
+}
+
+// Checks one root at a time, so an internal compiler error becomes a
+// diagnostic on the root that raised it and the other roots are still checked.
+lunette_luau_report* check_sequentially(const lunette_luau_request& request, const std::vector<std::string>& roots, Collector& collected)
+{
+    Checker checker(checkerOptions());
+    if (std::optional<std::string> failure = checker.prepare(request, collected))
+        return fail(*failure, collected);
+
+    for (const std::string& root : roots)
     {
-        const std::string root = request->roots[index];
-
-        // The frontend asserts on a module it cannot read.
-        if (!files.readSource(root))
-        {
-            collected.add(LUNETTE_LUAU_SYNTAX_ERROR, root, Luau::Location(), "the file could not be read");
-            continue;
-        }
-
         try
         {
-            Luau::CheckResult result = frontend.check(root);
-
-            for (const Luau::TypeError& error : result.errors)
-            {
-                const std::string module = error.moduleName.empty() ? root : error.moduleName;
-                if (const Luau::SyntaxError* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
-                    collected.add(LUNETTE_LUAU_SYNTAX_ERROR, module, error.location, syntax->message);
-                else
-                    collected.add(LUNETTE_LUAU_TYPE_ERROR, module, error.location, Luau::toString(error));
-            }
-
-            Luau::ModulePtr module = frontend.moduleResolver.getModule(root);
-            const Luau::SourceModule* source = frontend.getSourceModule(root);
-            if (module && source && source->root)
-            {
-                UnnamedCapabilities unnamed(*module);
-                source->root->visit(&unnamed);
-                for (const Luau::Location& location : unnamed.found)
-                    collected.add(LUNETTE_LUAU_TYPE_ERROR, root, location, kUnnamedCapability);
-            }
-
-            for (const Luau::LintWarning& warning : result.lintResult.errors)
-                collected.add(LUNETTE_LUAU_LINT_ERROR, root, warning.location, warning.text);
-            for (const Luau::LintWarning& warning : result.lintResult.warnings)
-                collected.add(LUNETTE_LUAU_LINT_WARNING, root, warning.location, warning.text);
+            Luau::CheckResult result = checker.frontend.check(root);
+            addErrors(result.errors, root, collected);
+            checker.collectRoot(root, result.lintResult, collected);
         }
         catch (const std::exception& raised)
         {
             collected.add(LUNETTE_LUAU_TYPE_ERROR, root, Luau::Location(), raised.what());
-            continue;
         }
-
-        // Lets a caller distinguish a passed file from a skipped one.
-        if (frontend.getSourceModule(root) != nullptr)
-            collected.addChecked(root);
     }
 
-    for (const auto& [source, node] : frontend.sourceNodes)
-        for (const auto& [target, location] : node->requireLocations)
-            collected.dependencies.emplace(source, target);
-
+    checker.collectDependencies(collected);
     return finish(collected);
+}
+
+lunette_luau_report* check_within(const lunette_luau_request* request)
+{
+    Collector unreadable;
+
+    if (request == nullptr)
+        return fail("no request was given", unreadable);
+
+    enableDefaultFlags();
+
+    // The frontend asserts on a module it cannot read.
+    std::vector<std::string> roots;
+    PathResolver files;
+    for (size_t index = 0; index < request->root_count; ++index)
+    {
+        const std::string root = request->roots[index];
+        if (files.readSource(root))
+            roots.push_back(root);
+        else
+            unreadable.add(LUNETTE_LUAU_SYNTAX_ERROR, root, Luau::Location(), "the file could not be read");
+    }
+
+    try
+    {
+        Collector collected = unreadable;
+        return check_in_parallel(*request, roots, collected);
+    }
+    catch (const Luau::InternalCompilerError&)
+    {
+        Collector collected = unreadable;
+        return check_sequentially(*request, roots, collected);
+    }
 }
 
 // Only value declarations contribute paths. Types inside function signatures describe values
