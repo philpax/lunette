@@ -112,11 +112,16 @@ check-lua: check-stylua
 	$(CARGO) test -p lunette --test lua --test luau_check
 
 # Offscreen validation uses the same explicit lavapipe selection as check-graphics.
+# The recorded renderer compares the results of BENCHMARK_MODES, and the offscreen
+# renderer and the profiler share one interpreted sample. check-all and CI compare
+# every execution mode.
+BENCHMARK_MODES ?= o2-interpreter,o2-native
+check-all: BENCHMARK_MODES = all
+
 check-benchmarks:
-	$(CARGO) test -p lunette-ui --bench layout_compute -- --bench --smoke
+	$(CARGO) test --workspace --bench layout_compute -- --bench --smoke
 	$(CARGO) test -p lunette --bench graph_snapshot -- --bench --smoke
-	$(CARGO) test -p lunette --bench desktop -- --smoke
-	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen
+	$(CARGO) test -p lunette --bench desktop -- --smoke $(if $(filter all,$(BENCHMARK_MODES)),,--modes $(BENCHMARK_MODES))
 	$(CARGO) test -p lunette --bench desktop -- --smoke --renderer offscreen --mode o2-interpreter --profile-output "$(abspath $(CARGO_TARGET_DIR)/desktop-profile-smoke.json)"
 
 cmake_jobs = $${CMAKE_BUILD_PARALLEL_LEVEL:-$$(nproc)}

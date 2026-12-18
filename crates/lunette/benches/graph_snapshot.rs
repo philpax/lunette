@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Parser)]
 #[command(about = "Measure graph snapshot cost across deterministic graph shapes")]
 struct Arguments {
-    /// Use one snapshot iteration per case and skip warmup.
+    /// Use one snapshot iteration per case up to 48 instances, and skip warmup.
     #[arg(long)]
     smoke: bool,
     /// Override the iteration count for every case.
@@ -65,13 +65,19 @@ struct Counts {
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments = Arguments::parse();
     let mut records = Vec::new();
-    let sizes = [1, 8, 48, 192, 768];
+    // A smoke run validates each shape up to the desktop's size; larger graphs
+    // repeat the same construction and take most of a debug run.
+    let sizes: &[usize] = if arguments.smoke {
+        &[1, 8, 48]
+    } else {
+        &[1, 8, 48, 192, 768]
+    };
 
     for shape in Shape::ALL {
         if matches!(shape, Shape::NoEdges) {
             records.push(measure_case(shape, 0, &arguments)?);
         }
-        for size in sizes {
+        for &size in sizes {
             records.push(measure_case(shape, size, &arguments)?);
         }
     }

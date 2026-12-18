@@ -97,6 +97,7 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 | `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
 | `make check-graphics` | Real LÖVR rendering; Vulkan loader and explicit Mesa lavapipe ICD |
 | `make check-install` | Actual installation rules; Python, C compiler, and patchelf |
+| `make check-benchmarks` | Benchmark smoke runs; the offscreen run needs the same ICD as `make check-graphics` |
 | `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-codegen` | Four-component Luau native conformance and focused assembler/allocator/compiler tests; CMake and a C++ compiler |
 
@@ -124,7 +125,7 @@ Scene checks reject missing panels, inactive plugins, and missing client-content
 
 Marker-only mode prepends `--!native` to the source paths in the harness's `MARKED_MODULES` list without changing the production files. Source-load counts verify that each marked module compiles again exactly once per reload. The output includes the opt-in compiler metrics that [`execution.rs`](../../crates/lunette/src/execution.rs) documents. [LÖVR integration](native/lovr-integration.md#luau-performance) records the measured compile cost and native compilation limits.
 
-`make check-benchmarks` runs both renderers in every supported mode, a profile, and the graph snapshot and layout compute benchmarks with short runs and no performance threshold.
+`make check-benchmarks` compares an interpreted and a native sample on the recorded renderer, takes one profiled offscreen sample, and runs the graph snapshot and layout compute benchmarks, with short runs and no performance threshold. `make check-all` and CI compare every supported mode; `BENCHMARK_MODES` selects others. A smoke sample reloads once.
 
 #### Callback profiling
 

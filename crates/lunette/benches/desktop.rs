@@ -303,6 +303,8 @@ fn run(mut arguments: Arguments) -> Result<(), Box<dyn Error>> {
         arguments.frames = 3;
         arguments.warmup = 2;
         arguments.micro_iterations = 20;
+        // One reload exercises the reload checks; more repeat them.
+        arguments.reloads = 1;
         arguments.reload_frames = 3;
         arguments.reload_warmup = 2;
     }

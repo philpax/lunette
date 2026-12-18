@@ -218,6 +218,7 @@ The two sections that follow are the Rust template. They apply to Rust code in t
   - `make check-rust`, which is `make check-clippy` and `make check-test`. Clippy lints every target with the test features that dev-dependencies enable, then the libraries and binaries alone with the features they ship with; no crate declares default features. CI runs the two as separate parallel jobs, because clippy builds through `RUSTC_WORKSPACE_WRAPPER` and shares no artifacts with a normal build; in series the workspace would be compiled twice. The workspace tests include the two checks below, which run alone for a focused change.
   - `make check-definitions`: regenerates every generated artifact in memory and fails if any differs from the checked-in copy, naming the first differing line. Run `cargo run -p lunette-generate-definitions` and commit the result. It covers `etc/lunette/definitions.luau`, `lua/lunette/init.luau`, and the `.luaurc` files (see [the module roots](#the-module-roots)).
   - `make check-luau`: the Luau type checker over the shipped Lua roots outside their `tests` directories, the shipped and development configurations, and the examples; the import boundaries; and the annotation check (see [the static check](#the-luau-static-check)).
+  - `make check-benchmarks`: the benchmarks' short smoke runs, which validate their workloads with no performance threshold.
 - Configure clippy's restriction lints in `[workspace.lints.clippy]` in the workspace root's `Cargo.toml`, and opt each crate in with `[lints] workspace = true`:
 
   ```toml
