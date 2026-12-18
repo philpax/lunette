@@ -59,7 +59,7 @@ test(
       expect.equal(env:node('main').props, props, 'the outlet update does not need a manager publication')
       env.services.host:setDefaultAppearance(true)
       poll(env)
-      expect.equal(env:node('header/band/appearance/face/label').props.text, 'Default look: on')
+      expect.truthy(env:node('header/band/appearance').props.active, 'the button is lit')
       local appeared = env:node('main').props
       expect.truthy(appeared ~= props, 'external appearance changes publish the manager')
       poll(env)
@@ -67,12 +67,12 @@ test(
       env:click 'header/band/appearance'
       local interacted = env:node('main').props
       expect.falsy(env.services.host:defaultAppearance(), 'the header switches default appearance off')
-      expect.equal(env:node('header/band/appearance/face/label').props.text, 'Default look')
+      expect.falsy(env:node('header/band/appearance').props.active, 'the button is not lit')
       poll(env)
       expect.equal(env:node('main').props, interacted, 'a direct interaction records the rendered appearance')
       env:click 'header/band/appearance'
       expect.truthy(env.services.host:defaultAppearance(), 'and on again')
-      expect.equal(env:node('header/band/appearance/face/label').props.text, 'Default look: on')
+      expect.truthy(env:node('header/band/appearance').props.active, 'the button is lit again')
       env.services.composition:disable 'publication-editor'
       poll(env)
       local entry = env:node('main/browser/entries-box/entries/' .. uiHost.keyOf 'publication-editor')
@@ -81,20 +81,20 @@ test(
   end
 )
 
-test('appearance changes between revision scheduling and rendering track the displayed label', function()
+test('appearance changes between revision scheduling and rendering track the displayed state', function()
   session(function(env: fixture.Environment): ()
     local host = env.services.host
-    local label = 'header/band/appearance/face/label'
+    local button = 'header/band/appearance'
     expect.falsy(host:defaultAppearance(), 'the session starts with default appearance off')
-    expect.equal(env:node(label).props.text, 'Default look')
+    expect.falsy(env:node(button).props.active)
     host:setDefaultAppearance(true)
     env.controls:step(1)
     host:setDefaultAppearance(false)
     env.controls:step()
-    expect.equal(env:node(label).props.text, 'Default look', 'the queued render reads the later host value')
+    expect.falsy(env:node(button).props.active, 'the queued render reads the later host value')
     host:setDefaultAppearance(true)
     poll(env)
-    expect.equal(env:node(label).props.text, 'Default look: on', 'the next poll compares with the displayed value')
+    expect.truthy(env:node(button).props.active, 'the next poll compares with the displayed value')
     local props = env:node('main').props
     poll(env)
     expect.equal(env:node('main').props, props, 'the displayed appearance settles without another publication')

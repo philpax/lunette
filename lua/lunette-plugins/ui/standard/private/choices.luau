@@ -506,6 +506,7 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
     name = 'lunette/chevron',
     props = schema.object {
       open = optional(schema.boolean()),
+      band = optional(schema.boolean()),
     },
     layout = {
       kind = 'container',
@@ -516,7 +517,13 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
     visuals = { 'lunette/chevron' },
   })
   service:registerVisual(owner, 'lunette/chevron', function(node: uiHost.Node, draw: uiHost.Draw)
-    choices.chevron(draw, node.bounds, node.theme.colors.muted, node.props.open == true)
+    local colors = node.theme.colors
+    choices.chevron(
+      draw,
+      node.bounds,
+      if node.props.band then colors.bandInk else colors.muted,
+      node.props.open == true
+    )
   end)
 
   service:registerKind(owner, {
@@ -583,7 +590,8 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
     end
   end)
 
-  -- Dropdown props: options, value, onChange, and placeholder. The menu opens below the trigger.
+  -- Dropdown props: options, value, onChange, placeholder, and variant. The menu opens below the trigger. The `band`
+  -- variant draws the trigger as a header band's button does.
   return service:registerKind(owner, {
     name = 'lunette/dropdown',
     props = schema.object {
@@ -591,6 +599,7 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
       value = optional(schema.string()),
       onChange = optional(schema.callback(function(_value: string) end)),
       placeholder = optional(schema.string()),
+      variant = optional(schema.enum { 'default', 'band' }),
       alignSelf = optional(shapes.align),
       grow = optional(schema.number()),
     },
@@ -624,6 +633,7 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
           selected = option
         end
       end
+      local band = props.variant == 'band'
       local items = {}
       if state.open then
         for _, option in props.options or {} do
@@ -643,7 +653,7 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
       return {
         element('lunette/button-face', {
           key = 'trigger',
-          variant = 'default',
+          variant = if band then 'band' else 'default',
           onPress = function(source: string)
             if source ~= 'ray' then
               return
@@ -664,11 +674,11 @@ function choices.registerDropdown(service: uiHost.Service, owner: any): uiHost.C
             key = 'value',
             text = if selected then selected.label else props.placeholder or '',
             style = 'body',
-            color = if selected then 'ink' else 'muted',
+            color = if band then 'bandInk' elseif selected then 'ink' else 'muted',
             grow = 1,
             wrap = false,
           }),
-          element('lunette/chevron', { key = 'chevron', open = state.open }),
+          element('lunette/chevron', { key = 'chevron', open = state.open, band = band }),
         }),
         -- The menu is an overlay: it extends past the dropdown's panel and closes on a press outside it.
         if state.open

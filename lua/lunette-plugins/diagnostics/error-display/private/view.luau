@@ -74,12 +74,22 @@ view.Overlay = ui.component('ErrorOverlay', function(props: Props): ui.Child
     onClose = actions.dismiss,
     c.HeaderActions {
       c.Button {
-        key = 'mode',
-        label = if browsing then 'New' else 'History',
+        key = 'new',
+        label = 'New',
         variant = 'band',
+        active = not browsing,
         disabledReason = if browsing and #unseen == 0 then 'No errors since the last dismissal.' else nil,
         onActivate = function(): ()
-          actions.setMode(if browsing then 'new' else 'history')
+          actions.setMode 'new'
+        end,
+      },
+      c.Button {
+        key = 'history',
+        label = 'History',
+        variant = 'band',
+        active = browsing,
+        onActivate = function(): ()
+          actions.setMode 'history'
         end,
       },
     },

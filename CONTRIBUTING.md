@@ -129,6 +129,7 @@ A relative require, `./`, `../`, or `@self`, resolves against the requiring file
 ### User experience as a primary driver
 
 - Every session UI renders in VR space, and every action is reachable through VR controls, including opening and closing panels, navigation, search, configuration, and text entry. Projected flat panels are valid VR UI. No session workflow requires a flatscreen interface, a physical keyboard, or a mouse, and the VR path stays complete without keyboard or mouse bindings. Developer command-line tools and logic-headless test runners are outside this requirement.
+- A control for a choice shows every state it can take, such as a dropdown, segmented control, or radio group, never a button that cycles through states. [Standard kinds](lua/lunette-plugins/ui/standard/README.md) describes which kind suits which choice.
 - Provide structured, helpful error messages that a later stage can render with an appropriate library.
 - Make progress reporting responsive and informative.
 - Keep behaviour consistent across platforms even when the underlying OS capabilities differ. Use OS-native logic rather than emulating Unix on Windows or the reverse.

@@ -24,7 +24,7 @@ Protected entries cannot be disabled, reloaded, reconfigured, or removed. The pr
 
 ## Recovery
 
-The manager's header has a Default look button. It switches default appearance, which renders every toolkit panel with the standard controls and theme while a plugin's restyling is undone, so the manager stays usable for disabling the plugin responsible. Holding both thumbstick clicks does the same from anywhere.
+The manager's header has a Default look button, which is lit while default appearance is on. It switches default appearance, which renders every toolkit panel with the standard controls and theme while a plugin's restyling is undone, so the manager stays usable for disabling the plugin responsible. Holding both thumbstick clicks does the same from anywhere.
 
 The [recovery plugin](../../lua/lunette-plugins/diagnostics/recovery/README.md) shows a panel in front of the headset when the UI host or the standard components stop running, or when the UI host reports errors on many consecutive frames. It draws without the UI toolkit, so it keeps working when the toolkit does not. Its panel lists the recent errors, and controller rays operate its actions: default appearance, which toggles the switch back to the standard widgets and theme; Reload configuration; Restore the last known good configuration; Set saved settings aside, which runs every entry without its saved settings until the next start; and Restart into safe mode. The panel hides once the toolkit runs again.
 

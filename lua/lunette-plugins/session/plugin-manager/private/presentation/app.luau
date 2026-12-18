@@ -25,8 +25,9 @@ local Manager = ui.component('PluginManager', function(): ui.Child
       -- Default appearance is reachable here, beside the plugins that might have broken the interface.
       c.Button {
         key = 'appearance',
-        label = if m.defaultAppearance() then 'Default look: on' else 'Default look',
+        label = 'Default look',
         variant = 'band',
+        active = m.defaultAppearance(),
         onActivate = function(): ()
           m.change(function(): ()
             m.setDefaultAppearance(not m.defaultAppearance())

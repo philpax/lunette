@@ -109,8 +109,11 @@ test('dismissal hides the overlay and clears new reports, and a later report sho
   expect.truthy(shown(env), 'a later report shows the overlay again')
   expect.truthy(node(env, 'body/entries/report-3'), 'the new report is shown')
   expect.equal(node(env, 'body/entries/report-1'), nil, 'dismissed reports are not new')
-  click(env, 'header/band/mode')
-  expect.equal(assert(node(env, 'header')).props.title, 'Error history', 'the mode button opens the history')
+  expect.truthy(assert(node(env, 'header/band/new')).props.active, 'New is lit while new reports show')
+  click(env, 'header/band/history')
+  expect.equal(assert(node(env, 'header')).props.title, 'Error history', 'History opens the history')
+  expect.truthy(assert(node(env, 'header/band/history')).props.active, 'and is lit')
+  expect.falsy(assert(node(env, 'header/band/new')).props.active, 'while New is not')
   for _, id in { 'report-1', 'report-2', 'report-3' } do
     expect.truthy(node(env, `body/entries/{id}`), `the history keeps {id}`)
   end
@@ -193,7 +196,7 @@ test('the history keeps a bounded number of reports and opens from the menu afte
   expect.equal(node(env, 'body/entries/report-1'), nil, 'the oldest report left the full history')
   expect.truthy(node(env, 'body/entries/report-2') and node(env, 'body/entries/report-3'))
   expect.truthy(
-    assert(node(env, 'header/band/mode')).props.disabledReason,
+    assert(node(env, 'header/band/new')).props.disabledReason,
     'with nothing new, the history cannot switch to new reports'
   )
   click(env, 'header/band/close')
