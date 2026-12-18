@@ -41,6 +41,33 @@ function virtualKeyboard.key(panel: uiHost.Panel, wanted: number | string): uiHo
   return assert(virtualKeyboard.find(panel, wanted), `the keyboard has no key {wanted}`)
 end
 
+-- Aims the hand's ray at the key and presses the trigger, leaving it held.
+function virtualKeyboard.press(
+  fixture: vrUi.Fixture,
+  panel: uiHost.Panel,
+  wanted: number | string,
+  hand: vrUi.Hand?
+): ()
+  local node = virtualKeyboard.key(panel, wanted)
+  local which = hand or 'left'
+  fixture:button(which, 'trigger', false)
+  fixture:aim(
+    { pose = node:pose(), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true },
+    0.5,
+    0.5,
+    which
+  )
+  fixture:step()
+  fixture:button(which, 'trigger', true)
+  fixture:step()
+end
+
+-- Releases the hand's trigger.
+function virtualKeyboard.release(fixture: vrUi.Fixture, hand: vrUi.Hand?): ()
+  fixture:button(hand or 'left', 'trigger', false)
+  fixture:step()
+end
+
 -- Presses and releases the trigger with the ray on the key, then commits the result.
 function virtualKeyboard.click(
   fixture: vrUi.Fixture,

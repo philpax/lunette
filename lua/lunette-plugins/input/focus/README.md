@@ -4,4 +4,6 @@ Routes keyboard input to native sinks or local receivers. Physical keypad digits
 
 When the panels service is available, locked panel sinks refuse native focus. A lock change releases routed input and withdraws every matching native seat authority, including prior routes. Unlock does not restore focus. Panels service detach withdraws native focus before disconnecting; focus also operates without a panels provider.
 
+The [options](config.luau) set the key repeat policy. Focus applies it to every seat through `lunette.setKeyRepeat`, so applications repeat held keys with it, and repeats a virtual source's held key on a local receiver with the same values.
+
 [Contract](../../../lunette-contracts/focus.luau) · [Input protocol](../../../lunette-contracts/docs/input.md)

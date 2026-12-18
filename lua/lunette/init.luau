@@ -414,10 +414,14 @@ export type SeatOptions = {
   layout: string?,
   variant: string?,
   options: string?,
-  -- Milliseconds a key is held before it repeats. 500 when absent.
-  repeatDelay: number?,
-  -- Repeats per second once a held key repeats. 50 when absent.
-  repeatRate: number?,
+}
+
+-- What `lunette.setKeyRepeat` takes.
+export type KeyRepeatOptions = {
+  -- Seconds a key is held before it repeats.
+  delay: number,
+  -- Repeats per second once a held key repeats. Zero turns repeating off.
+  rate: number,
 }
 
 -- A drag a client started from a press of a seat's pointer, carrying the icon
@@ -859,6 +863,11 @@ export type Lunette = {
   -- A seat with its own pointer, keyboard, and keymap. Dead until the
   -- compositor has created it; the same rule applies to `spawn`.
   read newSeat: (options: SeatOptions) -> Seat,
+  -- Sets how long a held key waits before it repeats and how often it repeats
+  -- after, for every seat, including seats created later. Seats start with a
+  -- 0.5-second delay and 50 repeats per second, and the policy is kept across a
+  -- soft reload.
+  read setKeyRepeat: (options: KeyRepeatOptions) -> (),
   -- Every seat, including the one each session starts with.
   read seats: () -> { Seat },
   -- The seat used when an input call omits its seat argument. Returns nil when

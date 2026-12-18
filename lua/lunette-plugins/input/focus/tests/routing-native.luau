@@ -15,8 +15,12 @@ type Sink = {
   typeText: (Sink, string) -> boolean,
 }
 type Result = { read kind: 'consumed' | 'unhandled' | 'refused' | 'failed', read message: string? }
+type Activation = { read code: number, read modifiers: { read [number]: string }?, read batch: number? }
 type Source = {
-  read key: (Source, { read code: number, read modifiers: { read [number]: string }?, read batch: number? }) -> Result,
+  read key: (Source, Activation) -> Result,
+  read press: (Source, Activation) -> Result,
+  read release: (Source, number) -> Result,
+  read reset: (Source) -> boolean,
   read text: (Source, string, number?) -> Result,
   read beginBatch: (Source, number) -> (),
 }
@@ -75,8 +79,9 @@ local function fixture(hooks: Hooks?, options: Options?): Fixture
       return nil
     end,
     dispose = function() end,
+    repeating = { delay = 0.5, rate = 50 },
   }
-  local source, inverse = sourceModule.new({
+  local source, _tick, inverse = sourceModule.new({
     owns = function(): boolean
       return true
     end,
@@ -124,6 +129,41 @@ test('a failed native release blocks further delivery', function()
   expect.equal(f.source:key({ code = 31 }).kind, 'failed', 'unsafe further delivery')
   expect.equal(#f.events, before, 'failed cleanup is never blindly retried')
   expect.falsy(pcall(f.inverse), 'owner cleanup reports unsafe native state')
+end)
+
+test('a held native key stays down until its release, and its modifiers with it', function()
+  local f = fixture()
+  expect.equal(f.source:press({ code = 14, modifiers = { 'control' } }).kind, 'consumed', 'the held press')
+  expect.equal(table.concat(f.events, ','), 'mods:control,14:true', 'the key and its modifiers stay down')
+  expect.equal(f.source:release(30).kind, 'unhandled', 'a key that is not held')
+  expect.equal(f.source:release(14).kind, 'consumed', 'the release')
+  expect.equal(table.concat(f.events, ','), 'mods:control,14:true,14:false,mods:', 'the release lets both go')
+  expect.equal(f.source:release(14).kind, 'unhandled', 'a second release')
+  f.inverse()
+end)
+
+test('the next operation, a reset, and disposal each release a held native key first', function()
+  local f = fixture()
+  f.source:press { code = 14 }
+  f.source:key { code = 30 }
+  expect.equal(table.concat(f.events, ','), 'mods:,14:true,14:false,mods:,mods:,30:true,30:false,mods:', 'a key')
+  f = fixture()
+  f.source:press { code = 14 }
+  f.source:press { code = 15 }
+  expect.equal(table.concat(f.events, ','), 'mods:,14:true,14:false,mods:,mods:,15:true', 'a second held key')
+  f.source:reset()
+  expect.equal(f.events[#f.events - 1], '15:false', 'a reset releases the held key')
+  f = fixture()
+  f.source:press { code = 14 }
+  f.inverse()
+  expect.equal(table.concat(f.events, ','), 'mods:,14:true,14:false,mods:', 'disposal releases the held key')
+end)
+
+test('a physical source does not hold keys', function()
+  local f = fixture(nil, { mode = 'physical' })
+  expect.equal(f.source:press({ code = 14 }).kind, 'refused', 'a physical press')
+  expect.equal(#f.events, 0, 'nothing reaches the sink')
+  f.inverse()
 end)
 
 test(

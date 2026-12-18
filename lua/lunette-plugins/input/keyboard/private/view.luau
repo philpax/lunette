@@ -23,6 +23,7 @@ export type Props = {
   read gap: number,
   read legendSize: number,
   read press: (ShownKey) -> (),
+  read release: (ShownKey) -> (),
   read close: () -> (),
 }
 
@@ -55,6 +56,9 @@ view.Keyboard = ui.component('Keyboard', function(props: Props): ui.Child
             gap = gap,
             onPress = function(): ()
               props.press(entry)
+            end,
+            onRelease = function(): ()
+              props.release(entry)
             end,
             props.kinds.Legend {
               text = entry.legend,

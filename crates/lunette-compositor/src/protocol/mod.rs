@@ -144,6 +144,12 @@ pub enum Command {
         seat: SeatId,
         keyboard: Option<Box<KeyboardConfig>>,
     },
+    /// Replaces a seat's repeat policy, which every bound `wl_keyboard` receives
+    /// as a new `repeat_info`.
+    SetRepeat {
+        seat: SeatId,
+        repeat: RepeatPolicy,
+    },
     /// Selects the seat that bridges the host clipboard and primary selection.
     /// At most one seat can bridge.
     SetClipboardBridge {

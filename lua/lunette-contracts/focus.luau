@@ -12,7 +12,8 @@ export type Owner = plugin.Owner
 -- A virtual source may translate a key to text; a physical source never does.
 export type SourceMode = 'virtual' | 'physical'
 
--- Keys are evdev activations, not held-key streams. Committed UTF-8 text is a separate operation.
+-- Keys are evdev activations. A held key that repeats reaches a local receiver again with isRepeat set. Committed UTF-8
+-- text is a separate operation.
 export type KeyEvent = {
   read code: number,
   read modifiers: { read [number]: lunette.ModifierName },
@@ -68,7 +69,14 @@ export type SourceOptions = {
 
 export type Source = {
   read dead: boolean,
+  -- Sends a complete press and release.
   read key: (Source, Activation) -> Result,
+  -- Holds a key down until `release`, a reset, a route change, or the source's next operation. A native receiver
+  -- repeats it from its seat's repeat values; the source repeats it to a local receiver. Only a virtual source holds
+  -- keys.
+  read press: (Source, Activation) -> Result,
+  -- Releases the held key with the code. A key that is not held is unhandled.
+  read release: (Source, number) -> Result,
   read text: (Source, string, number?) -> Result,
   read keymapSeat: (Source) -> lunette.Seat?,
   read beginBatch: (Source, number) -> (),
@@ -93,6 +101,6 @@ function focus.sameNative(first: Target, second: Target): boolean
 end
 
 export type Capability = plugin.Capability<Service>
-focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 2 }
+focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 3 }
 
 return focus

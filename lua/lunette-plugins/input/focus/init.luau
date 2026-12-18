@@ -11,9 +11,10 @@ local listeners = require '@lunette-plugins/registration/listeners'
 local routes = require '@self/private/routes'
 local validation = require '@self/private/validation'
 local source = require '@self/private/source'
+local config = require '@self/config'
 
-export type Config = {}
-export type Settings = {}
+export type Config = config.Config
+export type Settings = config.Settings
 export type Service = contract.Service
 
 type Entry = {
@@ -25,10 +26,13 @@ type Entry = {
   seatId: number?,
 }
 
-local function create(context: plugin.Context): Service
+local function create(context: plugin.Context, settings: Settings): Service
+  lunette.setKeyRepeat { delay = settings.repeatDelay, rate = settings.repeatRate }
+  local repeating: source.Repeat = { delay = settings.repeatDelay, rate = settings.repeatRate }
   local state = routes.new()
   local entries: { [contract.TargetHandle]: Entry } = {}
   local sources: { [contract.Source]: contract.Owner } = {}
+  local ticks: { [contract.Source]: (number) -> () } = {}
   local heard = listeners.new<<(contract.Change) -> ()>>(context)
   local recentSeat: lunette.Seat? = nil
   local failed = false
@@ -321,8 +325,13 @@ local function create(context: plugin.Context): Service
       clock:onUpdate(observer, {
         phase = 'input',
         order = -100,
-        run = function(_dt: number): ()
+        run = function(dt: number): ()
           sweepSafely()
+          for input, tick in table.clone(ticks) do
+            if sources[input] then
+              tick(dt)
+            end
+          end
         end,
       })
       clock:onBatch(observer, {
@@ -391,7 +400,7 @@ local function create(context: plugin.Context): Service
       context:checkOwner(owner)
       local lifetime: plugin.Effect? = nil
       local value, effect = context:resource(owner, function(): (contract.Source, () -> ())
-        local made, inverse = source.new(context, owner, options, {
+        local made, tick, inverse = source.new(context, owner, options, {
           snapshot = function(): source.Snapshot
             sweepSafely()
             local entry = current()
@@ -427,11 +436,14 @@ local function create(context: plugin.Context): Service
             end
           end,
           keymapSeat = keymapSeat,
+          repeating = repeating,
         })
         sources[made] = owner
+        ticks[made] = tick
         return made,
           function(): ()
             sources[made] = nil
+            ticks[made] = nil
             lifetime = nil
             inverse()
           end
@@ -476,5 +488,6 @@ end
 return plugin.provider<<Config, Settings, Service>> {
   name = 'focus',
   capability = contract.capability,
+  schema = config.schema,
   build = create,
 }

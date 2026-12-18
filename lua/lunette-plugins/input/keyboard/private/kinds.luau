@@ -33,8 +33,8 @@ function kinds.register(host: uiHost.Service, owner: plugin.Owner): Constructors
   })
 
   -- Key props: code, action, and legend, which describe the key; held, for an active modifier or layer; x, y, width,
-  -- and height in metres from the area's corner; gap, the space between faces; and onPress. A key's box reaches
-  -- halfway across the gaps around it, so a press between two faces still lands on a key.
+  -- and height in metres from the area's corner; gap, the space between faces; and onPress and onRelease. A key's
+  -- box reaches halfway across the gaps around it, so a press between two faces still lands on a key.
   host:registerVisual(owner, 'keyboard/key', function(node: uiHost.Node, draw: uiHost.Draw): ()
     local theme = node.theme
     local colors = theme.colors
@@ -78,7 +78,13 @@ function kinds.register(host: uiHost.Service, owner: plugin.Owner): Constructors
     event = function(node: uiHost.Node, event: uiHost.Event, base: (uiHost.Node, uiHost.Event) -> ()): ()
       if event.kind == 'press' then
         node:emit 'onPress'
-      elseif event.kind ~= 'release' and event.kind ~= 'activate' then
+      elseif event.kind == 'release' then
+        node:emit 'onRelease'
+      elseif event.kind == 'cancel' then
+        -- A cancelled press, such as one whose tracking was lost, lets the key go as a release would.
+        node:emit 'onRelease'
+        base(node, event)
+      elseif event.kind ~= 'activate' then
         base(node, event)
       end
     end,

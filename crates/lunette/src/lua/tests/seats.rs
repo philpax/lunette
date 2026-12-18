@@ -12,7 +12,10 @@
 
 use std::sync::Arc;
 
-use lunette_compositor::protocol::{Command, ModifierState, SeatSnapshot};
+use lunette_compositor::{
+    config::DEFAULT_SEAT,
+    protocol::{Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatSnapshot},
+};
 use pretty_assertions::assert_eq;
 #[cfg(target_os = "linux")]
 use {
@@ -369,7 +372,7 @@ fn a_new_seat_queues_its_creation_and_is_dead_until_the_compositor_reports_it() 
 
     let dead: bool = run(
         &lua,
-        "seat = lunette.newSeat { name = 'left', layout = 'de', repeatRate = 30 }
+        "seat = lunette.newSeat { name = 'left', layout = 'de' }
          return seat.dead",
     );
     assert!(dead, "a seat exists only once the compositor has made it");
@@ -385,10 +388,61 @@ fn a_new_seat_queues_its_creation_and_is_dead_until_the_compositor_reports_it() 
             assert_eq!(*seat, SeatId::new(2).expect("non-zero"));
             assert_eq!(name, "left");
             assert_eq!(keyboard.keymap.layout.as_deref(), Some("de"));
-            assert_eq!(keyboard.repeat.rate.get(), 30);
+            assert_eq!(keyboard.repeat, RepeatPolicy::default());
         }
         other => panic!("expected one seat creation, got {other:?}"),
     }
+}
+
+#[test]
+fn the_key_repeat_policy_reaches_every_live_seat_and_each_later_one() {
+    let session = us_session(Vec::new());
+    let lua = lua(&session);
+    let repeat = RepeatPolicy {
+        delay: RepeatDelay::from_millis(250),
+        rate: RepeatRate::per_second(30),
+    };
+
+    run::<()>(&lua, "lunette.newSeat { name = 'left' }");
+    assert_eq!(session.flush().len(), 1, "the seat's creation is queued");
+    run::<()>(&lua, "lunette.setKeyRepeat { delay = 0.25, rate = 30 }");
+    let mut repeated: Vec<SeatId> = session
+        .flush()
+        .into_iter()
+        .map(|command| match command {
+            Command::SetRepeat { seat, repeat: sent } => {
+                assert_eq!(sent, repeat);
+                seat
+            }
+            other => panic!("expected only repeat changes, got {other:?}"),
+        })
+        .collect();
+    repeated.sort();
+    assert_eq!(repeated, [DEFAULT_SEAT, SeatId::new(2).expect("non-zero")]);
+
+    run::<()>(&lua, "lunette.newSeat { name = 'right' }");
+    match session.flush().as_slice() {
+        [Command::CreateSeat { keyboard, .. }] => assert_eq!(keyboard.repeat, repeat),
+        other => panic!("expected one seat creation, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_key_repeat_policy_outside_the_protocol_range_is_refused() {
+    let session = us_session(Vec::new());
+    let lua = lua(&session);
+
+    for chunk in [
+        "lunette.setKeyRepeat { delay = -1, rate = 30 }",
+        "lunette.setKeyRepeat { delay = 0 / 0, rate = 30 }",
+        "lunette.setKeyRepeat { delay = 70, rate = 30 }",
+        "lunette.setKeyRepeat { delay = 0.5, rate = 2.5 }",
+        "lunette.setKeyRepeat { delay = 0.5, rate = 70000 }",
+    ] {
+        let message = error(&lua, chunk);
+        assert!(message.contains("setKeyRepeat"), "{chunk}: {message}");
+    }
+    assert!(session.flush().is_empty());
 }
 
 #[test]

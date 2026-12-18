@@ -16,14 +16,18 @@ type Snapshot = { read handle: { read dead: boolean }, read target: Target, read
 type Options = { read mode: ('virtual' | 'physical')? }
 type Translation = { [number]: number | { read [number]: string } }
 type Result = { read kind: 'consumed' | 'unhandled' | 'refused' | 'failed', read message: string? }
+type Activation = { read code: number, read modifiers: { read [number]: string }?, read batch: number? }
 type Source = {
-  read key: (Source, { read code: number, read modifiers: { read [number]: string }?, read batch: number? }) -> Result,
+  read key: (Source, Activation) -> Result,
+  read press: (Source, Activation) -> Result,
+  read release: (Source, number) -> Result,
   read text: (Source, string, number?) -> Result,
   read beginBatch: (Source, number) -> (),
   read reset: (Source) -> boolean,
 }
 type Fixture = {
   source: Source,
+  tick: (number) -> (),
   inverse: () -> (),
   seat: Seat,
   translations: { Translation },
@@ -54,6 +58,7 @@ local function fixture(receiver: Receiver, options: Options?): Fixture
       return nil
     end,
     dispose = function() end,
+    repeating = { delay = 0.5, rate = 10 },
   }
   local owner = {}
   local context = {
@@ -61,13 +66,14 @@ local function fixture(receiver: Receiver, options: Options?): Fixture
       return true
     end,
   }
-  local source, inverse = sourceModule.new(context, owner, options, route)
+  local source, tick, inverse = sourceModule.new(context, owner, options, route)
   local function change(nextTarget: Target)
     snapshot = { handle = { dead = false }, target = nextTarget, revision = snapshot.revision + 1 }
     source:reset()
   end
   return {
     source = source,
+    tick = tick,
     inverse = inverse,
     seat = seat,
     translations = translations,
@@ -110,6 +116,60 @@ test('shortcut modifiers and translated controls never enter local text', functi
   end
   expect.equal(f.source:key({ code = 30 }).kind, 'unhandled', 'a control character remains a key')
   expect.equal(#texts, 0, 'no shortcut or control text')
+  f.inverse()
+end)
+
+-- Records each key a receiver consumes, as its code and whether it repeats.
+local function keyLog(): ({ string }, Receiver)
+  local log: { string } = {}
+  return log,
+    {
+      key = function(event: KeyEvent): boolean
+        log[#log + 1] = tostring(event.code) .. if event.isRepeat then ':repeat' else ''
+        return true
+      end,
+      text = function(): boolean
+        return true
+      end,
+    }
+end
+
+test('a held local key repeats after the delay at the rate until its release', function()
+  local log, receiver = keyLog()
+  local f = fixture(receiver)
+  expect.equal(f.source:press({ code = 14 }).kind, 'consumed', 'the held press')
+  f.tick(0.4)
+  expect.equal(table.concat(log, ','), '14', 'no repeat within the delay')
+  f.tick(0.1)
+  expect.equal(table.concat(log, ','), '14,14:repeat', 'the first repeat at the delay')
+  f.tick(0.25)
+  expect.equal(#log, 4, 'two more repeats at ten a second')
+  expect.equal(f.source:release(14).kind, 'consumed', 'the release')
+  f.tick(1)
+  expect.equal(#log, 4, 'no repeat after the release')
+  f.inverse()
+end)
+
+test('a held local key stops repeating when the route changes or another key arrives', function()
+  local log, receiver = keyLog()
+  local f = fixture(receiver)
+  f.source:press { code = 14 }
+  f.change { kind = 'local', receiver = receiver, wantsKeyboard = true }
+  f.tick(1)
+  expect.equal(table.concat(log, ','), '14', 'a route change ends the repeat')
+  f.source:press { code = 14 }
+  f.source:key { code = 30 }
+  f.tick(1)
+  expect.equal(table.concat(log, ','), '14,14,30', 'the next key ends the repeat')
+  f.inverse()
+end)
+
+test('a declined held key that translates to text repeats as text', function()
+  local texts, receiver = recorder()
+  local f = fixture(receiver)
+  expect.equal(f.source:press({ code = 30 }).kind, 'consumed', 'the translated press')
+  f.tick(0.5)
+  expect.equal(table.concat(texts, ','), 'é,é', 'the repeat translates too')
   f.inverse()
 end)
 

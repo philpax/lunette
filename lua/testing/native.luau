@@ -222,6 +222,8 @@ export type Events = {
   subscriptions: { [string]: { Subscription } },
   claims: { Claim },
   seats: { Seat },
+  -- The last policy `lunette.setKeyRepeat` received.
+  keyRepeat: lunette.KeyRepeatOptions?,
   windows: { Window },
   monitors: { [number | string]: Monitor },
   outputs: { Output },
@@ -326,6 +328,7 @@ function native.new(): Fake
     subscriptions = {},
     claims = {},
     seats = {},
+    keyRepeat = nil,
     windows = {},
     monitors = {},
     outputs = {},
@@ -641,6 +644,9 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
     local process = fake.newProcess(id, options.argv)
     events.spawned[#events.spawned + 1] = process
     return process
+  end
+  lunette.setKeyRepeat = function(options: lunette.KeyRepeatOptions): ()
+    events.keyRepeat = table.clone(options)
   end
   lunette.newSeat = function(options: lunette.SeatOptions): Seat
     local seat = { id = #events.seats + 1, name = options.name, dead = false }

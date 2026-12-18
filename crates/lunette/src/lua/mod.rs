@@ -43,8 +43,8 @@ use std::{
 use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
     protocol::{
-        ADOPTED_PROCESS_ID_MIN, Argv, Command, OutputId, PixelSize, ProcessId, SeatId, Snapshot,
-        SpawnRequest, WindowId, WindowSnapshot,
+        ADOPTED_PROCESS_ID_MIN, Argv, Command, OutputId, PixelSize, ProcessId, RepeatPolicy,
+        SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
     },
 };
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Texture};
@@ -76,7 +76,7 @@ use crate::{
         keys::{KeyCodes, ModifierName, locking_modifier_names, modifier_names},
         monitor::{MonitorSelection, monitor_selection, monitors, select_monitors},
         output::{NewOutput, new_output, outputs},
-        seat::{NewSeat, default_seat, new_seat, seats},
+        seat::{KeyRepeat, NewSeat, default_seat, new_seat, seats, set_key_repeat},
         subscribers::{Subscribers, SubscriptionId},
         values::{Cancel, ErrorListener},
     },
@@ -165,6 +165,8 @@ pub struct Session<T> {
     #[cfg(target_os = "linux")]
     keymaps: RefCell<KeymapCache>,
     seat_names: RefCell<seat::SeatNames>,
+    /// The repeat policy every seat takes, which survives Lua state reloads.
+    key_repeat: Cell<RepeatPolicy>,
     /// Per-window properties that survive Lua state reloads.
     properties: RefCell<WindowProperties>,
     /// Requested scene-rendering state. The frame latches it so layer submission and the headset
@@ -229,6 +231,7 @@ impl<T> Session<T> {
             #[cfg(target_os = "linux")]
             keymaps: RefCell::new(KeymapCache::default()),
             seat_names: RefCell::new(seat::SeatNames::default()),
+            key_repeat: Cell::new(RepeatPolicy::default()),
             properties: RefCell::new(WindowProperties::new()),
             scene: Cell::new(SceneRendering::default()),
             unflushed_copies: Cell::new(false),
@@ -648,6 +651,11 @@ module! {
     /// A seat with its own pointer, keyboard, and keymap. Dead until the compositor has created it; the same rule applies to `spawn`.
     fn newSeat(_lua, session, options: Options<NewSeat>) -> Seat<T> {
         new_seat(session, &options)
+    }
+
+    /// Sets how long a held key waits before it repeats and how often it repeats after, for every seat, including seats created later. Seats start with a 0.5-second delay and 50 repeats per second, and the policy is kept across a soft reload.
+    fn setKeyRepeat(_lua, session, options: Options<KeyRepeat>) -> () {
+        set_key_repeat(session, &options)
     }
 
     /// Every seat, including the one each session starts with.

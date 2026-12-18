@@ -8,106 +8,14 @@ local keys = require '@lunette-contracts/keys'
 local uiHost = require '@lunette-contracts/ui-host'
 local virtualKeyboard = require '@testing/virtual-keyboard'
 local vrUi = require '@testing/vr-ui'
-local keyboard = require '../'
+local fixture = require './support/board'
 
 local test = testing.suite()
 local codes = keys.CODES
 
-type Received = { keys: { focusContract.KeyEvent }, texts: { string } }
-type Environment = {
-  running: vrUi.Fixture,
-  session: testing.Session,
-  service: keyboardContract.Service,
-  owner: focusContract.Owner,
-  focus: focusContract.Service,
-  focusOwner: focusContract.Owner,
-  host: uiHost.Service,
-  hostOwner: focusContract.Owner,
-  board: keyboardContract.Keyboard,
-  hides: number,
-}
-
-local function start(config: keyboard.Config?): Environment
-  local running = vrUi.boot {
-    'frame',
-    'theme',
-    'surfaces',
-    'drops',
-    'focus',
-    'interaction',
-    {
-      id = 'laser',
-      definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = false } },
-    },
-    'ui-host',
-    'ui-standard',
-    { id = 'keyboard', definition = keyboard.define(config or {}) },
-    'desktop/pointing',
-  }
-  local session = assert(running.session)
-  local observed = session:observe(keyboardContract.capability)
-  local focus = session:observe(focusContract.capability)
-  local host = session:observe(uiHost.capability)
-  local env: Environment = {
-    running = running,
-    session = session,
-    service = observed.service,
-    owner = observed.context,
-    focus = focus.service,
-    focusOwner = focus.context,
-    host = host.service,
-    hostOwner = host.context,
-    hides = 0,
-  } :: any
-  env.board = env.service:new(env.owner, {
-    onHide = function(): ()
-      env.hides += 1
-    end,
-  })
-  env.board.panel:setPose(lovr.math.newMat4():translate(0, 1.5, -1))
-  env.board:setVisible(true)
-  running:tracked('left', true)
-  running:step()
-  return env
-end
-
-local function receiver(env: Environment, accepts: boolean): (focusContract.TargetHandle, Received)
-  local received: Received = { keys = {}, texts = {} }
-  local target = env.focus:register(env.focusOwner, {
-    kind = 'local',
-    wantsKeyboard = true,
-    receiver = {
-      key = function(event: focusContract.KeyEvent): boolean
-        received.keys[#received.keys + 1] = event
-        return accepts
-      end,
-      text = function(text: string): boolean
-        received.texts[#received.texts + 1] = text
-        return accepts
-      end,
-    },
-  })
-  target:focus()
-  return target, received
-end
-
-local function click(env: Environment, wanted: number | string): ()
-  virtualKeyboard.click(env.running, env.board.panel, wanted)
-end
-
-local function held(received: Received): string
-  return table.concat(received.keys[#received.keys].modifiers, '+')
-end
-
--- The codes received, in order.
-local function typed(received: Received): string
-  local list: { string } = {}
-  for index, event in received.keys do
-    list[index] = tostring(event.code)
-  end
-  return table.concat(list, ',')
-end
+type Received = fixture.Received
+type Environment = fixture.Environment
+local start, receiver, click, held, typed = fixture.start, fixture.receiver, fixture.click, fixture.held, fixture.typed
 
 test('a ray press types the key once into the focused receiver, which keeps the focus', function()
   local env = start()

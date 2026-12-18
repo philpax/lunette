@@ -16,7 +16,7 @@ Key releases and modifier clearing go to the original sink and seat on reset, ro
 
 ### Virtual activations and committed text
 
-Virtual sources send evdev activations with explicit modifiers. A local receiver gets the key first, then printable fallback text only if it declines and the route is unchanged. Command chords and control characters have no fallback; Right Alt remains distinct as AltGr. Translation uses the target's live keymap seat, the most recently focused live native seat, or the first live seat. Without one, there is no translated text.
+Virtual sources send evdev activations with explicit modifiers, either as a complete press and release or as a held press that lasts until its release. A held key on a native route stays down at the sink, and the application repeats it from its seat's repeat policy. A held key on a local route repeats through the focus provider with the same policy, each repeat marked as one, until its release, a reset, the source's next operation, or a route change. Only virtual sources hold keys. A local receiver gets the key first, then printable fallback text only if it declines and the route is unchanged. Command chords and control characters have no fallback; Right Alt remains distinct as AltGr. Translation uses the target's live keymap seat, the most recently focused live native seat, or the first live seat. Without one, there is no translated text.
 
 Physical keys and committed text stay separate. Local receivers get no physical-key text fallback. Native printable keys defer to committed text unless they form a command chord. Native window text refuses characters its seat keymap cannot represent.
 

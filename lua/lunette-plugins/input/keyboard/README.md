@@ -4,7 +4,7 @@ Creates keyboards as [UI host](../../ui/host/README.md) panels. Each key is a ra
 
 The default board is a 65% arrangement. Escape takes the place of the grave key, the arrows are at the bottom right, and a column at the right holds Delete, Page Up, Page Down, and End. The Fn key switches to a layer and back. The Fn layer has F1 to F12 on the number row, grave on Escape, Insert on Delete, and Home, End, Page Up, and Page Down on the arrows.
 
-Modifier keys latch for the next key or toggle as locks. A change of focus, hiding, and destruction all release modifiers, so they do not carry into another receiver. Legends come from the focused receiver's keymap unless a key has a label.
+A key is held from its press to its release, so the receiver repeats it as the [focus](../focus/README.md) repeat policy sets. A press that is cancelled, such as one whose ray loses tracking, releases its key. A modifier key held down applies to the keys pressed while it is held; one tapped alone latches for the next key or toggles as a lock. A change of focus, hiding, and destruction all release held keys and modifiers, so they do not carry into another receiver. Legends come from the focused receiver's keymap unless a key has a label.
 
 [Options](config.luau) set the rows, layers, key and legend sizes, and modifier keys. Configured layers add to the default board's Fn layer. Configured rows replace the default board, Fn layer included. Every layer shares the extent of the largest, so switching layers does not resize the panel.
 

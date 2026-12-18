@@ -699,6 +699,28 @@ fn a_reset_seat_releases_what_it_held_and_keeps_delivering_to_the_objects_client
 }
 
 #[test]
+fn setting_a_seats_repeat_sends_its_bound_keyboards_the_new_repeat_info() {
+    let mut compositor = TestCompositor::new();
+    let mut client = open_window(&mut compositor);
+    let (left, _) = add_both_seats(&mut compositor, &mut client);
+    let keyboard = client.open_keyboard_for(&mut compositor, left);
+    client.settle(&mut compositor, |driver| {
+        driver.repeat_info(&keyboard) == Some((50, 500))
+    });
+
+    compositor.send(Command::SetRepeat {
+        seat: LEFT.0,
+        repeat: RepeatPolicy {
+            delay: RepeatDelay::from_millis(250),
+            rate: RepeatRate::per_second(40),
+        },
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.repeat_info(&keyboard) == Some((40, 250))
+    });
+}
+
+#[test]
 fn a_reset_seat_given_a_keyboard_uploads_its_layout_and_repeat_in_place() {
     let mut compositor = TestCompositor::new();
     let mut client = open_window(&mut compositor);

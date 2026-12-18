@@ -191,7 +191,10 @@ pub(crate) fn new_seat<T: LuaTexture>(
             "lunette: a seat needs a name; clients tell two seats apart by it and nothing else",
         ));
     }
-    let keyboard = read_keyboard(options)?;
+    let keyboard = KeyboardConfig {
+        keymap: read_keymap(options)?,
+        repeat: session.key_repeat.get(),
+    };
 
     let reclaimed = session.seat_names.borrow_mut().reclaim(name);
     if let Some(seat) = reclaimed {
@@ -230,6 +233,52 @@ pub(crate) fn new_seat<T: LuaTexture>(
         name: RefCell::new(name.to_owned()),
         known: RefCell::new(None),
     })
+}
+
+/// `lunette.setKeyRepeat{ delay = 0.5, rate = 50 }`: the repeat policy of every seat, including
+/// the default seat and seats created later. Each live seat receives it at once.
+///
+/// # Errors
+///
+/// The call fails when the delay is not a finite number of seconds from 0 to 65.535, when the rate
+/// is not a whole number of repeats per second from 0 to 65535, or when an option is not one this
+/// call takes.
+pub(crate) fn set_key_repeat<T: LuaTexture>(
+    session: &Rc<Session<T>>,
+    options: &Options<KeyRepeat>,
+) -> mlua::Result<()> {
+    let options = options.table();
+    let delay: f64 = options.get("delay")?;
+    if !delay.is_finite() || !(0.0..=65.535).contains(&delay) {
+        return Err(mlua::Error::runtime(format!(
+            "lunette: setKeyRepeat: the delay must be from 0 to 65.535 seconds, not {delay}"
+        )));
+    }
+    let rate: f64 = options.get("rate")?;
+    if !rate.is_finite() || rate.fract() != 0.0 || !(0.0..=65535.0).contains(&rate) {
+        return Err(mlua::Error::runtime(format!(
+            "lunette: setKeyRepeat: the rate must be a whole number of repeats per second from 0 \
+             to 65535, not {rate}"
+        )));
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Both values were checked to lie within the protocol's 16-bit range."
+    )]
+    let repeat = RepeatPolicy {
+        delay: RepeatDelay::from_millis((delay * 1000.0).round() as u32),
+        rate: RepeatRate::per_second(rate as u32),
+    };
+    session.key_repeat.set(repeat);
+    let mut seats = session.seat_names.borrow().live();
+    if !seats.contains(&DEFAULT_SEAT) {
+        seats.push(DEFAULT_SEAT);
+    }
+    for seat in seats {
+        session.queue(Command::SetRepeat { seat, repeat });
+    }
+    Ok(())
 }
 
 /// `lunette.seats()`: every seat, as of this frame's snapshot.
@@ -310,6 +359,15 @@ enum SeatName {
 }
 
 impl SeatNames {
+    /// The seats that exist or are being created.
+    fn live(&self) -> Vec<SeatId> {
+        self.seats
+            .iter()
+            .filter(|(_, state)| matches!(state, SeatName::Creating(_) | SeatName::Published(_)))
+            .map(|(seat, _)| *seat)
+            .collect()
+    }
+
     pub(super) fn in_use(&self, name: &str) -> bool {
         self.seats.values().any(|state| match state {
             SeatName::Creating(existing) | SeatName::Published(existing) => existing == name,
@@ -574,24 +632,14 @@ pub(crate) fn read_modifiers(names: Option<&[ModifierName]>) -> ModifierState {
     modifiers
 }
 
-/// The keyboard a `lunette.newSeat` option table describes.
-fn read_keyboard(options: &Table) -> mlua::Result<KeyboardConfig> {
-    Ok(KeyboardConfig {
-        keymap: KeymapConfig {
-            rules: options.get("rules")?,
-            model: options.get("model")?,
-            layout: options.get("layout")?,
-            variant: options.get("variant")?,
-            options: options.get("options")?,
-        },
-        repeat: RepeatPolicy {
-            delay: options
-                .get::<Option<u32>>("repeatDelay")?
-                .map_or_else(|| RepeatPolicy::default().delay, RepeatDelay::from_millis),
-            rate: options
-                .get::<Option<u32>>("repeatRate")?
-                .map_or_else(|| RepeatPolicy::default().rate, RepeatRate::per_second),
-        },
+/// The keymap a `lunette.newSeat` option table describes.
+fn read_keymap(options: &Table) -> mlua::Result<KeymapConfig> {
+    Ok(KeymapConfig {
+        rules: options.get("rules")?,
+        model: options.get("model")?,
+        layout: options.get("layout")?,
+        variant: options.get("variant")?,
+        options: options.get("options")?,
     })
 }
 
@@ -607,9 +655,15 @@ record! {
         layout: Option<String>,
         variant: Option<String>,
         options: Option<String>,
-        /// Milliseconds a key is held before it repeats. 500 when absent.
-        repeatDelay: Option<u32>,
-        /// Repeats per second once a held key repeats. 50 when absent.
-        repeatRate: Option<u32>,
+    }
+}
+
+record! {
+    /// What `lunette.setKeyRepeat` takes.
+    options KeyRepeat as KeyRepeatOptions {
+        /// Seconds a key is held before it repeats.
+        delay: f64,
+        /// Repeats per second once a held key repeats. Zero turns repeating off.
+        rate: f64,
     }
 }

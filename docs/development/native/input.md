@@ -22,7 +22,7 @@ Transfers preserve MIME lists and pass file descriptors between data owners; lun
 
 ## Keyboard and keymaps
 
-Native sinks accept keycodes and explicit modifiers. Modifier changes do not synthesize representative key presses. Clients interpret events under the seat's XKB map and implement repeat. Keymap queries are stateless and have no compose or dead-key state. A seat carries one layout group because there is no active-group switch operation. The binary reads inherited layout settings and supplies them explicitly to native libraries.
+Native sinks accept keycodes and explicit modifiers. Modifier changes do not synthesize representative key presses. Clients interpret events under the seat's XKB map and implement repeat from the session's repeat policy, which `lunette.setKeyRepeat` sets for every seat, including seats created later. Keymap queries are stateless and have no compose or dead-key state. A seat carries one layout group because there is no active-group switch operation. The binary reads inherited layout settings and supplies them explicitly to native libraries.
 
 Host keyboard delivery uploads the seat layout before keys and refuses missing seats or failed uploads. [Host input](host-desktop.md#input-injection) differs for uinput, which uses the host layout.
 

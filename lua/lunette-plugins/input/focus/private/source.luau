@@ -1,4 +1,5 @@
--- A source snapshots one route per operation and owns native inverses and physical text-batch eligibility.
+-- A source snapshots one route per operation and owns native inverses, a virtual source's held key, and physical
+-- text-batch eligibility.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/focus'
@@ -16,18 +17,32 @@ export type Snapshot = {
   read revision: number,
   read owner: contract.Owner?,
 }
+-- Seconds before a held key repeats, and repeats per second after.
+export type Repeat = { read delay: number, read rate: number }
 export type Routing = {
   read snapshot: () -> Snapshot,
   read keymapSeat: () -> lunette.Seat?,
   read dispose: () -> (),
   read blocked: () -> contract.Result?,
   read cleanup: ((boolean) -> ())?,
+  read repeating: Repeat,
 }
 
 type Batch = { id: number, revision: number, poisoned: boolean }
+-- A key a virtual source holds on a local receiver, which the source repeats.
+type Held = {
+  read code: number,
+  read activation: contract.Activation,
+  read snapshot: Snapshot,
+  read token: number,
+  elapsed: number,
+  repeats: number,
+}
 type MutableSource = {
   dead: boolean,
   key: (contract.Source, contract.Activation) -> contract.Result,
+  press: (contract.Source, contract.Activation) -> contract.Result,
+  release: (contract.Source, number) -> contract.Result,
   text: (contract.Source, string, number?) -> contract.Result,
   keymapSeat: (contract.Source) -> lunette.Seat?,
   beginBatch: (contract.Source, number) -> (),
@@ -60,7 +75,7 @@ function sources.new(
   owner: contract.Owner,
   options: contract.SourceOptions?,
   routing: Routing
-): (contract.Source, () -> ())
+): (contract.Source, (number) -> (), () -> ())
   local mode: 'virtual' | 'physical' = validation.options(options).mode or 'virtual'
   local currentRouting: Routing? = routing
   local sourceLabel = 'focus: source owner ' .. plugin.ownerLabel(owner)
@@ -68,6 +83,7 @@ function sources.new(
   local dead, busy = false, false
   local generation = 0
   local batch: Batch? = nil
+  local held: Held? = nil
   local source: MutableSource
 
   local function alive(): boolean
@@ -93,6 +109,7 @@ function sources.new(
   end
 
   local function reset(): boolean
+    held = nil
     generation += 1
     if batch then
       batch.poisoned = true
@@ -279,6 +296,70 @@ function sources.new(
     return result
   end
 
+  -- Delivers a key to the route as a held press: a native key stays down, and a local receiver's key repeats while
+  -- the route stays the same.
+  local function press(snapshot: Snapshot, activation: contract.Activation, token: number): contract.Result
+    held = nil
+    local target = snapshot.target
+    if target and target.kind == 'native' then
+      local selected = nativeTarget(snapshot, false)
+      if selected == nil then
+        return refused 'the native target is unavailable'
+      end
+      return driver.press(selected, activation.code, activation.modifiers or {}, function(): boolean
+        return valid(snapshot, token)
+      end)
+    end
+    driver.lift()
+    local result = key(snapshot, activation, token)
+    if result.kind == 'consumed' then
+      held = {
+        code = activation.code,
+        activation = activation,
+        snapshot = snapshot,
+        token = token,
+        elapsed = 0,
+        repeats = 0,
+      }
+    end
+    return result
+  end
+
+  -- Repeats a held local key, and lets it go once its route has changed.
+  local function tick(dt: number): ()
+    local current = held
+    if current == nil or busy then
+      return
+    end
+    if not valid(current.snapshot, current.token) then
+      held = nil
+      return
+    end
+    current.elapsed += dt
+    local repeating = routing.repeating
+    if repeating.rate <= 0 or current.elapsed < repeating.delay then
+      return
+    end
+    local due = math.floor((current.elapsed - repeating.delay) * repeating.rate) + 1
+    local again: contract.Activation = table.freeze {
+      code = current.activation.code,
+      modifiers = current.activation.modifiers,
+      isRepeat = true,
+    }
+    while held == current and current.repeats < due do
+      current.repeats += 1
+      local result = deliver(function(snapshot: Snapshot, token: number): contract.Result
+        if snapshot.revision ~= current.snapshot.revision or token ~= current.token then
+          return refused 'the held key route changed'
+        end
+        return key(snapshot, again, token)
+      end)
+      if result.kind ~= 'consumed' and held == current then
+        held = nil
+      end
+    end
+  end
+
   local function destroy(notifyProvider: boolean): boolean
     if dead then
       return false
@@ -312,6 +393,7 @@ function sources.new(
         isRepeat = activation.isRepeat,
         batch = activation.batch,
       }
+      held = nil
       return deliver(function(snapshot: Snapshot, token: number): contract.Result
         if mode == 'physical' and operation.batch ~= nil then
           local current = batch
@@ -328,11 +410,42 @@ function sources.new(
         return result
       end)
     end,
+    press = function(_self: contract.Source, activation: contract.Activation): contract.Result
+      local invalid = validation.activation(activation)
+      if invalid then
+        return refused(invalid)
+      end
+      if mode ~= 'virtual' then
+        return refused 'only a virtual source holds keys'
+      end
+      local operation: contract.Activation = table.freeze {
+        code = activation.code,
+        modifiers = if activation.modifiers then table.freeze(table.clone(activation.modifiers)) else nil,
+        isRepeat = false,
+      }
+      return deliver(function(snapshot: Snapshot, token: number): contract.Result
+        return press(snapshot, operation, token)
+      end)
+    end,
+    release = function(_self: contract.Source, code: number): contract.Result
+      if type(code) ~= 'number' then
+        return refused 'a released key needs a numeric code'
+      end
+      if held and held.code == code then
+        held = nil
+        return CONSUMED
+      end
+      if driver.lift(code) then
+        return driver.blocked() or CONSUMED
+      end
+      return UNHANDLED
+    end,
     text = function(_self: contract.Source, value: string, id: number?): contract.Result
       local characters = scalars(value)
       if characters == nil then
         return refused 'text is not valid UTF-8'
       end
+      held = nil
       return deliver(function(snapshot: Snapshot, token: number): contract.Result
         if mode == 'physical' and not batchMatches(id, snapshot) then
           return refused 'the physical text batch is stale or poisoned'
@@ -367,6 +480,7 @@ function sources.new(
     end,
   }
   return source,
+    tick,
     function(): ()
       if not dead then
         local cleaned = destroy(false)

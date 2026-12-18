@@ -1,4 +1,5 @@
--- What a board's keys do: the visible layer, latched and locked modifiers, and what each press sends.
+-- What a board's keys do: the visible layer, held, latched, and locked modifiers, and what each press and release
+-- sends.
 local lunette = require '@lunette'
 local focus = require '@lunette-contracts/focus'
 local keyboard = require '@lunette-contracts/keyboard'
@@ -21,7 +22,9 @@ export type Options = {
 export type Board = {
   read layer: (Board) -> string,
   read shown: (Board) -> { view.ShownKey },
-  read press: (Board, keyboard.Key) -> (),
+  -- Presses a key, which the id names until its release.
+  read press: (Board, string, keyboard.Key) -> (),
+  read release: (Board, string) -> (),
   -- Reads the legends again when their keymap's seat has changed. A keyboard restored at the start is shown before
   -- the session has any seat.
   read follow: (Board) -> (),
@@ -50,11 +53,16 @@ function board.new(options: Options): Board
   end
   local latched: { [lunette.ModifierName]: boolean } = {}
   local locked: { [lunette.ModifierName]: boolean } = {}
+  -- Modifier keys that are down, and whether another key was pressed while each was. A modifier released without
+  -- one is a tap, which latches or locks it; one that was used was only held.
+  local down: { [lunette.ModifierName]: { used: boolean } } = {}
+  -- The keys that are down, by id, so a release finds the key its press found even after the layer changes.
+  local pressed: { [string]: keyboard.Key } = {}
 
   local function modifiers(): { lunette.ModifierName }
     local held: { lunette.ModifierName } = {}
     for _, name in lunette.modifierNames() do
-      if latched[name] or locked[name] then
+      if latched[name] or locked[name] or down[name] then
         held[#held + 1] = name
       end
     end
@@ -68,7 +76,7 @@ function board.new(options: Options): Board
       return layer ~= 'base' and (action.layer == 'base' or action.layer == layer)
     end
     local modifier = if key.code then options.modifierKeys[key.code] else nil
-    return modifier ~= nil and (latched[modifier] or locked[modifier]) == true
+    return modifier ~= nil and (latched[modifier] or locked[modifier] or down[modifier] ~= nil) == true
   end
 
   local function shown(): { view.ShownKey }
@@ -85,10 +93,19 @@ function board.new(options: Options): Board
     return result
   end
 
-  -- A latched modifier lasts for one key, which takes it whether or not a receiver consumes the key.
-  local function send(code: number, held: { read [number]: lunette.ModifierName }): ()
+  -- Any other key uses the modifiers held down with it, and takes a latched modifier, whether or not a receiver
+  -- consumes the key.
+  local function use(): ()
     table.clear(latched)
-    source:key { code = code, modifiers = held, isRepeat = false }
+    for _, state in down do
+      state.used = true
+    end
+  end
+
+  -- Holds a key down until its release, so the receiver repeats it.
+  local function hold(code: number, held: { read [number]: lunette.ModifierName }): ()
+    use()
+    source:press { code = code, modifiers = held }
   end
 
   local function press(key: keyboard.Key): ()
@@ -96,10 +113,9 @@ function board.new(options: Options): Board
     if code then
       local modifier = options.modifierKeys[code]
       if modifier then
-        local set = if locks[modifier] then locked else latched
-        set[modifier] = not set[modifier] or nil
+        down[modifier] = { used = false }
       else
-        send(code, modifiers())
+        hold(code, modifiers())
       end
     elseif not action then
       return
@@ -108,10 +124,27 @@ function board.new(options: Options): Board
     elseif action.kind == 'layer' then
       layer = action.layer
     elseif action.kind == 'text' then
-      table.clear(latched)
+      use()
       source:text(action.text)
     elseif action.kind == 'chord' then
-      send(action.code, action.modifiers)
+      hold(action.code, action.modifiers)
+    end
+  end
+
+  local function release(key: keyboard.Key): ()
+    local code, action = key.code, key.action
+    local modifier = if code then options.modifierKeys[code] else nil
+    if modifier then
+      local state = down[modifier]
+      down[modifier] = nil
+      if state and not state.used then
+        local set = if locks[modifier] then locked else latched
+        set[modifier] = not set[modifier] or nil
+      end
+    elseif code then
+      source:release(code)
+    elseif action and action.kind == 'chord' then
+      source:release(action.code)
     end
   end
 
@@ -122,8 +155,22 @@ function board.new(options: Options): Board
     shown = function(_self: Board): { view.ShownKey }
       return shown()
     end,
-    press = function(_self: Board, key: keyboard.Key): ()
+    press = function(_self: Board, id: string, key: keyboard.Key): ()
+      local previous = pressed[id]
+      if previous then
+        release(previous)
+      end
+      pressed[id] = key
       press(key)
+      options.changed(shown())
+    end,
+    release = function(_self: Board, id: string): ()
+      local key = pressed[id]
+      if key == nil then
+        return
+      end
+      pressed[id] = nil
+      release(key)
       options.changed(shown())
     end,
     follow = function(_self: Board): ()
@@ -135,6 +182,8 @@ function board.new(options: Options): Board
     clear = function(_self: Board): ()
       table.clear(latched)
       table.clear(locked)
+      table.clear(down)
+      table.clear(pressed)
       source:reset()
       options.changed(shown())
     end,

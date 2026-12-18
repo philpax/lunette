@@ -22,8 +22,8 @@ use tracing::{debug, info, warn};
 use crate::{
     keymap::{self, Keymap, XKB_KEYCODE_OFFSET},
     protocol::{
-        KeyboardConfig, Keycode, KeymapText, ModifierState, PixelPoint, PointerButton, ScrollAxis,
-        ScrollDelta, SeatId, SinkId,
+        KeyboardConfig, Keycode, KeymapText, ModifierState, PixelPoint, PointerButton,
+        RepeatPolicy, ScrollAxis, ScrollDelta, SeatId, SinkId,
     },
     seat::{self, MouseState},
     type_text::{self, TypePlan, TypeStep},
@@ -294,6 +294,20 @@ impl Application {
         if let Some(entry) = self.seats.get_mut(seat) {
             entry.replace_keymap(compiled);
         }
+    }
+
+    /// Replaces a seat's repeat policy in place.
+    pub(crate) fn set_repeat(&mut self, seat: SeatId, repeat: RepeatPolicy) {
+        let Some(keyboard) = self
+            .seats
+            .get(seat)
+            .map(|entry| entry.seat_keyboard.clone())
+        else {
+            warn!(%seat, "a repeat policy was addressed to a seat that does not exist");
+            return;
+        };
+        keyboard.change_repeat_info(repeat.rate.get(), repeat.delay.millis());
+        self.touch();
     }
 
     /// Moves the seat's pointer onto a sink, or withdraws it.

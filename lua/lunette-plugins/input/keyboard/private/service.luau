@@ -110,7 +110,12 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
           legendSize = settings.legendSize,
           press = function(entry: view.ShownKey): ()
             if not state.dead and state.visible then
-              board:press(entry.place.source)
+              board:press(entry.place.id, entry.place.source)
+            end
+          end,
+          release = function(entry: view.ShownKey): ()
+            if not state.dead then
+              board:release(entry.place.id)
             end
           end,
           close = hide,
