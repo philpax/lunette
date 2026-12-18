@@ -116,10 +116,10 @@ check-lua: check-stylua
 	$(CARGO) nextest run -p lunette --test lua --test luau_check
 
 # Offscreen validation uses the same explicit lavapipe selection as check-graphics.
-# The recorded renderer compares the results of BENCHMARK_MODES, and the offscreen
-# renderer and the profiler share one interpreted sample. check-all and CI compare
-# every execution mode.
-BENCHMARK_MODES ?= o2-interpreter,o2-native
+# The recorded renderer samples BENCHMARK_MODES, natively compiled by default, and
+# the offscreen renderer and the profiler share one interpreted sample. check-all
+# and CI sample every execution mode and compare their results.
+BENCHMARK_MODES ?= o2-native
 check-all: BENCHMARK_MODES = all
 
 check-benchmarks:
