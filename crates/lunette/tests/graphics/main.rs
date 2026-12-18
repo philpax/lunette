@@ -19,11 +19,13 @@ use crate::{owner::Owner, state::Roots};
 
 /// The fixtures, each run as a trial on a fresh state. `pixels` runs after the failure fixtures
 /// in the harness trial.
-const FIXTURES: [&str; 13] = [
+const FIXTURES: [&str; 15] = [
     "multiview-overlay-copy",
     "aurora-baseline",
     "aurora-bands",
-    "aurora-onset-hues",
+    "aurora-onset-hue-bass",
+    "aurora-onset-hue-mid",
+    "aurora-onset-hue-treble",
     "aurora-transparency",
     "aurora-reload",
     "shader-specialization",
