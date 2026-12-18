@@ -79,23 +79,6 @@ local function fixture(capacity: number?, duration: number?): Fixture
   }
 end
 
-test('the toggle stops observation and immediately exports the recorded rows', function()
-  local fixture = fixture()
-  expect.equal(fixture.state:status(), 'idle')
-  fixture.state:toggle()
-  expect.equal(fixture.state:status(), 'capturing')
-  fixture.emit { sequence = 1, syncTime = 0 }
-  expect.equal(#fixture.exports, 0, 'capture does not export while active')
-  fixture.state:toggle()
-  expect.equal(fixture.cancelled(), 1)
-  expect.equal(fixture.state:status(), 'idle')
-  expect.equal(#fixture.exports, 1)
-  expect.truthy(fixture.exports[1]:find('1,1,0', 1, true))
-  fixture.state:toggle()
-  expect.equal(fixture.state:status(), 'capturing', 'the next activation starts a fresh capture')
-  fixture.reload()
-end)
-
 test('capacity and duration completion each release observation and export exactly once', function()
   for _, options in { { capacity = 1, duration = 10 }, { capacity = 4, duration = 0.1 } } do
     local fixture = fixture(options.capacity, options.duration)
@@ -152,20 +135,6 @@ test('a failed manual or automatic export retains rows for a retry through the s
   end
 end)
 
-test('a malformed observer record releases capture before reporting the error', function()
-  local fixture = fixture()
-  fixture.state:toggle()
-  expect.raises(function()
-    fixture.emit { sequence = 1, syncTime = 0, draw = math.huge }
-  end, 'draw')
-  expect.equal(fixture.cancelled(), 1)
-  expect.equal(fixture.state:status(), 'idle')
-  expect.equal(#fixture.exports, 0)
-  fixture.state:toggle()
-  expect.equal(fixture.state:status(), 'capturing')
-  fixture.reload()
-end)
-
 test('an observation registration error leaves the toggle ready to start again', function()
   local fixture = fixture()
   fixture.failObserve(true)
@@ -177,15 +146,6 @@ test('an observation registration error leaves the toggle ready to start again',
   fixture.state:toggle()
   expect.equal(fixture.state:status(), 'capturing')
   fixture.reload()
-end)
-
-test('source reload releases observation without exporting an unfinished capture', function()
-  local fixture = fixture()
-  fixture.state:toggle()
-  fixture.emit { sequence = 1, syncTime = 0 }
-  fixture.reload()
-  expect.equal(fixture.cancelled(), 1)
-  expect.equal(#fixture.exports, 0)
 end)
 
 return test

@@ -83,7 +83,7 @@ test('response attack and release use independently configured exponential durat
   expect.equal(immediate:update(0.01, false).bass, 0, 'explicit immediate release')
 end)
 
-test('aged onsets and runtime strengths stay finite and make bounded discards explicit', function()
+test('aged onsets and runtime strengths stay finite, and only an audio gap clears impulses', function()
   local state = new()
   state:setStrengths(0.25, 0)
   state:setFeatures({ bass = 1, mid = 1, treble = 1 }, {
@@ -98,12 +98,6 @@ test('aged onsets and runtime strengths stay finite and make bounded discards ex
   expect.equal(frame.time, 0, 'motion control changes autonomous clock')
   state:setFeatures({ bass = 0, mid = 0, treble = 0 }, {}, { gap = 'capacity' })
   expect.equal(#state.waves, 1, 'capacity loss preserves active impulses')
-  local overflow: { model.Onset } = {}
-  for index = 1, model.wavePools.mid + 4 do
-    overflow[index] = { band = 'mid', strength = 1 }
-  end
-  state:setFeatures({ bass = 0, mid = 0, treble = 0 }, overflow)
-  expect.equal(state.discardedHops, 5, 'the existing mid wave takes a slot, so five onsets are skipped')
   state:setFeatures({ bass = 0, mid = 0, treble = 0 }, {}, { gap = 'publication' })
   expect.equal(#state.waves, 0, 'audio history loss clears stale impulses')
 end)

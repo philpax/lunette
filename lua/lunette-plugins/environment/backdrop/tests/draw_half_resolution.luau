@@ -37,26 +37,34 @@ for _, miniatureFirst in { false, true } do
       expect.equal(#fixture.calls(env.recorder, 'compute'), 0, 'the miniature reuses the earlier prerequisite')
     end
     env.recorder:assertRestored(checkpoint)
-    table.clear(target.recorder.calls)
-    local repeated = fixture.preparation(env.renderer.render(env.pass, value, vector.zero))
-    expect.equal(repeated, target, 'the owned target is reused')
-    expect.equal(#fixture.calls(target.recorder, 'reset'), 1, 'each prerequisite recording resets its pass')
-    prepared(target.recorder, 2)
-    local fresh = fixture.frame(env)
-    fresh.waves[2].position = 0.23
-    table.clear(target.recorder.calls)
-    fixture.preparation(env.renderer.render(env.pass, fresh, vector.zero))
-    prepared(target.recorder, 2)
-    local position
-    for _, call in fixture.calls(target.recorder, 'send') do
-      if call[2] == 'backdropWaves' then
-        position = call[3][1][3]
-      end
-    end
-    expect.equal(position, 0.23, 'a fresh Frame at the same clock uploads its changed waves')
     fixture.close(env)
   end)
 end
+
+test("a repeated scene reuses its target, resets it once per recording, and uploads a fresh frame's waves", function()
+  local env = fixture.boot(true)
+  local value = fixture.frame(env)
+  local target = fixture.preparation(env.renderer.render(env.pass, value, vector.zero))
+  prepared(target.recorder, 2)
+  table.clear(target.recorder.calls)
+  local repeated = fixture.preparation(env.renderer.render(env.pass, value, vector.zero))
+  expect.equal(repeated, target, 'the owned target is reused')
+  expect.equal(#fixture.calls(target.recorder, 'reset'), 1, 'each prerequisite recording resets its pass')
+  prepared(target.recorder, 2)
+  local fresh = fixture.frame(env)
+  fresh.waves[2].position = 0.23
+  table.clear(target.recorder.calls)
+  fixture.preparation(env.renderer.render(env.pass, fresh, vector.zero))
+  prepared(target.recorder, 2)
+  local position
+  for _, call in fixture.calls(target.recorder, 'send') do
+    if call[2] == 'backdropWaves' then
+      position = call[3][1][3]
+    end
+  end
+  expect.equal(position, 0.23, 'a fresh Frame at the same clock uploads its changed waves')
+  fixture.close(env)
+end)
 
 test('target reuse, failed resize, and successful replacement preserve resource ownership', function()
   local env = fixture.boot(true)

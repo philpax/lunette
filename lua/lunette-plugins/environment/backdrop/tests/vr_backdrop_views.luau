@@ -15,8 +15,12 @@ local function count(env: fixture.Environment, method: string): number
   return found
 end
 
-test('the open control panel draws the sky model and the skyline as volumes every frame', function()
+test('the control panel draws the sky model and the skyline as volumes every frame only while open', function()
   local env = fixture.boot()
+  env.running:step(0)
+  table.clear(env.native.events.draw)
+  env.running:draw()
+  expect.equal(#env.view.models, 0, 'the closed panel draws neither view')
   fixture.open(env)
   expect.truthy(fixture.visible(env), 'the panel is open')
   local modelNode = fixture.node(env, VIEWS .. 'model')
@@ -35,15 +39,6 @@ test('the open control panel draws the sky model and the skyline as volumes ever
   fixture.click(env, 'body/reactive')
   env.running:step(0)
   expect.equal(fixture.node(env, 'body/response/content/onsets').props.text, 'Audio reactivity is off.')
-  env.running:close()
-end)
-
-test('the closed control panel draws neither view', function()
-  local env = fixture.boot()
-  env.running:step(0)
-  table.clear(env.native.events.draw)
-  env.running:draw()
-  expect.equal(#env.view.models, 0)
   env.running:close()
 end)
 

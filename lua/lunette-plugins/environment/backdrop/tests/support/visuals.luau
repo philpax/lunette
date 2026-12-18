@@ -2,7 +2,6 @@
 local kinds = require '../../private/visualisation/kinds'
 local model = require '../../private/rendering/model'
 local scene = require '../../private/visualisation/scene'
-local oracle = require './scene-oracle'
 local uiHost = require '@lunette-contracts/ui-host'
 
 local fixture = {}
@@ -120,7 +119,7 @@ function fixture.new(): Environment
       return callbacks[1]
     end,
     skylineExpected = function(): { Event }
-      local shape = oracle.skyline(
+      local shape = scene.skyline(
         sources.history,
         sources.observed.raw,
         sources.palette,

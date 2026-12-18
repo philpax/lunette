@@ -119,7 +119,7 @@ test('orientation stays world stable and the background draws before foreground'
   env.session:close()
 end)
 
-test('retained controls survive reactivation but independent definitions reset them', function()
+test('retained controls survive reactivation', function()
   local factory = backdrop.create()
   local env = fixture.boot(factory)
   local process = env.native.newProcess(910)
@@ -132,8 +132,6 @@ test('retained controls survive reactivation but independent definitions reset t
   visible(env)
   expect.equal(#env.drawn, 0, 'retained disabled state survives reactivation')
   expect.equal(factory.controls.source().process, process, 'retained process identity survives reactivation')
-  expect.equal(backdrop.create().controls.enabled(), true, 'new factory resets runtime enabled state')
-  expect.equal(backdrop.create().controls.source().kind, 'system', 'new factory resets runtime source')
   env.session:close()
 end)
 

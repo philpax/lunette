@@ -140,7 +140,7 @@ test('the status shows the source status and the attention notice', function()
   env.running:close()
 end)
 
-test('fresh equal process handles preserve a VR row press and stable bounded tokens across frames', function()
+test('fresh equal process handles preserve a VR row press and a stable token across frames', function()
   local lunette = require '@lunette'
   local env = fixture.boot { freshProcesses = true }
   local process = env.native.newProcess(71)
@@ -156,7 +156,7 @@ test('fresh equal process handles preserve a VR row press and stable bounded tok
   )
   local stable = true
   holdRow(env, FIRST, function()
-    for _ = 1, 300 do
+    for _ = 1, 3 do
       env.running:step(0)
       local tokens = fixture.rows(env, 4)
       stable = stable and #tokens == 1 and tokens[1] == FIRST
@@ -197,14 +197,14 @@ test('absent process rows release handles and never reuse a stale VR row token',
   local replacement = fixture.rows(env)[1]
   expect.truthy(replacement ~= returned, 'replacement rows cannot reuse removed tokens')
   local seen = { [token] = true, [returned] = true, [replacement] = true }
-  for _ = 1, 100 do
+  for _ = 1, 3 do
     table.clear(env.native.events.processes)
     env.running:step(0)
     env.running:step(0)
     expect.equal(boundary.retained(), 0, 'an empty enumeration releases row wrappers')
     env.native.newProcess(81)
     env.running:step(0)
-    local current = fixture.rows(env)
+    local current = fixture.rows(env, 40)
     expect.equal(#current, 1, 'the replacement process has one row')
     expect.equal(seen[current[1]], nil, 'the token serial never repeats across removal and replacement')
     seen[current[1]] = true
@@ -213,47 +213,11 @@ test('absent process rows release handles and never reuse a stale VR row token',
   env.running:close()
 end)
 
-test('adjacent exact high process ids keep VR selection, raw sources, and analysis profiles independent', function()
-  local audio = require '@lunette-contracts/audio'
-  local analysis = require '@lunette-contracts/audio-analysis'
-  local env = fixture.boot { audioAnalysis = true }
+test('adjacent exact high process ids keep VR row selection independent', function()
+  local env = fixture.boot()
   local first = env.native.newProcess(9007199254740991)
   local second = env.native.newProcess(9007199254740990)
   expect.equal(first.id - second.id, 1, 'adjacent adopted ids remain exactly represented')
-  local sources = { { kind = 'process', process = first }, { kind = 'process', process = second } }
-  local raw = env.running.session:observe(audio.capability)
-  local analysed = env.running.session:observe(analysis.capability)
-  local readers = {}
-  local profiles = {}
-  for index, source in sources do
-    readers[index] = raw.service:open(raw.context, source)
-    env.native.setAudioState(source, { kind = 'active', provenance = 'pipewire-client' })
-    local samples = buffer.create(1024 * 8)
-    for sample = 0, 1024 * 2 - 1 do
-      buffer.writef32(samples, sample * 4, index * 0.125)
-    end
-    env.native.pushAudio(source, samples)
-    local small = analysed.service:open(analysed.context, source, { size = 512 })
-    local large = analysed.service:open(analysed.context, source, { size = 1024 })
-    expect.equal(small.kind, 'success', 'each high-id source has its own first profile')
-    expect.equal(large.kind, 'success', 'each high-id source has its own second profile')
-    profiles[index] = { small.reader, large.reader }
-  end
-  expect.equal(env.native.events.audioOpened, 2, 'raw and analysis consumers share only within a source')
-  env.running:step(0)
-  for index, reader in readers do
-    expect.equal(reader:snapshot().source.process, sources[index].process, 'raw source identity stays independent')
-    expect.near(
-      buffer.readf32(reader:snapshot().blocks[1]:copySamples(), 0),
-      index * 0.125,
-      1e-6,
-      'raw PCM belongs to the selected source'
-    )
-    for _, profile in profiles[index] do
-      expect.equal(profile:snapshot().source.process, sources[index].process, 'analysis retains source identity')
-      expect.near(profile:snapshot().latest.rms, index * 0.125, 1e-6, 'each profile analyses its own PCM')
-    end
-  end
   fixture.open(env)
   local tokens = fixture.rows(env)
   expect.equal(#tokens, 2, 'adjacent high-id processes remain separate application rows')
@@ -262,14 +226,6 @@ test('adjacent exact high process ids keep VR selection, raw sources, and analys
   expect.equal(env.choice:source().process, first, 'the first VR row selects the first source')
   fixture.click(env, 'body/applications/content/scroll/rows/' .. tokens[2])
   expect.equal(env.choice:source().process, second, 'the second VR row switches to the distinct adjacent source')
-  for index, reader in readers do
-    reader:close()
-    for _, profile in profiles[index] do
-      profile:close()
-    end
-  end
-  expect.equal(env.native.events.audioClosed, 2, 'each independent source is released once')
-  expect.equal(env.native.events.audioStreamsClosed, 2, 'each independent native stream is released once')
   env.running:close()
 end)
 

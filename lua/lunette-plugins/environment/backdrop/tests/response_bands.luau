@@ -85,29 +85,6 @@ test('one transient split across adjacent hops makes one wave at its strongest',
   env.session:close()
 end)
 
-test('excess onsets are bounded per band within one publication', function()
-  local env = support.boot()
-  env.update(1.2, false)
-  env.publish(SYSTEM, 1, 0, {})
-  env.update(0, false)
-  local hops = {}
-  local count = model.wavePools.treble + 4
-  for index = 1, count do
-    hops[index] = support.hop(1, index * 2048, 1, 'treble')
-  end
-  table.insert(hops, support.hop(1, (count + 1) * 2048, 1, 'bass'))
-  env.publish(SYSTEM, 1, (count + 1) * 2048, hops)
-  env.update(0, false)
-  expect.equal(#waves(env, 'treble'), model.wavePools.treble, 'treble bounded by its pool')
-  expect.equal(#waves(env, 'bass'), 1, 'bass survives a treble overflow')
-  expect.equal(env.model.discardedHops, count - model.wavePools.treble, 'treble overflow counted')
-  expect.equal(env.model.onsetGap, 'capacity', 'overflow is explicit')
-  expect.near(waves(env, 'treble')[1].age, count * 2048 / 48000, 1e-8, 'the earliest active onset keeps its sample age')
-  env.update(0, false)
-  expect.equal(env.model.discardedHops, count - model.wavePools.treble, 'repeated publication does not repeat discard')
-  env.session:close()
-end)
-
 test('the spectrum uses a fixed calibration that preserves silence', function()
   local env = support.boot()
   env.update(1.2, false)

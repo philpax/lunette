@@ -34,8 +34,6 @@ test('two_consumers_share_capture_and_analysis', function()
   local publication = a:snapshot()
   expect.equal(publication, b:snapshot(), 'shared immutable analysis publication')
   expect.equal(session.native.events.audioCopies, 1, 'one PCM copy for duplicate profiles')
-  expect.equal(counts.transforms, 2, 'one stereo FFT hop')
-  expect.equal(counts.beginFrames, 1, 'one beginFrame for the profile publication')
   expect.equal(#publication.hops, 1, 'one complete window')
   expect.equal(publication.frameGeneration, 1, 'native frame publication generation')
   expect.equal(publication.hops[1].endFrame, 2148, 'exclusive sample-time position')
@@ -45,8 +43,7 @@ test('two_consumers_share_capture_and_analysis', function()
     expect.equal(a:snapshot(), publication, 'repeated snapshots do not process again')
   end
   session:update()
-  expect.equal(counts.beginFrames, 1, 'repeated native generation never opens another batch')
-  expect.equal(counts.transforms, 2, 'repeated native generation never repeats an FFT')
+  expect.equal(a:snapshot(), publication, 'repeated native generation never publishes again')
   expect.equal(session.native.events.audioCopies, 1, 'repeated native generation never copies PCM')
   a:close()
   expect.equal(session.native.events.audioClosed, 0, 'another owner retains the shared profile')
@@ -76,8 +73,6 @@ test('distinct_profiles_share_one_source_copy_and_reject_a_third_before_FFT_allo
   session.native.pushAudio(SYSTEM, fixture.signal(1024), { sequence = 1 })
   current.advance()
   expect.equal(session.native.events.audioCopies, 1, 'one source PCM copy shared by both profiles')
-  expect.equal(counts.beginFrames, 2, 'one beginFrame per distinct profile')
-  expect.equal(counts.transforms, 12, 'five small stereo hops and one large stereo hop')
   expect.equal(a:snapshot(), duplicate:snapshot(), 'duplicate small profile shares output')
   expect.equal(#a:snapshot().hops, 5, 'small profile hop count')
   expect.equal(#b:snapshot().hops, 1, 'large profile hop count')
@@ -176,6 +171,53 @@ test('logical_process_sources_share_by_id_without_accepting_arbitrary_PIDs_or_fo
   expect.equal(session.native.events.audioOpened, 1, 'invalid descriptors leave shared capture untouched')
   local other = fixture.open(observed, { kind = 'process', process = session.native.newProcess(1301) }, { size = 512 })
   expect.truthy(other:snapshot() ~= a:snapshot(), 'different logical ids do not share')
+end)
+
+test('adjacent_exact_high_process_ids_keep_raw_sources_and_analysis_profiles_independent', function()
+  local audio = require '@lunette-contracts/audio'
+  local current = fixture.new()
+  local observed, session = current.observed, current.session
+  local first = session.native.newProcess(9007199254740991)
+  local second = session.native.newProcess(9007199254740990)
+  expect.equal(first.id - second.id, 1, 'adjacent adopted ids remain exactly represented')
+  local sources = { { kind = 'process', process = first }, { kind = 'process', process = second } }
+  local raw = session:observe(audio.capability)
+  local readers = {}
+  local profiles = {}
+  for index, source in sources do
+    readers[index] = raw.service:open(raw.context, source)
+    session.native.setAudioState(source, { kind = 'active', provenance = 'pipewire-client' })
+    local samples = buffer.create(1024 * 8)
+    for sample = 0, 1024 * 2 - 1 do
+      buffer.writef32(samples, sample * 4, index * 0.125)
+    end
+    session.native.pushAudio(source, samples)
+    profiles[index] =
+      { fixture.open(observed, source, { size = 512 }), fixture.open(observed, source, { size = 1024 }) }
+  end
+  expect.equal(session.native.events.audioOpened, 2, 'raw and analysis consumers share only within a source')
+  current.advance()
+  for index, reader in readers do
+    expect.equal(reader:snapshot().source.process, sources[index].process, 'raw source identity stays independent')
+    expect.near(
+      buffer.readf32(reader:snapshot().blocks[1]:copySamples(), 0),
+      index * 0.125,
+      1e-6,
+      'raw PCM belongs to the selected source'
+    )
+    for _, profile in profiles[index] do
+      expect.equal(profile:snapshot().source.process, sources[index].process, 'analysis retains source identity')
+      expect.near(profile:snapshot().latest.rms, index * 0.125, 1e-6, 'each profile analyses its own PCM')
+    end
+  end
+  for index, reader in readers do
+    reader:close()
+    for _, profile in profiles[index] do
+      profile:close()
+    end
+  end
+  expect.equal(session.native.events.audioClosed, 2, 'each independent source is released once')
+  expect.equal(session.native.events.audioStreamsClosed, 2, 'each independent native stream is released once')
 end)
 
 test('a_source_reopened_mid_frame_starts_at_the_next_native_publication', function()

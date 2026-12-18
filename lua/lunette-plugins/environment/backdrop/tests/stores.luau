@@ -45,6 +45,28 @@ test('published application tokens resolve during change callbacks and disappear
   unsubscribe()
 end)
 
+test('a process that is removed and replaced many times never reuses a published token', function()
+  local native = testing.native()
+  native.advanceFrame()
+  native.newProcess(81)
+  local published = stores.new(selection.new(), renderer())
+  published.refresh()
+  local seen: { [string]: boolean } = {}
+  local token = published.applications:get()[1].token
+  for _ = 1, 20 do
+    seen[token] = true
+    table.clear(native.events.processes)
+    published.refresh()
+    expect.equal(published.process(token), nil, 'a removed process releases its token')
+    native.newProcess(81)
+    published.refresh()
+    local rows = published.applications:get()
+    expect.equal(#rows, 1, 'the replacement has one row')
+    token = rows[1].token
+    expect.equal(seen[token], nil, 'the replacement receives a token that was never published')
+  end
+end)
+
 test('equal fresh wrappers keep the published wrapper and token without republishing unchanged rows', function()
   testing.native().advanceFrame()
   local lunette = require '@lunette'

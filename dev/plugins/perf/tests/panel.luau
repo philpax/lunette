@@ -66,10 +66,8 @@ test('timing runs only while the panel is open, and the header closes it', funct
   expect.equal(events.timingEnabled, true, 'GPU timing is enabled while the panel is open')
   events.frameTiming = TIMING
   events.passTiming = {}
-  -- Twenty frames of 16 ms pass one refresh.
-  for _ = 1, 20 do
-    state.fixture:step()
-  end
+  -- One long frame passes the refresh interval.
+  state.fixture:step(0.3)
   local counts =
     assert(state.service:find 'Performance:body/scroll/content/count-1', 'the panel shows the window counts')
   expect.truthy(string.find(counts.props.text, 'Skipped refreshes: ', 1, true), 'a refresh replaces the empty readout')

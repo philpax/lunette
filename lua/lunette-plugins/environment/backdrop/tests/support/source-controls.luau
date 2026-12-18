@@ -17,8 +17,6 @@ local fixture = {}
 
 export type Options = {
   read settings: selection.Settings?,
-  read audio: boolean?,
-  read audioAnalysis: boolean?,
   read freshProcesses: boolean?,
 }
 export type Process = { id: number, argv: { read [number]: string }, dead: boolean }
@@ -101,12 +99,6 @@ function fixture.boot(options: Options?): Environment
     'desktop/render',
     { id = 'testing/backdrop-source', definition = parent.definition },
   }
-  if options.audio or options.audioAnalysis then
-    table.insert(entries, 'audio')
-  end
-  if options.audioAnalysis then
-    table.insert(entries, 'audio-analysis')
-  end
   local running = vrUi.boot(entries, { native = native })
   local observed = running.session:observe(panels.capability)
   local result = {

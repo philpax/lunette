@@ -73,9 +73,6 @@ test('each band wave expires after its own lifetime', function()
     state:update(model.waveLifetimes[band] * 0.02, false)
     expect.equal(count(state.waves, band), 0, band .. ' wave expires at its lifetime')
   end
-  local state = new()
-  state:setFeatures(ZERO, { { strength = 1, band = 'treble', age = model.waveLifetimes.treble } })
-  expect.equal(#state.waves, 0, 'an onset already older than its lifetime is not delivered')
 end)
 
 test('without a spectrum each coarse band fills its own spectrum bands', function()

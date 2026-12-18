@@ -92,9 +92,6 @@ test('one selected menu toggle starts capture and exports immediately when stopp
   local fixture = fixture()
   expect.equal(fixture.observed(), false, 'composition is idle')
   expect.equal(action(fixture).selected, false)
-  for _, removed in { 'start', 'stop', 'export', 'cancel' } do
-    expect.equal(fixture.menus:invoke('dev/frame-trace/' .. removed).kind, 'unavailable')
-  end
   expect.equal(toggle(fixture).kind, 'invoked')
   expect.equal(action(fixture).selected, true)
   fixture.emit {

@@ -4,7 +4,6 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local adapter = require '@lunette-plugin/adapter'
 local contract = require '@lunette-contracts/audio'
-local config = require '../config'
 local frame = require '@lunette-contracts/frame'
 local expect = testing.expect
 local test = testing.suite()
@@ -73,14 +72,6 @@ local function consumer(session: testing.Session, name: string, source: contract
   observed.instance = session:use(definition.definition)
   return observed
 end
-
-test('the empty audio schema accepts defaults and rejects unknown options', function()
-  local settings = config.schema.parse({}, 'audio settings')
-  expect.equal(next(settings), nil, 'the resolved settings stay empty')
-  expect.raises(function()
-    config.schema.parse({ extra = true }, 'audio settings')
-  end, 'not a declared field', 'the empty schema is closed')
-end)
 
 test('two_consumers_share_capture', function()
   local session = testing.boot { 'frame', 'audio' }

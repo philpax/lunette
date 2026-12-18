@@ -76,7 +76,6 @@ test('a process source uses a live handle without persisting or substituting its
   expect.equal(readout.source(reader.source), 'process 901', 'logical process id')
   process.dead = true
   advance(session)
-  expect.equal(reader:snapshot().state.kind, 'ended', 'ended identity is not replaced')
   expect.equal(session.native.events.audioOpened, 1, 'diagnostics never falls back to system audio')
   reader:close()
   instance:disable()

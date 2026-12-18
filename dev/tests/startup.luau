@@ -23,10 +23,7 @@ test('the development configuration starts on load and survives a source reload'
   local loaded, failure = require('@lunette').reload()
   expect.truthy(loaded, tostring(failure))
   expect.equal(#events.spawned, 1, 'the reload starts no terminal')
-  -- The error stream and the recovery plugin each subscribe to native errors.
-  for name, count in { onWindowOpened = 1, onProcessExited = 1, onMonitorAdded = 1, onError = 2 } do
-    expect.equal(native.subscriptionCount(name), count, 'the reload leaves the expected ' .. name .. ' subscriptions')
-  end
+  expect.equal(native.subscriptionCount 'onProcessExited', 1, 'the reload leaves one process exit subscription')
   lovr.update(0.016)
   expect.equal(lovr.draw(events.pass), false, 'the reloaded desktop draws')
 

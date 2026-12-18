@@ -76,6 +76,8 @@ test('publication overflow preserves moving waves in every band across deliverie
   expect.equal(env.model.waves[2], mid, 'treble overflow does not clear a moving mid wave')
   expect.near(bass.age, 0.1, 1e-12, 'a retained wave continues moving')
   local treble = env.model.waves[3]
+  -- The earliest treble hop ends at sample 4096, and the publication ends (count - 1) hops of 2048 samples later.
+  expect.near(treble.age, (count - 1) * 2048 / 48000, 1e-8, 'the earliest kept onset keeps its sample age')
   env.publish(SYSTEM, 1, (count + 2) * 2048, { support.hop(1, (count + 2) * 2048, 1, 'treble') })
   env.update(0, false)
   expect.equal(env.model.waves[3], treble, 'the next delivery cannot replace an active same-band wave')

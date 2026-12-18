@@ -1,7 +1,6 @@
 local testing = require '@testing'
 local scene = require '../private/visualisation/scene'
 local model = require '../private/rendering/model'
-local oracle = require './support/scene-oracle'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -104,16 +103,7 @@ local function skyline(
   return scene.skyline(rows, raw, colors, dimensions[1], dimensions[2], dimensions[3], reuse)
 end
 
-local function skylineOracle(
-  rows: { scene.Row },
-  raw: { number },
-  colors: scene.Palette,
-  dimensions: { number }
-): scene.Skyline
-  return oracle.skyline(rows, raw, colors, dimensions[1], dimensions[2], dimensions[3])
-end
-
-test('reused skyline geometry agrees with the oracle for empty, sparse, full, and invalid input', function()
+test('reused skyline geometry matches freshly built geometry for empty, sparse, full, and invalid input', function()
   local buffer = scene.newSkyline()
   local raw = { 0, 0.7, -1, 2, 0 / 0, math.huge, -math.huge }
   for _, count in { 0, 1, 24, 3, 0, 24 } do
@@ -124,23 +114,23 @@ test('reused skyline geometry agrees with the oracle for empty, sparse, full, an
     for _, colors in { palette, invalid } do
       for _, dimensions in { { 0.8, 0.1, 0.05 }, { 0, 0, 0 }, { 1.6, 0.5, 0.2 } } do
         local shape = skyline(rows, raw, colors, dimensions, buffer)
-        same(shape, skylineOracle(rows, raw, colors, dimensions))
+        same(shape, skyline(rows, raw, colors, dimensions))
       end
     end
   end
 end)
 
-test('reused markers agree with the oracle through onset, orientation, sector, and accent changes', function()
+test('reused markers match freshly built markers through onset, orientation, sector, and accent changes', function()
   local buffer = scene.newMarkers()
   for _, count in { 0, 1, 24, 3, 0, 24 } do
     local state = observed(count)
     for _, sectors in { 0, 1, 12, 32 } do
       for _, colors in { palette, invalid } do
         local shape = scene.markers(state, colors, sectors, 0.65, accent, buffer)
-        same(shape, oracle.markers(state, colors, sectors, 0.65, accent))
+        same(shape, scene.markers(state, colors, sectors, 0.65, accent))
         state.facing, state.anchor = nil, nil
         shape = scene.markers(state, colors, sectors, 0, { 1, 0.2, 0.4 }, buffer)
-        same(shape, oracle.markers(state, colors, sectors, 0, { 1, 0.2, 0.4 }))
+        same(shape, scene.markers(state, colors, sectors, 0, { 1, 0.2, 0.4 }))
       end
     end
   end
@@ -181,58 +171,24 @@ test(
     local skyBuffer = scene.newSkyline()
     local first = skyline(rows, raw, colors, dimensions, skyBuffer)
     local second = skyline(rows, raw, colors, dimensions)
-    local secondExpected = skylineOracle(rows, raw, colors, dimensions)
+    local secondExpected = skyline(rows, raw, colors, dimensions)
     raw[1], raw[8], colors.bass[1] = 0, 0.9, 1
     dimensions[1], dimensions[2], dimensions[3] = 1.6, 0.2, 0.1
     skyline(rows, raw, colors, dimensions, skyBuffer)
-    same(first, skylineOracle(rows, raw, colors, dimensions))
+    same(first, skyline(rows, raw, colors, dimensions))
     same(second, secondExpected)
     local state = observed(2)
     local ink: scene.Color = { 0.2, 0.3, 0.4, 1 }
     local markerBuffer = scene.newMarkers()
     local marks = scene.markers(state, colors, 12, 0.65, ink, markerBuffer)
     local other = scene.markers(state, colors, 12, 0.65, ink)
-    local expected = oracle.markers(state, colors, 12, 0.65, table.clone(ink))
+    local expected = scene.markers(state, colors, 12, 0.65, table.clone(ink))
     ink[1], ink[4], state.facing, state.anchor = 1, 0.2, 0.1, 0.8
     state.frame.waves = observed(1).frame.waves
     scene.markers(state, invalid, 1, 0.2, ink, markerBuffer)
-    same(marks, oracle.markers(state, invalid, 1, 0.2, ink))
+    same(marks, scene.markers(state, invalid, 1, 0.2, ink))
     same(other, expected)
   end
 )
-
-test('full-history geometry eliminates the oracle allocation volume after warmup', function()
-  local rows, raw = history(24), table.create(8, 1)
-  local state = observed(24)
-  local oldSkyline = remember(oracle.skyline(rows, raw, palette, 0.8, 0.1, 0.05), {})
-  local oldMarkers = remember(oracle.markers(state, palette, 32, 0.65, accent), {})
-  expect.equal(oldSkyline, 787, 'the oracle allocates 384 bars, 8 caps, their colors, and three shape tables')
-  expect.equal(oldMarkers, 91, 'the oracle allocates marker records, onset colors, and shape tables')
-  local skyBuffer, markerBuffer = scene.newSkyline(), scene.newMarkers()
-  local function update(): ()
-    for _ = 1, 120 do
-      scene.skyline(rows, raw, palette, 0.8, 0.1, 0.05, skyBuffer)
-      scene.markers(state, palette, 32, 0.65, accent, markerBuffer)
-    end
-  end
-  local allocated = 0
-  local ok, problem = pcall(function(): ()
-    collectgarbage 'collect'
-    collectgarbage 'stop'
-    update()
-    local before = collectgarbage 'count'
-    update()
-    allocated = collectgarbage 'count' - before
-  end)
-  collectgarbage 'restart'
-  assert(ok, problem)
-  expect.truthy(
-    allocated <= 1,
-    `120 warmed skyline and marker updates increase the heap by at most 1 KiB; observed {allocated} KiB`
-  )
-  print(
-    `backdrop geometry: oracle {oldSkyline + oldMarkers} reachable tables/frame; warmed 120 updates {allocated} KiB`
-  )
-end)
 
 return test

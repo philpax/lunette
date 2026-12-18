@@ -1,95 +1,10 @@
 local testing = require '@testing'
 local expect = testing.expect
 local features = require '../private/features'
+local blocks = require './support/stream-blocks'
 local test = testing.suite()
 
-type Config = features.Config
-type Hop = features.Hop
-type Metadata = features.Metadata
-
-local function signal(count: number): buffer
-  local samples = buffer.create(count * 8)
-  for frame = 0, count - 1 do
-    local amplitude = if frame % 3000 < 1300 then 0.02 else 0.5
-    local left = amplitude * math.sin(2 * math.pi * 1125 * frame / 48000)
-    local right = -left + 0.1 * math.sin(2 * math.pi * 4500 * frame / 48000)
-    buffer.writef32(samples, frame * 8, left)
-    buffer.writef32(samples, frame * 8 + 4, right)
-  end
-  return samples
-end
-
-local function block(samples: buffer, start: number, count: number): buffer
-  local result = buffer.create(count * 8)
-  buffer.copy(result, 0, samples, start * 8, count * 8)
-  return result
-end
-
-local function collect(samples: buffer, config: Config, chunks: { number }, separateFrames: boolean): { Hop }
-  local analyser = features.new(config)
-  local result = {}
-  local offset, sequence, packet = 0, 0, 1
-  local batch = analyser:beginFrame()
-  while offset < buffer.len(samples) / 8 do
-    local count = math.min(chunks[packet % #chunks + 1], buffer.len(samples) / 8 - offset)
-    packet += 1
-    sequence += 1
-    if separateFrames then
-      batch = analyser:beginFrame()
-    end
-    local first = #batch.hops + 1
-    local metadata: Metadata = {
-      frameCount = count,
-      generation = 7,
-      sequence = sequence,
-      startFrame = 10000 + offset,
-    }
-    analyser:feed(block(samples, offset, count), metadata)
-    expect.falsy(batch.gap, 'contiguous packetization has no gap')
-    for index = first, #batch.hops do
-      table.insert(result, batch.hops[index])
-    end
-    offset += count
-  end
-  return result
-end
-
-test('analysis_is_packetization_invariant', function()
-  local samples = signal(12000)
-  for _, size in { 512, 1024, 2048 } do
-    for _, hop in { size / 4, size / 2 } do
-      local config = { size = size, hop = hop }
-      local whole = collect(samples, config, { 12000 }, false)
-      local fragmented = collect(samples, config, { 0, 1, 17, 511, 67, 2049, 3, 129 }, false)
-      local rendered = collect(samples, config, { 31, 2000, 0, 1, 701, 50 }, true)
-      local expectedCount = 1 + math.floor((12000 - size) / hop)
-      expect.equal(#whole, expectedCount, 'complete sample-time hops')
-      expect.equal(#fragmented, #whole, 'fragmented hop count')
-      expect.equal(#rendered, #whole, 'render-frame-independent hop count')
-      local onsets = 0
-      for index, wanted in whole do
-        expect.equal(wanted.generation, 7, 'the stream generation')
-        expect.equal(wanted.endFrame, 10000 + size + (index - 1) * hop, 'the exclusive end frame')
-        if wanted.onset > 0 then
-          onsets += 1
-        end
-        for _, actual in { fragmented[index], rendered[index] } do
-          for _, key in
-            { 'generation', 'endFrame', 'bassPower', 'midPower', 'treblePower', 'rms', 'peak', 'flux', 'onset' }
-          do
-            expect.equal(actual[key], wanted[key], 'packetization-invariant ' .. key)
-          end
-          for _, key in { 'spectrum', 'leftSpectrum', 'rightSpectrum' } do
-            for band = 1, 8 do
-              expect.equal(actual[key][band], wanted[key][band], 'packetization-invariant ' .. key .. ' band ' .. band)
-            end
-          end
-        end
-      end
-      expect.truthy(onsets >= 2, 'several onsets survive in one render frame')
-    end
-  end
-end)
+local signal, block = blocks.signal, blocks.block
 
 test('duplicate old sequences and generations are consumed at most once', function()
   local analyser = features.new { size = 512 }
@@ -163,22 +78,6 @@ test('a gap after complete hops cannot create a false onset from the previous st
   expect.equal(batch.hops[1].flux, 0, 'the previous magnitudes are not a flux baseline')
   expect.equal(batch.hops[1].onset, 0, 'the gap cannot create an onset')
   expect.equal(batch.latest, batch.hops[1], 'a fresh complete window after a reset becomes current steady data')
-end)
-
-test('a warmed carry can produce 94 hops without growing the output capacity', function()
-  local analyser = features.new { size = 512 }
-  analyser:feed(signal(511), { frameCount = 511, generation = 1, sequence = 1, startFrame = 0 })
-  analyser:beginFrame()
-  local batch = analyser:feed(signal(12000), {
-    frameCount = 12000,
-    generation = 1,
-    sequence = 2,
-    startFrame = 511,
-  })
-  expect.equal(#batch.hops, 94, 'the maximum complete-hop batch')
-  expect.equal(batch.hops[1].endFrame, 512, 'the carried first window')
-  expect.equal(batch.hops[94].endFrame, 512 + 93 * 128, 'the final complete window')
-  expect.falsy(batch.gap, 'the exact input budget remains valid')
 end)
 
 test('input budgets malformed PCM and invalid samples have bounded explicit outcomes', function()

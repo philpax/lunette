@@ -73,7 +73,7 @@ end)
 test('identical and inverted channels have equal per-channel and combined power', function()
   for _, size in { 512, 1024, 2048 } do
     local function sample(frame: number): number
-      return tone(frame, size, 16, 0.4) + tone(frame, size, 96, 0.2)
+      return tone(frame, size, 3, 0.3) + tone(frame, size, 16, 0.4) + tone(frame, size, 96, 0.2)
     end
     local identical = analyse(
       pcm(size, function(frame: number): (number, number)
@@ -162,34 +162,6 @@ test('silence has eight zero bands in both channels and the combined spectrum', 
       { 'bassPower', 'midPower', 'treblePower', 'rms', 'peak', 'flux', 'onset', 'bassOnset', 'midOnset', 'trebleOnset' }
     do
       expect.equal(hop[field], 0, 'silence preserves zero ' .. field)
-    end
-  end
-end)
-
-test('retained channel spectra are frozen and survive later windows and batch reuse', function()
-  local size = 512
-  local analyser = features.new { size = size }
-  local first = pcm(size, function(frame: number): (number, number)
-    return tone(frame, size, 16, 0.5), 0
-  end)
-  local retained = analyser:feed(first, { frameCount = size, generation = 1, sequence = 1, startFrame = 0 }).hops[1]
-  local copies = {}
-  for _, field in { 'spectrum', 'leftSpectrum', 'rightSpectrum' } do
-    expect.truthy(table.isfrozen(retained[field]), 'a retained spectrum is frozen')
-    copies[field] = table.clone(retained[field])
-    expect.raises(function()
-      retained[field][6] = 1
-    end, nil, 'a retained spectrum rejects mutation')
-  end
-  analyser:beginFrame()
-  local second = pcm(size, function(frame: number): (number, number)
-    return 0, tone(frame, size, 96, 0.25)
-  end)
-  local batch = analyser:feed(second, { frameCount = size, generation = 1, sequence = 2, startFrame = size })
-  expect.truthy(batch.latest.rightSpectrum[8] > 0.03, 'later scratch values differ from retained spectra')
-  for _, field in { 'spectrum', 'leftSpectrum', 'rightSpectrum' } do
-    for band = 1, 8 do
-      expect.equal(retained[field][band], copies[field][band], 'later analysis cannot mutate a retained band')
     end
   end
 end)

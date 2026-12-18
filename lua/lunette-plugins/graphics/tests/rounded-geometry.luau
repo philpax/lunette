@@ -5,7 +5,8 @@ local geometry = require '../rounded-geometry'
 
 local test = testing.suite()
 
--- The text key that packed keys replaced; it defines which inputs share a cached mesh.
+-- An independent definition of which inputs share a cached mesh: those whose resolved bounds, radii, thickness, and
+-- clip print identically at full precision.
 local function textKey(
   bounds: geometry.Bounds,
   given: geometry.Profile,
@@ -78,16 +79,16 @@ local function cases(count: number): { Case }
   return result
 end
 
-test('packed keys match exactly when the text keys matched', function()
+test('packed keys collide exactly when the resolved inputs are equal', function()
   local all = cases(160)
+  local text, packed = {}, {}
+  for index, case in all do
+    text[index] = textKey(case.bounds, case.profile, case.clip, case.thickness)
+    packed[index] = geometry.key(case.bounds, case.profile, case.clip, case.thickness)
+  end
   for first = 1, #all do
     for second = first, #all do
-      local a, b = all[first], all[second]
-      local text = textKey(a.bounds, a.profile, a.clip, a.thickness)
-        == textKey(b.bounds, b.profile, b.clip, b.thickness)
-      local packed = geometry.key(a.bounds, a.profile, a.clip, a.thickness)
-        == geometry.key(b.bounds, b.profile, b.clip, b.thickness)
-      expect.equal(packed, text, `cases {first} and {second}`)
+      expect.equal(packed[first] == packed[second], text[first] == text[second], `cases {first} and {second}`)
     end
   end
 end)

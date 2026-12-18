@@ -7,10 +7,7 @@ local fixture = {}
 
 export type Counts = {
   fftNew: number,
-  transforms: number,
   analyzerNew: number,
-  beginFrames: number,
-  feeds: number,
 }
 export type Failures = { feed: boolean }
 export type Observed = testing.Observed<contract.Service> & {
@@ -28,21 +25,12 @@ export type Fixture = {
 
 -- Instrument real pure modules only for this test. Production code exposes no counters or inspection methods.
 function fixture.new(): Fixture
-  local counts = { fftNew = 0, transforms = 0, analyzerNew = 0, beginFrames = 0, feeds = 0 }
+  local counts = { fftNew = 0, analyzerNew = 0 }
   local failures = { feed = false }
   local newFft, newAnalyzer = fft.new, features.new
   fft.new = function(size: number): fft.Transform
     counts.fftNew += 1
-    local real = newFft(size)
-    return {
-      size = real.size,
-      real = real.real,
-      imag = real.imag,
-      transform = function(_self: fft.Transform): ()
-        counts.transforms += 1
-        real:transform()
-      end,
-    }
+    return newFft(size)
   end
   features.new = function(config: features.Config?): features.Analyzer
     counts.analyzerNew += 1
@@ -52,11 +40,9 @@ function fixture.new(): Fixture
       hop = real.hop,
       sampleRate = real.sampleRate,
       beginFrame = function(_self: features.Analyzer): features.Batch
-        counts.beginFrames += 1
         return real:beginFrame()
       end,
       feed = function(_self: features.Analyzer, pcm: buffer, metadata: features.Metadata): features.Batch
-        counts.feeds += 1
         if failures.feed then
           error 'fixture unexpected feed error'
         end
