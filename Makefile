@@ -94,7 +94,7 @@ check-headset-runtime:
 
 # The caller selects Mesa lavapipe explicitly; the harness rejects an absent or hardware ICD.
 check-graphics:
-	$(CARGO) test -p lunette --features graphics-tests --test graphics
+	$(CARGO) test -p lunette --test graphics
 
 check-format: check-stylua
 	$(CARGO) +nightly fmt --all -- --check
@@ -110,9 +110,14 @@ check-lua: check-stylua
 # no artifacts with the tests, so CI runs the halves in parallel.
 check-rust: check-clippy check-test
 
+# Dev-dependencies turn the test features on for every target, so the last run
+# lints the libraries and binaries with the features they ship with. The
+# graphics tests are not a default test target, so they are named.
 check-clippy:
-	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
-	$(CARGO) clippy --workspace --all-targets --no-default-features -- -D warnings
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) clippy -p lunette --test graphics -- -D warnings
+	$(CARGO) clippy --workspace --lib --bins -- -D warnings
+
 
 check-frame-trace:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_analyze_frame_trace.py'

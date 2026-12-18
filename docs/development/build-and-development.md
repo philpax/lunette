@@ -7,7 +7,7 @@ A recursive checkout is required for LÖVR and its nested dependencies. The deve
 ```sh
 git submodule update --init --recursive
 nix develop
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+make check-clippy
 ```
 
 Iterate in debug; use release for packaging or measurements. Bare Cargo commands select the main crate, not every workspace member.
@@ -92,7 +92,7 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 |---|---|
 | `make check-format` | Nightly rustfmt and StyLua |
 | `make check-lua` | StyLua, the Lua tests, and `make check-luau` |
-| `make check-rust` | Clippy across both feature sets, and the workspace tests, which include the two checks below |
+| `make check-rust` | Clippy over the test and shipped feature sets, and the workspace tests, which include the two checks below |
 | `make check-definitions` | Generated artifacts |
 | `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
 | `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |

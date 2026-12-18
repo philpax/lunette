@@ -8,10 +8,6 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
-[features]
-# Offscreen Vulkan tests require an explicitly selected software driver.
-graphics-tests = []
-
 [dependencies]
 # The Vulkan surface lunette uses on the device LOVR created.
 # The default features stay on, and `loaded` provides `Entry::load`:
@@ -88,11 +84,14 @@ path = "tests/lua/main.rs"
 harness = false
 
 # LÖVR's graphics state is process-global; one custom trial runs all fixtures serially.
+# The tests require an explicitly selected software Vulkan driver, so `cargo test` leaves
+# them out and `make check-graphics` names them. A target rather than a feature keeps the
+# library's feature set, so the graphics tests share the workspace test build.
 [[test]]
 name = "graphics"
 path = "tests/graphics/main.rs"
 harness = false
-required-features = ["graphics-tests"]
+test = false
 
 [[bench]]
 name = "desktop"
