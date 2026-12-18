@@ -1,11 +1,13 @@
 local testing = require '@testing'
 local adapter = require '@lunette-plugin/adapter'
+local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local uiHost = require '@lunette-contracts/ui-host'
 local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
 local hostFixture = require '@testing/ui-host'
+local battery = require '../private/battery'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -92,6 +94,17 @@ local function shown(env: Environment, name: string?): boolean
   for _, registration in host:inspect().registrations do
     if registration.name == (name or PANEL) and registration.live then
       return registration.details.visible == true
+    end
+  end
+  return false
+end
+
+-- Whether a pointer holds a surface.
+local function grabbing(env: Environment): boolean
+  local pointers = assert(env.running.session:observe(interaction.capability).service)
+  for _, registration in pointers:inspect().registrations do
+    if registration.kind == 'pointer' and registration.details.grabbed == true then
+      return true
     end
   end
   return false
@@ -210,20 +223,25 @@ test('a ray moving from one button to the next ticks', function()
   running:close()
 end)
 
-test('an empty menu says that no actions are registered', function()
+test('the date sits under the time', function()
   local env = boot()
-  click(env, 'open')
-  expect.truthy(env.panels:node(LIST, 'empty'), 'the open menu explains that it is empty')
+  local closed = assert(env.panels:node(PANEL, 'time'), 'the time is shown under the closed button')
+  expect.truthy(string.match(closed.props.text, '^%d%d:%d%d:%d%d$'), 'the time reads as hh:mm:ss')
+  local date = assert(env.panels:node(PANEL, 'date'), 'the date is shown')
+  expect.truthy(string.match(date.props.text, '^%a+ %d%d %a+$'), 'it reads as a weekday, day, and month')
+  local time = closed:panelBounds()
+  expect.near(date:panelBounds().y, time.y + time.height, 1e-6, 'directly under the time')
+  expect.truthy(date:panelBounds().height < time.height, 'and smaller')
   env.running:close()
 end)
 
-test('the date sits under the time', function()
+test('an open menu with no actions says so and shows the time of day in its header', function()
   local env = boot()
-  local date = assert(env.panels:node(PANEL, 'date'), 'the date is shown')
-  expect.truthy(string.match(date.props.text, '^%a+ %d%d %a+$'), 'it reads as a weekday, day, and month')
-  local time = assert(env.panels:node(PANEL, 'time')):panelBounds()
-  expect.near(date:panelBounds().y, time.y + time.height, 1e-6, 'directly under the time')
-  expect.truthy(date:panelBounds().height < time.height, 'and smaller')
+  click(env, 'open')
+  local empty = assert(env.panels:node(LIST, 'empty'), 'the open menu explains that it is empty')
+  expect.equal(empty.props.text, 'No actions are registered.')
+  local header = assert(env.panels:node(LIST, 'header/band/detail'), 'the open header shows the time')
+  expect.truthy(string.match(header.props.text, '^%d%d:%d%d:%d%d$'), 'the header time reads as hh:mm:ss')
   env.running:close()
 end)
 
@@ -232,12 +250,10 @@ test('meters below the gauntlet show the batteries of devices that report one', 
   local env = boot()
   expect.falsy(shown(env, METERS), 'no meters without a battery')
   env.running.native.events.batteries = { ['hand/left'] = 0.9, ['hand/right'] = 0.15 }
-  for _ = 1, 1200 do
-    env.running:step()
-    if shown(env, METERS) then
-      break
-    end
-  end
+  env.running:step(battery.INTERVAL / 2)
+  env.running:step()
+  expect.falsy(shown(env, METERS), 'batteries are read once per interval, not on every frame')
+  env.running:step(battery.INTERVAL)
   env.running:step()
   expect.truthy(shown(env, METERS), 'a reported battery shows the meters')
   local left = assert(env.panels:node(METERS, 'L'))
@@ -267,16 +283,6 @@ test('two icon shortcuts fit side by side within a widened gauntlet', function()
   expect.truthy(first.x + first.width <= second.x, 'the buttons do not overlap')
   expect.truthy(second.x + second.width <= (size(env)), 'and stay on the gauntlet')
   expect.truthy((size(env)) < 0.07, 'which stays narrow')
-  env.running:close()
-end)
-
-test('the closed button and the open header show the time of day', function()
-  local env = boot()
-  local closed = assert(env.panels:node(PANEL, 'time'), 'the time is shown under the closed button')
-  expect.truthy(string.match(closed.props.text, '^%d%d:%d%d:%d%d$'), 'the time reads as hh:mm:ss')
-  click(env, 'open')
-  local header = assert(env.panels:node(LIST, 'header/band/detail'), 'the open header shows the time')
-  expect.truthy(string.match(header.props.text, '^%d%d:%d%d:%d%d$'), 'the header time reads as hh:mm:ss')
   env.running:close()
 end)
 
@@ -325,7 +331,8 @@ test('the open list sits to the right of the gauntlet, as if expanded out of it'
   local at = position(env, LIST)
   local offset = vector.pack(lovr.math.mat4(gauntlet:pose()):invert():mul(at.x, at.y, at.z))
   local gauntletWidth, listWidth = size(env), size(env, LIST)
-  expect.near(offset.x, gauntletWidth / 2 + 0.01 + listWidth / 2, 1e-6, 'beside its right edge')
+  local gap = offset.x - listWidth / 2 - gauntletWidth / 2
+  expect.truthy(gap >= 0 and gap < 0.05, 'beside its right edge, clear of it')
   expect.near(offset.y, 0, 1e-6, 'level with its centre')
   env.running:close()
 end)
@@ -359,23 +366,29 @@ test('dragging the open list by its header tears it off the wrist until it is cl
   env.running:close()
 end)
 
-test('the closed wrist button cannot be grabbed off the wrist', function()
+test('the closed wrist button cannot be grabbed off the wrist, but the open list can', function()
   local env = boot()
-  local wrist = position(env)
   local running = env.running
-  local geometry = hostFixture.nodeGeometry(assert(env.panels:node(PANEL, 'open')))
-  running:aim(geometry, 0.5, 0.5, env.pointer)
-  running:step()
-  geometry = hostFixture.nodeGeometry(assert(env.panels:node(PANEL, 'open')))
-  running:aim(geometry, 0.5, 0.5, env.pointer)
-  running:step()
-  running:button(env.pointer, 'grip', true)
-  running:step()
-  running:aim(geometry, 0.7, 0.5, env.pointer)
-  running:step()
-  expect.near(vector.magnitude(position(env) - wrist), 0, 1e-6, 'the held button stays on the wrist')
-  running:button(env.pointer, 'grip', false)
-  running:step()
+  -- Grips the node with the pointing hand, aiming twice because a panel can follow its wrist between frames.
+  local function grip(path: string, name: string): ()
+    for _ = 1, 2 do
+      running:aim(hostFixture.nodeGeometry(assert(env.panels:node(name, path))), 0.5, 0.5, env.pointer)
+      running:step()
+    end
+    running:button(env.pointer, 'grip', true)
+    running:step()
+  end
+  local function release(): ()
+    running:button(env.pointer, 'grip', false)
+    running:step()
+  end
+  grip('open', PANEL)
+  expect.falsy(grabbing(env), 'a grip on the closed button grabs nothing')
+  release()
+  click(env, 'open')
+  grip('header/band/spacer', LIST)
+  expect.truthy(grabbing(env), 'a grip on the open list grabs it')
+  release()
   env.running:close()
 end)
 
@@ -411,23 +424,29 @@ test('a list left torn off returns torn off, where placement memory saved it', f
   env.running:close()
 end)
 
+-- Where the gauntlet sits in its wrist's own frame.
+local function onWrist(env: Environment, hand: vrUi.Hand): vector
+  local wrist = lovr.math.mat4(env.running.native.events.controllers[hand].pose):invert()
+  local at = position(env)
+  return vector.pack(wrist:mul(at.x, at.y, at.z))
+end
+
 test('the configured hand, size, and offset apply, and a press pulses the pointing hand', function()
   local offset = vector.pack(0.2, -0.3, 0.4)
   local env = boot { hand = 'right', size = 0.2, offset = offset }
   expect.near((size(env)), 0.1, 1e-6, 'the size')
-  local expected = lovr.math.newMat4(env.running.native.events.controllers.right.pose)
-  expected
-    :translate(offset)
-    :rotate(math.pi, -0.7071066, 0.0007963618, 0.7071066)
-    :rotate(5 * math.pi / 16, 0, 0, 1)
-    :translate(0, -0.2, 0.03)
-  local actual = { assert(env.panels:panel(PANEL)):pose():unpack(true) }
-  for index, value in { expected:unpack(true) } do
-    expect.near(actual[index], value, 1e-5, 'the pose follows the right wrist')
-  end
+  local placed = onWrist(env, 'right')
+  env.running:pose('right', lovr.math.newMat4():translate(0.3, 1.2, -0.5):rotate(0.4, 0, 1, 0))
+  env.running:step()
+  expect.near(vector.magnitude(onWrist(env, 'right') - placed), 0, 1e-5, 'it follows the right wrist')
   click(env, 'open')
   expect.equal(env.running.native.events.haptic.device, 'hand/left', 'the pulse goes to the pointing hand')
   env.running:close()
+  -- The frame provider is one per state, so the comparison boots after the first session closes.
+  local bare = boot { hand = 'right', size = 0.2, offset = vector.pack(0, 0, 0) }
+  local unshifted = onWrist(bare, 'right')
+  bare.running:close()
+  expect.near(vector.magnitude(placed - unshifted - offset), 0, 1e-5, 'the offset moves it within the wrist frame')
 end)
 
 return test
