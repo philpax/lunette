@@ -39,7 +39,7 @@ confdir := $(DESTDIR)$(SYSCONFDIR)/xdg/lunette
 export LUNETTE_PREFIX = $(PREFIX)
 export LUNETTE_SYSCONFDIR = $(SYSCONFDIR)
 
-.PHONY: all build run install install-binary install-lua install-config check check-install check-format check-headset check-headset-runtime check-graphics check-rust check-clippy check-test check-definitions check-luau check-luau-annotations check-lua check-stylua clean
+.PHONY: all build run install install-binary install-lua install-config check check-install check-format check-headset check-headset-runtime check-graphics check-rust check-clippy check-test check-definitions check-luau check-lua check-stylua clean
 
 # The generator owns the install list. It omits the testing root.
 install_manifest := $(CARGO) run -p lunette-generate-definitions -- --manifest
@@ -76,7 +76,7 @@ check-codegen:
 	$(CODEGEN_BUILD_DIR)/Luau.UnitTest --test-case='QuaternionConstant*,A64Float4*'
 
 # The standing checks, in the order .github/workflows/ci.yml runs them.
-check: check-format check-install check-headset check-graphics check-rust check-definitions check-luau-annotations check-luau check-codegen check-benchmarks
+check: check-format check-install check-headset check-graphics check-rust check-codegen check-benchmarks
 
 check-install:
 	python3 crates/lunette/tests/fixtures/install.py
@@ -102,10 +102,9 @@ check-format: check-stylua
 check-stylua:
 	stylua --check lua etc/xdg/lunette examples dev crates/lunette/tests/luau_check crates/lunette/tests/graphics/fixtures crates/lunette/benches crates/lunette/src/frame_timing/sampler.luau
 
-# The checks a change confined to Lua, its documentation, or the examples can
-# fail. It is not part of `check`, which runs each of these through its own target.
-check-lua: check-stylua check-luau-annotations check-luau
-	$(CARGO) test -p lunette --test lua --test plugin_dependencies --test luau_check
+# The checks a change confined to Lua, its documentation, or the examples can fail.
+check-lua: check-stylua
+	$(CARGO) test -p lunette --test lua --test luau_check
 
 # Split in two because clippy builds through RUSTC_WORKSPACE_WRAPPER and shares
 # no artifacts with the tests, so CI runs the halves in parallel.
@@ -118,30 +117,19 @@ check-clippy:
 check-frame-trace:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_analyze_frame_trace.py'
 
+# The workspace tests include the generated-file, strict Luau, import boundary,
+# and annotation checks that the focused targets below run alone.
 check-test: check-frame-trace
 	$(CARGO) test --workspace
 
-# Fails when a checked-in generated artifact is stale.
+# Fails when a checked-in generated file is stale. `--workspace` resolves the
+# features `check-test` does, so the two share one build.
 check-definitions:
-	$(CARGO) run -p lunette-generate-definitions -- --check
+	$(CARGO) test --workspace --bin lunette-generate-definitions
 
-# This safe-mode fixture intentionally contains invalid syntax to exercise startup recovery.
-# Find and sort run separately so either failure prevents Cargo from checking a partial list.
-check-luau-annotations: SHELL := /usr/bin/env bash
-check-luau-annotations:
-	@set -eu; \
-	listing=$$(mktemp); \
-	trap 'rm -f "$$listing"' EXIT; \
-	$(FIND) -P lua etc/xdg/lunette examples dev crates -type f -name '*.luau' ! -path 'crates/lunette/tests/fixtures/safe-mode/lunette/main.luau' -print0 > "$$listing"; \
-	LC_ALL=C sort -z -o "$$listing" "$$listing"; \
-	mapfile -d '' -t roots < "$$listing"; \
-	if [ "$${#roots[@]}" -eq 0 ]; then printf '%s\n' 'make: no Luau files found for annotation checking' >&2; exit 1; fi; \
-	$(CARGO) run -p lunette --example check_annotations -- "$${roots[@]}"
-
-# Tests and lua/testing stay out, because they build partial handles and fake
-# natives that strict checking would force them to cast.
+# The strict check, import boundaries, annotation check, and checker fixtures.
 check-luau:
-	$(CARGO) run -p lunette --bin lunette -- check --definitions etc/lunette/definitions.luau $$(find lua/lunette lua/lunette-plugin lua/lunette-contracts lua/lunette-plugins lua/lunette-desktop -type d -name tests -prune -o -type f -name '*.luau' -print | sort) etc/xdg/lunette/main.luau etc/xdg/lunette/conf.luau $$(find examples dev -type d -name tests -prune -o -type f -name '*.luau' -print | sort)
+	$(CARGO) test -p lunette --test luau_check
 
 install: install-binary install-lua install-config
 

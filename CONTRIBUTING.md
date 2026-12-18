@@ -71,7 +71,9 @@ These conventions apply to the Lua tree under `lua/`, the example configurations
 
 ### The Luau static check
 
-`make check-luau` runs the Luau checker against the generated definitions over `lua/lunette`, `lua/lunette-plugin`, `lua/lunette-contracts`, `lua/lunette-plugins`, `lua/lunette-desktop`, the shipped configuration, the configurations under `examples/`, and the development configuration and plugins under `dev/`. It skips every `tests` directory and `lua/testing`. The user-facing `lunette check` command uses the same checker. Session startup does not run the checker.
+`make check-luau` runs the Luau checker against the generated definitions over `lua/lunette`, `lua/lunette-plugin`, `lua/lunette-contracts`, `lua/lunette-plugins`, `lua/lunette-desktop`, the shipped configuration, the configurations under `examples/`, and the development configuration and plugins under `dev/`. It skips every `tests` directory and `lua/testing`. The check is a test in `crates/lunette/tests/luau_check.rs`, so the workspace tests run it too. The user-facing `lunette check` command uses the same checker. Session startup does not run the checker.
+
+The same target parses every Luau file, tests and fixtures included, and requires annotations on function parameters and on functions that return a value.
 
 The checker runs in strict mode. It leaves off the subtyping changes that Luau is still rolling out and that reject valid contracts, which `isRejected` in `crates/lunette-lovr/src/analyze.cpp` lists; a Luau update retries each one. `etc/lunette/definitions.luau` declares the LÖVR runtime. `crates/lunette-generate-definitions` generates it from lovr-docs, so a missing `lovr` field is fixed in the metadata or the generator, not by editing the output. Luau declares the standard functions itself, and the runtime has no `io`, so neither is declared there. Lua modules carry their own service and configuration types. The checker checks those shapes but does not prove that a plugin graph is wired correctly; the plugin runtime validates declarations and providers.
 
@@ -99,7 +101,7 @@ return test
 
 `crates/lunette/tests/lua/` runs the Lua integration suites under `lua/` and `dev/`. [Build and development](docs/development/build-and-development.md#lua-tests) describes the runner. Neither the tests nor `lua/testing` are installed.
 
-`cargo test -p lunette --test plugin_dependencies` checks resolved production imports against the public module boundaries. It reuses the strict checker's Luau parser and Navigator, including examples and development plugins. Workspace tests include this target through `make check-test` and CI. Tests and runner scaffolding are outside this static dependency check; their imports are exercised by the Lua and graphics suites. The check does not validate dynamic loaders, import cycles, or Markdown. Supported boundaries still apply to all callers.
+`make check-luau` also checks resolved production imports against the public module boundaries. The boundary check reads the import graph of the strict check, including examples and development plugins. Tests and runner scaffolding are outside this static dependency check; their imports are exercised by the Lua and graphics suites. The check does not validate dynamic loaders, import cycles, or Markdown. Supported boundaries still apply to all callers.
 
 ### The module roots
 
@@ -213,9 +215,9 @@ The two sections that follow are the Rust template. They apply to Rust code in t
   - `make check-headset`: hardware-free native headset tests through CMake and CTest, including harness failure propagation and missing-runtime cleanup. It builds the shader compiler from the vendored `deps/glslang`.
   - `make check-graphics`: offscreen shader and pixel-readback tests through real LÖVR, with an explicitly selected Mesa lavapipe Vulkan ICD. It opens no window and loads no headset, audio, filesystem, or compositor. [Build and development](docs/development/build-and-development.md#offscreen-graphics-tests) records the software-driver prerequisites.
   - `make check-install`: hardware-free installation tests using real ELF fixtures, fake Cargo, and the Makefile installation rules. It requires Python, a C compiler, and patchelf.
-  - `make check-rust`, which is `make check-clippy` and `make check-test`. Clippy runs over both feature sets; no crate declares default features, so the tests run once. CI runs the two as separate parallel jobs, because clippy builds through `RUSTC_WORKSPACE_WRAPPER` and shares no artifacts with a normal build; in series the workspace would be compiled twice.
+  - `make check-rust`, which is `make check-clippy` and `make check-test`. Clippy runs over both feature sets; no crate declares default features, so the tests run once. CI runs the two as separate parallel jobs, because clippy builds through `RUSTC_WORKSPACE_WRAPPER` and shares no artifacts with a normal build; in series the workspace would be compiled twice. The workspace tests include the two checks below, which run alone for a focused change.
   - `make check-definitions`: regenerates every generated artifact in memory and fails if any differs from the checked-in copy, naming the first differing line. Run `cargo run -p lunette-generate-definitions` and commit the result. It covers `etc/lunette/definitions.luau`, `lua/lunette/init.luau`, and the `.luaurc` files (see [the module roots](#the-module-roots)).
-  - `make check-luau`: the Luau type checker over the shipped Lua roots outside their `tests` directories, the shipped and development configurations, and the examples (see [the static check](#the-luau-static-check)).
+  - `make check-luau`: the Luau type checker over the shipped Lua roots outside their `tests` directories, the shipped and development configurations, and the examples; the import boundaries; and the annotation check (see [the static check](#the-luau-static-check)).
 - Configure clippy's restriction lints in `[workspace.lints.clippy]` in the workspace root's `Cargo.toml`, and opt each crate in with `[lints] workspace = true`:
 
   ```toml

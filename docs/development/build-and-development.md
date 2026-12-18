@@ -44,7 +44,7 @@ Declaration changes belong in native registration or LÖVR metadata/generation. 
 
 ```sh
 cargo run -p lunette-generate-definitions
-make check-definitions check-luau-annotations check-luau
+make check-definitions check-luau
 ```
 
 `lunette --dump-config DIR` writes the embedded configuration and a `.luaurc` naming the selected Lua roots by absolute path. Copying the repository `.luaurc` by hand gives aliases that resolve relative to the wrong directory.
@@ -91,9 +91,10 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 | Command | Purpose and prerequisites |
 |---|---|
 | `make check-format` | Nightly rustfmt and StyLua |
-| `make check-lua` | StyLua, annotation syntax, strict source checks, the Lua tests, the import boundaries, and the checker tests |
-| `make check-rust` | Clippy across both feature sets, and the workspace tests |
-| `make check-definitions check-luau-annotations check-luau` | Generated artifacts, annotation syntax, and strict source checks |
+| `make check-lua` | StyLua, the Lua tests, and `make check-luau` |
+| `make check-rust` | Clippy across both feature sets, and the workspace tests, which include the two checks below |
+| `make check-definitions` | Generated artifacts |
+| `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
 | `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-graphics` | Real LÖVR rendering; Vulkan loader and explicit Mesa lavapipe ICD |
 | `make check-install` | Actual installation rules; Python, C compiler, and patchelf |
@@ -141,14 +142,9 @@ For native stacks, `perf record -e cpu-clock:u --no-inherit --delay=-1 --control
 
 ### Plugin dependency checks
 
-The dependency target checks resolved production imports, including examples and development plugins, against public module boundaries. It reads the strict checker's dependency graph, using the vendored Luau parser and Navigator. The Lua and graphics suites exercise test imports; the installed-root trial loads every installed module without development roots.
+`make check-luau` checks resolved production imports, including examples and development plugins, against public module boundaries. It reads the strict check's dependency graph, using the vendored Luau parser and Navigator. The Lua and graphics suites exercise test imports; the installed-root trial loads every installed module without development roots.
 
-```sh
-cargo test -p lunette --test plugin_dependencies
-cargo test -p lunette --test luau_check
-```
-
-Workspace tests run the dependency target through `make check-test` and CI. It does not replace strict Luau typechecking. Dynamic loader use, test resolution contexts, import cycles, and Markdown validation are outside its scope; it is not a sandbox.
+Workspace tests run the boundary check through `make check-test` and CI. Dynamic loader use, test resolution contexts, import cycles, and Markdown validation are outside its scope; it is not a sandbox.
 
 ### Offscreen graphics tests
 

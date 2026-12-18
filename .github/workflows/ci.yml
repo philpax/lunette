@@ -144,15 +144,6 @@ jobs:
       - run: make check-codegen
         if: matrix.half == 'test'
 
-      - run: make check-definitions
-        if: matrix.half == 'test'
-
-      - run: make check-luau-annotations
-        if: matrix.half == 'test'
-
-      - run: make check-luau
-        if: matrix.half == 'test'
-
   windows:
     name: Windows x64 build and tests
     runs-on: windows-2025

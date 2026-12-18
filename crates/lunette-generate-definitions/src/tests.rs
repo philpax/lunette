@@ -1,4 +1,7 @@
-//! Exercises the vendored emitter with in-memory metadata and output.
+//! Checks the checked-in generated files, and exercises the vendored emitter
+//! with in-memory metadata and output.
+
+use std::{fs, path::Path};
 
 use mlua::{Function, Lua, Table, Value};
 
@@ -6,6 +9,23 @@ use super::{
     CANVAS_METADATA, DRAW_METADATA, GRAPHICS_METHOD_METADATA, extend_canvas_metadata,
     extend_draw_metadata, extend_graphics_method_metadata,
 };
+
+/// `make check-definitions` runs this, so a stale generated file fails CI.
+#[test]
+fn the_checked_in_generated_files_are_current() -> Result<(), Box<dyn std::error::Error>> {
+    // `generate` here is this module's emitter helper, so the generator's own is qualified.
+    let root = super::repository()?;
+    let stale: Vec<String> = super::generate(&root, false)?
+        .iter()
+        .filter_map(|(path, generated)| staleness(&root.join(path), generated))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "{}\nrun `cargo run -p lunette-generate-definitions` and commit the result",
+        stale.join("\n")
+    );
+    Ok(())
+}
 
 #[test]
 fn table_schemas_keep_optional_fields_read_write_splits_and_empty_tables() -> mlua::Result<()> {
@@ -280,4 +300,33 @@ fn emitter() -> mlua::Result<Lua> {
         .eval()?;
     lua.globals().set("emit", generator)?;
     Ok(lua)
+}
+
+/// Describes how a checked-in file differs from its generated output, naming
+/// the first differing line, or `None` when the two match.
+fn staleness(path: &Path, generated: &str) -> Option<String> {
+    let Ok(current) = fs::read_to_string(path) else {
+        return Some(format!("{}: the file is not there", path.display()));
+    };
+    if current == generated {
+        return None;
+    }
+    let difference = current
+        .lines()
+        .zip(generated.lines())
+        .enumerate()
+        .find(|(_, (left, right))| left != right);
+    Some(match difference {
+        Some((index, (holds, wants))) => format!(
+            "{}:{}: the file is stale\n  holds: {holds}\n  wants: {wants}",
+            path.display(),
+            index + 1
+        ),
+        None => format!(
+            "{}: the file is stale, and holds {} lines where the generator writes {}",
+            path.display(),
+            current.lines().count(),
+            generated.lines().count()
+        ),
+    })
 }

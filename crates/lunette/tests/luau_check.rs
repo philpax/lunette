@@ -1,5 +1,8 @@
-//! The Luau checker over the fixtures in `luau_check/`, which one `.luaurc` there gives every
-//! module root. A fixture either checks cleanly or carries one type error on each marked line.
+//! The Luau static checks. The strict check and the import boundaries cover the shipped roots,
+//! the configurations, and the development tree outside `tests` directories; the annotation
+//! check covers every Luau file. The remaining tests run the checker over the fixtures in
+//! `luau_check/`, which one `.luaurc` there gives every module root. A fixture either checks
+//! cleanly or carries one type error on each marked line.
 //!
 //! A line ending in `-- reject.` carries one type error, and a line ending in
 //! `-- reject: <text>.` carries one whose message contains the text. Each fixture module
@@ -8,6 +11,8 @@
 #![expect(clippy::expect_used, reason = "a test fails at the first broken step")]
 
 use std::{
+    collections::BTreeSet,
+    error::Error,
     fs,
     path::{Path, PathBuf},
 };
@@ -15,6 +20,223 @@ use std::{
 use lunette::aliases::{install_manifest, installed_luaurc};
 use lunette_lovr::analyze::{self, Kind, Report, Request};
 use tempfile::TempDir;
+
+/// The strict check is `make check-luau`'s, and `lunette check` runs the same checker. One
+/// check serves both assertions, because the import graph comes from it.
+#[test]
+fn the_source_tree_checks_strictly_and_respects_plugin_ownership() -> Result<(), Box<dyn Error>> {
+    let root = repository().canonicalize()?;
+    let mut directories: Vec<_> = [
+        "lua/lunette",
+        "lua/lunette-plugin",
+        "lua/lunette-contracts",
+        "lua/lunette-plugins",
+        "lua/lunette-desktop",
+        "etc/xdg/lunette",
+        "examples",
+        "dev",
+    ]
+    .into_iter()
+    .map(|path| root.join(path))
+    .collect();
+    let mut sources = BTreeSet::new();
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_symlink() || entry.file_name() == "tests" {
+                continue;
+            }
+            if path.is_dir() {
+                directories.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "luau")
+            {
+                sources.insert(path.canonicalize()?);
+            }
+        }
+    }
+    let request = Request::new(
+        Some(root.join("etc/lunette/definitions.luau")),
+        sources.iter().cloned().collect(),
+    );
+    let report = analyze::check(&request)?;
+    assert!(report.is_clean(), "{}", listed(&report));
+    assert!(
+        report.skipped(&request).is_empty(),
+        "skipped source roots: {:#?}",
+        report.skipped(&request)
+    );
+    let mut leaves = BTreeSet::new();
+    for source in &sources {
+        let path = source.strip_prefix(&root)?;
+        if path.starts_with("lua/lunette-plugins") && path.ends_with("init.luau") {
+            leaves.insert(path.with_file_name(""));
+        }
+    }
+    for edge in report.dependencies {
+        let source = edge.source.canonicalize()?;
+        let target = edge.target.canonicalize()?;
+        let source = source.strip_prefix(&root)?;
+        let target = target.strip_prefix(&root)?;
+        assert!(
+            allowed(&leaves, source, target),
+            "unsupported production import: {source:?} -> {target:?}"
+        );
+    }
+    Ok(())
+}
+
+fn allowed(leaves: &BTreeSet<PathBuf>, source: &Path, target: &Path) -> bool {
+    let source_owner = leaves.iter().find(|owner| source.starts_with(owner));
+    let target_owner = leaves.iter().find(|owner| target.starts_with(owner));
+    let shipped = source.starts_with("lua") || source.starts_with("etc/xdg/lunette");
+    if target.components().any(|part| part.as_os_str() == "tests")
+        || shipped && (target.starts_with("dev") || target.starts_with("lua/testing"))
+    {
+        return false;
+    }
+    let neutral = ["lua/lunette", "lua/lunette-plugin", "lua/lunette-contracts"]
+        .iter()
+        .any(|root| source.starts_with(root));
+    let plugin_source = source.starts_with("lua/lunette-plugins");
+    let library = plugin_source && source_owner.is_none();
+    if neutral && target.starts_with("lua/lunette-plugins")
+        || (neutral || plugin_source) && target.starts_with("lua/lunette-desktop")
+        || library && target_owner.is_some()
+    {
+        return false;
+    }
+    let Some(owner) = target_owner else {
+        return !target.starts_with("lua/lunette-plugins")
+            || [
+                "lua/lunette-plugins/diagnostics/protected-call.luau",
+                "lua/lunette-plugins/diagnostics/desktop-logging.luau",
+                "lua/lunette-plugins/graphics/pass-state.luau",
+                "lua/lunette-plugins/graphics/client-pixels.luau",
+                "lua/lunette-plugins/graphics/curved-surface.luau",
+                "lua/lunette-plugins/graphics/rounded-geometry.luau",
+                "lua/lunette-plugins/graphics/rounded-drawing.luau",
+                "lua/lunette-plugins/registration/listeners.luau",
+                "lua/lunette-plugins/registration/registry.luau",
+                "lua/lunette-plugins/lifecycle/cleanup.luau",
+                "lua/lunette-plugins/interaction/picking.luau",
+                "lua/lunette-plugins/menu/toggle.luau",
+                "lua/lunette-plugins/storage/saved-settings.luau",
+                "lua/lunette-plugins/storage/versioned-file.luau",
+            ]
+            .iter()
+            .any(|export| target == Path::new(export));
+    };
+    if source_owner == Some(owner) {
+        return true;
+    }
+    matches!(
+        target.strip_prefix(owner).ok().and_then(Path::to_str),
+        Some("init.luau" | "config.luau")
+    ) || target == Path::new("lua/lunette-plugins/layout/arc/geometry.luau")
+}
+
+#[test]
+fn ownership_rejects_unknown_exports_and_shared_implementation_imports() {
+    let keyboard = Path::new("lua/lunette-plugins/input/keyboard");
+    let other = Path::new("lua/lunette-plugins/input/display/init.luau");
+    let arc = Path::new("lua/lunette-plugins/layout/arc");
+    let leaves = BTreeSet::from([
+        keyboard.to_path_buf(),
+        arc.to_path_buf(),
+        other.with_file_name(""),
+    ]);
+    let permits = |source: &Path, module: &str| allowed(&leaves, source, &keyboard.join(module));
+    assert!(allowed(&leaves, other, &arc.join("geometry.luau")));
+    assert!(permits(&keyboard.join("init.luau"), "private/rows.luau"));
+    assert!(!permits(other, "private/rows.luau"));
+    assert!(!permits(other, "undocumented.luau"));
+    let contract = Path::new("lua/lunette-contracts/keyboard.luau");
+    let library = Path::new("lua/lunette-plugins/input/library.luau");
+    assert!(!permits(contract, "init.luau"));
+    assert!(!permits(library, "init.luau"));
+    assert!(!allowed(&leaves, other, Path::new("lua/testing/init.luau")));
+    assert!(allowed(
+        &leaves,
+        other,
+        Path::new("lua/lunette-plugins/graphics/pass-state.luau")
+    ));
+    assert!(!allowed(
+        &leaves,
+        other,
+        Path::new("lua/lunette-plugins/graphics/undocumented.luau")
+    ));
+    assert!(allowed(
+        &leaves,
+        other,
+        Path::new("lua/lunette-plugins/graphics/curved-surface.luau")
+    ));
+    assert!(!permits(
+        Path::new("lua/lunette-plugin/adapter.luau"),
+        "init.luau"
+    ));
+    assert!(!permits(Path::new("lua/lunette/init.luau"), "init.luau"));
+    assert!(!allowed(
+        &leaves,
+        &keyboard.join("init.luau"),
+        Path::new("lua/lunette-desktop/init.luau")
+    ));
+}
+
+/// Every Luau file, tests and fixtures included, annotates its parameters and value returns.
+#[test]
+fn every_luau_file_annotates_its_functions() -> Result<(), Box<dyn Error>> {
+    let root = repository().canonicalize()?;
+    // This fixture holds invalid syntax on purpose, to exercise startup recovery.
+    let invalid = root.join("crates/lunette/tests/fixtures/safe-mode/lunette/main.luau");
+    let mut files = Vec::new();
+    for directory in ["lua", "etc/xdg/lunette", "examples", "dev", "crates"] {
+        luau_files(&root.join(directory), &mut files)?;
+    }
+    files.retain(|file| *file != invalid);
+    files.sort();
+    let request = Request::new(None, files);
+    let report = analyze::check_annotations(&request.roots)?;
+    assert!(!report.checked.is_empty(), "no Luau files were found");
+    assert!(report.is_clean(), "{}", listed(&report));
+    assert!(
+        report.skipped(&request).is_empty(),
+        "files not parsed: {:#?}",
+        report.skipped(&request)
+    );
+    Ok(())
+}
+
+/// Collects the `.luau` files under `directory`, without following symbolic links.
+fn luau_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            luau_files(&path, files)?;
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "luau")
+        {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// One diagnostic per line, as the checker reports them.
+fn listed(report: &Report) -> String {
+    report
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 #[test]
 fn clean_fixtures_check_without_diagnostics() {
@@ -24,6 +246,7 @@ fn clean_fixtures_check_without_diagnostics() {
             "luau_check/authoring/contracts_positive.luau",
             "luau_check/schema/positive.luau",
             "luau_check/native/positive.luau",
+            "luau_check/native/audio_positive.luau",
             "fixtures/require-relative/lunette/main.luau",
         ]
         .into_iter()
@@ -53,23 +276,10 @@ fn native_api_misuse_is_rejected() {
     assert_rejections("luau_check/native/negative.luau");
 }
 
+/// Native audio declarations satisfy the neutral contract and keep their read-only shapes.
 #[test]
-fn audio_api_positive_and_negative_shapes() {
-    let tree = TempDir::with_prefix("lunette-audio-check-").expect("temporary checker tree");
-    copy(&repository().join("lua"), &tree.path().join("lua"));
-    fs::write(
-        tree.path().join("lua/lunette/init.luau"),
-        lunette::lua::declarations::render(),
-    )
-    .expect("current native declarations");
-    fs::write(tree.path().join(".luaurc"), installed_luaurc("./lua")).expect("checker aliases");
-    let positive = tree.path().join("audio_positive.luau");
-    let negative = tree.path().join("audio_negative.luau");
-    copy(&fixture("luau_check/native/audio_positive.luau"), &positive);
-    copy(&fixture("luau_check/native/audio_negative.luau"), &negative);
-    let report = check(vec![positive]);
-    assert!(report.diagnostics.is_empty(), "{:#?}", report.diagnostics);
-    assert_rejections(negative.to_str().expect("the temporary path is UTF-8"));
+fn audio_api_misuse_is_rejected() {
+    assert_rejections("luau_check/native/audio_negative.luau");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! The driver runs lovr-docs' aggregator and Luau generator against pinned
 //! metadata with the Luau embedded in LÖVR. It supplies the filesystem and
 //! runtime globals those scripts require. Generated definitions include the
-//! native API declarations and module aliases. `--check` compares generated
+//! native API declarations and module aliases. A unit test compares generated
 //! output with checked-in files and reports the first differing line.
 
 use std::{
@@ -90,12 +90,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let checking = arguments.iter().any(|argument| argument == "--check");
-
     let native_only = arguments.iter().any(|argument| argument == "--native-only");
-    match run(checking, native_only) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+    match run(native_only) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error}");
             ExitCode::FAILURE
@@ -103,16 +100,30 @@ fn main() -> ExitCode {
     }
 }
 
-/// Generates the output files and writes them or compares them with checked-in files.
-fn run(checking: bool, native_only: bool) -> Result<bool, Box<dyn std::error::Error>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let root = root.canonicalize()?;
+fn run(native_only: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let root = repository()?;
+    write(&root, &generate(&root, native_only)?)
+}
+
+/// The repository root that generated paths are relative to.
+fn repository() -> std::io::Result<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+}
+
+/// Generates every output file, or only the native module declarations, with
+/// its path relative to `root`.
+fn generate(
+    root: &Path,
+    native_only: bool,
+) -> Result<Vec<(PathBuf, String)>, Box<dyn std::error::Error>> {
     let native = (
         PathBuf::from(MODULE_DECLARATIONS),
         lunette::lua::declarations::render(),
     );
     if native_only {
-        return finish(&root, &[native], checking);
+        return Ok(vec![native]);
     }
 
     let lua = Lua::new();
@@ -141,36 +152,17 @@ fn run(checking: bool, native_only: bool) -> Result<bool, Box<dyn std::error::Er
             .iter()
             .map(|(path, root, render)| (PathBuf::from(path), render(root))),
     );
-    for example in examples(&root)? {
+    for example in examples(root)? {
         generated.push((
             example.join(".luaurc"),
             lunette::aliases::installed_luaurc("../../lua"),
         ));
     }
 
-    finish(&root, &generated, checking)
+    Ok(generated)
 }
 
-fn finish(
-    root: &Path,
-    generated: &[(PathBuf, String)],
-    checking: bool,
-) -> Result<bool, Box<dyn std::error::Error>> {
-    if checking {
-        let mut current = true;
-        for (path, contents) in generated {
-            current &= compare(&root.join(path), contents)?;
-        }
-
-        if current {
-            info!("the generated definitions are up to date");
-        } else {
-            error!("run `cargo run -p lunette-generate-definitions` and commit the result");
-        }
-
-        return Ok(current);
-    }
-
+fn write(root: &Path, generated: &[(PathBuf, String)]) -> Result<(), Box<dyn std::error::Error>> {
     for (path, contents) in generated {
         let path = root.join(path);
         if let Some(directory) = path.parent() {
@@ -180,7 +172,7 @@ fn finish(
         info!(path = %path.display(), bytes = contents.len(), "wrote");
     }
 
-    Ok(true)
+    Ok(())
 }
 
 /// The example configuration directories, relative to the repository root, in name order.
@@ -194,42 +186,6 @@ fn examples(root: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     }
     examples.sort();
     Ok(examples)
-}
-
-/// Compares generated output with a checked-in file and reports the first difference.
-fn compare(path: &Path, generated: &str) -> Result<bool, Box<dyn std::error::Error>> {
-    let Ok(current) = fs::read_to_string(path) else {
-        error!(path = %path.display(), "the file is not there");
-        return Ok(false);
-    };
-
-    if current == generated {
-        return Ok(true);
-    }
-
-    let difference = current
-        .lines()
-        .zip(generated.lines())
-        .enumerate()
-        .find(|(_, (left, right))| left != right);
-
-    match difference {
-        Some((index, (current_line, generated_line))) => error!(
-            path = %path.display(),
-            line = index + 1,
-            holds = current_line,
-            wants = generated_line,
-            "the file is stale"
-        ),
-        None => error!(
-            path = %path.display(),
-            holds = current.lines().count(),
-            wants = generated.lines().count(),
-            "the file is stale, and the two differ in length"
-        ),
-    }
-
-    Ok(false)
 }
 
 /// Provides the small `lovr` surface the generator uses:

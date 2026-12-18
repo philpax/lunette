@@ -63,7 +63,7 @@ Work happens on a dedicated branch, never on the current branch:
 2. Create the branch from the current `HEAD`: `git switch -c feat/panel-properties`.
 3. Keep the branch local unless the operator asks to push. Never force-push, amend a commit created by someone else, or bypass hooks.
 4. Commit in coherent slices after each phase, with the tests and docs that cover that slice in the same commit. Do not squash the work into one commit at the end.
-5. Each commit should leave its targeted checks green: `make check-luau`, `make check-luau-annotations`, the relevant `cargo test -p lunette --test lua` suites, and `make check-format`. `make check` is the final gate; cross-phase fixes become follow-up commits, not history rewrites.
+5. Each commit should leave its targeted checks green: `make check-luau`, the relevant `cargo test -p lunette --test lua` suites, and `make check-format`. `make check` is the final gate; cross-phase fixes become follow-up commits, not history rewrites.
 6. If generated declarations change (none expected), run `cargo run -p lunette-generate-definitions` and commit the result with the change that caused it.
 7. Commit subjects are short, imperative, and sentence case, for example `Add shared panel properties`, `Add content-only input lock`, `Add the panel properties store`. The body states why, and names the persistence/version decisions when the commit touches them.
 
@@ -109,8 +109,8 @@ Add an optional final `git log --oneline` review to confirm the slices are coher
    - `halfAngle(width, curve)` and `limit(width, curve)` as the single shared clamp.
    - `toPanel`, `ray`, and `frame`/`localRay` for a panel pose, width, height, curve, axis, and scale; the native adapters pass scale 1, the toolkit adapters pass the panel zoom.
    - The native panels use the positive-vertical subset; the toolkit host uses signed and tilted. The shared module is a pure library, not a contract.
-   - Add `graphics/curved-surface.luau` to the shared-module allowlist in `crates/lunette/tests/plugin_dependencies.rs`; document it in `lua/lunette-plugins/graphics/README.md` (the plugins README table is for removed-path migration, not new modules).
-   - `cargo test -p lunette --test plugin_dependencies` is part of the gate.
+   - Add `graphics/curved-surface.luau` to the shared-module allowlist in `crates/lunette/tests/luau_check.rs`; document it in `lua/lunette-plugins/graphics/README.md` (the plugins README table is for removed-path migration, not new modules).
+   - `make check-luau` is part of the gate.
 3. Refactor:
    - `panels/service/private/shape.luau` uses `curved-surface` for hit and half-angle/limit; its mesh builders (`arc`, `rounded`, `mapTriangles`, `SEGMENTS`) stay in the native module and keep CPU mesh generation. It has no frame maths.
    - `ui/host/private/shape.luau` uses `curved-surface` for curvature, ray/hit, frame, and local ray; its renderer keeps its shader path.
@@ -359,7 +359,7 @@ Add an optional final `git log --oneline` review to confirm the slices are coher
 
 ### Phase 10: Validation
 
-- `make check`, plus `cargo test -p lunette --test plugin_dependencies` and `make check-test` explicitly (the shared-module allowlist and the workspace tests).
+- `make check`, plus `make check-luau` and `make check-test` explicitly (the shared-module allowlist and the workspace tests).
 - Final branch check: `git status --short` is clean, `git branch --show-current` is `feat/panel-properties`, and `git log --oneline <base>..HEAD` shows the per-slice commits. Fix check failures in follow-up commits, not amends.
 - Manual headset or `make run`: open Settings on a native titlebar and a toolkit panel; use the gear, I/T locks, toggles, bend/axis; confirm native content lock leaves the titlebar usable and toolkit input lock leaves the header/Settings usable; confirm transform lock stops grip, titlebar drag, and resize while owner placement works; restart and confirm all properties restore; check layer and scene paths and the monitor.
 

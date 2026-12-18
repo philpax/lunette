@@ -228,7 +228,7 @@ Tests:
 
 Documentation is listed under Documentation Strategy.
 
-Run `make check-luau`, `make check-luau-annotations`, `make check-format`, `make check-definitions`, `cargo test -p lunette --test plugin_dependencies`, all Lua suites, `cargo clippy --workspace --all-targets -- -D warnings` for both feature sets, and the `make check` targets. The graphics and benchmark targets need the explicit Mesa lavapipe `VK_DRIVER_FILES`, as recorded in the build guide. The headset check remains manual.
+Run `make check-luau`, `make check-format`, `make check-definitions`, all Lua suites, `make check-clippy`, and the `make check` targets. The graphics and benchmark targets need the explicit Mesa lavapipe `VK_DRIVER_FILES`, as recorded in the build guide. The headset check remains manual.
 
 ### Version control
 
