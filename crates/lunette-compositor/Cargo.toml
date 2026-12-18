@@ -55,3 +55,7 @@ test-fakes = []
 # Cargo compiles the library without its test-only modules.
 lunette-compositor = { path = ".", features = ["test-fakes"] }
 pretty_assertions.workspace = true
+
+# The vendored WayVR code keeps upstream's style, so the crate does not inherit
+# the workspace lints.
+[lints]
