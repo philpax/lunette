@@ -99,22 +99,10 @@ jobs:
             libwayland-dev wayland-protocols \
             libopenxr-dev
 
-      # Cargo compares mtimes, and a checkout's are newer than the cached
-      # artifacts. git-restore-mtime stamps nothing on git 2.50 and later.
-      # A file takes the time its change reached the first-parent history, so
-      # a merged branch's older commits cannot date it before a cached build.
+      # Cargo and CMake compare mtimes, and a checkout's are newer than the
+      # cached artifacts.
       - name: Date the tree from its commits
-        run: |
-          git -c core.quotePath=false log --first-parent --diff-merges=first-parent --pretty=format:@%ct --name-only |
-            awk '/^@/ { stamp = substr($0, 2); next }
-                 NF && !seen[$0]++ { print stamp "\t" $0 }' |
-            while IFS=$'\t' read -r stamp path; do
-              if [ -e "$path" ]; then touch -h -d "@$stamp" -- "$path"; fi
-            done
-          git submodule foreach --recursive --quiet '
-            stamp=$(git show -s --format=%ct HEAD)
-            find . -type f -not -path "./.git/*" -exec touch -h -d "@$stamp" {} +
-          '
+        run: bash .github/scripts/date-tree.sh
 
       - name: Make the runtime directories
         run: mkdir -p .runtime .state && chmod 700 .runtime
@@ -157,6 +145,9 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The dating step reads the history.
+          fetch-depth: 0
 
       # Shallow, as in the build job; the build reads no submodule history.
       - name: Check out the submodules
@@ -205,6 +196,28 @@ jobs:
           rustup toolchain install $toolchain --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+
+      # As in the build job, so the cache's LÖVR build and workspace crates
+      # stay fresh.
+      - name: Date the tree from its commits
+        shell: bash
+        run: bash .github/scripts/date-tree.sh
+
+      # rust-cache joins the target directory onto the workspace's path.
+      - name: Locate the target directory for the cache
+        shell: pwsh
+        run: |
+          $relative = [System.IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $env:CARGO_TARGET_DIR)
+          "CACHE_WORKSPACES=. -> $relative" >> $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1
+          key: windows
+          workspaces: ${{ env.CACHE_WORKSPACES }}
+          cache-all-crates: true
+          cache-workspace-crates: true
+          cache-on-failure: true
 
       - name: Build the Windows host and tools
         shell: pwsh
