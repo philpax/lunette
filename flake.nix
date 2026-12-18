@@ -45,6 +45,9 @@
 
             nativeBuildInputs = with pkgs; [
               cmake
+              # The LÖVR build uses Ninja when it is installed, which compiles
+              # Luau's slowest sources sooner than the Makefile generator.
+              ninja
               pkg-config
               python3Minimal
               patchelf

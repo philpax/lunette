@@ -7,10 +7,13 @@
 use std::{
     env,
     error::Error,
-    ffi::OsString,
-    fmt, io,
+    ffi::{OsStr, OsString},
+    fmt,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
+    time::SystemTime,
 };
 
 /// The LÖVR compile definitions that apply in the default configuration,
@@ -66,8 +69,24 @@ fn build() -> Result<(), BuildError> {
     let shim = manifest_dir.join("src/analyze.cpp");
     println!("cargo::rerun-if-changed={}", shim.display());
     println!("cargo::rerun-if-changed=src/analyze_navigation.h");
+    let glslang_flags = manifest_dir.join("cmake/glslang.cmake");
+    println!("cargo::rerun-if-changed={}", glslang_flags.display());
 
-    let cmake_out = build_lovr(&lovr_dir, &shim, windows);
+    println!("cargo::rerun-if-env-changed=CMAKE_GENERATOR");
+    let generator = generator();
+    let build_dir = shared_build_dir(&out_dir, generator.as_deref())?;
+    // Held until the build script exits, so a second build script waits for
+    // the first to finish with the directory.
+    let _lock = lock_build_dir(&build_dir)?;
+    let lovr = Lovr {
+        source: &lovr_dir,
+        shim: &shim,
+        glslang_flags: &glslang_flags,
+        build_dir: &build_dir,
+        generator: generator.as_deref(),
+        windows,
+    };
+    let cmake_out = build_lovr(&lovr)?;
     let lovr_build = find_lovr_build(&cmake_out, windows)?;
     if !windows {
         // The shim's Luau references require its link directives before liblovr.so.
@@ -151,13 +170,132 @@ fn is_generated_header(path: &Path) -> bool {
             .is_some()
 }
 
-/// Configures and builds LÖVR, returning the cmake output directory.
+/// The directory LÖVR builds in, shared by every build script run with the
+/// same target, profile, and CMake generator.
+///
+/// Clippy builds the workspace through `RUSTC_WORKSPACE_WRAPPER`, which gives
+/// this build script a separate `OUT_DIR` from a test build's. A build in
+/// `OUT_DIR` would therefore compile LÖVR once for each. The directory sits two
+/// levels above `OUT_DIR`, beside the build script's other runs, in both of
+/// Cargo's build directory layouts. Its name is a hash of the configuration,
+/// because Windows limits the length of the object paths below it.
+fn shared_build_dir(out_dir: &Path, generator: Option<&OsStr>) -> Result<PathBuf, BuildError> {
+    let parent =
+        out_dir
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| BuildError::BuildDirectory {
+                path: out_dir.to_path_buf(),
+                cause: io::Error::other("OUT_DIR has no directory two levels above it"),
+            })?;
+    let mut configuration = Vec::new();
+    for variable in ["TARGET", "PROFILE", "OPT_LEVEL", "DEBUG"] {
+        configuration.push(required_var(variable)?);
+    }
+    // CMake refuses a build directory another generator configured.
+    configuration.push(generator.map_or_else(OsString::new, OsStr::to_os_string));
+    let directory = parent.join(format!("lovr-{:016x}", fnv1a(&configuration)));
+    fs::create_dir_all(&directory).map_err(|cause| BuildError::BuildDirectory {
+        path: directory.clone(),
+        cause,
+    })?;
+    watch_build_dir(&directory)?;
+    Ok(directory)
+}
+
+/// Makes Cargo rerun this script when the shared build directory is removed,
+/// because Cargo does not track a directory outside `OUT_DIR`.
+///
+/// The script watches a marker that dates from the epoch. Cargo reruns a script
+/// when a watched file is newer than its last run, and every run relinks the
+/// library, so a watch on the library or on a file this run wrote would rerun
+/// the script on every build.
+fn watch_build_dir(directory: &Path) -> Result<(), BuildError> {
+    let marker = directory.join(".lunette-build");
+    let error = |cause| BuildError::BuildDirectory {
+        path: marker.clone(),
+        cause,
+    };
+    if !marker.try_exists().map_err(error)? {
+        File::create(&marker)
+            .and_then(|file| file.set_modified(SystemTime::UNIX_EPOCH))
+            .map_err(error)?;
+    }
+    println!("cargo::rerun-if-changed={}", marker.display());
+    Ok(())
+}
+
+/// A 64-bit FNV-1a hash, which stays the same across Rust releases.
+fn fnv1a(parts: &[OsString]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for byte in part.as_encoded_bytes().iter().chain([&0]) {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// Takes the shared build directory's lock, waiting while another build
+/// script holds it. Two CMake builds in one directory would corrupt it, and
+/// LÖVR's build also writes generated headers into its source tree.
+fn lock_build_dir(directory: &Path) -> Result<File, BuildError> {
+    let path = directory.join(".lunette-lock");
+    let file = File::create(&path).map_err(|cause| BuildError::BuildDirectory {
+        path: path.clone(),
+        cause,
+    })?;
+    file.lock()
+        .map_err(|cause| BuildError::BuildDirectory { path, cause })?;
+    Ok(file)
+}
+
+/// The CMake generator: the caller's `CMAKE_GENERATOR`, or Ninja when it is on
+/// the `PATH`.
+///
+/// Ninja compiles a library's sources before the libraries it links are built,
+/// and the Makefile generator does not. Luau's analysis library holds the
+/// slowest sources, and with Ninja they start about 17 s sooner.
+fn generator() -> Option<OsString> {
+    env::var_os("CMAKE_GENERATOR").or_else(|| {
+        let ninja = if cfg!(windows) { "ninja.exe" } else { "ninja" };
+        let paths = env::var_os("PATH")?;
+        env::split_paths(&paths)
+            .any(|directory| directory.join(ninja).is_file())
+            .then(|| OsString::from("Ninja"))
+    })
+}
+
+/// What the LÖVR build reads.
+struct Lovr<'a> {
+    source: &'a Path,
+    shim: &'a Path,
+    glslang_flags: &'a Path,
+    build_dir: &'a Path,
+    generator: Option<&'a OsStr>,
+    windows: bool,
+}
+
+/// Configures and builds LÖVR in the shared build directory, returning the
+/// cmake output directory.
 ///
 /// The build targets `all`, not `install`, because phonon's install rule
 /// expects a `.dbg` file that a shared build does not produce.
-fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
+fn build_lovr(lovr: &Lovr<'_>) -> Result<PathBuf, BuildError> {
+    let Lovr {
+        source: lovr_dir,
+        shim,
+        glslang_flags,
+        build_dir,
+        generator,
+        windows,
+    } = *lovr;
     let configure = || {
         let mut config = cmake::Config::new(lovr_dir);
+        config.out_dir(build_dir);
+        if let Some(generator) = generator {
+            config.generator(generator);
+        }
         // mlua links the Lua C API from `liblovr.so`, and `lunette check` runs
         // the type checker from it.
         config
@@ -194,7 +332,8 @@ fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
             // fortification, so elsewhere the Luau interpreter and type checker would
             // run several times slower than in the devshell. Assertions stay on.
             .define("CMAKE_C_FLAGS_DEBUG", "-g -O2")
-            .define("CMAKE_CXX_FLAGS_DEBUG", "-g -O2");
+            .define("CMAKE_CXX_FLAGS_DEBUG", "-g -O2")
+            .define("CMAKE_PROJECT_glslang_INCLUDE", glslang_flags);
         config
     };
 
@@ -203,10 +342,22 @@ fn build_lovr(lovr_dir: &Path, shim: &Path, windows: bool) -> PathBuf {
     // `move_files` declares no dependency on the libraries it copies, so a
     // parallel build can run it too early. A custom target is always out of
     // date, so building it again afterwards makes the staged tree
-    // deterministic.
-    configure().build_target("move_files").build();
+    // deterministic. The build is configured, so CMake builds the target
+    // without configuring again.
+    let cmake = env::var_os("CMAKE").unwrap_or_else(|| OsString::from("cmake"));
+    let status = Command::new(cmake)
+        .arg("--build")
+        .arg(cmake_out.join("build"))
+        .args(["--target", "move_files"])
+        .status()
+        .map_err(BuildError::StageFiles)?;
+    if !status.success() {
+        return Err(BuildError::StageFiles(io::Error::other(format!(
+            "cmake exited with {status}"
+        ))));
+    }
 
-    cmake_out
+    Ok(cmake_out)
 }
 
 /// Emits the search paths, the libraries, and the rpath entries LÖVR needs.
@@ -540,6 +691,11 @@ enum BuildError {
         destination: PathBuf,
         cause: io::Error,
     },
+    BuildDirectory {
+        path: PathBuf,
+        cause: io::Error,
+    },
+    StageFiles(io::Error),
 }
 
 impl fmt::Display for BuildError {
@@ -589,6 +745,14 @@ impl fmt::Display for BuildError {
                 destination,
                 cause: _,
             } => write!(f, "could not write {}", destination.display()),
+            Self::BuildDirectory { path, cause: _ } => {
+                write!(
+                    f,
+                    "could not prepare the shared build at {}",
+                    path.display()
+                )
+            }
+            Self::StageFiles(_) => write!(f, "could not stage the libraries LÖVR loads"),
         }
     }
 }
@@ -599,7 +763,9 @@ impl Error for BuildError {
             Self::Canonicalize { cause, .. }
             | Self::CopyBootScript { cause, .. }
             | Self::ReadDirectory { cause, .. }
-            | Self::WriteBindings { cause, .. } => Some(cause),
+            | Self::WriteBindings { cause, .. }
+            | Self::BuildDirectory { cause, .. }
+            | Self::StageFiles(cause) => Some(cause),
             Self::GenerateBindings(cause) => Some(cause),
             Self::MissingVariable(_) | Self::LocateLibrary { .. } | Self::LibraryAtRoot => None,
         }

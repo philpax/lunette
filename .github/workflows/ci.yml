@@ -89,7 +89,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            cmake pkg-config python3 patchelf glslang-tools \
+            cmake ninja-build pkg-config python3 patchelf glslang-tools \
             libclang-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libxcb1-dev libxext-dev libxkbcommon-dev \
@@ -126,8 +126,8 @@ jobs:
           prefix-key: v1
           key: ${{ matrix.half }}
           cache-all-crates: true
-          # LÖVR is built into crates/lunette-lovr's OUT_DIR, which is not
-          # cheap to rebuild.
+          # LÖVR is built beside crates/lunette-lovr's build script runs,
+          # which is not cheap to rebuild.
           cache-workspace-crates: true
           # Iterating on a red CI otherwise recompiles everything.
           cache-on-failure: true
@@ -215,8 +215,11 @@ jobs:
               $_.reason -eq 'build-script-executed' -and $_.package_id -match '/lunette-lovr#'
           })
           if ($lovr.Count -ne 1) { throw 'Could not identify the LÖVR build output from Cargo.' }
-          $dll = Get-ChildItem -LiteralPath $lovr[0].out_dir -Recurse -File -Filter 'liblovr.dll'
-          if (@($dll).Count -ne 1) { throw 'Expected one built liblovr.dll.' }
+          # LÖVR builds outside the build script's OUT_DIR, in the directories
+          # it adds to the library search path.
+          $directories = @($lovr[0].linked_paths | ForEach-Object { $_ -replace '^[a-z-]+=', '' } | Sort-Object -Unique)
+          $dll = @($directories | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter 'liblovr.dll' })
+          if ($dll.Count -ne 1) { throw 'Expected one built liblovr.dll.' }
           $dll.DirectoryName >> $env:GITHUB_PATH
           "LUNETTE_LOVR_DIR=$($dll.DirectoryName)" >> $env:GITHUB_ENV
 

@@ -17,6 +17,10 @@ concurrency:
 permissions:
   contents: read
 
+# Ninja starts a library's sources before the libraries it links are built.
+env:
+  CMAKE_GENERATOR: Ninja
+
 jobs:
   native:
     runs-on: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            cmake pkg-config python3 glslang-tools \
+            cmake ninja-build pkg-config python3 glslang-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libxcb1-dev libxext-dev libxkbcommon-dev \
             libx11-xcb-dev libxcb-xinput-dev libxcb-xkb-dev libxkbcommon-x11-dev \

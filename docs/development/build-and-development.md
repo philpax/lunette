@@ -2,7 +2,7 @@
 
 ## Building
 
-A recursive checkout is required for LÖVR and its nested dependencies. The development shell supplies Rust, nightly rustfmt, cargo-nextest, a C/C++ toolchain, CMake, bindgen/libclang, StyLua, Python, patchelf, and native Vulkan, Wayland, PipeWire, D-Bus, XKB, and OpenXR libraries. [The Makefile](../../Makefile) owns build, installation, and check commands.
+A recursive checkout is required for LÖVR and its nested dependencies. The development shell supplies Rust, nightly rustfmt, cargo-nextest, a C/C++ toolchain, CMake, Ninja, bindgen/libclang, StyLua, Python, patchelf, and native Vulkan, Wayland, PipeWire, D-Bus, XKB, and OpenXR libraries. [The Makefile](../../Makefile) owns build, installation, and check commands.
 
 ```sh
 git submodule update --init --recursive
@@ -12,7 +12,7 @@ make check-clippy
 
 Iterate in debug; use release for packaging or measurements. Bare Cargo commands select the main crate, not every workspace member.
 
-LÖVR builds as `liblovr.so` with Luau and checker support. mlua resolves the Lua API from that library rather than linking another interpreter. The binary and library need separate rpaths for transitive shared dependencies. Static LÖVR would still need shared third-party libraries and would not eliminate packaging work. `crates/lunette-lovr/build.rs` owns CMake options, build-input watches, and bindgen setup.
+LÖVR builds as `liblovr.so` with Luau and checker support. mlua resolves the Lua API from that library rather than linking another interpreter. The binary and library need separate rpaths for transitive shared dependencies. Static LÖVR would still need shared third-party libraries and would not eliminate packaging work. `crates/lunette-lovr/build.rs` owns CMake options, build-input watches, and bindgen setup. LÖVR builds once per target and profile in a directory beside the build script's runs, which test and clippy builds share; clippy's wrapper would otherwise give it a second build. The build uses Ninja when it is on the `PATH`, and glslang builds at `-O1` in debug, because its generated parser is the slowest source in the build.
 
 ### Windows
 
