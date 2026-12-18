@@ -91,9 +91,12 @@ check-clippy:
 	$(CARGO) clippy --workspace --lib --bins -- -D warnings
 
 # The workspace tests include the generated-file, strict Luau, import boundary,
-# and annotation checks that the focused targets below run alone.
+# and annotation checks that the focused targets below run alone. nextest runs
+# the tests of every binary in one pool, where `cargo test` runs the binaries
+# one after another; it does not run doctests.
 check-test: check-frame-trace
-	$(CARGO) test --workspace
+	$(CARGO) nextest run --workspace --no-fail-fast
+	$(CARGO) test --workspace --doc
 
 check-frame-trace:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_analyze_frame_trace.py'
@@ -101,15 +104,15 @@ check-frame-trace:
 # Fails when a checked-in generated file is stale. `--workspace` resolves the
 # features `check-test` does, so the two share one build.
 check-definitions:
-	$(CARGO) test --workspace --bin lunette-generate-definitions
+	$(CARGO) nextest run --workspace --bin lunette-generate-definitions
 
 # The strict check, import boundaries, annotation check, and checker fixtures.
 check-luau:
-	$(CARGO) test -p lunette --test luau_check
+	$(CARGO) nextest run -p lunette --test luau_check
 
 # The checks a change confined to Lua, its documentation, or the examples can fail.
 check-lua: check-stylua
-	$(CARGO) test -p lunette --test lua --test luau_check
+	$(CARGO) nextest run -p lunette --test lua --test luau_check
 
 # Offscreen validation uses the same explicit lavapipe selection as check-graphics.
 # The recorded renderer compares the results of BENCHMARK_MODES, and the offscreen

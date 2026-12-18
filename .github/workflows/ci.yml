@@ -76,6 +76,13 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # The devshell provides it; `make check-test` runs the tests through it.
+      - name: Install cargo-nextest
+        if: matrix.half == 'test'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Install the system dependencies
         # The devshell's inputs, as their Debian names. Debian splits out the
         # xcb packages LÖVR's Linux backend links, which nixpkgs bundles.

@@ -62,6 +62,9 @@
 
               # Formats the Luau tree, as `make check` requires.
               stylua
+
+              # Runs the tests of every test binary in one pool for the checks.
+              cargo-nextest
             ];
 
             buildInputs = with pkgs; [

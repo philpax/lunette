@@ -2,7 +2,7 @@
 
 ## Building
 
-A recursive checkout is required for LÖVR and its nested dependencies. The development shell supplies Rust, nightly rustfmt, a C/C++ toolchain, CMake, bindgen/libclang, StyLua, Python, patchelf, and native Vulkan, Wayland, PipeWire, D-Bus, XKB, and OpenXR libraries. [The Makefile](../../Makefile) owns build, installation, and check commands.
+A recursive checkout is required for LÖVR and its nested dependencies. The development shell supplies Rust, nightly rustfmt, cargo-nextest, a C/C++ toolchain, CMake, bindgen/libclang, StyLua, Python, patchelf, and native Vulkan, Wayland, PipeWire, D-Bus, XKB, and OpenXR libraries. [The Makefile](../../Makefile) owns build, installation, and check commands.
 
 ```sh
 git submodule update --init --recursive
@@ -101,6 +101,8 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 | `make check-headset` | Hardware-free native runtime/GPU seams; CMake and vendored glslang |
 | `make check-codegen` | Four-component Luau native conformance and focused assembler/allocator/compiler tests; CMake and a C++ compiler |
 
+The test targets run through cargo-nextest, which runs the tests of every test binary in one pool.
+
 Logic tests preserve the separation from LÖVR graphics. Compositor clients use an in-process socket pair rather than binding a host socket. Missing prerequisites fail their selected check rather than silently skipping. Hardware-free checks do not establish live capture, controller bindings, or presentation.
 
 ### Lua tests
@@ -108,7 +110,7 @@ Logic tests preserve the separation from LÖVR graphics. Compositor clients use 
 The Lua integration target runs files directly under module-local `tests/` directories in fresh states. Shared local helpers belong in `tests/support/`; cross-module scaffolding lives in `lua/testing`. The harness uses the real plugin runtime and LÖVR math with a fake native API. Unconsumed plugin failures and teardown failures fail a suite. Test discovery and harness implementation live in `crates/lunette/tests/lua/`.
 
 ```sh
-cargo test -p lunette --test lua
+cargo nextest run -p lunette --test lua
 ```
 
 ### Desktop benchmarks
