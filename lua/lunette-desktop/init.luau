@@ -36,6 +36,7 @@ local monitors = require '@lunette-plugins/panels/monitors'
 local decorations = require '@lunette-plugins/panels/decorations'
 local pointing = require '@lunette-plugins/input/hand-pointers'
 local mousePointer = require '@lunette-plugins/input/mouse-pointer'
+local grab = require '@lunette-plugins/manipulation/grab'
 local simulator = require '@lunette-plugins/input/simulator'
 local input = require '@lunette-plugins/input/physical-routing'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
@@ -97,6 +98,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/decorations', definition = decorations.definition },
   { id = 'desktop/pointing', definition = pointing.definition },
   { id = 'desktop/mouse-pointer', definition = mousePointer.definition },
+  { id = 'desktop/grab', definition = grab.definition },
   { id = 'desktop/simulator', definition = simulator.definition },
   { id = 'desktop/input', definition = input.definition },
   { id = 'desktop/keyboard', definition = keyboardDisplay.definition },

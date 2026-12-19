@@ -103,11 +103,6 @@ export type ButtonState = {
   read surface: Surface?,
 }
 
-export type Push = {
-  read deflection: number,
-  read dt: number,
-}
-
 -- Strength ranges from 0 to 1. Duration is measured in seconds.
 export type Haptic = {
   read strength: number,
@@ -123,7 +118,7 @@ export type CancelReason =
   | 'hidden'
   | 'control-removed'
   | 'disabled'
-  | 'grab'
+  | 'session'
 
 -- Coordinates are surface-local and may be outside its bounds during capture.
 type PointerEventFields = {
@@ -146,15 +141,71 @@ export type PointerEvent =
     | { read kind: 'cancel', read button: lunette.PointerButton, read reason: CancelReason }
   )
 
--- Grab and press bookkeeping remain private to the interaction provider.
+-- The input method behind a pointer. A session attaches interactors of one kind only.
+export type InteractorKind = 'controller' | 'hand' | 'mouse'
+
+-- A component of a target's state that a session can change.
+export type Component = 'pose' | 'scale' | 'contentSize' | 'curvature'
+
+export type ContentSize = {
+  read width: number,
+  read height: number,
+}
+
+-- A target's state, or a proposal for it, in which an absent component stays as it is. The pose is the target's pose
+-- as its owner places it, and the scale is its width in metres, so a uniform scale keeps the aspect ratio.
+export type TargetState = {
+  read pose: Mat4?,
+  read scale: number?,
+  read contentSize: ContentSize?,
+  read curvature: number?,
+}
+
+-- Anything a session moves or shapes. A session acts on a target only through these fields.
+export type Target = {
+  read dead: boolean,
+  read transformLocked: boolean,
+  -- The surface that the target moves, which a drop names. A target without one publishes no drop.
+  read surface: Surface?,
+  read supports: { read [Component]: boolean },
+  read state: (Target) -> TargetState,
+  -- Answers the proposal within the target's own limits, which run after every constraint stage.
+  read limit: (Target, TargetState) -> TargetState,
+  read apply: (Target, TargetState) -> (),
+}
+
+-- The reason a session is cancelled. A cancellation restores the components the session changed.
+export type SessionCancelReason = 'user' | 'frame' | 'target' | 'hidden' | 'source' | 'owner' | 'provider-replaced'
+
+-- A constraint that a mechanism attaches to its own session, such as an axis or a plane.
+export type Constraint = {
+  read run: (Session, TargetState) -> TargetState,
+}
+
+-- A read-only view of one live manipulation of one target, which any plugin can observe. Only the owner that began the
+-- session changes it, through the control that `begin` answers. `live` turns false at its commit or cancellation.
+export type Session = {
+  read target: Target,
+  read live: boolean,
+  -- The kind of the interactors the session accepts, set by its first interactor.
+  read kind: InteractorKind?,
+  -- A copy of the target's state when the session started, which a cancellation restores.
+  read start: TargetState,
+  read interactors: { read [number]: Pointer },
+}
+
+-- Press bookkeeping remains private to the interaction provider.
 export type Pointer = {
+  read kind: InteractorKind,
   read seat: lunette.Seat?,
   read tuning: Tuning,
   read hovered: Surface?,
   read hitX: number?,
   read hitY: number?,
   read distance: number?,
-  read grabbed: Surface?,
+  -- The live session the pointer drives. While it has one, its updates go to the session's mechanism instead of
+  -- picking and delivery.
+  read session: Session?,
   read dead: boolean,
   read update: (Pointer, Input, { read [number]: Surface }) -> (),
   read withdraw: (Pointer) -> (),
@@ -167,11 +218,6 @@ export type Pointer = {
   read hover: (Pointer, Surface?) -> (),
   read setButton: (Pointer, ButtonState) -> (),
   read focus: (Pointer, lunette.Sink?) -> (),
-  read beginGrab: (Pointer, Surface, Mat4?) -> boolean,
-  read scaleWith: (Pointer, Mat4?) -> (),
-  read push: (Pointer, Push) -> (),
-  read dragTo: (Pointer, Mat4?) -> (),
-  read endGrab: (Pointer) -> boolean,
   -- Returns false when the pointer has no device to pulse.
   read vibrate: (Pointer, Haptic) -> boolean,
 }

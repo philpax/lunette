@@ -203,12 +203,16 @@ test('a transform-locked toolkit panel refuses a grab and resize but its owner c
     grip = true,
   }
   pointer:update(frame, { surface })
-  expect.equal(pointer.grabbed, surface, 'an unlocked panel is grabbable')
-  pointer:endGrab()
+  expect.equal(pointer.session and pointer.session.target.surface, surface, 'an unlocked panel is grabbable')
+  local released = table.clone(frame)
+  released.grip = false
+  pointer:update(released, { surface })
+  expect.equal(pointer.session, nil, 'releasing the grip ends the grab')
   state.panel:setTransformLocked(true)
   pointer:update(frame, { surface })
-  expect.falsy(pointer.grabbed, 'the transform lock refuses a grip')
-  expect.falsy(pointer:beginGrab(surface, lovr.math.newMat4()), 'a direct grab is refused too')
+  expect.falsy(pointer.session, 'the transform lock refuses a grip')
+  local target = observed.service:targetFor(surface)
+  expect.equal(observed.service:begin(observed.context, { target = target }), nil, 'a direct session is refused too')
   local width = state.panel:size()
   state.panel:setSize(state.panel:size() + 0.1, nil)
   expect.near(select(1, state.panel:size()), width + 0.1, 1e-9, 'the owner can still size the panel')

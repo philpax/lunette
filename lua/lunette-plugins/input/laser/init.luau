@@ -148,7 +148,10 @@ local function makeLaser(
       return headset.vibrate(controller, haptic.strength, haptic.duration, 0) and true
     end
     local made, pointer = pcall(function(): interaction.Pointer
-      return interactionService:newPointer(state.context, { seat = seat, tuning = given.tuning, vibrate = pulse })
+      return interactionService:newPointer(
+        state.context,
+        { kind = input.kind(device), seat = seat, tuning = given.tuning, vibrate = pulse }
+      )
     end)
     if not made then
       if not given.seat and not seat.dead then
@@ -239,7 +242,7 @@ local function makeLaser(
           and sampled.trigger ~= nil
           and sampled.trigger > lockSettings.threshold
           and not sampled.grip
-          and self.pointer.grabbed == nil
+          and self.pointer.session == nil
           and hovered
           and hovered.triggerDrags
           and hitX
@@ -253,7 +256,7 @@ local function makeLaser(
           previous = target.input,
           previousRaw = previousRaw,
           hovered = hovered,
-          grabbed = self.pointer.grabbed,
+          manipulating = self.pointer.session ~= nil,
           surfaces = surfaces,
           resetAfter = aimSettings.resetAfter,
           dragPress = dragPress,
@@ -267,7 +270,7 @@ local function makeLaser(
         local releasing = wasHeld
         if not near then
           standing = false
-        elseif not standing and self.pointer.grabbed == nil and not holding and not wasHeld then
+        elseif not standing and self.pointer.session == nil and not holding and not wasHeld then
           standing = true
         end
         wasHeld = holding
@@ -286,7 +289,7 @@ local function makeLaser(
         target.visibility = visibility.step(target.visibility, {
           mode = settings.overlayBeam,
           overlaid = overlaid(),
-          engaged = self.pointer.hovered ~= nil or self.pointer.grabbed ~= nil or holding or releasing,
+          engaged = self.pointer.hovered ~= nil or self.pointer.session ~= nil or holding or releasing,
           dt = frame.dt,
           fadeOut = settings.fadeOut,
         })

@@ -201,6 +201,7 @@ test('recenter cancels an active grab before pointing and reacquires without cac
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'laser',
     { id = 'desktop/recenter', definition = require('../').definition },
   }, { native = native })
@@ -249,18 +250,18 @@ test('recenter cancels an active grab before pointing and reacquires without cac
   session:update()
   controls:button('right', 'grip', true)
   session:update()
-  expect.equal(pointer.grabbed, panel, 'the right laser holds a real panel')
+  expect.equal(pointer.session and pointer.session.target.surface, panel, 'the right laser holds a real panel')
   controls:pose('right', lovr.math.newMat4():translate(0.1, 0, 0))
   session:update()
   controls:button('left', 'trigger', true)
   session:update()
   expect.truthy(invoked, 'the other hand queues recenter from a pointing callback')
   expect.equal(calls, 0)
-  expect.equal(pointer.grabbed, panel, 'the invoking frame finishes normally')
+  expect.equal(pointer.session and pointer.session.target.surface, panel, 'the invoking frame finishes normally')
   local before = { panel.pose:unpack(true) }
   session:update()
   expect.equal(calls, 1)
-  expect.equal(pointer.grabbed, nil, 'the input-phase reset withdraws the old grab before pointing')
+  expect.equal(pointer.session, nil, 'the input-phase reset withdraws the old grab before pointing')
   expect.equal(pointer.hovered, nil)
   for index, value in before do
     expect.near(({ panel.pose:unpack(true) })[index], value, 1e-6, 'withdrawal does not overwrite the world pose')
@@ -274,7 +275,7 @@ test('recenter cancels an active grab before pointing and reacquires without cac
   expect.equal(#origins, 2, 'both freshly tracked hands contribute rays')
   expect.near(origins[1].x, -1.99, 1e-6, 'a held trigger does not restore the cached trigger-lock origin')
   expect.near(origins[2].x, 0.2, 1e-6, 'fresh tracking starts aim at the new origin, not the cached filter')
-  expect.equal(pointer.grabbed, nil, 'held grip stays quarantined after tracking returns')
+  expect.equal(pointer.session, nil, 'held grip stays quarantined after tracking returns')
   controls:pose('right', lovr.math.newMat4():translate(0.3, 0, 0))
   session:update()
   for index, value in before do
@@ -284,7 +285,7 @@ test('recenter cancels an active grab before pointing and reacquires without cac
   session:update()
   controls:button('right', 'grip', true)
   session:update()
-  expect.equal(pointer.grabbed, panel, 'an observed release permits a fresh grab')
+  expect.equal(pointer.session and pointer.session.target.surface, panel, 'an observed release permits a fresh grab')
   session:close()
 end)
 

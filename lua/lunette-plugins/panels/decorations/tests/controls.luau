@@ -44,6 +44,7 @@ local function boot(chrome: boolean?, persistence: boolean?): Environment
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'theme',
     'laser',
     'keyboard',

@@ -180,27 +180,6 @@ test('a surface two pointers hover stays highlighted until both have left', func
   env.session:close()
 end)
 
-test('two pointers share a grab: pushing, dragging, scaling, and a partner letting go', function()
-  local env = start()
-  local first, second = env.interaction:newPointer(env.owner), env.interaction:newPointer(env.owner)
-  local target = surface(env, -2)
-  expect.truthy(first:beginGrab(target, translation()), 'the first grab')
-  first:push { deflection = 1, dt = 1 }
-  first:dragTo(translation(1))
-  local x, _, z = target.pose:getPosition()
-  expect.near(x, 1, 1e-5, 'the drag moves the surface with the hand')
-  expect.truthy(z < -2, 'the push moves the surface along the ray')
-  first:dragTo(translation())
-  expect.truthy(second:beginGrab(target, translation(1)), 'the second grab of the same surface')
-  second:scaleWith(translation(2))
-  expect.near(target.width, 2, 1e-5, 'two hands moving apart scale the surface')
-  expect.truthy(first:endGrab(), 'ending a grab answers that something was carried')
-  second:scaleWith(translation(2))
-  second:dragTo(translation(5))
-  expect.near((target.pose:getPosition()), 3, 1e-5, 'the partner letting go turns a scale into a grab')
-  env.session:close()
-end)
-
 test("an unloading owner's pointers release their buttons, leave, and take their focus back", function()
   local env = start()
   local pointer = env.interaction:newPointer(env.owner, { seat = env.seat })
@@ -217,7 +196,7 @@ test("an unloading owner's pointers release their buttons, leave, and take their
   env.session:close()
 end)
 
-test('update presses buttons with focus, and a grip carries the surface rigidly with the hand', function()
+test('update presses buttons with focus', function()
   local env = start()
   local pointer = env.interaction:newPointer(env.owner, { seat = env.seat })
   local plate = surface(env, -1)
@@ -226,26 +205,12 @@ test('update presses buttons with focus, and a grip carries the surface rigidly 
   expect.equal(table.concat(env.pressed, ' '), 'left middle', 'the buttons held')
   expect.equal(env.seat.focus, env.sink, 'a press gives the seat focus to the sink')
   expect.truthy(env.focus:focused(), 'a press gives a focus grant')
-  pointer:update(input {}, { plate })
-  local initial = lovr.math.newMat4(plate.pose)
   pointer:update(input { grip = true }, { plate })
-  expect.equal(pointer.grabbed, plate, 'the grip grabs')
-  local moved = translation(0.2, 0.1, 0):rotate(0.8, 0, 1, 0)
-  pointer:update(input { grip = true, pose = moved }, { plate })
-  local expected = lovr.math.newMat4(moved):mul(initial)
-  for _, point in { { 0, 0, 0, 1 }, { 1, 0, 0, 0 }, { 0, 0, 1, 0 } } do
-    local x, y, z = plate.pose:mul(table.unpack(point))
-    local ex, ey, ez = expected:mul(table.unpack(point))
-    expect.near(x, ex, 1e-5, 'the surface follows the hand in x')
-    expect.near(y, ey, 1e-5, 'the surface follows the hand in y')
-    expect.near(z, ez, 1e-5, 'the surface follows the hand in z')
-  end
-  pointer:update(input {}, { plate })
-  expect.equal(pointer.grabbed, nil, 'releasing the grip drops the surface')
+  expect.equal(pointer.session, nil, 'without a mechanism, a grip moves nothing')
   env.session:close()
 end)
 
-test('a drive hook remaps input, a constrain hook places what is carried, and focusOnPress can be off', function()
+test('a drive hook remaps input, and focusOnPress can be off', function()
   local env = start(interaction.define {
     name = 'hooked-interaction',
     focusOnPress = false,
@@ -264,10 +229,6 @@ test('a drive hook remaps input, a constrain hook places what is carried, and fo
         dt = given.dt,
       }, surfaces)
     end,
-    constrain = function(target: interactionContract.Surface, pose: Mat4, base: interaction.ConstrainBase): Mat4
-      local x, _, z = base(target, pose):getPosition()
-      return translation(x, 1.5, z)
-    end,
   })
   local pointer = env.interaction:newPointer(env.owner, { seat = env.seat })
   local plate = surface(env, -1)
@@ -275,12 +236,6 @@ test('a drive hook remaps input, a constrain hook places what is carried, and fo
   expect.equal(table.concat(env.pressed, ' '), 'right', 'the drive hook remapped the trigger')
   expect.equal(env.seat.focus, nil, 'focusOnPress = false gives no native focus')
   expect.equal(env.focus:focused(), nil, 'focusOnPress = false gives no focus grant')
-  pointer:update(input {}, { plate })
-  pointer:update(input { grip = true }, { plate })
-  pointer:update(input { grip = true, pose = translation(2, 4) }, { plate })
-  local x, y = plate.pose:getPosition()
-  expect.near(x, 2, 1e-5, 'the constraint allows the slide')
-  expect.near(y, 1.5, 1e-5, 'the constraint keeps the height')
   env.session:close()
 end)
 

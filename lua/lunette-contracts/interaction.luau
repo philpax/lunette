@@ -1,5 +1,5 @@
--- Owner-scoped pointers. A provider emits a drop through lunette/drops when a grab ends, because pose memory and the
--- arrangement save hear drops only there.
+-- Owner-scoped pointers and manipulation sessions. A provider emits a drop through lunette/drops when a session commits,
+-- because pose memory and the arrangement save hear drops only there.
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -24,13 +24,21 @@ export type Surface = vocabulary.Surface
 export type Pointer = vocabulary.Pointer
 export type PointerEvent = vocabulary.PointerEvent
 export type CancelReason = vocabulary.CancelReason
+export type InteractorKind = vocabulary.InteractorKind
+export type Component = vocabulary.Component
+export type ContentSize = vocabulary.ContentSize
+export type TargetState = vocabulary.TargetState
+export type Target = vocabulary.Target
+export type SessionCancelReason = vocabulary.SessionCancelReason
+export type Constraint = vocabulary.Constraint
+export type Session = vocabulary.Session
 
 export type ButtonState = vocabulary.ButtonState
-export type Push = vocabulary.Push
 export type Haptic = vocabulary.Haptic
 
--- Pointer:vibrate answers false for a pointer made without `vibrate`.
+-- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller.
 export type PointerOptions = {
+  read kind: InteractorKind?,
   read seat: lunette.Seat?,
   read tuning: TuningOverride?,
   read vibrate: ((Haptic) -> boolean)?,
@@ -44,6 +52,78 @@ export type Hand = 'left' | 'right'
 -- window's client. An overlay closes on an outside press through it.
 export type PressObserver = { read run: (Surface?) -> () }
 
+-- A grip or primary edge of a pointer without a session on the surface it hits, before the press reaches the surface.
+-- `offered` answers whether a surface is offered to the pointer this frame.
+export type Edge = {
+  read surface: Surface,
+  read x: number?,
+  read y: number?,
+  read distance: number?,
+  read grip: boolean,
+  read primary: boolean,
+  read offered: (Surface) -> boolean,
+}
+
+-- Observers run in the composition order of their owners' entries, then in registration order. A pointer that an
+-- observer attaches to a session skips the remaining observers and delivers nothing for the frame. An observer that
+-- raises is reported, and the edge reaches the remaining observers and then the surface.
+export type EdgeObserver = { read run: (Pointer, Input, Edge) -> () }
+
+-- A motion proposal passes every stage, and an exact one, such as a typed value, skips the registered assists. A
+-- restore skips every stage and passes only the target's limits; it is reserved for undo, redo, the revert of a
+-- cancellation, and the face action, which each apply an exact state the user already chose.
+export type ProposalKind = 'motion' | 'exact' | 'restore'
+
+-- A constraint applies to every proposal that passes the registered stages, and an assist only to motion proposals.
+-- The session's own constraints run again after each assist, so an assist stays within them. A stage that raises or
+-- answers something other than a state is reported and skipped for that proposal.
+export type StageKind = 'constraint' | 'assist'
+export type Stage = {
+  read kind: StageKind,
+  read run: (Session, TargetState) -> TargetState,
+}
+
+-- A commit names the components whose value it changed, with their values at the start and at the commit.
+export type Ending =
+  {
+    read kind: 'commit',
+    read before: TargetState,
+    read after: TargetState,
+    read changed: { read [number]: Component },
+  }
+  | { read kind: 'cancel', read reason: SessionCancelReason }
+
+-- The handle that `begin` answers to the session's owner, and the only way to change the session. `session` is the
+-- read-only view that `sessionOf` and `Pointer.session` answer to every plugin.
+export type SessionControl = {
+  read session: Session,
+  -- Constrains and applies a proposal, and answers a copy of the state the target took. A proposal made while
+  -- another of the same session runs raises.
+  read propose: (SessionControl, TargetState, ProposalKind?) -> TargetState,
+  -- Attaches a live pointer of the session's kind that has no session, and cancels its gestures.
+  read attach: (SessionControl, Pointer) -> boolean,
+  -- A session whose last interactor detaches stays live until its owner commits or cancels it.
+  read detach: (SessionControl, Pointer) -> boolean,
+  read setConstraints: (SessionControl, { read [number]: Constraint }) -> (),
+  read commit: (SessionControl) -> boolean,
+  read cancel: (SessionControl, SessionCancelReason) -> boolean,
+}
+
+-- Every callback runs under a protected call, which reports what it raises.
+export type SessionRequest = {
+  read target: Target,
+  -- The first interactor, which the session attaches as `attach` does.
+  read interactor: Pointer?,
+  read constraints: { read [number]: Constraint }?,
+  -- Receives each update of an attached pointer in place of picking and delivery, with the surfaces offered to it.
+  read onInput: ((SessionControl, Pointer, Input, { read [number]: Surface }) -> ())?,
+  -- Runs when the service detaches an interactor while others remain, such as on tracking loss, so the mechanism
+  -- rebases on the rest.
+  read onDetached: ((SessionControl, Pointer) -> ())?,
+  -- Runs once after the session ends, while the owner that began it lives.
+  read onEnded: ((SessionControl, Ending) -> ())?,
+}
+
 export type Service = {
   read inspect: (Service) -> inspection.Snapshot,
   read newPointer: (Service, Owner, PointerOptions?) -> Pointer,
@@ -52,11 +132,22 @@ export type Service = {
   read reportNear: (Service, Owner, Hand, boolean) -> (),
   read isNear: (Service, Hand) -> boolean,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
+  read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
+  -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
+  -- that cannot be posed.
+  read targetFor: (Service, Surface) -> Target?,
+  read sessionOf: (Service, Target) -> Session?,
+  -- Answers nil when the target is dead, transform-locked, or already in a live session, or the interactor cannot be
+  -- attached. A target is identified by its surface where it has one, so two targets for one surface share one
+  -- session. The session cancels with the owner reason when its owner ends.
+  read begin: (Service, Owner, SessionRequest) -> SessionControl?,
+  -- Registered stages run in composition order of their owners' entries, then in registration order.
+  read addStage: (Service, Owner, Stage) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 4 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 5 }
 
 interaction.capability = capability
 

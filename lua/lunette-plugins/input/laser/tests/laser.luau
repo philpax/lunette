@@ -232,6 +232,7 @@ test('a hand has one laser, which attach answers to its own owner, and a laser o
   expect.truthy(attached[1].hand == 'left' and attached[2].hand == 'right', 'a laser per hand, left first')
   expect.truthy(lasers(env).left.ownsSeat and lasers(env).right.ownsSeat, 'a laser without a seat makes its own')
   expect.equal(pointers(env), 2, 'each laser is a pointer')
+  expect.equal(attached[1].pointer.kind, 'controller', "a laser on a controller's aim pose is a controller")
   expect.equal(env.service:attach(env.owner)[2], attached[2], 'attach is idempotent')
 
   local rival = env.session:observe(laserContract.capability)

@@ -2,10 +2,17 @@
 
 local lunette = require '@lunette'
 local contracts = require '@lunette-contracts/laser'
+local interaction = require '@lunette-contracts/interaction'
 
 local input = {}
 
-export type Device = 'hand/left/point' | 'hand/right/point' | 'hand/left' | 'hand/right'
+export type Device =
+  'hand/left/point'
+  | 'hand/right/point'
+  | 'hand/left/pinch'
+  | 'hand/right/pinch'
+  | 'hand/left'
+  | 'hand/right'
 type Hand = contracts.Hand
 type Input = contracts.Input
 
@@ -23,6 +30,23 @@ local controllers: { [string]: Device } = {
   left = 'hand/left',
   right = 'hand/right',
 }
+
+-- The interactor that each ray device belongs to: a controller's aim pose, or a tracked hand's pinch ray.
+local kinds: { [Device]: interaction.InteractorKind } = {
+  ['hand/left/point'] = 'controller',
+  ['hand/right/point'] = 'controller',
+  ['hand/left/pinch'] = 'hand',
+  ['hand/right/pinch'] = 'hand',
+}
+
+-- Answers the interactor kind of a ray device, which a session uses to keep its interactors of one kind.
+function input.kind(device: Device): interaction.InteractorKind
+  local kind = kinds[device]
+  if not kind then
+    error("laser: '" .. device .. "' is not a ray device", 2)
+  end
+  return kind
+end
 
 -- Reads one frame of a hand, or nothing while the hand is not tracked.
 function input.fromHeadset(hand: Hand, headset: HeadsetModule, mappings: { read [number]: Mapping }): Input?

@@ -18,6 +18,8 @@ The target's limits run last, so no mechanism or registered stage produces a sta
 
 A registered stage declares itself a constraint or an assist when it registers. A constraint, such as a stage that keeps panels upright, applies to every live proposal. An assist, such as alignment snapping, applies only within the subspace that the session's own constraints leave free, so it never moves a gizmo drag off the handle's axis. An assist also skips exact proposals: typed values, inspector entries, and nudges. Undo, redo, the revert of a cancellation, and the face action skip both kinds of registered stage and pass only through the target's limits.
 
+Each registered constraint runs once per proposal, in composition order, so it holds against the stages before it but not against a later entry's assist: an assist registered after a constraint can move a state outside that constraint. Only the session's own constraints run again after each assist.
+
 ### Commit and cancellation
 
 The session applies each constrained state to the target at once, so the target shows the result while the session is live. A commit keeps the applied state, and the interaction service records an entry for it in the history, as [Undo and redo](#undo-and-redo) states. A cancellation restores each component of the target's state that the session changed, such as its pose or its content size, to its value at the session's start, unless the target no longer exists. It leaves the components that the session did not change, so it does not reverse a change that a layout, a rule, a restore, or the client made during the session. The mechanism that started a session receives its commit or its cancellation reason while its owner lives.

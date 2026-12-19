@@ -34,6 +34,7 @@ local function boot(): Environment
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,

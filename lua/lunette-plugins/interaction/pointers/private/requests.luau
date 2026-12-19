@@ -1,0 +1,68 @@
+-- Validates what a mechanism passes to begin a session or constrain one. Each error names the caller of the service or
+-- control method that received the value.
+local plugin = require '@lunette-plugin'
+local contracts = require '@lunette-contracts/interaction'
+
+local requests = {}
+
+type Constraint = contracts.Constraint
+type Target = contracts.Target
+
+function requests.constraints(value: unknown, operation: string): { Constraint }
+  if type(value) ~= 'table' then
+    error('interaction: ' .. operation .. ' constraints are a list, not a ' .. type(value), 3)
+  end
+  local list: { Constraint } = {}
+  for index, constraint in ipairs(value :: { unknown }) do
+    if type(constraint) ~= 'table' or type((constraint :: { [string]: unknown }).run) ~= 'function' then
+      error('interaction: ' .. operation .. ' constraint ' .. index .. ' is a table with a run function', 3)
+    end
+    list[index] = constraint :: Constraint
+  end
+  return list
+end
+
+function requests.target(target: unknown): Target
+  if type(target) ~= 'table' then
+    error('interaction: begin needs a target, not a ' .. type(target), 3)
+  end
+  local fields = target :: { [string]: unknown }
+  for _, method in { 'state', 'limit', 'apply' } do
+    if type(fields[method]) ~= 'function' then
+      error('interaction: a target has a ' .. method .. ' function', 3)
+    end
+  end
+  for _, flag in { 'dead', 'transformLocked' } do
+    if type(fields[flag]) ~= 'boolean' then
+      error('interaction: a target has a boolean ' .. flag .. ', not a ' .. type(fields[flag]), 3)
+    end
+  end
+  if type(fields.supports) ~= 'table' then
+    error('interaction: a target lists the components it supports', 3)
+  end
+  if fields.surface ~= nil and type(fields.surface) ~= 'table' then
+    error('interaction: a target surface is a surface, not a ' .. type(fields.surface), 3)
+  end
+  return target :: Target
+end
+
+function requests.request(request: unknown): contracts.SessionRequest
+  if type(request) ~= 'table' then
+    error('interaction: begin takes a request table, not a ' .. type(request), 3)
+  end
+  plugin.rejectUnknownFields(
+    'interaction: begin',
+    request,
+    { 'target', 'interactor', 'constraints', 'onInput', 'onDetached', 'onEnded' },
+    3
+  )
+  local fields = request :: { [string]: unknown }
+  for _, callback in { 'onInput', 'onDetached', 'onEnded' } do
+    if fields[callback] ~= nil and type(fields[callback]) ~= 'function' then
+      error('interaction: a request ' .. callback .. ' is a function, not a ' .. type(fields[callback]), 3)
+    end
+  end
+  return request :: contracts.SessionRequest
+end
+
+return requests

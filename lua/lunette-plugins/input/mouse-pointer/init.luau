@@ -66,6 +66,7 @@ local function makeMouse(context: plugin.Context, settings: Settings): Mouse
     local seat = lunette.newSeat { name = 'mouse' }
     local ok, pointer = pcall(function(): interaction.Pointer
       return interactionService:newPointer(context, {
+        kind = 'mouse',
         seat = seat,
         tuning = { scrollScale = settings.scrollScale, scrollDeadZone = 0, reachScale = settings.pushScale },
       })

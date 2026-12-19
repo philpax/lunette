@@ -33,6 +33,7 @@ local function boot(config: Config?, placed: { [string]: any }?): Environment
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'theme',
     'laser',
     'keyboard',
@@ -103,7 +104,7 @@ end
 local function grabbing(env: Environment): boolean
   local pointers = assert(env.running.session:observe(interaction.capability).service)
   for _, registration in pointers:inspect().registrations do
-    if registration.kind == 'pointer' and registration.details.grabbed == true then
+    if registration.kind == 'pointer' and registration.details.session == true then
       return true
     end
   end

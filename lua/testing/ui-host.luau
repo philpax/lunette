@@ -40,6 +40,7 @@ function fixture.boot(options: Options?): State
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,

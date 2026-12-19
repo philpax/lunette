@@ -23,7 +23,8 @@ export type Sample = {
   read previous: contracts.Input?,
   read previousRaw: RawAim?,
   read hovered: contracts.Surface?,
-  read grabbed: contracts.Surface?,
+  -- Whether the pointer drives a manipulation session, which follows the live ray.
+  read manipulating: boolean,
   read surfaces: { read [number]: contracts.Surface },
   read resetAfter: number,
   -- Whether the press begins a drag on a control, such as a slider, whose drag needs the live ray.
@@ -69,7 +70,7 @@ function triggerLock.update(state: State, sample: Sample, settings: contracts.Tr
   end
   local direction = raw.direction
   local length = direction:length()
-  if raw.grip or sample.grabbed or length == 0 or (raw.dt ~= nil and raw.dt > sample.resetAfter) then
+  if raw.grip or sample.manipulating or length == 0 or (raw.dt ~= nil and raw.dt > sample.resetAfter) then
     return filtered, released
   end
   direction /= length

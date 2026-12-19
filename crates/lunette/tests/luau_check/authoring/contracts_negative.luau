@@ -38,7 +38,7 @@ local definition = adapter.define {
     dropService:onDropped(ctx, {
       run = function(drop: drops.Drop)
         panelRegistry:all()[1]:setSize('wide', nil) -- reject: number.
-        drop.pointer:withdraw(42) -- reject: Argument count.
+        input:newPointer(ctx):withdraw(42) -- reject: Argument count.
       end,
     })
   end,

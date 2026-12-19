@@ -96,7 +96,7 @@ function Session.drop(self: Session, surface: drops.Surface)
     observed = self:observe(drops.capability)
     self.dropObserver = observed
   end
-  observed.service:emit(observed.context, { surface = surface, pointer = {} })
+  observed.service:emit(observed.context, { surface = surface })
 end
 
 function Session.update(self: Session, dt: number?)

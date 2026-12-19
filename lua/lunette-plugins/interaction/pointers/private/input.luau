@@ -81,7 +81,7 @@ function input.cancelReason(reason: contracts.CancelReason): ()
     and reason ~= 'hidden'
     and reason ~= 'control-removed'
     and reason ~= 'disabled'
-    and reason ~= 'grab'
+    and reason ~= 'session'
   then
     error('interaction: cancellation reason is one of the declared reasons, not ' .. tostring(reason), 0)
   end
