@@ -26,6 +26,8 @@ Native sinks accept keycodes and explicit modifiers. Modifier changes do not syn
 
 Host keyboard delivery uploads the seat layout before keys and refuses missing seats or failed uploads. [Host input](host-desktop.md#input-injection) differs for uinput, which uses the host layout.
 
+Physical keys reach Lua from the desktop window and from [host input capture](host-desktop.md#input-capture). The frame dispatch tags each event with its source, as [the input protocol](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) specifies, and the same routing serves both sources.
+
 `sink:typeText` can temporarily upload a keymap for UTF-8 that the current map cannot express. It must not interleave with manual key events; clients process keymap changes asynchronously. Shared physical input routing instead refuses unrepresentable characters. [Shared input guarantees](../../../lua/lunette-contracts/README.md) own Lua delivery policy.
 
 ## Drag and drop
@@ -34,15 +36,17 @@ A release goes to the sink that received its press, even after hover moves. This
 
 ## Windows
 
-The controller lasers retain separate Lunette seats for hovering and focus. A native click selects which seat can type into the foreground app. Windows supplies one physical pointer and keyboard, so whichever seat presses a mouse button first owns the drag until release. Native applications use the Windows clipboard through their ordinary shortcuts.
+The controller lasers retain separate Lunette seats for hovering and focus. A native click selects which seat can type into the foreground app. Windows supplies one physical pointer and keyboard, so whichever seat presses a mouse button first owns the drag until release. Captured mouse and keyboard input that reaches a native window goes through the same desktop injection and follows the same rules. While a window of an elevated application is in the foreground, Windows refuses that injection from a lunette process that is not elevated and withholds the physical input from its capture, as [host desktop](host-desktop.md#sources) describes. Native applications use the Windows clipboard through their ordinary shortcuts.
 
 ## XR backend
 
-Input uses LÖVR's headset API. Gesture and movement policy stay in Lua; missing native capabilities belong in LÖVR rather than separate OpenXR action sets. The OpenVR backend initializes its manifest before sampling. An open dashboard suppresses buttons, axes, and scheduled haptics while retaining valid poses. Failed samples and recentring invalidate tracking; aim never substitutes for grip.
+Input uses LÖVR's headset API. Gesture and movement policy stay in Lua; missing native capabilities belong in LÖVR rather than separate OpenXR action sets. The OpenVR backend initializes its manifest before sampling. An open dashboard suppresses buttons, axes, and scheduled haptics while retaining valid poses. Failed samples and recentering invalidate tracking; aim never substitutes for grip.
 
 ## Blocking input to the underlying application
 
 OpenXR overlay input also reaches the application underneath. There is no standard blocking mechanism. A possible libmonado integration is runtime-specific and unimplemented. Clicking a panel can therefore also activate the underlying application. No Lua routing change closes this gap.
+
+The gap concerns XR input. [Host input capture](host-desktop.md#input-capture) withholds the physical mouse and keyboard from the host desktop, so an underlying application that reads them through the host desktop receives none of the captured input. When capture ends, including through an automatic release, the underlying application receives the mouse and keyboard again.
 
 ## Known gaps
 

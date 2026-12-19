@@ -1,6 +1,6 @@
 # The native API
 
-Plugin code imports `@lunette` for windows, capture, input, and other native session mechanisms. The [generated declarations](../../lua/lunette/init.luau) own the API inventory and appear in editors through the `.luaurc` written by `lunette --dump-config`. [The Lua API specification](../development/native/lua-api.md) owns native behavior; [service contracts](../../lua/lunette-contracts/README.md) describe the Lua services above it.
+Plugin code imports `@lunette` for windows, monitor and audio capture, input, host input capture, and other native session mechanisms. The [generated declarations](../../lua/lunette/init.luau) own the API inventory and appear in editors through the `.luaurc` written by `lunette --dump-config`. [The Lua API specification](../development/native/lua-api.md) owns native behavior; [service contracts](../../lua/lunette-contracts/README.md) describe the Lua services above it.
 
 ## Handle and resource lifetimes
 
@@ -37,6 +37,10 @@ Capture may require portal screen-sharing permission and has no texture before t
 Native sinks accept pixels, not scene rays. Independent native cursors require separate seats. Pointing does not transfer keyboard focus. A host sink shares the host desktop's cursor and cannot take its keyboard focus.
 
 Do not mix `sink:typeText` and held-key delivery on the same seat. Use the [focus and interaction contracts](../../lua/lunette-contracts/docs/input.md) when composing local controls and application input; they preserve releases on the original target and prevent stale text reaching a new route.
+
+## Host input capture
+
+Host input capture takes the physical mouse and keyboard from the host desktop. The capture API starts and ends capture, reports its state and source, reports why capture is unavailable on a host without a source, and reports the capture toggle to binding inspection, as [Bindings](../../lua/lunette-contracts/docs/manipulation.md#bindings) states. The [host capture plugin](../../lua/lunette-plugins/input/host-capture/README.md) presents capture in the shipped desktop. A start is a request that takes effect once no key or button is held, and the native layer can end capture at any time, so read the reported state rather than assuming the request succeeded. Captured events arrive through the frame dispatch, tagged with their source, as [the input protocol](../../lua/lunette-contracts/docs/input.md#frame-dispatch) specifies. [Host desktop](../development/native/host-desktop.md#input-capture) owns the sources and release guarantees. Host injection also accepts raw relative mouse motion, which mirror passthrough sends, and reports when relative injection is unavailable on the host, as [Relative injection](../development/native/host-desktop.md#relative-injection) states.
 
 ## Composition layers
 

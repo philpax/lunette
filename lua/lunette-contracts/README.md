@@ -1,6 +1,6 @@
 # Service contracts
 
-Plugin authors import `@lunette-contracts/<name>` to depend on a service rather than its provider. The [Luau declarations](.) own versions and data shapes. Replacement providers preserve the behavioral guarantees in [input](docs/input.md), [panels and UI](panels-and-ui.md), and [policy services](policy-services.md).
+Plugin authors import `@lunette-contracts/<name>` to depend on a service rather than its provider. The [Luau declarations](.) own versions and data shapes. Replacement providers preserve the behavioral guarantees in [input](docs/input.md), [manipulation](docs/manipulation.md), [history](docs/history.md), [panels and UI](panels-and-ui.md), and [policy services](policy-services.md). The manipulation guarantees cover sessions, the selection, the workspace frame, and binding registration. The history guarantees cover undo and redo for every producer, including manipulation.
 
 A contract module can also declare UI outlets, as [`plugin-manager.luau`](plugin-manager.luau) declares the plugin manager's settings outlet.
 

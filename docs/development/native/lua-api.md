@@ -20,6 +20,12 @@ Native events interleave with LÖVR events in queue order and observe the snapsh
 
 Close is idempotent and independent per reader. Retained PCM blocks are immutable and survive close; copied buffers are independent. Empty blocks alone establish neither silence nor unavailability. PCM cannot be returned through `lunctl`.
 
+## Host input capture
+
+[Host desktop](host-desktop.md#input-capture) owns capture sources, the capture toggle, and every release path. Starting or ending capture from Lua is a request. A start takes effect once no key or button is held, the native layer refuses a start while the XR session is not visible, and the native layer ends capture without a Lua request on any automatic release, so Lua reads the reported state rather than assuming its request succeeded. Lua cannot rebind or consume the capture toggle. The native API reports the native bindings, the capture toggle and the safe mode bindings, for inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`, as [Bindings](../../../lua/lunette-contracts/docs/manipulation.md#bindings) states. Captured events reach Lua through the frame dispatch, which [the input protocol](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) specifies.
+
+A hard restart closes the XR session and therefore releases capture. A source reload keeps capture unless it stalls the frame long enough for the watchdog to release it.
+
 ## Per-window properties
 
 The native scalar property store survives reload and restart while the window lives. It rejects tables and non-finite numbers. Dead handles can read properties during close delivery; disk persistence remains Lua policy.

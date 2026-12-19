@@ -12,7 +12,7 @@ The [generated native declarations](../../../lua/lunette/init.luau) own the nati
 
 ### Host
 
-The [host provider](../../../lua/lunette-plugins/ui/host/README.md) owns the retained scene interface and publishes `lunette/ui-host`. It contains primitive kinds rather than the standard widgets. Surface interaction is shared with window and monitor panels through the interaction contracts; richer gesture claims and manipulation remain deferred in [#69](https://github.com/philpax/lunette/issues/69).
+The [host provider](../../../lua/lunette-plugins/ui/host/README.md) owns the retained scene interface and publishes `lunette/ui-host`. It contains primitive kinds rather than the standard widgets. Surface interaction and manipulation sessions are shared with window and monitor panels through the interaction contracts, as [Manipulation](manipulation.md#sessions) describes. Gesture claim resolution between nodes remains deferred in [#69](https://github.com/philpax/lunette/issues/69).
 
 ### Element kinds
 

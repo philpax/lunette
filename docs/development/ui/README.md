@@ -14,12 +14,13 @@ The [host guide](../../../lua/lunette-plugins/ui/host/README.md), [authoring lib
 6. [Layout and text](layout-and-text.md): native layout, shaping, glyph resources, and editing limits.
 7. [Rendering](rendering.md): scene depth, drawing boundaries, opacity, and cost.
 8. [Input](input.md): ray and touch routing, capture, traversal, and deferred interaction requirements.
-9. [Presentations](presentations.md): panel placement, overlays, dialogs, and saved poses.
-10. [Motion and feedback](motion-and-feedback.md): retained response and reduced-motion behavior.
-11. [Theming](theming.md): physical units, readability, contrast, and depth rationale.
-12. [Accessibility](accessibility.md): settings, semantics, and complete VR workflows.
-13. [Testing](testing.md): inspection boundaries and verification constraints.
-14. [Research](research.md): source guidance and alternatives behind the constraints.
+9. [Manipulation](manipulation.md): sessions, mechanisms, the workspace frame, precise tools, and mouse and keyboard mappings.
+10. [Presentations](presentations.md): panel placement, overlays, dialogs, and saved poses.
+11. [Motion and feedback](motion-and-feedback.md): retained response and reduced-motion behavior.
+12. [Theming](theming.md): physical units, readability, contrast, and depth rationale.
+13. [Accessibility](accessibility.md): settings, semantics, and complete VR workflows.
+14. [Testing](testing.md): inspection boundaries and verification constraints.
+15. [Research](research.md): source guidance and alternatives behind the constraints.
 
 ## Terms
 
@@ -35,7 +36,9 @@ The [host guide](../../../lua/lunette-plugins/ui/host/README.md), [authoring lib
 - Default appearance selects base registrations, visuals, and theme while retaining accessibility settings.
 - A token is a named theme value shared by kinds and consumers.
 
-Gesture claims, grab spheres, proximity selection, maintained arrangements, arbitrary surface roots, and public presentation registration are not implied by these terms. Deferred requirements are linked below.
+[Manipulation](manipulation.md#terms) defines target, session, mechanism, policy, constraint, workspace frame, selection, scale, and resize. Where these documents discuss moving or shaping a target, a session is a manipulation session; elsewhere, the session is the running lunette session.
+
+Gesture claim resolution between nodes, proximity selection, maintained arrangements, arbitrary surface roots, and public presentation registration are not implied by these terms. Deferred requirements are linked below.
 
 ## Decisions in brief
 
@@ -45,5 +48,6 @@ Gesture claims, grab spheres, proximity selection, maintained arrangements, arbi
 - Panels draw geometry directly in the scene to preserve stereo depth. Luau packs instances for the host shaders; there is no native per-node draw-buffer or two-pass group-fade guarantee.
 - Sizes use metres because touch is physical. Distant readability still needs angular evaluation and headset testing. The host does not automatically scale every presentation for distance.
 - Overlays are separate panels so they can extend beyond an opener's clip. A curved opener produces a flat tangent overlay, not a concentric one.
-- Every session action requires a complete VR path without a physical keyboard or mouse. Shared gesture claims, grab spheres, and manipulation remain deferred in [#69](https://github.com/philpax/lunette/issues/69), pick hooks and proximity queries in [#70](https://github.com/philpax/lunette/issues/70), and maintained arrangements in [#71](https://github.com/philpax/lunette/issues/71).
+- Every session action requires a complete VR path without a physical keyboard or mouse. Gesture claim resolution between nodes, grab sphere tuning, and drag-and-drop sessions remain deferred in [#69](https://github.com/philpax/lunette/issues/69), pick hooks and proximity queries in [#70](https://github.com/philpax/lunette/issues/70), and maintained arrangements in [#71](https://github.com/philpax/lunette/issues/71).
+- Manipulation runs as sessions in the interaction service. Independent mechanism plugins propose states, and constraint stages adjust them before the target applies them. Scale and resize are separate operations, and panel poses are relative to a workspace frame. Controllers, mouse and keyboard, and tracked hands each reach coarse and fine forms of every operation. [Manipulation](manipulation.md) records the design and its rationale.
 - In-session interfaces use the plugin and owner model rather than an embedded external UI engine whose elements sit outside that model.

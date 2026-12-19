@@ -10,7 +10,7 @@ Rust owns the process and dynamically links LÖVR. Native session resources prec
 | Compositor | Wayland display, clients, surfaces, seats, and child processes |
 | Control | Local control socket; evaluation runs on the main thread between frames |
 
-Capture has separate worker threads. Bounded channels connect the compositor and frame loop. Compositor dispatch stays off the frame thread because client traffic, spawning, and stalled writes must not consume the overlay's frame budget.
+Monitor capture and host input capture have separate worker threads. Host input capture recognises its toggle and releases captured input in native code, independently of the Lua frame, so a stalled or failed Lua state cannot hold the user's mouse and keyboard; [Host desktop](native/host-desktop.md#input-capture) specifies the release paths. Bounded channels connect the compositor and frame loop. Compositor dispatch stays off the frame thread because client traffic, spawning, and stalled writes must not consume the overlay's frame budget.
 
 ## The snapshot model
 

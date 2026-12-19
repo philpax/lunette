@@ -12,7 +12,7 @@ A panel's curve does not create independently registered surface roots inside it
 
 The host combines layout positions with ancestor scroll offsets and accumulated elevation. Hover lift, press travel, and small nesting separations affect the drawn face. Input and node poses use the resulting panel geometry.
 
-There is no public pair of user and layout transform slots, general `setTransform` request, or native per-node transform buffer. A consumer that needs world motion poses its panel or draws its own content within a volume contract. Layout changes and animation do not establish the proposed transform-composition protocol.
+There is no public pair of user and layout transform slots, general `setTransform` request, or native per-node transform buffer. A consumer that needs world motion poses its panel or draws its own content within a volume contract. A toolkit node that is a manipulation target belongs to a kind that claims `manipulate` and owns the node's pose, and that kind applies each proposed state itself, as [Targets](../../../lua/lunette-contracts/docs/manipulation.md#targets) states. Layout changes and animation do not establish the proposed transform-composition protocol.
 
 ## Conformance
 
@@ -44,7 +44,7 @@ On a curved opener, an overlay stays flat and tangent at its centre. Attached ch
 
 The host tests node boxes and clipping ancestors. Raised targets win before lower targets, then later siblings break ties. It does not publish a per-kind arbitrary hit function or a registry of rectangle, polyline, sector, and polygon items within one node.
 
-Rays use the shared surfaces protocol, and fingertip points use the host's touch path. Grab spheres and general manipulation are deferred in [#69](https://github.com/philpax/lunette/issues/69). Proximity queries that select nearby nodes a ray missed are deferred in [#70](https://github.com/philpax/lunette/issues/70).
+Rays use the shared surfaces protocol, and fingertip points use the host's touch path. A manipulation session moves or shapes a whole target through the target interface rather than through node hit volumes, as [Targets](../../../lua/lunette-contracts/docs/manipulation.md#targets) states. A hand grasps a target within reach with a grab sphere, as [Manipulation](manipulation.md#hands) describes. Grab spheres themselves are specified by [#69](https://github.com/philpax/lunette/issues/69) and deferred with it; only their use in manipulation is designed. Proximity queries that select nearby nodes a ray missed are deferred in [#70](https://github.com/philpax/lunette/issues/70).
 
 ## Clip volumes
 

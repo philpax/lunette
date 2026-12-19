@@ -66,7 +66,7 @@ make run ARGS="--config-path etc/xdg/lunette"
 
 `make run` selects the source Lua roots and `dev/` configuration; the second command selects the shipped configuration. Plain `cargo run` uses installed defaults. The shipped desktop launches no application; development launch behavior stays in `dev/`.
 
-The desktop simulator runs real compositor, client, and input paths without an XR runtime. The [simulator plugin](../../lua/lunette-plugins/input/simulator/README.md) describes its mouse and keyboard controls. lunette logs its first free socket from `wayland-20`; `WAYLAND_DISPLAY=<logged-name> <app>` connects an adopted client. [Source reload](native/lua-api.md#reload) is the headset iteration path; hard restart replaces graphics.
+The desktop simulator runs real compositor, client, and input paths without an XR runtime. The [simulator plugin](../../lua/lunette-plugins/input/simulator/README.md) describes its mouse and keyboard controls. The desktop window is a mouse and keyboard source alongside [host input capture](native/host-desktop.md#input-capture), and the frame dispatch tags its events with their source, so the [mouse pointer](../../lua/lunette-plugins/input/mouse-pointer/README.md) and the mouse and keyboard manipulation mechanisms run in the simulator without capture. lunette logs its first free socket from `wayland-20`; `WAYLAND_DISPLAY=<logged-name> <app>` connects an adopted client. [Source reload](native/lua-api.md#reload) is the headset iteration path; hard restart replaces graphics.
 
 Logs use stderr. `lunctl` inspects the running state between frames. Imported-image diagnosis can set `LUNETTE_IMPORT_QUEUE_FAMILY` to `foreign` or `ignored` and `LUNETTE_IMPORT_LAYOUT` to `general` or `undefined`. These override barriers for experiments, not portability guarantees; [validation](native/rendering-validation.md#imported-image-ownership-barriers) records limits.
 
@@ -91,7 +91,8 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 | Command | Purpose and prerequisites |
 |---|---|
 | `make check-format` | Nightly rustfmt and StyLua |
-| `make check-lua` | StyLua, the Lua tests, and `make check-luau` |
+| `make check-lua` | StyLua, the Lua tests, `make check-luau`, and `make check-bindings` |
+| `make check-bindings` | The generated [bindings reference](#bindings-reference); runs lunette headless |
 | `make check-rust` | Clippy over the test and shipped feature sets, and the workspace tests, which include the two checks below |
 | `make check-definitions` | Generated artifacts |
 | `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
@@ -112,6 +113,19 @@ The Lua integration target runs files directly under module-local `tests/` direc
 ```sh
 cargo nextest run -p lunette --test lua
 ```
+
+### Bindings reference
+
+The [bindings reference](../users/bindings/README.md) is generated from the bindings that plugins register with the bindings service. [Bindings](../../lua/lunette-contracts/docs/manipulation.md#bindings) owns the registration guarantees. A change to a binding regenerates the reference in the same change.
+
+```sh
+make bindings
+make check-bindings
+```
+
+`make bindings` runs lunette headless, with no audio, graphics, headset, or window, on the shipped desktop and the shipped `conf.luau` plus the development plugin `dev/plugins/bindings-reference`. The shipped `conf.luau` sets the capture toggle, so the reference lists the shipped toggle. The plugin reads the registered bindings through the bindings service's inspection and writes one Markdown file per plugin entry and an index into its save directory. It writes the index's list of contexts from the context descriptions that inspection reports, so the list follows the bindings contract. The native bindings, the capture toggle and the safe mode bindings, reach the same inspection through the native API under the pseudo-entry ids `native/capture` and `native/safe-mode`, so the reference lists them beside the plugin bindings, each in its own file. The run includes no other development plugin, so the reference lists only shipped bindings. The run has no input devices, so it sees a binding only because every plugin registers its bindings at activation, independent of runtime state such as the first mouse movement, as [Bindings](../../lua/lunette-contracts/docs/manipulation.md#bindings) requires.
+
+The Make target points `XDG_DATA_HOME` at a temporary directory, so the run writes nothing to the user's save directory, and it copies the output to `docs/users/bindings/`. `make check-bindings` regenerates into a temporary directory and fails on any difference from the checked-in reference; `make check-lua` and `make check` include it. A reference file written by hand uses the generator's exact format, because any difference fails the check.
 
 ### Desktop benchmarks
 

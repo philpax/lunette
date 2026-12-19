@@ -1,0 +1,9 @@
+# Gizmo
+
+The `desktop/gizmo` entry draws a gizmo on the selected target: three translation arrows, three plane handles, three rotation rings, and one uniform scale handle. It pivots at the target's centre, sits slightly in front of the target's surface, and keeps a constant angular size. Its axes follow the target's own axes, and a toggle switches them to the workspace frame's axes. On a curved panel, the gizmo sits on the chord through the panel's edges, in front of the panel's centre. [Gizmo](../../../../docs/development/ui/manipulation.md#gizmo) records the design.
+
+Dragging a handle starts a session constrained to that handle's axis, plane, rotation axis, or scale, so a shaking hand moves the target along one degree of freedom only. A handle takes pointer input where it overlaps the target's content, and the content remains usable elsewhere. Controllers, hands, and the mouse cursor drag handles through the same pointer path as any other control. A toggle hides the gizmo and leaves the [inspector](../inspector/README.md) available. The plugin contributes the hide and frame-axes toggles to the Transform section of the panel Settings popup through the popup's outlet, without importing the [inspector](../inspector/README.md), so the toggles stay reachable in VR. The hidden state persists as a saved setting of this entry. The gizmo's done action clears the selection. A handle drag is a press of a visible control, so the plugin registers no bindings.
+
+The plugin reads the selection through the [selection service](../selection/README.md) and computes handle placement through the gizmo geometry library that the [manipulation category](../README.md#category-libraries) exports.
+
+[Contract guarantees](../../../lunette-contracts/docs/manipulation.md) · [Workflow](../../../../docs/users/desktop-configuration.md#moving-and-shaping-panels)

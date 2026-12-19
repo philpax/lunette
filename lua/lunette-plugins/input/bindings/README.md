@@ -1,5 +1,11 @@
 # Bindings
 
-Matches host key presses before physical delivery. A chord requires the exact listed modifiers, excluding lock modifiers and AltGr. Matching consumes the press and blocks committed text for that batch; a bindings outage does not disable typing.
+Holds every binding that a plugin acts on, whatever the input method, with the metadata that [binding registration](../../../lunette-contracts/docs/manipulation.md#bindings) requires. Registration follows the rules that section states: input identity by control, gesture, modifier set, and surface class; context shadowing; reserved recovery inputs; and the refusal of a conflicting input in the same context, decided by desktop composition order and reported through inspection. The native API reports the capture toggle and the safe mode binding to the same inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`, and the inspection is the source of the [bindings reference](../../../../docs/users/bindings/README.md), which [Build and development](../../../../docs/development/build-and-development.md#bindings-reference) describes generating.
 
-[Contract](../../../lunette-contracts/bindings.luau) · [Input protocol](../../../lunette-contracts/docs/input.md)
+The service executes key chords. Mechanisms execute their own controller, hand, and session-routed bindings and register them for inspection only. A chord requires the exact listed modifiers, excluding lock modifiers and AltGr.
+
+The service matches physical key presses before physical delivery, from host input capture and the desktop window alike. It consumes only bound chords, forwards every other chord, including unbound chords that use the lunette modifier, and forwards the next chord or mouse gesture unchanged after the passthrough binding. It withholds a modifier that begins a bound chord or a bound mouse gesture. The entry's settings choose the lunette modifier. The [broker guarantees](../../../lunette-contracts/policy-services.md#brokers) and the [key routing order](../../../lunette-contracts/docs/input.md#key-routing-order) state how a pressed modifier is withheld and where a live session's key routing comes first, and [Key routing](../../../../docs/development/ui/manipulation.md#key-routing) records the rationale.
+
+Matching consumes the press and blocks committed text for that batch. A bindings outage does not disable typing.
+
+[Contract](../../../lunette-contracts/bindings.luau) · [Input protocol](../../../lunette-contracts/docs/input.md) · [Bindings](../../../../docs/users/bindings/bindings.md)
