@@ -183,17 +183,24 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
     initial[#initial + 1] = withSaved(entry, base)
   end
   local saveChanges: adapter.Saver
-  local runtime = adapter.runtime(if saved
-    then {
-      save = function(instanceId: string, changes: { [string]: unknown }): ()
-        saveChanges(instanceId, changes)
-      end,
-    }
-    else nil)
   local records: { [string]: Record } = {}
   local order: { string } = {}
   local sources: { [string]: Prepared } = {}
+  -- Every entry id in composition order, including removed entries, so a restored entry keeps its place.
   local catalogOrder: { string } = {}
+  -- The entry id of each installed root instance, by instance id.
+  local entryOf: { [string]: string } = {}
+  local runtime = adapter.runtime {
+    save = if saved
+      then function(instanceId: string, changes: { [string]: unknown }): ()
+        saveChanges(instanceId, changes)
+      end
+      else nil,
+    position = function(instanceId: string): number?
+      local id = entryOf[instanceId]
+      return if id then table.find(catalogOrder, id) else nil
+    end,
+  }
   local changing = true
   local good: contract.GoodConfiguration? = nil
   local observed: { contract.GoodEntry } = table.freeze({} :: { contract.GoodEntry })
@@ -202,6 +209,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
   local function forget(id: string): ()
     local record = records[id]
     sources[id] = table.freeze { id = id, definition = record.definition, config = record.config }
+    entryOf[record.instance:id()] = nil
     records[id] = nil
     local index = table.find(order, id)
     if index then
@@ -333,6 +341,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
 
   local function install(source: Prepared): ()
     local instance = runtime:use(source.definition, source.config)
+    entryOf[instance:id()] = source.id
     records[source.id] = {
       definition = source.definition,
       instance = instance,

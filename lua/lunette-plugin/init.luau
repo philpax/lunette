@@ -5,6 +5,7 @@ local compose = require '@lunette-plugin/compose'
 local configured = require '@lunette-plugin/configured'
 local fields = require '@lunette-plugin/fields'
 local optionalConnection = require '@lunette-plugin/optional-connection'
+local ordered = require '@lunette-plugin/ordered'
 
 local plugin = {}
 
@@ -17,6 +18,8 @@ export type Definition<C> = adapter.Definition<C>
 export type Entry = compose.Entry
 export type Patch = compose.Patch
 export type Connection<T> = optionalConnection.Connection<T>
+export type Ordered<T> = ordered.Ordered<T>
+export type OrderedEntry<T> = ordered.Entry<T>
 
 -- `plugin.capability<<Service>> { ... }` names the service type. The name is not authenticated.
 function plugin.capability<T>(spec: adapter.CapabilitySpec): Capability<T>
@@ -26,6 +29,12 @@ end
 plugin.rejectUnknownFields = fields.rejectUnknownFields
 
 plugin.ownerLabel = adapter.ownerLabel
+
+-- A registry of owner-scoped values in desktop composition order, for a provider whose registrations run in that
+-- order whatever order its owners registered in.
+function plugin.ordered<T>(context: Context): Ordered<T>
+  return ordered.new<<T>>(context)
+end
 
 -- The getter returns a live service and its child owner, or nil while no provider is active.
 plugin.connectOptional = optionalConnection.connect

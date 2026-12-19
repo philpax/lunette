@@ -28,6 +28,8 @@ The caller owns cleanup failures. A raising inverse during unload quarantines th
 
 Shared-value overrides use the latest live value; disposal reveals the prior live value. Unique registrations reject collisions. [Service contracts](../lunette-contracts/README.md) define the applicable rule. Restoring a remembered value directly could restore state owned by an ended plugin.
 
+A provider whose registrations run in desktop composition order keeps them in `plugin.ordered(context)`, which orders them by the composition position of each owner's entry and then by registration order. A child shares its entry's position, and a restart or a restore keeps it, so registration time never decides the order. A runtime started without management orders its entries by installation instead.
+
 ## Instances and drains
 
 Reload requests wait for a drain; snapshots do not drain or invoke callbacks. The [runtime specification](../../docs/development/architecture.md#plugin-runtime) owns lifecycle planning. Native subscriptions and resources acquired outside effects survive plugin cleanup: the host has no general teardown registry.
