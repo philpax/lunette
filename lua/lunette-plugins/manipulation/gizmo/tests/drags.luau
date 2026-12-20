@@ -1,0 +1,117 @@
+-- Covers each handle's drag on a selected window panel: an arrow moves the panel along its own axis, a plane handle
+-- within its plane, a ring turns it about its axis through its centre, and the scale handle scales it, each changing
+-- only that degree of freedom and entering the history; controllers, pinching hands, and the mouse drag them; and the
+-- done handle clears the selection.
+local testing = require '@testing'
+local facing = require '@lunette-plugins/manipulation/facing'
+local geometry = require '@lunette-plugins/manipulation/gizmo-geometry'
+local fixture = require './support/fixture'
+local expect = testing.expect
+local test = testing.suite()
+
+local handle = fixture.handle
+
+local function near(actual: vector, wanted: vector, context: string): ()
+  expect.near(vector.magnitude(actual - wanted), 0, 1e-5, context)
+end
+
+-- A panel one metre ahead, turned so that its own axes differ from the workspace frame's.
+local TURNED = lovr.math.newMat4():translate(0.1, 0.05, -1):rotate(0.4, 0, 1, 0)
+
+test("an arrow moves the panel along the panel's own axis alone, and the move enters the history", function()
+  local env = fixture.new()
+  local panel = env:window(1, TURNED)
+  env:select(panel)
+  expect.equal(env:gizmos(), 1, 'the selected panel shows its gizmo')
+  local placement = env:placement(panel)
+  local before = lovr.math.newMat4(panel.pose)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
+  local axis = placement.axes[1]
+  local from = fixture.middle(placement, handle('move', 1))
+  env:drag(pointer, from, from + axis * 0.05)
+  expect.falsy(pointer.session, 'the release commits')
+  near(facing.position(panel.pose), facing.position(before) + axis * 0.05, 'the panel moves along its x axis')
+  near(axis, vector.normalize(vector.pack(panel.pose:mul(1, 0, 0, 0))), 'and keeps its orientation')
+  expect.near(panel.width, 0.8, 1e-9, 'and its size')
+  local entries = env.history:view().entries
+  expect.equal(#entries, 1, 'the move enters the history')
+  expect.equal(env.history:undo().kind, 'applied', 'undo applies')
+  near(facing.position(panel.pose), facing.position(before), 'and returns the panel')
+  env:close()
+end)
+
+test('a plane handle moves the panel within its plane, and a pinching hand drags it', function()
+  local env = fixture.new()
+  local panel = env:window(2, TURNED)
+  env:select(panel)
+  local placement = env:placement(panel)
+  local before = facing.position(panel.pose)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'hand' })
+  local u, v, normal = placement.axes[1], placement.axes[2], placement.axes[3]
+  local from = fixture.middle(placement, handle('plane', 3))
+  env:drag(pointer, from, from + u * 0.04 - v * 0.03)
+  local moved = facing.position(panel.pose) - before
+  near(moved, u * 0.04 - v * 0.03, 'the panel moves across its plane')
+  expect.near(vector.dot(moved, normal), 0, 1e-6, 'and not along its normal')
+  env:close()
+end)
+
+test('a ring turns the panel about its axis through its centre, and the mouse drags it', function()
+  local env = fixture.new()
+  local panel = env:window(3, TURNED)
+  env:select(panel)
+  local placement = env:placement(panel)
+  local before = lovr.math.newMat4(panel.pose)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  local shape = geometry.shape(placement, handle('turn', 3)) :: any
+  local function on(angle: number): vector
+    return shape.centre + (shape.u * math.cos(angle) + shape.v * math.sin(angle)) * shape.radius
+  end
+  env:point(pointer, on(math.pi / 4), false)
+  env:point(pointer, on(math.pi / 4), true)
+  local session = assert(pointer.session, 'the press on the ring starts a session')
+  expect.truthy(session.keyRouting, 'a mouse drag holds key routing')
+  expect.equal(#session.subspace.rotation, 1, 'its subspace turns about one axis')
+  expect.equal(#session.subspace.translation, 0, 'and moves nowhere')
+  env:point(pointer, on(3 * math.pi / 4), true)
+  env:point(pointer, on(3 * math.pi / 4), false)
+  near(facing.position(panel.pose), facing.position(before), 'the centre stays')
+  expect.near(facing.twist(before, panel.pose, placement.axes[3]), math.pi / 2, 1e-4, 'the panel turns a quarter')
+  local normal = vector.normalize(vector.pack(panel.pose:mul(0, 0, 1, 0)))
+  near(normal, placement.axes[3], 'about its normal alone')
+  env:close()
+end)
+
+test('the scale handle scales the panel and keeps its pose and content size', function()
+  local env = fixture.new()
+  local panel, source = env:window(4, TURNED)
+  env:select(panel)
+  local placement = env:placement(panel)
+  local before = lovr.math.newMat4(panel.pose)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
+  local from = fixture.middle(placement, handle('scale', 0))
+  env:drag(pointer, from, placement.centre + (from - placement.centre) * 1.5)
+  expect.near(panel.width, 1.2, 1e-5, 'half as far again scales the panel half as wide again')
+  near(facing.position(panel.pose), facing.position(before), 'about its centre')
+  expect.equal(panel.contentWidth, 800, 'the content size is kept')
+  expect.equal(#source.requests, 0, 'and no resize is requested')
+  env:close()
+end)
+
+test('the done handle clears the selection, which hides the gizmo', function()
+  local env = fixture.new()
+  local panel = env:window(5)
+  env:select(panel)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
+  local done = fixture.middle(env:placement(panel), handle('done', 0))
+  env:point(pointer, done, false)
+  env:point(pointer, done, true)
+  expect.falsy(pointer.session, 'the done handle starts no session')
+  expect.equal(#env.selection:targets(), 0, 'it clears the selection')
+  env:point(pointer, done, false)
+  env.session:update(0.016)
+  expect.equal(env:gizmos(), 0, 'and the gizmo leaves')
+  env:close()
+end)
+
+return test

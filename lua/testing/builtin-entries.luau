@@ -41,6 +41,7 @@ local modules: { [string]: string } = {
   ['desktop/grab'] = '@lunette-plugins/manipulation/grab',
   ['desktop/snapping'] = '@lunette-plugins/manipulation/snapping',
   ['desktop/handles'] = '@lunette-plugins/manipulation/handles',
+  ['desktop/gizmo'] = '@lunette-plugins/manipulation/gizmo',
   ['desktop/simulator'] = '@lunette-plugins/input/simulator',
   ['desktop/input'] = '@lunette-plugins/input/physical-routing',
   ['desktop/keyboard'] = '@lunette-plugins/input/keyboard-display',
