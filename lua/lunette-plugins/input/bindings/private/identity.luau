@@ -377,6 +377,7 @@ local KEY_LABELS: { [string]: string } = {
   rgui = 'Super',
   capslock = 'Caps Lock',
   numlock = 'Num Lock',
+  scrolllock = 'Scroll Lock',
 }
 
 local CONTROL_LABELS: { [string]: string } = {
