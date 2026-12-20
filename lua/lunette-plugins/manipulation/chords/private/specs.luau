@@ -73,14 +73,15 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'axis',
-      description = "Constrains the manipulation to an axis; pressing the same key again switches between the panel's "
-        .. "axes and the workspace frame's axes.",
+      description = "Constrains the manipulation to an axis; pressing the same key again switches from the panel's "
+        .. "axes to the workspace frame's axes, and a third press clears the constraint.",
       context = 'key-routing',
       keyboardMouse = { label = 'X, Y, or Z', inputs = { { kind = 'key', controls = { 'x', 'y', 'z' } } } },
     },
     {
       name = 'plane',
-      description = 'Constrains the manipulation to the plane that excludes an axis.',
+      description = 'Constrains the manipulation to the plane that excludes an axis; pressing the same keys again '
+        .. "switches from the panel's axes to the workspace frame's axes, and a third press clears the constraint.",
       context = 'key-routing',
       keyboardMouse = {
         label = 'Shift+X, Shift+Y, or Shift+Z',

@@ -60,9 +60,9 @@ function modal.axisOf(key: KeyCode): number?
   return AXES[key]
 end
 
--- Constrains the manipulation to an axis, or to the plane that excludes it. The same key again switches between the
--- target's axes and the workspace frame's, and a new key starts with the target's. A scale is uniform, so no axis or
--- plane constrains it. Answers whether the constraint changed.
+-- Constrains the manipulation to an axis, or to the plane that excludes it. The same key again switches from the
+-- target's axes to the workspace frame's, and a third time clears the constraint, as in Blender. A new key starts with
+-- the target's axes. A scale is uniform, so no axis or plane constrains it. Answers whether the constraint changed.
 function modal.constrain(state: State, axis: number, plane: boolean): boolean
   if state.mode == 'scale' then
     return false
@@ -70,10 +70,12 @@ function modal.constrain(state: State, axis: number, plane: boolean): boolean
   local kind: 'axis' | 'plane' = if plane then 'plane' else 'axis'
   local current = state.constraint
   local axes: Axes = 'target'
-  if current.kind == 'axis' or current.kind == 'plane' then
-    if current.kind == kind and current.axis == axis then
-      axes = if current.axes == 'target' then 'frame' else 'target'
+  if (current.kind == 'axis' or current.kind == 'plane') and current.kind == kind and current.axis == axis then
+    if current.axes == 'frame' then
+      state.constraint = { kind = 'free' }
+      return true
     end
+    axes = 'frame'
   end
   local constraint: Constraint = if plane
     then { kind = 'plane', axis = axis, axes = axes }

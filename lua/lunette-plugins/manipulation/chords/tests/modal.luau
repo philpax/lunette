@@ -1,7 +1,7 @@
--- Covers the modal state of a keyboard manipulation: an axis key constrains to its axis and the same key again switches
--- between the target's axes and the workspace frame's, a plane key constrains to the plane that excludes its axis, a
--- scale takes no constraint, and the typed value takes digits, one period, a minus that switches its sign, and
--- Backspace, including negative and decimal values.
+-- Covers the modal state of a keyboard manipulation: an axis key constrains to its axis, the same key again switches
+-- from the target's axes to the workspace frame's, and a third press clears the constraint; a plane key constrains to
+-- the plane that excludes its axis; a scale takes no constraint; and the typed value takes digits, one period, a minus
+-- that switches its sign, and Backspace, including negative and decimal values.
 local testing = require '@testing'
 local modal = require '../private/modal'
 local expect = testing.expect
@@ -15,26 +15,34 @@ local function described(state: modal.State): string
   return `{constraint.kind} {constraint.axis} {constraint.axes}`
 end
 
-test("the same axis key switches between the target's axes and the frame's, and another key starts again", function()
-  local state = modal.new 'move'
-  expect.equal(described(state), 'free', 'a manipulation starts unconstrained')
-  expect.truthy(modal.constrain(state, 1, false), 'the x key constrains')
-  expect.equal(described(state), 'axis 1 target', "to the target's x axis")
-  modal.constrain(state, 1, false)
-  expect.equal(described(state), 'axis 1 frame', "and again to the workspace frame's")
-  modal.constrain(state, 1, false)
-  expect.equal(described(state), 'axis 1 target', "and a third time back to the target's")
-  modal.constrain(state, 1, false)
-  modal.constrain(state, 2, false)
-  expect.equal(described(state), 'axis 2 target', "another axis starts with the target's axes")
-end)
+test(
+  "the same axis key switches from the target's axes to the frame's, then clears, and another key starts again",
+  function()
+    local state = modal.new 'move'
+    expect.equal(described(state), 'free', 'a manipulation starts unconstrained')
+    expect.truthy(modal.constrain(state, 1, false), 'the x key constrains')
+    expect.equal(described(state), 'axis 1 target', "to the target's x axis")
+    modal.constrain(state, 1, false)
+    expect.equal(described(state), 'axis 1 frame', "and again to the workspace frame's")
+    expect.truthy(modal.constrain(state, 1, false), 'a third press changes the constraint')
+    expect.equal(described(state), 'free', 'by clearing it, as in Blender')
+    modal.constrain(state, 1, false)
+    expect.equal(described(state), 'axis 1 target', "and a fourth starts the cycle again with the target's axes")
+    modal.constrain(state, 1, false)
+    modal.constrain(state, 2, false)
+    expect.equal(described(state), 'axis 2 target', "another axis starts with the target's axes")
+  end
+)
 
-test('a plane key constrains to the plane that excludes its axis, and switches axes as an axis key does', function()
+test('a plane key constrains to the plane that excludes its axis, and cycles as an axis key does', function()
   local state = modal.new 'move'
   modal.constrain(state, 3, true)
   expect.equal(described(state), 'plane 3 target', 'Shift+Z constrains to the plane that excludes z')
   modal.constrain(state, 3, true)
   expect.equal(described(state), 'plane 3 frame', 'and again switches to the frame')
+  modal.constrain(state, 3, true)
+  expect.equal(described(state), 'free', 'and a third time clears it')
+  modal.constrain(state, 3, true)
   modal.constrain(state, 3, false)
   expect.equal(described(state), 'axis 3 target', 'the axis key of the same axis is a new constraint')
   local turning = modal.new 'rotate'

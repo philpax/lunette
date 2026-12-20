@@ -1,8 +1,8 @@
 -- Covers the chords that start a keyboard manipulation and the keys inside it: Super+G, Super+R, and Super+S start a
 -- session that holds key routing on the selected panel, or on the panel under the mouse cursor when nothing is
--- selected, with the mouse attached; mouse motion drives it; X, Y, and Z constrain it to an axis and switch axes, and
--- Shift with one to a plane, each declaring its subspace; Enter and the primary button commit it into the history, and
--- Escape and the secondary button cancel it and return the panel.
+-- selected, with the mouse attached; mouse motion drives it; X, Y, and Z constrain it to an axis, switch axes, and
+-- clear the constraint, and Shift with one to a plane, each declaring its subspace; Enter and the primary button
+-- commit it into the history, and Escape and the secondary button cancel it and return the panel.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local fixture = require './support/fixture'
@@ -98,6 +98,9 @@ test('mouse motion moves the panel, an axis key keeps the travel along that axis
   expect.near(moved.y, 0, 1e-5, "the panel keeps only the travel along the frame's x")
   expect.near(moved.z, 0, 1e-5)
   expect.truthy(moved.x > 0.09, 'which is most of it')
+  env:press { 'x' }
+  expect.equal(#session.subspace.translation, 3, 'a third X clears the constraint')
+  near(position(panel.pose), vector.pack(0.1, 0.05, -1), 'so the panel follows the cursor across the view plane again')
   env:press { 'lshift', 'z' }
   expect.equal(#session.subspace.translation, 2, 'Shift+Z leaves the plane that excludes z free')
   local normal = vector.cross(session.subspace.translation[1], session.subspace.translation[2])
