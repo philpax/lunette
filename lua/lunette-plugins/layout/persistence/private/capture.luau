@@ -40,6 +40,18 @@ function arrangement.answer(
   if not entry then
     return nil
   end
+  local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
+  if contentWidth and contentHeight and density then
+    -- The panel asks the client for its saved content size, and the saved density determines its size in metres.
+    return {
+      pose = entry.pose,
+      width = contentWidth / density,
+      height = contentHeight / density,
+      contentWidth = contentWidth,
+      contentHeight = contentHeight,
+      tags = entry.tags,
+    }
+  end
   return { pose = entry.pose, width = entry.width, height = entry.height, tags = entry.tags }
 end
 
@@ -132,7 +144,10 @@ function arrangement.merge(previous: format.File, captured: format.File): format
 end
 
 -- Applies saved pose, size, and tag membership. Tag holds belong to the binding context. The format refuses an entry
--- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store.
+-- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store. A version 4
+-- entry's density determines the size in metres: a window asks its client for the saved content size, and a monitor
+-- mirror, whose content size is fixed, takes the density at its current size. An earlier entry restores its size in
+-- metres.
 function arrangement.apply(
   context: plugin.Context,
   tags: tagsContract.Service,
@@ -140,7 +155,13 @@ function arrangement.apply(
   entry: Entry
 ): ()
   target:setPose(assert(vocabulary.decodePose(entry.pose)))
-  if entry.width or entry.height then
+  local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
+  local setContentSize, current = target.setContentSize, target.contentWidth
+  if target.kind == 'window' and contentWidth and contentHeight and density and setContentSize then
+    setContentSize(target, contentWidth, contentHeight, contentWidth / density)
+  elseif target.kind == 'monitor' and density and current then
+    target:setSize(current / density, nil)
+  elseif entry.width or entry.height then
     if target.kind == 'monitor' and entry.width then
       target:setSize(entry.width, nil)
     else

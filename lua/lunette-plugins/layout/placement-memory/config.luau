@@ -1,7 +1,7 @@
 local schema = require '@lunette-plugin/schema'
 
 -- Where a surface was left: its position, its rotation as an angle about an axis, and its width in metres for a
--- surface that can be resized.
+-- surface that can be scaled.
 local placement = schema.object {
   position = schema.vector(),
   rotation = schema.array(schema.number(), { minLength = 4, maxLength = 4 }),

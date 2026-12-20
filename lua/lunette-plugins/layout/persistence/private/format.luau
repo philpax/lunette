@@ -14,7 +14,8 @@ export type Entry = {
   width: number?,
   height: number?,
   -- The content size in logical pixels and the logical pixels per metre across, which version 4 writes beside the
-  -- size in metres. Restore does not read them yet.
+  -- size in metres. Restore asks a window's client for the content size, and the density determines the size in
+  -- metres.
   contentWidth: number?,
   contentHeight: number?,
   density: number?,

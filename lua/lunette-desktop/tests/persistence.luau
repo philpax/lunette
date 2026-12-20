@@ -112,6 +112,44 @@ test('a moved monitor mirror returns where it was left, present at startup or ar
   session:close()
 end)
 
+test(
+  'a restored window asks for its saved content size at its saved density, and a mirror keeps its density',
+  function()
+    local session, native = boot(nil, { 'monitor-a' })
+    local window = native.newWindow(1)
+    native.events.windows = { window }
+    native.emit('onWindowOpened', { window = window })
+    local panels = session:observe(panelsContract.capability).service
+    local panel = assert(panels:forSource(window))
+    window.width, window.height = 1200, 800
+    panels:update()
+    panel:setSize(1.5)
+    local mirror = mirrorOf(session, native, 'monitor-a')
+    local mirrorWidth = assert(mirror.contentWidth)
+    mirror:setSize(mirrorWidth / 800)
+    session:drop(panel)
+    local saved = native.events.saved
+    session:close()
+
+    session, native = boot(saved, { 'monitor-a' })
+    panels = session:observe(panelsContract.capability).service
+    local reopened = native.newWindow(2)
+    native.events.windows = { reopened }
+    native.emit('onWindowOpened', { window = reopened })
+    local restored = assert(panels:forSource(reopened))
+    local request = reopened.requests[#reopened.requests]
+    expect.equal(request and request.width, 1200, 'the restore asks for the saved content width')
+    expect.equal(request and request.height, 800, 'and the saved content height')
+    reopened.width, reopened.height = 1200, 800
+    panels:update()
+    expect.near(restored.width, 1.5, 1e-12, 'the saved density gives the size in metres')
+    expect.near(restored.height, 1, 1e-12, 'in both dimensions')
+    local back = mirrorOf(session, native, 'monitor-a')
+    expect.near(back.width, mirrorWidth / 800, 1e-12, 'the mirror takes its saved density')
+    session:close()
+  end
+)
+
 test('a save while a mirrored monitor or an application is absent keeps its saved place', function()
   local session, native = boot(nil, { 'monitor-a' })
   local window = native.newWindow(1)
