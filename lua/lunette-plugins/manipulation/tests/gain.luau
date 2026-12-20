@@ -170,14 +170,32 @@ test('fast motion returns the offset that slow motion accumulated, and a jump re
   same(feed(pose(x, 1)), pose(x, 1), 'a fast turn returns the turned offset')
 end)
 
-test('the precision stage scales the gain by its fraction and holds the offset while held', function()
+test('the precision stage answers its fraction of full gain and holds the offset while held', function()
   local speed, precision = gain.speed(SPEED), gain.precision { fraction = 0.25 }
   local fast = moving(10, 1, 2)
   local effective = follow(fast, { speed, precision }, true)
   expect.near(xOf(effective), xOf(fast[#fast]) * 0.25, 1e-5, 'fast motion moves at the fraction')
   expect.near(yawOf(effective), yawOf(fast[#fast]) * 0.25, 1e-5, 'a fast turn turns at the fraction')
-  local slow = moving(90, 0.01, 0)
-  expect.near(xOf(follow(slow, { speed, precision }, true)), 0.01 * 0.1, 1e-5, 'slow motion moves at both gains')
+  -- Slow motion that speed-based gain alone moves at its minimum moves at the fraction of full gain, not the product.
+  local slow = moving(90, 0.01, 0.02)
+  local held = follow(slow, { speed, precision }, true)
+  expect.near(xOf(held), 0.01 * 0.25, 1e-5, 'slow motion moves at the fraction of full gain')
+  expect.near(yawOf(held), 0.02 * 0.25, 1e-5, 'a slow turn turns at the fraction of full gain')
+  local prism = gain.prism {
+    minimumSpeed = 0.05,
+    scalingSpeed = 0.2,
+    recoverySpeed = 0.5,
+    minimumTurn = 0.05,
+    scalingTurn = 0.5,
+    recoveryTurn = 1,
+    convergence = 1,
+  }
+  expect.near(xOf(follow(slow, { prism, precision }, true)), 0.01 * 0.25, 1e-5, 'whatever the stage before answered')
+  local quick: gain.Step = { distance = 1, angle = 2, dt = DT, precise = true }
+  local converging = speed(gain.FULL, quick)
+  expect.truthy(converging.positionConvergence > 0, 'fast motion returns the offset without the modifier')
+  local still = precision(converging, quick)
+  expect.equal(still.positionConvergence + still.rotationConvergence, 0, 'and none of it while the modifier is held')
   local alone = follow(slow, { precision }, false)
   same(alone, slow[#slow], 'without the modifier the precision stage leaves the motion')
 end)

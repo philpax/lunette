@@ -70,7 +70,7 @@ export type PrismSettings = {
   read convergence: number,
 }
 
--- The fraction of the gain that remains while the precision modifier is held.
+-- The fraction of full gain that applies while the precision modifier is held.
 export type PrecisionSettings = {
   read fraction: number,
 }
@@ -176,19 +176,18 @@ function gain.prism(settings: PrismSettings): Stage
   end
 end
 
--- While the modifier is held, the gain is a fraction of what it was and the offset does not return, so a slow
+-- While the modifier is held, the gain is the fraction of full gain, whatever the stages before it answered, so the
+-- modifier slows fast and slow motion alike to one known rate. The offset does not return while it is held, so a slow
 -- placement is not undone by a quick correction.
 function gain.precision(settings: PrecisionSettings): Stage
+  local held: Scale = table.freeze {
+    positionGain = gain.FULL.positionGain * settings.fraction,
+    rotationGain = gain.FULL.rotationGain * settings.fraction,
+    positionConvergence = 0,
+    rotationConvergence = 0,
+  }
   return function(scale: Scale, step: Step): Scale
-    if not step.precise then
-      return scale
-    end
-    return table.freeze {
-      positionGain = scale.positionGain * settings.fraction,
-      rotationGain = scale.rotationGain * settings.fraction,
-      positionConvergence = 0,
-      rotationConvergence = 0,
-    }
+    return if step.precise then held else scale
   end
 end
 

@@ -109,7 +109,7 @@ local GAIN = schema.object {
   fastTurn = schema.default(POSITIVE)(0.6),
   convergence = schema.default(FRACTION)(1),
 }
--- The fraction of the gain that remains while the precision modifier is held.
+-- The fraction of full gain that applies while the precision modifier is held.
 local PRECISION = schema.object {
   fraction = schema.default(schema.number { positive = true, maximum = 1 })(0.25),
 }

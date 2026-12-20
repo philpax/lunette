@@ -1,6 +1,6 @@
 -- Covers the laser's gain pipeline: a press right after a fast re-aim, the precision modifier on the ray that picks and
--- draws, the direct pose that a grab within reach follows, the offset that the end of a session discards, the stages
--- hook, and the migration of saved aim settings.
+-- draws and its fraction of full gain for slow motion, the direct pose that a grab within reach follows, the offset
+-- that the end of a session discards, the stages hook, and the migration of saved aim settings.
 local testing = require '@testing'
 local expect = testing.expect
 local laserContract = require '@lunette-contracts/laser'
@@ -256,6 +256,28 @@ test('the stages hook replaces a stage, and a stage that answers a negative gain
     assert(observed.service):attach(assert(observed.context))
   end, 'the precision stage is a function')
   session:close()
+end)
+
+test('with the modifier held a slow turn moves the ray at the fraction of full gain, not below it', function()
+  local unfiltered = laser.define {
+    name = 'unfiltered-laser',
+    stages = function(hand: laserContract.Hand, base: laser.StagesBase): laser.Stages
+      local stages = base(hand)
+      return { gain = stages.gain, precision = stages.precision }
+    end,
+  }
+  local env = start(unfiltered)
+  aim(env, 0)
+  update(env, {}, 3)
+  env.controls:button('left', 'x', true)
+  -- A turn of under two hundredths of a radian per second is below the slow turn rate, where speed-based gain alone
+  -- answers its minimum.
+  for frame = 1, 30 do
+    aim(env, 0.0003 * frame)
+    update(env, {})
+  end
+  expect.near(yawOf(env.right.input.direction), 0.009 * 0.25, 1e-5, 'the ray turns a quarter as far as the controller')
+  env.session:close()
 end)
 
 test('saved aim settings migrate to the filter and the reset gap', function()
