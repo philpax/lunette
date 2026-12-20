@@ -26,6 +26,11 @@ for _, description in contract.CONTEXTS do
   CONTEXT_NAMES[description.name] = true
 end
 
+local METHOD_NAMES: { [string]: boolean } = {}
+for _, method in contract.METHODS do
+  METHOD_NAMES[method] = true
+end
+
 -- The keys of each lunette modifier, which the modifier binding holds.
 local MODIFIER_KEYS: { [string]: { KeyCode } } = {
   logo = { 'lgui', 'rgui' },
@@ -108,7 +113,8 @@ local function build(context: plugin.Context, settings: Settings): Service
   local frameService: frame.Service = context:require(frame.capability)
   local modifier = settings.modifier
   local state = withholding.new()
-  local held: { [contract.Context]: number } = {}
+  -- How many owners hold each context active for each input method.
+  local held: { [contract.Context]: { [contract.Method]: number } } = {}
 
   -- The reserved inputs: default appearance in every context, and each native binding where it is reserved.
   local reserved: { resolution.Reserved } = {}
@@ -180,8 +186,12 @@ local function build(context: plugin.Context, settings: Settings): Service
   end
 
   local current: resolution.State = {
-    active = function(name: contract.Context): boolean
-      return name == 'always' or (held[name] or 0) > 0
+    active = function(name: contract.Context, method: contract.Method): boolean
+      if name == 'always' then
+        return true
+      end
+      local methods = held[name]
+      return methods ~= nil and (methods[method] or 0) > 0
     end,
     available = function(availability: contract.Availability?): boolean
       return availability == nil or (availability == 'simulator' and simulating())
@@ -229,7 +239,8 @@ local function build(context: plugin.Context, settings: Settings): Service
     if method == 'keyboardMouse' and state.passing then
       return false
     end
-    return not resolution.shadowed(candidates, outcomes, index, method, current)
+    return resolution.live(candidates, outcomes, index, method, current)
+      and not resolution.shadowed(candidates, outcomes, index, method, current)
   end
 
   local function listed(): { contract.Listed }
@@ -293,9 +304,11 @@ local function build(context: plugin.Context, settings: Settings): Service
           })
       end
       local entered: { string } = {}
-      for name, count in held do
-        if count > 0 then
-          entered[#entered + 1] = name
+      for name, methods in held do
+        for method, count in methods do
+          if count > 0 then
+            entered[#entered + 1] = name .. ':' .. method
+          end
         end
       end
       table.sort(entered)
@@ -386,17 +399,46 @@ local function build(context: plugin.Context, settings: Settings): Service
         end,
       }
     end,
-    enter = function(_self: Service, owner: contract.Owner, name: contract.Context): plugin.Effect
+    enter = function(
+      _self: Service,
+      owner: contract.Owner,
+      name: contract.Context,
+      given: { read [number]: contract.Method }
+    ): plugin.Effect
       if type(name) ~= 'string' or not CONTEXT_NAMES[name] then
         error('bindings enter: the context is one of the binding contexts, not ' .. tostring(name), 2)
       end
       if name == 'always' then
         error('bindings enter: the always context is always active', 2)
       end
+      if type(given) ~= 'table' or #given == 0 then
+        error('bindings enter: a context is entered for a nonempty list of input methods', 2)
+      end
+      local methods: { contract.Method } = {}
+      for _, method in given do
+        if type(method) ~= 'string' or not METHOD_NAMES[method] then
+          error(
+            'bindings enter: an input method is one of '
+              .. table.concat(contract.METHODS, ', ')
+              .. ', not '
+              .. tostring(method),
+            2
+          )
+        end
+        if not table.find(methods, method) then
+          methods[#methods + 1] = method
+        end
+      end
       return context:acquire(owner, function(): () -> ()
-        held[name] = (held[name] or 0) + 1
+        local counts = held[name] or {}
+        held[name] = counts
+        for _, method in methods do
+          counts[method] = (counts[method] or 0) + 1
+        end
         return function(): ()
-          held[name] -= 1
+          for _, method in methods do
+            counts[method] -= 1
+          end
         end
       end)
     end,

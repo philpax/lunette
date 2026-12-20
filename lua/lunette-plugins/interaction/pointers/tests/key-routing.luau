@@ -1,9 +1,11 @@
 -- Covers key routing: the holding session receives keys and text before the bindings broker and consumes them, at most
--- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request, and a consumed
--- key, captured or not, stays consumed until it is released.
+-- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request, a consumed key,
+-- captured or not, stays consumed until it is released, and the provider holds the session and key routing binding
+-- contexts for the input methods that drive its sessions.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
+local bindings = require '@lunette-contracts/bindings'
 local fixture = require './support/sessions'
 local expect = testing.expect
 local test = testing.suite()
@@ -133,6 +135,32 @@ test('a session request rejects malformed key routing fields', function()
   expect.raises(function()
     f.service:begin(f.owner, { target = target, onKey = true } :: any)
   end, 'onKey is a function')
+  f:close()
+end)
+
+test('the provider holds the session and key routing contexts for the methods that drive its sessions', function()
+  local f = fixture { 'bindings' }
+  local observed = f.session:observe(bindings.capability)
+  local service = assert(observed.service)
+  local function contexts(): string
+    return service:inspect().state.contexts :: string
+  end
+  expect.equal(contexts(), '', 'no session is live')
+  local controller = assert(f.service:begin(f.owner, { target = f:target(f:surface()), interactor = f:pointer() }))
+  expect.equal(contexts(), 'session:controllers', 'a controller session')
+  local keyboard = assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }))
+  expect.equal(
+    contexts(),
+    'key-routing:keyboardMouse session:controllers session:keyboardMouse',
+    'a keyboard session holds key routing for the mouse and keyboard'
+  )
+  keyboard:commit()
+  expect.equal(contexts(), 'session:controllers', 'its end releases them')
+  local hand = assert(f.service:begin(f.owner, { target = f:target(f:surface()), interactor = f:pointer 'hand' }))
+  expect.equal(contexts(), 'session:controllers session:hands', 'a hand session')
+  controller:commit()
+  hand:cancel 'user'
+  expect.equal(contexts(), '', 'every session ended')
   f:close()
 end)
 

@@ -51,6 +51,7 @@ type Hand = {
 -- distance from the head to the hand's at the start of a pinch beyond reach.
 type Grab = {
   control: Control,
+  kind: interaction.InteractorKind,
   hands: { [Pointer]: Hand },
   reach: Reach,
   homer: number?,
@@ -135,6 +136,19 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Keyed by the session's read-only view, which `sessionOf` and a pointer's `session` answer.
   local grabs: { [Session]: Grab } = {}
   local wheel: Wheel? = nil
+
+  -- Holds the grab context for the input methods of the live grabs, so a controller grab leaves the mouse's bindings
+  -- alone.
+  local function holdContext(): ()
+    local methods: { bindings.Method } = {}
+    for _, grab in grabs do
+      local method = METHODS[grab.kind]
+      if method and not table.find(methods, method) then
+        methods[#methods + 1] = method
+      end
+    end
+    bound:hold('grab', methods)
+  end
 
   -- Rebases a hand on the target's current pose, as held by the interactor at `at`, so a change of how it holds the
   -- target does not move the target.
@@ -316,7 +330,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       end,
       onEnded = function(ended: Control, _ending: interaction.Ending): ()
         grabs[ended.session] = nil
-        bound:hold('grab', next(grabs) ~= nil)
+        holdContext()
       end,
     })
     if not begun then
@@ -337,9 +351,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         homer = vector.magnitude(facing.position(startPose) - eyes) / hand
       end
     end
-    bound:hold('grab', true)
     grabs[begun.session] = {
       control = begun,
+      kind = pointer.kind,
       reach = reach,
       homer = homer,
       rotate = given.rotate,
@@ -351,6 +365,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         },
       },
     }
+    holdContext()
   end
 
   -- The surface a grab or a wheel gesture on a hit acts on, or nil when a transform lock refuses it.

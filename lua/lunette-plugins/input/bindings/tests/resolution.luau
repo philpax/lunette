@@ -235,26 +235,31 @@ test('a binding of a more specific active context shadows the same input of a le
     candidate('pointer.end', 'mirror-passthrough', { keyboardMouse = { key({ 'escape' }, { 'logo' }) } }),
   }
   local outcomes = resolution.resolve(candidates, {})
-  local active: { [string]: boolean } = { always = true }
+  local active: { [string]: { [string]: boolean } } = {}
   local state: resolution.State = {
-    active = function(name: contract.Context): boolean
-      return active[name] == true
+    active = function(name: contract.Context, method: contract.Method): boolean
+      return name == 'always' or (active[name] ~= nil and active[name][method] == true)
     end,
     available = function(availability: contract.Availability?): boolean
       return availability == nil
     end,
   }
   expect.falsy(resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state), 'no specific context is active')
-  active.payload = true
+  active.payload = { controllers = true }
+  expect.falsy(
+    resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state),
+    'a context active for another input method'
+  )
+  active.payload = { keyboardMouse = true }
   expect.truthy(resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state), 'carrying a payload')
   expect.falsy(resolution.shadowed(candidates, outcomes, 1, 'controllers', state), 'another input method')
   active.payload = nil
-  active.grab = true
+  active.grab = { keyboardMouse = true }
   expect.falsy(
     resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state),
     'an entry never shadows its own bindings'
   )
-  active['mirror-passthrough'] = true
+  active['mirror-passthrough'] = { keyboardMouse = true }
   expect.truthy(
     resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state),
     'mirror passthrough shadows every mouse and keyboard binding'
@@ -269,6 +274,42 @@ test('a binding of a more specific active context shadows the same input of a le
   )
 end)
 
+test('a binding shadows every gesture on its control and hand, while conflicts compare gestures', function()
+  local function face(hands: { contract.Hand }?, gestures: { contract.Gesture }): contract.Input
+    return { kind = 'controller', controls = { 'upper-face' }, hands = hands, gestures = gestures }
+  end
+  local candidates = {
+    candidate('actions.hide', 'always', { controllers = { face({ 'left' }, { 'double-tap' }) } }),
+    candidate('snapping.increment', 'session', { controllers = { face(nil, { 'hold' }) } }),
+    candidate('other.right', 'grab', { controllers = { face({ 'right' }, { 'hold' }) } }),
+    candidate('other.left', 'always', { controllers = { face({ 'left' }, { 'hold' }) } }),
+  }
+  local outcomes = resolution.resolve(candidates, {})
+  expect.equal(outcomes[4], false, 'a hold and a double-tap of one control in one context do not conflict')
+  local session, grab = false, false
+  local state: resolution.State = {
+    active = function(name: contract.Context, method: contract.Method): boolean
+      return name == 'always'
+        or (method == 'controllers' and ((name == 'session' and session) or (name == 'grab' and grab)))
+    end,
+    available = function(availability: contract.Availability?): boolean
+      return availability == nil
+    end,
+  }
+  expect.falsy(resolution.shadowed(candidates, outcomes, 1, 'controllers', state), 'no session is live')
+  grab = true
+  expect.falsy(resolution.shadowed(candidates, outcomes, 1, 'controllers', state), 'a hold of the other hand')
+  session = true
+  expect.truthy(
+    resolution.shadowed(candidates, outcomes, 1, 'controllers', state),
+    'a session hold of either hand shadows the double-tap'
+  )
+  expect.truthy(resolution.live(candidates, outcomes, 2, 'controllers', state), 'the hold is live during the session')
+  expect.falsy(resolution.live(candidates, outcomes, 2, 'keyboardMouse', state), 'but not for another input method')
+  session = false
+  expect.falsy(resolution.live(candidates, outcomes, 2, 'controllers', state), 'nor once the session ends')
+end)
+
 test('a key press matches the bound chord of the most specific active context', function()
   local candidates = {
     candidate('a.always', 'always', { keyboardMouse = { key({ 'g' }, { 'logo' }) } }),
@@ -277,8 +318,8 @@ test('a key press matches the bound chord of the most specific active context', 
   local outcomes = resolution.resolve(candidates, {})
   local selected = false
   local state: resolution.State = {
-    active = function(name: contract.Context): boolean
-      return name == 'always' or (name == 'selection' and selected)
+    active = function(name: contract.Context, method: contract.Method): boolean
+      return name == 'always' or (name == 'selection' and selected and method == 'keyboardMouse')
     end,
     available = function(availability: contract.Availability?): boolean
       return availability == nil

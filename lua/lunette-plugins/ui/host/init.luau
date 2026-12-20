@@ -421,7 +421,10 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       for _, record in faded do
         panels.destroy(provider, record)
       end
-      bound:hold('focused-control', traversal.active(traverse) ~= nil)
+      bound:hold(
+        'focused-control',
+        if traversal.active(traverse) ~= nil then { 'keyboardMouse', 'controllers' } :: { bindings.Method } else {}
+      )
       if settings.controllerTraversal then
         traversal.controllers(traverse, input.pointing(router), controllers)
       end

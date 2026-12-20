@@ -5,6 +5,7 @@ local contracts = require '@lunette-contracts/interaction'
 local dropsContract = require '@lunette-contracts/drops'
 local focusContract = require '@lunette-contracts/focus'
 local frameContract = require '@lunette-contracts/frame'
+local bindings = require '@lunette-contracts/bindings'
 local panelsContract = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local picking = require '@lunette-plugins/interaction/picking'
@@ -18,6 +19,7 @@ local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 local CLEANUP = 'interaction: pointer cleanup'
 -- The order of key routing within the binding phase: before the bindings broker, which takes the default order.
@@ -102,6 +104,10 @@ local function build(context: plugin.Context, settings: Settings): Service
   -- The state of each pointer bound to a session, kept after its destruction so that the session's end can unbind it.
   local bound: { [Pointer]: State } = setmetatable({}, { __mode = 'k' }) :: any
   local producer: manipulationHistory.Producer
+  -- The provider holds the session context for the input methods that drive live sessions, and the key routing
+  -- context for the mouse and keyboard while a session holds key routing, so the bindings of those contexts apply and
+  -- shadow the less specific bindings of the same controls.
+  local contexts = registrations.connect(context, 'interaction/bindings', {})
 
   local manipulation = sessions.new {
     context = context,
@@ -142,6 +148,10 @@ local function build(context: plugin.Context, settings: Settings): Service
       ending: { read before: contracts.TargetState, read after: contracts.TargetState }
     ): ()
       producer.committed(target, ending)
+    end,
+    driven = function(methods: { bindings.Method }, routed: boolean): ()
+      contexts:hold('session', methods)
+      contexts:hold('key-routing', if routed then { 'keyboardMouse' :: bindings.Method } else {})
     end,
     grace = settings.trackingGrace,
     coalescing = settings.coalescingInterval,

@@ -334,6 +334,17 @@ function identity.overlaps(first: Normal, second: Normal): boolean
     and intersects(first.surfaces, second.surfaces)
 end
 
+-- Whether a binding on the first input shadows one on the second from a less specific context: the same kind, an
+-- equal modifier set, and overlapping controls, hands, and surface classes, whatever the gestures. A hold in a more
+-- specific context therefore keeps a double-tap of the same control from running while that context applies.
+function identity.shadows(first: Normal, second: Normal): boolean
+  return first.kind == second.kind
+    and first.chord == second.chord
+    and intersects(first.controls, second.controls)
+    and intersects(first.hands, second.hands)
+    and intersects(first.surfaces, second.surfaces)
+end
+
 local function same<T>(first: { T }?, second: { T }?): boolean
   if first == nil or second == nil then
     return first == second

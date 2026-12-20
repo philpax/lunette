@@ -37,14 +37,19 @@ export type Fixture = {
   close: (Fixture) -> (),
 }
 
-return function(): Fixture
+-- `entries` are started besides the interaction service, such as `bindings`.
+return function(entries: { string }?): Fixture
   local native = testing.native()
   local lunette = require '@lunette'
   local seat = lunette.newSeat { name = 'sessions-fixture' }
   lunette.defaultSeat = function(): typeof(seat)
     return seat
   end
-  local session = testing.boot({ 'frame', 'drops', 'focus', 'interaction' }, { native = native })
+  local started = { 'frame', 'drops', 'focus', 'interaction' }
+  for _, entry in entries or {} do
+    table.insert(started, entry)
+  end
+  local session = testing.boot(started, { native = native })
   local observed = session:observe(interaction.capability)
   local later = session:observe(interaction.capability)
   local dropped = session:observe(drops.capability)

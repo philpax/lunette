@@ -53,6 +53,20 @@ local function overlapping(first: identity.Method?, second: identity.Method?): b
   return false
 end
 
+local function shadows(first: identity.Method?, second: identity.Method?): boolean
+  if first == nil or second == nil then
+    return false
+  end
+  for _, a in first.inputs do
+    for _, b in second.inputs do
+      if identity.shadows(a, b) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 -- Whether two candidates share an input of some method.
 local function conflict(first: Candidate, second: Candidate): boolean
   for _, method in contract.METHODS do
@@ -167,19 +181,34 @@ end
 
 -- What the broker reads about the contexts and the session now.
 export type State = {
-  read active: (contract.Context) -> boolean,
+  -- Whether a context is active for an input method.
+  read active: (contract.Context, contract.Method) -> boolean,
   -- Whether a binding with this availability exists now.
   read available: (contract.Availability?) -> boolean,
 }
 
-local function live(candidate: Candidate, outcome: string | false, state: State): boolean
-  return outcome == false and state.active(candidate.context) and state.available(candidate.availability)
+local function live(candidate: Candidate, outcome: string | false, state: State, method: contract.Method): boolean
+  return outcome == false and state.active(candidate.context, method) and state.available(candidate.availability)
 end
 
--- Whether an accepted binding of a more specific active context shadows the candidate's inputs of the method. During
--- mirror passthrough, the context's own binding shadows every other mouse and keyboard binding. An entry's own bindings
--- never shadow each other, because its mechanism already decides between them, as direct grab tells a second hand's
--- grip on the held panel from a grip that starts another grab.
+-- Whether the candidate's inputs of the method are live now: it is accepted, available, and its context is active for
+-- the method.
+function resolution.live(
+  candidates: { read [number]: Candidate },
+  outcomes: { read [number]: string | false },
+  index: number,
+  method: contract.Method,
+  state: State
+): boolean
+  return live(candidates[index], outcomes[index], state, method)
+end
+
+-- Whether an accepted binding of a more specific context active for the method shadows the candidate's inputs of the
+-- method. A shadowing binding names the same control on the same hand with the same modifiers and surface classes,
+-- whatever its gesture, while conflicts and reservations compare gestures too. During mirror passthrough, the
+-- context's own binding shadows every other mouse and keyboard binding. An entry's own bindings never shadow each
+-- other, because its mechanism already decides between them, as direct grab tells a second hand's grip on the held
+-- panel from a grip that starts another grab.
 function resolution.shadowed(
   candidates: { read [number]: Candidate },
   outcomes: { read [number]: string | false },
@@ -189,7 +218,11 @@ function resolution.shadowed(
 ): boolean
   local candidate = candidates[index]
   local rank = RANK[candidate.context]
-  if method == 'keyboardMouse' and candidate.context ~= 'mirror-passthrough' and state.active 'mirror-passthrough' then
+  if
+    method == 'keyboardMouse'
+    and candidate.context ~= 'mirror-passthrough'
+    and state.active('mirror-passthrough', 'keyboardMouse')
+  then
     return true
   end
   local inputs = candidate.methods[method]
@@ -199,9 +232,9 @@ function resolution.shadowed(
       other ~= index
       and shadowing.entry ~= candidate.entry
       and RANK[shadowing.context] < rank
-      and live(shadowing, outcome, state)
+      and live(shadowing, outcome, state, method)
       and coexist(shadowing.availability, candidate.availability)
-      and overlapping(shadowing.methods[method], inputs)
+      and shadows(shadowing.methods[method], inputs)
     then
       return true
     end
@@ -220,7 +253,7 @@ function resolution.matchKey(
   local best: number? = nil
   for index, candidate in candidates do
     local inputs = candidate.methods.keyboardMouse
-    if inputs and live(candidate, outcomes[index], state) then
+    if inputs and live(candidate, outcomes[index], state, 'keyboardMouse') then
       for _, input in inputs.inputs do
         if
           input.kind == 'key'
@@ -258,7 +291,7 @@ function resolution.couldMatch(
 ): boolean
   for index, candidate in candidates do
     local inputs = candidate.methods.keyboardMouse
-    if inputs and live(candidate, outcomes[index], state) then
+    if inputs and live(candidate, outcomes[index], state, 'keyboardMouse') then
       for _, input in inputs.inputs do
         local eligible = input.kind == 'mouse'
           or (candidate.broker and identity.has(input.gestures, 'tap' :: contract.Gesture))
@@ -284,7 +317,7 @@ function resolution.matchMouse(
   end
   for index, candidate in candidates do
     local inputs = candidate.methods.keyboardMouse
-    if inputs and live(candidate, outcomes[index], state) then
+    if inputs and live(candidate, outcomes[index], state, 'keyboardMouse') then
       for _, input in inputs.inputs do
         if input.kind == 'mouse' and input.chord == chord and table.find(input.controls, control) then
           return true

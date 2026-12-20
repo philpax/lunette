@@ -16,8 +16,9 @@ export type Set = {
   -- The modifier that the bindings service takes as the lunette modifier, which a mechanism matches its own mouse
   -- gestures against. While no bindings provider runs, it is the shipped default, Super.
   read modifier: (Set) -> lunette.ModifierName,
-  -- Holds the context active while `on` is true, including across restarts of the bindings provider.
-  read hold: (Set, bindings.Context, boolean) -> (),
+  -- Holds the context active for exactly the named input methods, including across restarts of the bindings
+  -- provider. An empty list releases it.
+  read hold: (Set, bindings.Context, { read [number]: bindings.Method }) -> (),
 }
 
 type Connection = {
@@ -31,8 +32,9 @@ local DEFAULT_MODIFIER: lunette.ModifierName = 'logo'
 -- `name` names the child activation. The specs are registered in their order each time a provider connects.
 function registrations.connect(context: plugin.Context, name: string, specs: { bindings.Spec }): Set
   local handles: { [string]: bindings.Registration } = {}
-  local wanted: { [bindings.Context]: boolean } = {}
-  local entered: { [bindings.Context]: plugin.Effect } = {}
+  -- The methods each context is wanted for, and the effect that holds it for each method.
+  local wanted: { [bindings.Context]: { [bindings.Method]: boolean } } = {}
+  local entered: { [bindings.Context]: { [bindings.Method]: plugin.Effect } } = {}
   local connection: Connection? = nil
   local known: { [string]: boolean } = {}
   for _, spec in specs do
@@ -44,13 +46,17 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
     if not current or not current.owner:active() then
       return
     end
-    for held, on in wanted do
-      local effect = entered[held]
-      if on and not effect then
-        entered[held] = current.service:enter(current.owner, held)
-      elseif not on and effect then
-        entered[held] = nil
-        effect:dispose()
+    for held, methods in wanted do
+      local effects: { [bindings.Method]: plugin.Effect } = entered[held] or {}
+      entered[held] = effects
+      for _, method in bindings.METHODS do
+        local effect = effects[method]
+        if methods[method] and not effect then
+          effects[method] = current.service:enter(current.owner, held, { method })
+        elseif not methods[method] and effect then
+          effects[method] = nil
+          effect:dispose()
+        end
       end
     end
   end
@@ -95,11 +101,22 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
       local current = connection
       return if current and current.owner:active() then current.modifier else DEFAULT_MODIFIER
     end,
-    hold = function(_self: Set, held: bindings.Context, on: boolean): ()
-      if wanted[held] == on then
+    hold = function(_self: Set, held: bindings.Context, methods: { read [number]: bindings.Method }): ()
+      local chosen: { [bindings.Method]: boolean } = {}
+      for _, method in methods do
+        chosen[method] = true
+      end
+      local before = wanted[held] or {}
+      local changed = false
+      for _, method in bindings.METHODS do
+        if (before[method] == true) ~= (chosen[method] == true) then
+          changed = true
+        end
+      end
+      if not changed then
         return
       end
-      wanted[held] = on
+      wanted[held] = chosen
       sync()
     end,
   }

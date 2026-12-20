@@ -4,6 +4,7 @@
 -- whose coalescing interval passed, or whose targets were hidden. The owner that began a session changes it through
 -- its control; every other plugin sees a read-only view.
 local plugin = require '@lunette-plugin'
+local bindings = require '@lunette-contracts/bindings'
 local contracts = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
@@ -37,6 +38,9 @@ export type Host = {
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
   -- the commit.
   read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
+  -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
+  read driven: ({ bindings.Method }, boolean) -> (),
   -- How long, in seconds, a lost interactor stays attached, and how long a coalescing session waits for a step.
   read grace: number,
   read coalescing: number,
@@ -100,6 +104,11 @@ type Record = {
 }
 
 local EMPTY: { read [number]: Pointer } = table.freeze({} :: { Pointer })
+local METHODS: { [contracts.InteractorKind]: bindings.Method } = {
+  controller = 'controllers',
+  hand = 'hands',
+  mouse = 'keyboardMouse',
+}
 local REASONS: { [contracts.SessionCancelReason]: boolean } = {
   user = true,
   frame = true,
@@ -124,6 +133,27 @@ function sessions.new(host: Host): Sessions
   local routing = keyRouting.new()
   -- The session that holds key routing.
   local routed: Record? = nil
+  -- What `driven` last reported, so a change is reported once.
+  local reported = ''
+
+  local function report(): ()
+    local methods: { bindings.Method } = {}
+    for _, record in records do
+      local method: bindings.Method? = if record.kind
+        then METHODS[record.kind]
+        elseif record.keyRouting then 'keyboardMouse'
+        else nil
+      if record.live and method and not table.find(methods, method) then
+        methods[#methods + 1] = method
+      end
+    end
+    table.sort(methods)
+    local summary = table.concat(methods, ' ') .. (if routed then ' routed' else '')
+    if summary ~= reported then
+      reported = summary
+      host.driven(methods, routed ~= nil)
+    end
+  end
 
   local function finish(record: Record): ()
     record.live = false
@@ -147,6 +177,7 @@ function sessions.new(host: Host): Sessions
     if effect then
       effect:dispose()
     end
+    report()
   end
 
   local function notify(record: Record, ending: contracts.Ending): ()
@@ -359,6 +390,7 @@ function sessions.new(host: Host): Sessions
     refresh(record)
     local bound = host.bind(pointer, record.view)
     if bound and record.live then
+      report()
       return true
     end
     if record.live then
@@ -583,6 +615,7 @@ function sessions.new(host: Host): Sessions
       end
       return nil
     end
+    report()
     return if record.live then record.control else nil
   end
 

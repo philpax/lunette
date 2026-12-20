@@ -12,7 +12,8 @@ local bindings = {}
 export type Owner = plugin.Owner
 
 -- The contexts in which a binding applies. `bindings.CONTEXTS` lists them from most to least specific, with the
--- description that inspection reports for each.
+-- description that inspection reports for each. Every context other than always is active for the input methods that
+-- its holders name, so a context that a controller grab makes active leaves the mouse and keyboard bindings alone.
 export type Context =
   'mirror-passthrough'
   | 'key-routing'
@@ -40,17 +41,19 @@ bindings.CONTEXTS = table.freeze {
     name = 'key-routing',
     title = 'During a manipulation that holds key routing',
     description = 'While a manipulation that holds key routing is in progress, such as a keyboard manipulation or any '
-      .. 'manipulation that the mouse drives. The manipulation receives every key before any other binding.',
+      .. 'manipulation that the mouse drives. The manipulation receives every key before any other binding. Applies '
+      .. 'to mouse and keyboard bindings.',
   },
   table.freeze {
     name = 'session',
     title = 'During a manipulation',
-    description = 'While any manipulation of a panel is in progress.',
+    description = 'While a manipulation of a panel is in progress. Applies to the bindings of the input method that '
+      .. 'drives the manipulation.',
   },
   table.freeze {
     name = 'grab',
     title = 'While grabbing',
-    description = 'While a grab holds a panel.',
+    description = 'While a grab holds a panel. Applies to the bindings of the input method that grabs.',
   },
   table.freeze {
     name = 'payload',
@@ -204,8 +207,10 @@ export type Registration = {
   -- Whether the binding holds its inputs. A refusal can begin after registration, when an entry earlier in desktop
   -- composition registers a conflicting binding, and can end when that binding goes.
   read accepted: (Registration) -> boolean,
-  -- Whether the mechanism acts on the binding's inputs of the method now: the binding is accepted, no binding of a
-  -- more specific active context shadows it, and the passthrough binding is not forwarding a mouse gesture.
+  -- Whether the mechanism acts on the binding's inputs of the method now: the binding is accepted, its context is
+  -- active for the method, no binding of a more specific context active for the method shadows it, and the passthrough
+  -- binding is not forwarding a mouse gesture. A shadowing binding names the same control on the same hand, whatever
+  -- its gesture.
   read applies: (Registration, Method) -> boolean,
   read dispose: (Registration) -> (),
 }
@@ -264,13 +269,14 @@ export type Service = {
   -- Raises for a malformed spec, or for a name that the entry already registered. A conflict does not raise: the
   -- registration is refused and reported.
   read register: (Service, Owner, Spec) -> Registration,
-  -- Holds a context active until the effect is disposed or the owner ends. Any number of owners can hold one context,
-  -- and the always context is always active.
-  read enter: (Service, Owner, Context) -> plugin.Effect,
+  -- Holds a context active for the input methods it names until the effect is disposed or the owner ends. Any number
+  -- of owners can hold one context, and the always context is always active for every method. Raises for the always
+  -- context, an empty list, or a name that is not a method.
+  read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 2 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 3 }
 
 return bindings

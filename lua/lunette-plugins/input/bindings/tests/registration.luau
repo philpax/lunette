@@ -15,11 +15,12 @@ local test = testing.suite()
 
 type Seen = {
   service: contract.Service?,
+  owner: adapter.Context?,
   registered: { [string]: contract.Registration },
 }
 
 local function seen(): Seen
-  return { service = nil, registered = {} }
+  return { service = nil, owner = nil, registered = {} }
 end
 
 -- A plugin that registers the specs and keeps the service and its registrations.
@@ -29,6 +30,9 @@ local function registrant(name: string, specs: { contract.Spec }, into: Seen?): 
     requires = { contract.capability },
     init = function(context: adapter.Context)
       local service = context:require(contract.capability)
+      if into then
+        into.owner = context
+      end
       for _, spec in specs do
         local registration = service:register(context, spec)
         if into then
@@ -227,21 +231,48 @@ test('a mechanism acts on its bindings through an outage, and not while refused 
   expect.falsy(mover:applies('hold', 'controllers'), 'the earlier rival holds the grip')
   rival:disable()
   expect.truthy(mover:applies('hold', 'controllers'), 'the rival is gone')
-  holder:hold('grab', true)
+  expect.falsy(holder:applies('hold', 'controllers'), 'a binding does not apply while its context is inactive')
+  holder:hold('grab', { 'keyboardMouse' })
+  expect.truthy(mover:applies('hold', 'controllers'), 'a context held for another input method shadows nothing here')
+  expect.falsy(holder:applies('hold', 'controllers'), 'nor does it make the binding apply to controllers')
+  holder:hold('grab', { 'controllers' })
   expect.falsy(mover:applies('hold', 'controllers'), 'a grab binding on the same input shadows it while held')
   expect.truthy(mover:applies('spin', 'keyboardMouse'), 'a binding on another input')
   expect.truthy(holder:applies('hold', 'controllers'), 'the shadowing binding')
-  holder:hold('grab', false)
+  holder:hold('grab', {})
   expect.truthy(mover:applies('hold', 'controllers'), 'the grab ended')
   rival:enable()
   session.instances.bindings:disable()
   expect.truthy(mover:applies('hold', 'controllers'), 'every binding applies while no bindings provider runs')
   session.instances.bindings:enable()
   expect.falsy(mover:applies('hold', 'controllers'), 'the restarted provider takes the registrations again')
-  holder:hold('grab', true)
+  holder:hold('grab', { 'controllers' })
+  expect.truthy(holder:applies('hold', 'controllers'), 'the context is held again after the provider restarts')
   expect.raises(function()
     mover:applies('missing', 'controllers')
   end, 'is not one of the registered bindings')
+  session:close()
+end)
+
+test('a context is entered for a nonempty list of input methods', function()
+  local session = testing.boot { 'frame', 'bindings' }
+  local into = seen()
+  session:use(registrant('hotkeys', { chord('toggle', 'g') }, into))
+  local service = assert(into.service)
+  local owner = assert(into.owner)
+  expect.raises(function()
+    service:enter(owner, 'grab', {})
+  end, 'nonempty list of input methods')
+  expect.raises(function()
+    service:enter(owner, 'grab', { 'feet' :: any })
+  end, 'an input method is one of')
+  expect.raises(function()
+    service:enter(owner, 'always', { 'controllers' })
+  end, 'always active')
+  local effect = service:enter(owner, 'grab', { 'controllers', 'hands' })
+  expect.equal(service:inspect().state.contexts, 'grab:controllers grab:hands', 'inspection names each method')
+  effect:dispose()
+  expect.equal(service:inspect().state.contexts, '', 'disposing the effect leaves the context')
   session:close()
 end)
 
