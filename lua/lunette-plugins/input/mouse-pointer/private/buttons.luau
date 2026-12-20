@@ -13,8 +13,9 @@ export type State = {
   pressed: { [lunette.PointerButton]: boolean },
 }
 
--- LÖVR numbers mouse buttons from 1: primary, secondary, then middle.
+-- LÖVR numbers mouse buttons from 1: primary, secondary, then middle, and captured side buttons follow.
 local BY_NUMBER: { [number]: lunette.PointerButton } = { 'left', 'right', 'middle' }
+local ON_HOST: { [number]: lunette.PointerButton } = { 'left', 'right', 'middle', 'back', 'forward' }
 
 function buttons.new(): State
   return { held = {}, pressed = {} }
@@ -23,6 +24,11 @@ end
 -- The pointer button for a LÖVR mouse button number, or nil for a button the pointer does not map.
 function buttons.fromNumber(number: number): lunette.PointerButton?
   return BY_NUMBER[number]
+end
+
+-- The host button for a LÖVR mouse button number, which mirror passthrough sends, side buttons included.
+function buttons.onHost(number: number): lunette.PointerButton?
+  return ON_HOST[number]
 end
 
 function buttons.press(state: State, button: lunette.PointerButton, source: frame.InputSource): ()

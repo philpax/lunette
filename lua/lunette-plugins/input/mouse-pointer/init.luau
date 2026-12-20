@@ -2,7 +2,7 @@
 -- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion moves at a
 -- pixel gain on a panel and at an angular gain off panels. In the desktop simulator the ray passes through the
 -- window's own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
--- extra seat and draws no cursor.
+-- extra seat and draws no cursor. The plugin also runs mirror passthrough.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
@@ -17,6 +17,7 @@ local follower = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local appearance = require '@self/private/appearance'
 local buttons = require '@self/private/buttons'
+local mirror = require '@self/private/mirror'
 local model = require '@self/private/model'
 local specs = require '@self/private/specs'
 local window = require '@self/private/window'
@@ -117,6 +118,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   local offset: window.Aim? = nil
   local relative = false
   local diverged = false
+  -- The cursor where mirror passthrough started, where it shows again when passthrough ends.
+  local saved: model.Cursor? = nil
 
   local function scene(head: vector): model.Scene
     local current = frames:current()
@@ -134,6 +137,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     local current = mouse
     return current ~= nil and not current.pointer.dead and current.pointer.session ~= nil
   end
+
+  local passthrough: mirror.Mirror
 
   local function aimForward(): ()
     local head = headPose()
@@ -155,6 +160,12 @@ local function init(context: plugin.Context, settings: Settings): ()
       recenter = function(_press: bindings.Press): ()
         recenter()
       end,
+      startPassthrough = function(_press: bindings.Press): ()
+        local current = mouse
+        if current and not current.pointer.dead and not withdrawn then
+          passthrough:start(current.pointer.hovered)
+        end
+      end,
     }
   )
 
@@ -173,6 +184,28 @@ local function init(context: plugin.Context, settings: Settings): ()
     local shift = frameService:isKeyDown 'lshift' or frameService:isKeyDown 'rshift'
     return if shift then settings.precision else 1
   end
+
+  passthrough = mirror.new(context, bound, frameService, {
+    started = function(): ()
+      saved = model.copy(cursor)
+      pendingX, pendingY, wheelX, wheelY, depthSteps = 0, 0, 0, 0, 0
+      local current = mouse
+      if current and not current.pointer.dead then
+        current.pointer:withdraw()
+      end
+      withdrawn = true
+      ray = nil
+    end,
+    ended = function(): ()
+      local restored = saved
+      if restored then
+        cursor.anchor, cursor.depth, cursor.last = restored.anchor, restored.depth, restored.last
+      end
+      saved = nil
+      pendingX, pendingY, wheelX, wheelY, depthSteps = 0, 0, 0, 0, 0
+      idle = 0
+    end,
+  })
 
   local function ensureMouse(): ()
     if not mouse then
@@ -225,6 +258,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     run = function(event: frame.HostMouseEvent)
       local view = window.view()
       if event.source == 'window' and not view and not settings.headset then
+        return
+      end
+      if passthrough:mouse(event) then
         return
       end
       idle = 0
@@ -324,7 +360,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     phase = 'pointing',
     run = function(dt: number)
       local current = mouse
-      if not current then
+      if not current or passthrough:active() then
         return
       end
       idle += dt
@@ -392,7 +428,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     phase = 'feedback',
     run = function(pass: Pass)
       local current, line = mouse, ray
-      if not current or not line or current.pointer.dead or withdrawn then
+      if not current or not line or current.pointer.dead or withdrawn or passthrough:active() then
         return
       end
       local pointer = current.pointer
