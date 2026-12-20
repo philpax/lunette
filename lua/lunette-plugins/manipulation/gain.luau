@@ -83,11 +83,27 @@ export type Follower = {
   read turn: Rotation,
 }
 
--- A unit quaternion in double precision, because a float angle loses the small turns of slow motion.
+-- A unit quaternion in double precision, because a float angle loses the small turns of slow motion. The arithmetic
+-- passes a quaternion as its four components, and builds a table only for one that a follower keeps.
 type Rotation = { read x: number, read y: number, read z: number, read w: number }
 type Rigid = { read position: vector, read rotation: Rotation }
--- The filtered pose, the last pose it filtered, and the smoothed speed and turn rate of those poses.
-type FilterState = { read pose: Rigid, read raw: Rigid, read speed: number, read turn: number }
+-- The filtered pose, the last pose it filtered, and the smoothed speed and turn rate of those poses. A filter owns its
+-- state and updates it in place, so a step builds no tables.
+type FilterState = {
+  started: boolean,
+  position: vector,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  rawPosition: vector,
+  rawX: number,
+  rawY: number,
+  rawZ: number,
+  rawW: number,
+  speed: number,
+  turn: number,
+}
 
 local IDENTITY: Rotation = table.freeze { x = 0, y = 0, z = 0, w = 1 }
 local ZERO = vector.create(0, 0, 0)
@@ -100,27 +116,40 @@ gain.FULL = table.freeze {
   rotationConvergence = 0,
 } :: Scale
 
-local rigid: (Mat4) -> Rigid
-local matrix: (Rigid) -> Mat4
-local multiply: (Rotation, Rotation) -> Rotation
-local conjugate: (Rotation) -> Rotation
-local angleOf: (Rotation) -> number
-local power: (Rotation, number) -> Rotation
+local decompose: (Mat4) -> (vector, number, number, number, number)
+local matrix: (vector, number, number, number, number) -> Mat4
+local multiply: (number, number, number, number, number, number, number, number) -> (number, number, number, number)
+local angleOf: (number, number, number, number) -> number
+local power: (number, number, number, number, number) -> (number, number, number, number, boolean)
+local alpha: (number, number) -> number
 local rate: (number, number) -> number
-local smooth: (FilterState?, Mat4, number, FilterSettings) -> (Mat4, FilterState)
+local smooth: (FilterState, Mat4, number, FilterSettings) -> Mat4
 local finiteStep: (number, string) -> ()
 local recovery: (number, number, number) -> number
 
 function gain.filter(settings: FilterSettings): Filter
-  local state: FilterState? = nil
+  local state: FilterState = {
+    started = false,
+    position = ZERO,
+    x = 0,
+    y = 0,
+    z = 0,
+    w = 1,
+    rawPosition = ZERO,
+    rawX = 0,
+    rawY = 0,
+    rawZ = 0,
+    rawW = 1,
+    speed = 0,
+    turn = 0,
+  }
   local filter: Filter = table.freeze {
     step = function(_self: Filter, pose: Mat4, dt: number): Mat4
-      local filtered, nextState = smooth(state, pose, dt, settings)
-      state = nextState
+      local filtered = smooth(state, pose, dt, settings)
       return filtered
     end,
     reset = function(_self: Filter): ()
-      state = nil
+      state.started = false
     end,
   }
   return filter
@@ -197,10 +226,12 @@ function gain.step(follower: Follower?, pose: Mat4, dt: number, precise: boolean
   if not follower then
     return table.freeze { distance = 0, angle = 0, dt = dt, precise = precise }
   end
-  local input = rigid(pose)
+  local position, x, y, z, w = decompose(pose)
+  local last = follower.input
+  local q = last.rotation
   return table.freeze {
-    distance = vector.magnitude(input.position - follower.input.position),
-    angle = angleOf(multiply(input.rotation, conjugate(follower.input.rotation))),
+    distance = vector.magnitude(position - last.position),
+    angle = angleOf(multiply(x, y, z, w, -q.x, -q.y, -q.z, q.w)),
     dt = dt,
     precise = precise,
   }
@@ -209,11 +240,13 @@ end
 -- Moves the effective pose by the motion from the follower's last pose to `pose` under `scale`, and answers it with
 -- the next follower. A follower that has not started answers the pose itself.
 function gain.follow(follower: Follower?, pose: Mat4, scale: Scale): (Mat4, Follower)
-  local input = rigid(pose)
+  local position, x, y, z, w = decompose(pose)
+  local input: Rigid = table.freeze { position = position, rotation = table.freeze { x = x, y = y, z = z, w = w } }
   if not follower then
     return lovr.math.newMat4(pose), table.freeze { input = input, offset = ZERO, turn = IDENTITY }
   end
-  local motion = input.position - follower.input.position
+  local last = follower.input
+  local motion = position - last.position
   local offset = follower.offset + motion * (scale.positionGain - 1)
   local length = vector.magnitude(offset)
   local returned = scale.positionConvergence * vector.magnitude(motion)
@@ -222,68 +255,79 @@ function gain.follow(follower: Follower?, pose: Mat4, scale: Scale): (Mat4, Foll
   elseif returned > 0 then
     offset *= (length - returned) / length
   end
-  -- The effective rotation turns by the scaled motion, so its offset from the interactor's rotation becomes the scaled
-  -- turn, the offset, and the inverse of the whole turn.
-  local delta = multiply(input.rotation, conjugate(follower.input.rotation))
+  local q = last.rotation
+  local dx, dy, dz, dw = multiply(x, y, z, w, -q.x, -q.y, -q.z, q.w)
   local turn = follower.turn
-  local unchanged = turn == IDENTITY and scale.rotationGain == 1
-  if not unchanged then
-    turn = multiply(multiply(power(delta, scale.rotationGain), turn), conjugate(delta))
-    local angle = angleOf(turn)
-    local back = scale.rotationConvergence * angleOf(delta)
+  if turn ~= IDENTITY or scale.rotationGain ~= 1 then
+    -- The effective rotation turns by the scaled motion, so its offset from the interactor's rotation becomes the
+    -- scaled turn, the offset, and the inverse of the whole turn.
+    local sx, sy, sz, sw = power(dx, dy, dz, dw, scale.rotationGain)
+    local ox, oy, oz, ow = multiply(sx, sy, sz, sw, turn.x, turn.y, turn.z, turn.w)
+    local tx, ty, tz, tw = multiply(ox, oy, oz, ow, -dx, -dy, -dz, dw)
+    local angle = angleOf(tx, ty, tz, tw)
+    local back = scale.rotationConvergence * angleOf(dx, dy, dz, dw)
+    local none = back >= angle
+    if not none and back > 0 then
+      tx, ty, tz, tw, none = power(tx, ty, tz, tw, (angle - back) / angle)
+    end
     -- A turn of no angle, or one that the motion returns entirely, is the identity itself, so the pose passes
     -- through exactly.
-    if back >= angle then
-      turn = IDENTITY
-    elseif back > 0 then
-      turn = power(turn, (angle - back) / angle)
-    end
+    turn = if none then IDENTITY else table.freeze { x = tx, y = ty, z = tz, w = tw }
   end
   local next: Follower = table.freeze { input = input, offset = offset, turn = turn }
   if offset == ZERO and turn == IDENTITY then
     return lovr.math.newMat4(pose), next
   end
-  return matrix { position = input.position + offset, rotation = multiply(turn, input.rotation) }, next
+  return matrix(position + offset, multiply(turn.x, turn.y, turn.z, turn.w, x, y, z, w)), next
 end
 
-smooth = function(state: FilterState?, pose: Mat4, dt: number, settings: FilterSettings): (Mat4, FilterState)
+smooth = function(state: FilterState, pose: Mat4, dt: number, settings: FilterSettings): Mat4
   finiteStep(dt, 'gain filter')
-  local input = rigid(pose)
-  if not state or dt == 0 then
-    return lovr.math.newMat4(pose), table.freeze { pose = input, raw = input, speed = 0, turn = 0 }
-  end
-  local function alpha(cutoff: number): number
-    return 1 / (1 + 1 / (2 * math.pi * cutoff * dt))
+  local position, x, y, z, w = decompose(pose)
+  if not state.started or dt == 0 then
+    state.started = true
+    state.position, state.x, state.y, state.z, state.w = position, x, y, z, w
+    state.rawPosition, state.rawX, state.rawY, state.rawZ, state.rawW = position, x, y, z, w
+    state.speed, state.turn = 0, 0
+    return lovr.math.newMat4(pose)
   end
   -- The speeds come from the poses themselves, as the reference One Euro filter measures them.
-  local derivative = alpha(settings.derivativeCutoff)
-  local moved = vector.magnitude(input.position - state.raw.position)
-  local turned = angleOf(multiply(input.rotation, conjugate(state.raw.rotation)))
+  local derivative = alpha(settings.derivativeCutoff, dt)
+  local moved = vector.magnitude(position - state.rawPosition)
+  local turned = angleOf(multiply(x, y, z, w, -state.rawX, -state.rawY, -state.rawZ, state.rawW))
   local speed = state.speed + (moved / dt - state.speed) * derivative
   local turn = state.turn + (turned / dt - state.turn) * derivative
-  local previous = state.pose
-  local toward = input.position - previous.position
-  local delta = multiply(input.rotation, conjugate(previous.rotation))
-  local position = previous.position + toward * alpha(settings.minCutoff + settings.positionBeta * speed)
-  local rotation = multiply(power(delta, alpha(settings.minCutoff + settings.rotationBeta * turn)), previous.rotation)
+  local previous, px, py, pz, pw = state.position, state.x, state.y, state.z, state.w
+  local toward = position - previous
+  local dx, dy, dz, dw = multiply(x, y, z, w, -px, -py, -pz, pw)
+  local filtered = previous + toward * alpha(settings.minCutoff + settings.positionBeta * speed, dt)
+  local sx, sy, sz, sw = power(dx, dy, dz, dw, alpha(settings.minCutoff + settings.rotationBeta * turn, dt))
+  local rx, ry, rz, rw = multiply(sx, sy, sz, sw, px, py, pz, pw)
   -- The lag bounds keep the filtered pose within reach of the pose it follows.
-  local trailing = position - input.position
+  local trailing = filtered - position
   local distance = vector.magnitude(trailing)
   if distance > settings.lagDistance then
-    position = input.position + trailing * (settings.lagDistance / distance)
+    filtered = position + trailing * (settings.lagDistance / distance)
   end
-  local behind = multiply(rotation, conjugate(input.rotation))
-  local angle = angleOf(behind)
+  local bx, by, bz, bw = multiply(rx, ry, rz, rw, -x, -y, -z, w)
+  local angle = angleOf(bx, by, bz, bw)
   if angle > settings.lagAngle then
-    rotation = multiply(power(behind, settings.lagAngle / angle), input.rotation)
+    local cx, cy, cz, cw = power(bx, by, bz, bw, settings.lagAngle / angle)
+    rx, ry, rz, rw = multiply(cx, cy, cz, cw, x, y, z, w)
     angle = settings.lagAngle
   end
-  local filtered: Rigid = table.freeze { position = position, rotation = rotation }
-  local next: FilterState = table.freeze { pose = filtered, raw = input, speed = speed, turn = turn }
-  if position == input.position and angle == 0 then
-    return lovr.math.newMat4(pose), next
+  state.position, state.x, state.y, state.z, state.w = filtered, rx, ry, rz, rw
+  state.rawPosition, state.rawX, state.rawY, state.rawZ, state.rawW = position, x, y, z, w
+  state.speed, state.turn = speed, turn
+  if filtered == position and angle == 0 then
+    return lovr.math.newMat4(pose)
   end
-  return matrix(filtered), next
+  return matrix(filtered, rx, ry, rz, rw)
+end
+
+-- The smoothing factor of a cutoff in hertz over `dt` seconds.
+alpha = function(cutoff: number, dt: number): number
+  return 1 / (1 + 1 / (2 * math.pi * cutoff * dt))
 end
 
 -- The fraction of a motion at `speed` that returns the offset: none up to `threshold`, rising towards `convergence`
@@ -309,12 +353,9 @@ rate = function(amount: number, dt: number): number
   return if amount > 0 then math.huge else 0
 end
 
--- The rigid pose of a matrix, with its rotation computed in double precision from the matrix's columns.
-rigid = function(pose: Mat4): Rigid
-  local m = { pose:unpack(true) }
-  local r00, r10, r20 = m[1], m[2], m[3]
-  local r01, r11, r21 = m[5], m[6], m[7]
-  local r02, r12, r22 = m[9], m[10], m[11]
+-- The position and rotation of a matrix, with the rotation computed in double precision from the matrix's columns.
+decompose = function(pose: Mat4): (vector, number, number, number, number)
+  local r00, r10, r20, _c0, r01, r11, r21, _c1, r02, r12, r22, _c2, px, py, pz = pose:unpack(true)
   local trace = r00 + r11 + r22
   local x, y, z, w
   if trace > 0 then
@@ -331,51 +372,52 @@ rigid = function(pose: Mat4): Rigid
     w, x, y, z = (r10 - r01) / s, (r02 + r20) / s, (r12 + r21) / s, s / 4
   end
   local length = math.sqrt(x * x + y * y + z * z + w * w)
-  return table.freeze {
-    position = vector.create(m[13], m[14], m[15]),
-    rotation = table.freeze { x = x / length, y = y / length, z = z / length, w = w / length },
-  }
+  return vector.create(px, py, pz), x / length, y / length, z / length, w / length
 end
 
-matrix = function(pose: Rigid): Mat4
-  local q = pose.rotation
-  local result = lovr.math.newMat4():translate(pose.position)
-  local sine = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z)
+matrix = function(position: vector, x: number, y: number, z: number, w: number): Mat4
+  local result = lovr.math.newMat4():translate(position)
+  local sine = math.sqrt(x * x + y * y + z * z)
   if sine > 0 then
-    result:rotate(2 * math.atan2(sine, q.w), q.x / sine, q.y / sine, q.z / sine)
+    result:rotate(2 * math.atan2(sine, w), x / sine, y / sine, z / sine)
   end
   return result
 end
 
-multiply = function(a: Rotation, b: Rotation): Rotation
-  return table.freeze {
-    x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-    y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-    z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-    w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-  }
-end
-
-conjugate = function(q: Rotation): Rotation
-  return table.freeze { x = -q.x, y = -q.y, z = -q.z, w = q.w }
+-- The product of two quaternions, each passed as its components, as four components.
+multiply = function(
+  ax: number,
+  ay: number,
+  az: number,
+  aw: number,
+  bx: number,
+  by: number,
+  bz: number,
+  bw: number
+): (number, number, number, number)
+  return aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz
 end
 
 -- The rotation's angle, between 0 and pi.
-angleOf = function(q: Rotation): number
-  return 2 * math.atan2(math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z), math.abs(q.w))
+angleOf = function(x: number, y: number, z: number, w: number): number
+  return 2 * math.atan2(math.sqrt(x * x + y * y + z * z), math.abs(w))
 end
 
--- The rotation about the same axis by `t` times the angle, taking the shorter way round.
-power = function(q: Rotation, t: number): Rotation
-  local sign = if q.w < 0 then -1 else 1
-  local x, y, z, w = q.x * sign, q.y * sign, q.z * sign, q.w * sign
+-- The rotation about the same axis by `t` times the angle, taking the shorter way round. A rotation too small to have
+-- an axis answers the identity, and true as a fifth value.
+power = function(x: number, y: number, z: number, w: number, t: number): (number, number, number, number, boolean)
+  local sign = if w < 0 then -1 else 1
+  x, y, z, w = x * sign, y * sign, z * sign, w * sign
   local sine = math.sqrt(x * x + y * y + z * z)
   if sine < 1e-12 then
-    return IDENTITY
+    return 0, 0, 0, 1, true
   end
   local half = t * math.atan2(sine, w)
   local k = math.sin(half) / sine
-  return table.freeze { x = x * k, y = y * k, z = z * k, w = math.cos(half) }
+  return x * k, y * k, z * k, math.cos(half), false
 end
 
 return {

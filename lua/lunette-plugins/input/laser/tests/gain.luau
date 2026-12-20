@@ -1,6 +1,7 @@
 -- Covers the laser's gain pipeline: a press right after a fast re-aim, the precision modifier on the ray that picks and
 -- draws and its fraction of full gain for slow motion, the direct pose that a grab within reach follows, the offset
--- that the end of a session discards, the stages hook, and the migration of saved aim settings.
+-- that the end of a session discards, the stages hook, the check of the input ray, and the migration of saved aim
+-- settings.
 local testing = require '@testing'
 local expect = testing.expect
 local laserContract = require '@lunette-contracts/laser'
@@ -277,6 +278,27 @@ test('with the modifier held a slow turn moves the ray at the fraction of full g
     update(env, {})
   end
   expect.near(yawOf(env.right.input.direction), 0.009 * 0.25, 1e-5, 'the ray turns a quarter as far as the controller')
+  env.session:close()
+end)
+
+test('a ray with a component that is not finite stops the update with the schema report', function()
+  local unbounded = laser.define {
+    name = 'unbounded-laser',
+    readInput = function(hand: laserContract.Hand, base: laser.ReadBase): laserContract.Input?
+      local frame = base(hand)
+      if not frame or hand ~= 'right' then
+        return frame
+      end
+      local broken = table.clone(frame) :: any
+      broken.origin = vector.create(0, math.huge, 0)
+      return broken
+    end,
+  }
+  local env = start(unbounded)
+  aim(env, 0)
+  expect.raises(function()
+    env.service:update {}
+  end, 'laser input')
   env.session:close()
 end)
 

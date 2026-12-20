@@ -24,8 +24,11 @@ export type State = {
 
 local ray = schema.object { origin = schema.vector(), direction = schema.vector() }
 local UPS = { vector.create(0, 1, 0), vector.create(0, 0, 1) }
+local finite: (unknown) -> boolean
 local aimPose: (vector, vector, Mat4?) -> Mat4
+local rolled: (vector, vector, vector) -> Mat4?
 local scaled: (Stages, gain.Step, boolean) -> gain.Scale
+local checkScale: (number, string, boolean) -> ()
 local corrected: (Mat4, Mat4, Mat4) -> Mat4
 
 -- Checks the stages that the stages hook answered.
@@ -62,7 +65,10 @@ end
 -- Answers the effective frame for a frame of input. `precise` is whether the precision modifier is held, and
 -- `driving` is whether the pointer drives a session, during which the direct pose keeps its offset.
 function pipeline.update(state: State, frame: contracts.Input, precise: boolean, driving: boolean): contracts.Input
-  ray.parse({ origin = frame.origin, direction = frame.direction }, 'laser input')
+  -- The schema reports a malformed ray. A well-formed one, as every tracked frame's is, skips the tables it builds.
+  if not finite(frame.origin) or not finite(frame.direction) then
+    ray.parse({ origin = frame.origin, direction = frame.direction }, 'laser input')
+  end
   local dt = frame.dt
   if dt ~= nil and (type(dt) ~= 'number' or dt ~= dt or dt < 0 or dt == math.huge) then
     error('laser: input dt is a finite nonnegative number', 0)
@@ -82,12 +88,18 @@ function pipeline.update(state: State, frame: contracts.Input, precise: boolean,
   local effective, follower = gain.follow(state.effective, filtered, scaled(stages, step, true))
   state.effective = follower
   local direct: Mat4? = nil
+  -- The inverse of the ray's pose, which both corrections share.
+  local inverse: Mat4? = nil
   if given then
     local held = if driving then state.direct else nil
     local directStep = gain.step(held, aimed, elapsed, precise)
     local directRay, directFollower = gain.follow(held, aimed, scaled(stages, directStep, false))
     state.direct = directFollower
-    direct = if directRay:equals(aimed) then given else corrected(directRay, aimed, given)
+    direct = given
+    if not directRay:equals(aimed) then
+      inverse = lovr.math.newMat4(aimed):invert()
+      direct = corrected(directRay, inverse, given)
+    end
   else
     state.direct = nil
   end
@@ -96,7 +108,7 @@ function pipeline.update(state: State, frame: contracts.Input, precise: boolean,
     local x, y, z = effective:mul(0, 0, -1, 0)
     origin = vector.create(effective:getPosition())
     direction = vector.normalize(vector.create(x, y, z))
-    pose = if given then corrected(effective, aimed, given) else nil
+    pose = if given then corrected(effective, inverse or lovr.math.newMat4(aimed):invert(), given) else nil
   end
   return {
     origin = origin,
@@ -112,20 +124,40 @@ function pipeline.update(state: State, frame: contracts.Input, precise: boolean,
   }
 end
 
+-- Whether a value is a vector with finite components, which the ray schema accepts.
+finite = function(value: unknown): boolean
+  if typeof(value) ~= 'vector' then
+    return false
+  end
+  local x, y, z = vector.unpack(value :: vector)
+  return math.abs(x) < math.huge and math.abs(y) < math.huge and math.abs(z) < math.huge
+end
+
 -- The ray's pose, with roll from the given pose's up, or from the first fixed up that the ray does not lie along.
 aimPose = function(origin: vector, direction: vector, given: Mat4?): Mat4
-  local candidates = UPS
   if given then
     local x, y, z = given:mul(0, 1, 0, 0)
-    candidates = { vector.create(x, y, z), UPS[1], UPS[2] }
+    local aimed = rolled(origin, direction, vector.create(x, y, z))
+    if aimed then
+      return aimed
+    end
   end
-  for _, up in candidates do
-    local size = vector.magnitude(up)
-    if size > 0 and math.abs(vector.dot(up / size, direction)) < 0.999 then
-      return lovr.math.newMat4():target(origin, origin + direction, up / size)
+  for _, up in UPS do
+    local aimed = rolled(origin, direction, up)
+    if aimed then
+      return aimed
     end
   end
   return lovr.math.newMat4():target(origin, origin + direction, UPS[2])
+end
+
+-- The ray's pose with roll from `up`, or nil when the ray lies along it.
+rolled = function(origin: vector, direction: vector, up: vector): Mat4?
+  local size = vector.magnitude(up)
+  if size > 0 and math.abs(vector.dot(up / size, direction)) < 0.999 then
+    return lovr.math.newMat4():target(origin, origin + direction, up / size)
+  end
+  return nil
 end
 
 -- The scale of the gain stages, or of the precision stage alone, for a frame's motion. A replacement stage answers
@@ -139,23 +171,24 @@ scaled = function(stages: Stages, step: gain.Step, speed: boolean): gain.Scale
   if precision then
     scale = precision(scale, step)
   end
-  local function check(value: number, name: string, convergence: boolean): ()
-    if type(value) ~= 'number' or value ~= value or value < 0 or value == math.huge then
-      error(`laser: a gain stage answers a {name} that is not a finite nonnegative number`, 0)
-    elseif convergence and value > 1 then
-      error(`laser: a gain stage answers a {name} above 1`, 0)
-    end
-  end
-  check(scale.positionGain, 'positionGain', false)
-  check(scale.rotationGain, 'rotationGain', false)
-  check(scale.positionConvergence, 'positionConvergence', true)
-  check(scale.rotationConvergence, 'rotationConvergence', true)
+  checkScale(scale.positionGain, 'positionGain', false)
+  checkScale(scale.rotationGain, 'rotationGain', false)
+  checkScale(scale.positionConvergence, 'positionConvergence', true)
+  checkScale(scale.rotationConvergence, 'rotationConvergence', true)
   return scale
 end
 
--- The input pose moved as the stages moved the ray's pose.
-corrected = function(moved: Mat4, aimed: Mat4, given: Mat4): Mat4
-  return lovr.math.newMat4(moved):mul(lovr.math.newMat4(aimed):invert()):mul(given)
+checkScale = function(value: number, name: string, convergence: boolean): ()
+  if type(value) ~= 'number' or value ~= value or value < 0 or value == math.huge then
+    error(`laser: a gain stage answers a {name} that is not a finite nonnegative number`, 0)
+  elseif convergence and value > 1 then
+    error(`laser: a gain stage answers a {name} above 1`, 0)
+  end
+end
+
+-- The input pose moved as the stages moved the ray's pose, given the inverse of the ray's pose.
+corrected = function(moved: Mat4, inverse: Mat4, given: Mat4): Mat4
+  return lovr.math.newMat4(moved):mul(inverse):mul(given)
 end
 
 return { new = pipeline.new, reset = pipeline.reset, update = pipeline.update }
