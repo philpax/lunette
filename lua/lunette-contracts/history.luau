@@ -84,6 +84,11 @@ export type Handler<V> = {
   -- entries after the position as any new record does. It runs under a protected call, and an error is reported and
   -- does not stop the undo or the redo.
   read settle: (() -> ())?,
+  -- Answers why a change that the producer has committed and not recorded yet, such as a resize that waits for its
+  -- client, holds every undo and redo, or nil when none does. The service asks every registered handler after the
+  -- settles and before it picks an entry, so no entry applies ahead of the change. An error refuses the undo or the
+  -- redo with the error as its reason.
+  read pending: (() -> string?)?,
 }
 
 -- An empty history has no entry in the direction asked for.

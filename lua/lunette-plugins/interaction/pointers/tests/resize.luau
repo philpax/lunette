@@ -173,7 +173,7 @@ test('undo refuses while a resize waits, then requests the earlier size and foll
   control:propose { pose = lovr.math.newMat4():translate(1, 0, -2) }
   control:commit()
   resize(env, panel :: any, 1000, 700)
-  expect.equal(reason(env.history:undo()), 'a resize is waiting for its application', 'no older entry applies first')
+  expect.equal(reason(env.history:undo()), 'a resize is waiting for its client', 'no older entry applies first')
   answer(env, source, 1000, 700)
   expect.equal(env.history:undo().kind, 'applied', 'the undo applies once the resize is recorded')
   expect.equal(source.requests[#source.requests].width, 800, 'the undo requests the earlier width')

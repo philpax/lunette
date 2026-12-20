@@ -1,6 +1,6 @@
 -- Serves lunette/history for one activation over a timeline that outlives it: handler registration, validated records,
--- closures, and undo and redo, which settle the producers' pending changes, then check every change of an entry and
--- apply them only when all are ready.
+-- closures, and undo and redo, which settle the producers' pending changes, refuse while a producer holds a change it
+-- has not recorded, then check every change of an entry and apply them only when all are ready.
 
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/history'
@@ -41,7 +41,7 @@ type Prepared = {
 }
 
 local RECORD_FIELDS: { string } = { 'label', 'changes', 'coalesce' }
-local HANDLER_FIELDS: { string } = { 'check', 'apply', 'settle' }
+local HANDLER_FIELDS: { string } = { 'check', 'apply', 'settle', 'pending' }
 local EMPTY: Outcome = table.freeze { kind = 'empty' :: 'empty' }
 
 local function refusedOutcome(label: string, reason: string): Outcome
@@ -254,24 +254,54 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
     end
   end
 
+  -- The live handlers in registration order.
+  local function ordered(): { Registered }
+    local list: { Registered } = {}
+    for _, registered in handlers do
+      if live(registered) then
+        table.insert(list, registered)
+      end
+    end
+    table.sort(list, function(first: Registered, second: Registered): boolean
+      return first.order < second.order
+    end)
+    return list
+  end
+
   -- Lets every handler that settles commit its pending changes, in registration order. A settle that ends another
   -- handler's owner or registration keeps that handler from settling.
   local function settle(): ()
-    local pending: { Registered } = {}
-    for _, registered in handlers do
-      if registered.handler.settle ~= nil and live(registered) then
-        table.insert(pending, registered)
-      end
-    end
-    table.sort(pending, function(first: Registered, second: Registered): boolean
-      return first.order < second.order
-    end)
-    for _, registered in pending do
+    for _, registered in ordered() do
       local run = registered.handler.settle
       if run ~= nil and handlers[registered.kind.name] == registered and live(registered) then
         protected.call('history: settle of a ' .. registered.kind.name .. ' handler', run)
       end
     end
+  end
+
+  -- The first reason a handler gives for a committed change that it has not recorded yet, in registration order.
+  local function held(): string?
+    for _, registered in ordered() do
+      local ask = registered.handler.pending
+      if ask ~= nil and handlers[registered.kind.name] == registered and live(registered) then
+        local reason: unknown = nil
+        local ok, message = protected.attempt(
+          'history: pending of a ' .. registered.kind.name .. ' handler',
+          function(): ()
+            reason = ask()
+          end
+        )
+        if not ok then
+          return message or 'the pending check raised an error'
+        elseif reason ~= nil then
+          if type(reason) ~= 'string' or reason == '' then
+            return 'a pending check answers a reason or nil, not ' .. tostring(reason)
+          end
+          return reason :: string
+        end
+      end
+    end
+    return nil
   end
 
   -- Checks every change of the next entry and applies them when all are ready. A closed subject's changes are dropped
@@ -332,6 +362,16 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
     settling = false
     if not settled then
       error(problem, 0)
+    end
+    if not context:active() then
+      return EMPTY
+    end
+    local reason = held()
+    if reason then
+      local upcoming = timeline.next(state, direction)
+      local label = if upcoming then upcoming.label else ''
+      hooks.refused(direction, label, reason)
+      return refusedOutcome(label, reason)
     end
     if not context:active() then
       return EMPTY
@@ -412,6 +452,9 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
       end
       if handler.settle ~= nil and type(handler.settle) ~= 'function' then
         error('history: a handler settle is a function, not a ' .. type(handler.settle), 2)
+      end
+      if handler.pending ~= nil and type(handler.pending) ~= 'function' then
+        error('history: a handler pending check is a function, not a ' .. type(handler.pending), 2)
       end
       local current = handlers[declared.name]
       if current and live(current) then

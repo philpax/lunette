@@ -239,9 +239,6 @@ function manipulationHistory.new(host: Host): Producer
     elseif closed(surface) then
       known[subject] = nil
       return history.CLOSED
-    elseif host.waiting(nil) then
-      -- A committed resize is the newest change until the history records it, so no older entry applies first.
-      return history.refused 'a resize is waiting for its application'
     elseif surface.hidden then
       return history.refused 'the panel is hidden'
     elseif surface.transformLocked then
@@ -294,7 +291,15 @@ function manipulationHistory.new(host: Host): Producer
     init = function(child: plugin.Context, _settings: {}): ()
       local service: history.Service = child:require(history.capability)
       local surfaces = plugin.connectOptional(child, 'interaction/history/surfaces', surfacesContract.capability)
-      service:handle(child, KIND, { check = check, apply = apply, settle = host.settle })
+      service:handle(child, KIND, {
+        check = check,
+        apply = apply,
+        settle = host.settle,
+        -- A committed resize is the newest change until the history records it, so no older entry applies first.
+        pending = function(): string?
+          return if host.waiting(nil) then 'a resize is waiting for its client' else nil
+        end,
+      })
       child:effect(function(): () -> ()
         local connected: Connection = table.freeze { service = service, owner = child, surfaces = surfaces }
         connection = connected

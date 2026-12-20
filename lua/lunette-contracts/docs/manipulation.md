@@ -87,10 +87,11 @@ The handler's check refuses an entry, with a reason:
 - While the transform lock holds the target.
 - While another session on the target is live.
 - While a resize that an undo or a redo applied to the target waits for the client, up to the deadline.
-- While a committed resize of any target waits for its client, because that resize is the newest change and the history has not recorded it yet.
 - When the current value of the entry's components differs from the value that the entry expects, because a layout, a rule, a restore, or the client changed them after the commit. A scale compares within a tolerance far below any change a user makes, because a width computed from a content size and a density can differ in its last place.
 
-The handler applies an entry as a session that commits at once. The session passes through the target's limits, skips the registered stages, and publishes a drop phase, so an undone resize issues a client resize request and follows the size the client commits, and a layout observes an undone move. The interaction service records no entry for that session.
+The handler's pending check holds every undo and redo, whichever producer's entry is next, while a committed resize of any target waits for its client, because that resize is the newest change and the history has not recorded it yet.
+
+The handler applies an entry as a session that commits at once. The session passes through the target's limits, skips the registered stages, and publishes a drop phase, so an undone resize issues a client resize request and follows the size the client commits, and a layout observes an undone move. The interaction service records no entry for that session. Once the session's target settles, such as when the client answers an undone resize with another size than the one requested, the handler reports the state the target took, and the entry expects it when it applies in the other direction.
 
 ## Menu contributions
 
