@@ -11,7 +11,8 @@ export type Owner = plugin.Owner
 export type Valued<T> = T | ((lunette.Window, string) -> T)
 
 -- `width` and `height` are metres. `contentWidth` and `contentHeight` ask the client for a content size in logical
--- pixels, which takes its density from `width`, as `panels.Options` states.
+-- pixels, which takes its density from `width`, as `panels.Options` states. A rule or a source gives both or neither,
+-- and the service refuses one without the other when it is registered, answered, or evaluated.
 export type Properties = {
   read pose: Valued<string | Mat4>?,
   read width: Valued<number>?,

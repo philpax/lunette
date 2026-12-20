@@ -49,6 +49,7 @@ function policy.evaluate(properties: rules.Properties, window: lunette.Window): 
   if result.locked ~= nil and type(result.locked) ~= 'boolean' then
     error('rules: property locked evaluates to a boolean, not a ' .. type(result.locked))
   end
+  checks.checkContentSize(result.contentWidth, result.contentHeight, 'the evaluated rule properties')
   return (result :: unknown) :: rules.Resolved
 end
 
