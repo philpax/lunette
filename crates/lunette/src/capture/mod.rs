@@ -162,6 +162,14 @@ impl CaptureSession {
         }
     }
 
+    /// Whether host injection is refused: while portal capture is active, the
+    /// host compositor sends every device's input to lunette, lunette's own
+    /// injection included, so injected input would return to capture.
+    pub(crate) fn blocks_host_injection(&self) -> bool {
+        let view = self.view.borrow();
+        view.state == CaptureState::Active && view.source == Some(SourceKind::Portal)
+    }
+
     pub(crate) fn request_start(&self) {
         self.control.request_start();
     }

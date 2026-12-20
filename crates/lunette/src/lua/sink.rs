@@ -150,6 +150,15 @@ impl<T> Sink<T> {
             SinkTarget::Host(monitor) => self.session.mirrors().state(monitor).is_some(),
         }
     }
+
+    /// Whether the sink takes input now. A host sink refuses it while portal
+    /// capture is active, because the host compositor would send lunette's
+    /// injection back to capture instead of the host desktop.
+    fn accepts(&self) -> bool {
+        self.alive()
+            && !(matches!(self.target, SinkTarget::Host(_))
+                && self.session.capture().blocks_host_injection())
+    }
 }
 
 handle! {
@@ -189,7 +198,7 @@ handle! {
     method pointer(_lua, this, x: f64, y: f64, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let position = pixel_point(x, y)?;
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(pointer(this, seat, position))
@@ -204,7 +213,7 @@ handle! {
         seat: Option<UserDataRef<Seat<T>>>,
     ) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(button_pressed(this, seat, button.0, pressed))
@@ -213,7 +222,7 @@ handle! {
     /// Takes the pointer off this sink, ending a hover.
     method leave(_lua, this, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(leave(this, seat))
@@ -223,7 +232,7 @@ handle! {
     method scroll(_lua, this, dx: f64, dy: f64, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let (dx, dy) = scroll_delta(dx, dy)?;
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(scroll(this, seat, dx, dy))
@@ -234,7 +243,7 @@ handle! {
         let delta = RelativeMotion::new(dx, dy).ok_or_else(|| {
             mlua::Error::runtime("sink:moveRelative: the motion must be two finite numbers")
         })?;
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(move_relative(this, delta))
@@ -243,7 +252,7 @@ handle! {
     /// Presses or releases an evdev keycode on the seat's keyboard.
     method key(_lua, this, key: u32, pressed: bool, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(key_pressed(this, seat, Keycode::from_evdev(key), pressed))
@@ -252,7 +261,7 @@ handle! {
     /// Enters text, which the seat resolves to the strokes that produce it.
     method typeText(_lua, this, text: String, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(type_text(this, seat, text))
@@ -267,7 +276,7 @@ handle! {
     ) -> bool {
         let modifiers = read_modifiers(names.as_deref());
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(modifiers_held(this, seat, &modifiers))

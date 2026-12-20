@@ -463,6 +463,44 @@ fn relative_motion_reaches_a_host_sink_and_not_a_window_sink() {
 }
 
 #[test]
+fn host_sinks_refuse_input_while_portal_capture_is_active() {
+    let capture = Rc::new(ScriptedCapture {
+        availability: Availability {
+            source: Some((SourceKind::Portal, Activation::Barrier)),
+            unavailable: Vec::new(),
+        },
+        ..ScriptedCapture::default()
+    });
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    capture.deliver(Delivery::Changed(CaptureChange::Started {
+        source: SourceKind::Portal,
+    }));
+    harness.frame(Presence::Visible);
+
+    let (pointed, moved, available, dead): (bool, bool, bool, bool) = run(
+        &harness.lua,
+        "local sink = lunette.monitors()[1].sink
+         return sink:pointer(1, 1), sink:moveRelative(1, 0), lunette.relativeMotion().available, sink.dead",
+    );
+    assert_eq!(
+        (pointed, moved, available, dead),
+        (false, false, false, false)
+    );
+
+    capture.deliver(Delivery::Changed(CaptureChange::Ended {
+        source: SourceKind::Portal,
+        reason: EndReason::Deactivated,
+        detail: None,
+    }));
+    harness.frame(Presence::Visible);
+    let (pointed, available): (bool, bool) = run(
+        &harness.lua,
+        "return lunette.monitors()[1].sink:pointer(1, 1), lunette.relativeMotion().available",
+    );
+    assert_eq!((pointed, available), (true, true));
+}
+
+#[test]
 fn relative_motion_is_unavailable_when_host_input_is_off() {
     let (session, _sink, _registry) = layered_session(Vec::new(), GENEROUS_LAYER_LIMIT);
     let lua = lua(&session);
