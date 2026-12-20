@@ -10,6 +10,10 @@ type Shape = layout.Shape
 -- A ray within this of parallel to a plane meets it too far away to hit.
 local PARALLEL = 1e-3
 
+-- A fingertip lands on a handle within at least this many metres of it. A handle subtends a constant angle at the
+-- head, so within reach of the hand it is only millimetres thick, which a fingertip cannot find. Headset trials tune it.
+hits.TOUCH_REACH = 0.01
+
 -- The distance along a ray with a unit direction to its point nearest the segment from `a` to `b`, never behind the
 -- origin, and the distance between the ray and the segment there.
 local function nearSegment(origin: vector, direction: vector, a: vector, b: vector): (number, number)
@@ -159,33 +163,41 @@ function hits.hit(placement: Placement, origin: vector, direction: vector): (Han
   return ring, ringNearest
 end
 
--- How far a point lies from a handle's shape, zero inside it.
-function hits.apartFrom(shape: Shape, point: vector): number
+-- How far a point lies from a handle's shape, zero inside it. A `floor` widens the reach of a handle whose own is
+-- narrower, in metres.
+function hits.apartFrom(shape: Shape, point: vector, floor: number?): number
+  local least = floor or 0
+  local reach = math.max(shape.reach, least)
   if shape.kind == 'arrow' then
     local along = shape.tip - shape.from
     local t = math.clamp(vector.dot(point - shape.from, along) / vector.dot(along, along), 0, 1)
-    return math.max(vector.magnitude(point - (shape.from + along * t)) - shape.reach, 0)
+    return math.max(vector.magnitude(point - (shape.from + along * t)) - reach, 0)
   elseif shape.kind == 'square' then
     local offset = point - shape.centre
     local normal = vector.cross(shape.u, shape.v)
-    local outU = math.max(math.abs(vector.dot(offset, shape.u)) - shape.half, 0)
-    local outV = math.max(math.abs(vector.dot(offset, shape.v)) - shape.half, 0)
-    local outN = math.max(math.abs(vector.dot(offset, normal)) - shape.reach, 0)
+    local half = math.max(shape.half, least)
+    local outU = math.max(math.abs(vector.dot(offset, shape.u)) - half, 0)
+    local outV = math.max(math.abs(vector.dot(offset, shape.v)) - half, 0)
+    local outN = math.max(math.abs(vector.dot(offset, normal)) - reach, 0)
     return math.sqrt(outU * outU + outV * outV + outN * outN)
   elseif shape.kind == 'ring' then
     local offset = point - shape.centre
     local x, y = vector.dot(offset, shape.u), vector.dot(offset, shape.v)
     local height = vector.dot(offset, vector.cross(shape.u, shape.v))
     local radial = math.sqrt(x * x + y * y) - shape.radius
-    return math.max(math.sqrt(radial * radial + height * height) - shape.reach, 0)
+    return math.max(math.sqrt(radial * radial + height * height) - reach, 0)
   end
-  return math.max(vector.magnitude(point - shape.centre) - shape.reach, 0)
+  return math.max(vector.magnitude(point - shape.centre) - reach, 0)
 end
 
--- The first handle whose shape holds a point, such as a fingertip, or nil. A muted handle takes no touch.
+-- The first handle that a point, such as a fingertip, lies within the touch reach of, or nil. A muted handle takes no
+-- touch.
 function hits.touch(placement: Placement, point: vector): Handle?
   for _, which in layout.HANDLES do
-    if not layout.muted(placement, which) and hits.apartFrom(layout.shape(placement, which), point) == 0 then
+    if
+      not layout.muted(placement, which)
+      and hits.apartFrom(layout.shape(placement, which), point, hits.TOUCH_REACH) == 0
+    then
       return which
     end
   end

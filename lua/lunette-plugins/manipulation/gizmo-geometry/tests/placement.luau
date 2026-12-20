@@ -1,6 +1,6 @@
 -- Covers the gizmo's placement at a constant angular size in front of a flat panel and on the chord of a curved one,
--- the target's and the frame's axes, the handle that a ray or a point meets, and the plane handles that the head sees
--- edge on, which are muted.
+-- the target's and the frame's axes, the handle that a ray or a point meets, the plane handles that the head sees edge
+-- on, which are muted, and the touch reach of a small gizmo.
 local testing = require '@testing'
 local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local expect = testing.expect
@@ -138,6 +138,19 @@ test('a plane handle the head sees edge on is muted and takes no hit or touch', 
   expect.truthy(gizmo.touch(placement, centreOf(square)) ~= handle('plane', 1), 'nor does a fingertip in it')
   local unseen = gizmo.place(flat(lovr.math.newMat4():translate(0, 0, -1)), { angle = ANGLE, frameAxes = false })
   expect.falsy(gizmo.muted(unseen, handle('plane', 1)), 'without a tracked head nothing is muted')
+end)
+
+test('a fingertip touches a handle within the touch reach, however small the gizmo', function()
+  -- A gizmo a fifth of a metre away, whose arrow is about two centimetres long and a few millimetres thick.
+  local placement = place(flat(lovr.math.newMat4():translate(0, 0, -0.2)))
+  local arrow = gizmo.shape(placement, handle('move', 1))
+  assert(arrow.kind == 'arrow', 'an arrow')
+  expect.truthy(arrow.reach < gizmo.TOUCH_REACH, 'the arrow reaches less than the touch reach')
+  local middle = centreOf(arrow)
+  local beside = middle + vector.create(0, 0, gizmo.TOUCH_REACH * 0.9)
+  expect.equal(gizmo.touch(placement, beside), handle('move', 1), 'a fingertip within the touch reach touches it')
+  local far = middle + vector.create(0, 0, gizmo.TOUCH_REACH * 1.5)
+  expect.truthy(gizmo.touch(placement, far) ~= handle('move', 1), 'and one beyond it does not')
 end)
 
 return test

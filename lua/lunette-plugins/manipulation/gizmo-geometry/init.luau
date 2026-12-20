@@ -20,6 +20,7 @@ export type Drag = drags.Drag
 return table.freeze {
   -- Every handle in a fixed order, which a surface's hit reports by index.
   HANDLES = layout.HANDLES,
+  TOUCH_REACH = hits.TOUCH_REACH,
   chord = layout.chord,
   place = layout.place,
   shape = layout.shape,

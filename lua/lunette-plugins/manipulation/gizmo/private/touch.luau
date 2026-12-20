@@ -1,8 +1,9 @@
 -- Presses and drags a gizmo's handles with tracked fingertips. A fingertip that enters a handle from outside every
--- handle presses it. A drag that the press starts follows the fingertip along the handle's track and commits once the
--- fingertip leaves the track or loses tracking for longer than a grace period. A fingertip that leaves a drag inside
--- a handle presses nothing until it has left every handle. A fingertip near a gizmo, or dragging one, reports its hand
--- as near, so the hand's ray stands down. Positions are in the workspace frame.
+-- handle presses it: one seen in a tracked frame outside every handle of the gizmos shown. A fingertip already inside a
+-- handle when a gizmo appears or when its tracking returns, and one that leaves a drag inside a handle, presses nothing
+-- until it has left every handle. A drag that the press starts follows the fingertip along the handle's track and
+-- commits once the fingertip leaves the track or loses tracking for longer than a grace period. A fingertip near a
+-- gizmo, or dragging one, reports its hand as near, so the hand's ray stands down. Positions are in the workspace frame.
 local interaction = require '@lunette-contracts/interaction'
 local geometry = require '@lunette-plugins/manipulation/gizmo-geometry'
 
@@ -34,7 +35,8 @@ export type Touches = {
 
 type State = {
   active: Drag?,
-  -- Whether the fingertip was inside a handle, so a press needs an entry from outside.
+  -- Whether the fingertip may be inside a handle, so a press needs a tracked frame outside every handle first. It holds
+  -- from the start, after tracking loss, and from when a gizmo appears.
   inside: boolean,
   near: boolean,
   untracked: number,
@@ -124,12 +126,26 @@ end
 function touch.new(options: Options): Touches
   local states: { [Hand]: State } = {}
   for _, hand in HANDS do
-    states[hand] = { active = nil, inside = false, near = false, untracked = 0 }
+    states[hand] = { active = nil, inside = true, near = false, untracked = 0 }
   end
+  -- The gizmos that showed at the last update, so a gizmo that appears is seen.
+  local shown: { [Touchable]: boolean } = {}
   return table.freeze {
     update = function(_self: Touches, dt: number, gizmos: { read [number]: Touchable }): ()
+      local appeared = false
+      local showing: { [Touchable]: boolean } = {}
+      for _, gizmo in gizmos do
+        if gizmo.placement then
+          showing[gizmo] = true
+          appeared = appeared or not shown[gizmo]
+        end
+      end
+      shown = showing
       for _, hand in HANDS do
         local state = states[hand]
+        if appeared then
+          state.inside = true
+        end
         local tip = options.fingertip(hand)
         local active = state.active
         if active and not follow(state, active, tip, dt, options.least) then
@@ -142,7 +158,7 @@ function touch.new(options: Options): Touches
             local inside, close = reach(state, tip, gizmos)
             state.inside, near = inside, close or state.active ~= nil
           else
-            state.inside = false
+            state.inside = true
           end
         end
         if near ~= state.near then

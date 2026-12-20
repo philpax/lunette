@@ -1,6 +1,7 @@
 -- Covers fingertip touch on the gizmo: a fingertip near a handle stands its hand's ray down, one that enters an arrow
 -- drags the panel along the arrow's axis and commits once it leaves the track, one that loses tracking commits after
--- the grace period, and one that touches the done handle clears the selection.
+-- the grace period, one already inside a handle as the gizmo appears or as its tracking returns presses nothing, and
+-- one that touches the done handle clears the selection.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local fixture = require './support/fixture'
@@ -73,6 +74,37 @@ test('a fingertip that loses tracking commits after the grace period', function(
   local moved = facing.position(panel.pose)
   expect.near(moved.x, 0.02, 1e-6, 'where the fingertip left the panel')
   expect.near(moved.y, 0.01, 1e-6, 'within the plane')
+  env:close()
+end)
+
+test('a fingertip inside a handle as the gizmo appears or as its tracking returns presses nothing', function()
+  local env = fixture.new()
+  local panel = env:window(4)
+  local placement = env:placement(panel)
+  local target = assert(env.service:targetFor(panel :: any))
+  local arrow = fixture.middle(placement, handle('move', 1))
+  local away = arrow + placement.axes[3] * 0.2
+  fingertip(env, arrow)
+  env:select(panel)
+  fingertip(env, arrow)
+  expect.equal(env.service:sessionOf(target), nil, 'a fingertip in the arrow as the gizmo appears presses nothing')
+  fingertip(env, away)
+  fingertip(env, arrow)
+  expect.truthy(env.service:sessionOf(target), 'until it enters the arrow from outside')
+  fingertip(env, away)
+  expect.equal(env.service:sessionOf(target), nil, 'leaving the track commits')
+  env.native.events.pokePoses['hand/right/poke'] = nil
+  env.native.events.controllers.right.tracked = false
+  env.session:update(0.016)
+  fingertip(env, arrow)
+  expect.equal(
+    env.service:sessionOf(target),
+    nil,
+    'a fingertip whose tracking returns inside the arrow presses nothing'
+  )
+  fingertip(env, away)
+  fingertip(env, arrow)
+  expect.truthy(env.service:sessionOf(target), 'until it enters the arrow from outside again')
   env:close()
 end)
 
