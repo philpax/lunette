@@ -180,8 +180,8 @@ function beam.new(
       end
       error(failure, 0)
     end
-    -- Whether the pointer drove a session at the last update, so the update after the session ends discards the offset
-    -- that the session accumulated.
+    -- Whether the pointer drove a session at the last tracked update, so the update after the session ends discards
+    -- the offset that the session accumulated, even when tracking was lost in between.
     local drove = false
     local previousRaw: triggerLock.RawAim? = nil
     local lockState: triggerLock.State = triggerLock.ready()
@@ -202,11 +202,20 @@ function beam.new(
       end
     end
 
-    -- Forgets the ray's motion and gesture, as tracking loss does.
-    local function forget(): ()
+    -- Forgets the ray's motion and gesture, as tracking loss does. While the pointer drives a session, the gain
+    -- offset that the session built up stays, so a hand that returns within the grace period does not jump the
+    -- target; only the filter starts again, because its motion spans the gap.
+    local function forget(driving: boolean): ()
       gripBlocked = true
-      pipeline.reset(gains)
-      drove = false
+      if driving then
+        local filter = gains.stages.filter
+        if filter then
+          filter:reset()
+        end
+      else
+        pipeline.reset(gains)
+        drove = false
+      end
       previousRaw = nil
       lockState = triggerLock.ready()
       target.input = nil
@@ -250,18 +259,19 @@ function beam.new(
         local current = pointers[input.kind(now)]
         if current ~= target.pointer then
           withdraw(target.pointer)
-          forget()
+          forget(false)
           standing, wasHeld = false, false
           target.pointer, target.device = current, now
         end
         local sampled = self.readInput(self.hand)
         if not sampled then
-          forget()
+          forget(self.pointer.session ~= nil)
           withdraw(self.pointer)
           return
         end
-        -- Tracking loss ends a spatial gesture; a held grip cannot start it again in a new coordinate frame.
-        if not sampled.grip then
+        -- Tracking loss ends a spatial gesture; a held grip cannot start it again in a new coordinate frame. A grip
+        -- that holds a session continues it, because tracking that returns within the grace period keeps the session.
+        if not sampled.grip or self.pointer.session ~= nil then
           gripBlocked = false
         elseif gripBlocked then
           sampled = {

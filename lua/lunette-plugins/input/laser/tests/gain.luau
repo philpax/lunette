@@ -1,7 +1,7 @@
 -- Covers the laser's gain pipeline: a press right after a fast re-aim, the precision modifier on the ray that picks and
 -- draws and its fraction of full gain for slow motion, the direct pose that a grab within reach follows, the offset
--- that the end of a session discards, the stages hook, the check of the input ray, and the migration of saved aim
--- settings.
+-- that the end of a session discards, the offset and grip that a brief tracking loss keeps during a session, the
+-- stages hook, the check of the input ray, and the migration of saved aim settings.
 local testing = require '@testing'
 local expect = testing.expect
 local laserContract = require '@lunette-contracts/laser'
@@ -186,6 +186,56 @@ test(
     env.session:close()
   end
 )
+
+test('tracking that returns within the grace period keeps a session its gain offset and its held grip', function()
+  local env = start()
+  local interactions = env.session:observe(interactionContract.capability)
+  local service = assert(interactions.service)
+  local plate = {
+    dead = false,
+    pose = lovr.math.newMat4():translate(0, 1.5, -2),
+    setPose = function(self: any, pose: Mat4): ()
+      self.pose:set(pose)
+    end,
+  }
+  aim(env, 0)
+  update(env, {}, 10)
+  local grips: { boolean } = {}
+  local control = assert(service:begin(assert(interactions.context), {
+    target = assert(service:targetFor(plate :: any)),
+    interactor = env.right.pointer,
+    onInput = function(_control: any, _pointer: any, input: laserContract.Input): ()
+      grips[#grips + 1] = input.grip == true
+    end,
+  }))
+  env.controls:button('right', 'grip', true)
+  env.controls:button('right', 'a', true)
+  for frame = 1, 10 do
+    aim(env, 0.02 * frame)
+    update(env, {})
+  end
+  env.controls:button('right', 'a', false)
+  update(env, {}, 10)
+  local before = yawOf(env.right.input.direction)
+  expect.truthy(0.2 - before > 0.1, 'the precision modifier built up an offset')
+  env.controls:tracked('right', false)
+  update(env, {})
+  expect.truthy(control.session.live, 'the session waits out the grace period')
+  env.controls:tracked('right', true)
+  update(env, {})
+  -- The filter starts again at the returned pose, so only its last lag separates the two.
+  expect.near(yawOf(env.right.input.direction), before, 1e-3, 'the ray keeps its offset, so the target does not jump')
+  expect.equal(grips[#grips], true, 'and the held grip still drives the session')
+  control:commit()
+  update(env, {})
+  expect.near(yawOf(env.right.input.direction), 0.2, 1e-4, 'the end of the session discards the offset')
+  env.controls:tracked('right', false)
+  update(env, {})
+  env.controls:tracked('right', true)
+  update(env, {})
+  expect.equal(env.right.pointer.session, nil, 'a grip held across tracking loss without a session starts nothing')
+  env.session:close()
+end)
 
 test('the stages hook replaces a stage, and a stage that answers a negative gain stops the update', function()
   local prism = laser.define {
