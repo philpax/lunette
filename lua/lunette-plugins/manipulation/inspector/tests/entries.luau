@@ -1,6 +1,7 @@
 -- Covers each entry of the Transform section in a window's Settings popup: what it reads, and the round trip of a
--- value entered through the virtual keyboard into the window's state, in a turned and offset workspace frame and in a
--- reclined one. Each entry commits one session, which enters the history.
+-- value entered through the virtual keyboard into the window's state, in a turned and offset workspace frame, in a
+-- reclined one, and near and at the pole of pitch, where the turn about the up is all yaw. Each entry commits one
+-- session, which enters the history.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local fixture = require './support/fixture'
@@ -106,6 +107,49 @@ test('the position and orientation entries are in a reclined frame', function()
   expect.equal(env:shown 'y', '1.4', 'the height is along the reclined up')
   expect.equal(env:shown 'pitch', '0', 'an upright panel in the reclined frame has no pitch')
   poseRoundTrip(env)
+  env:close()
+end)
+
+-- Expects the window's orientation to be the one that yaw, pitch, and roll in degrees give, to within a tolerance.
+local function oriented(
+  env: fixture.Fixture,
+  yaw: number,
+  pitch: number,
+  roll: number,
+  context: string,
+  within: number?
+): ()
+  local wanted = { facing.fromAngles(math.rad(yaw), math.rad(pitch), math.rad(roll)):unpack(true) }
+  local actual = { facing.orientation(env.window.pose):unpack(true) }
+  for index, value in wanted do
+    expect.near(actual[index], value, within or 1e-4, `{context}: element {index}`)
+  end
+end
+
+test('the orientation entries hold near and at the pole of pitch, where the turn about the up is all yaw', function()
+  local env = fixture.new()
+  env:open()
+  enter(env, 'yaw', '30')
+  enter(env, 'roll', '10')
+  -- Pitch shows tenths of a degree, and a front this near the pole has no defined roll, so the turn reads as yaw.
+  env:enter('pitch', '89.95')
+  oriented(env, 30, 89.95, 10, 'a pitch just short of the pole keeps the yaw and the roll it was entered with')
+  local yaw, pitch, roll = angles(env)
+  expect.near(pitch, 89.95, 1e-3, 'and reads back')
+  expect.equal(env:shown 'pitch', '90', 'to a tenth of a degree')
+  expect.equal(roll, 0, 'with its roll read as yaw')
+  -- Within the pole's threshold a roll merges into yaw at the cost of the front's small distance from the pole.
+  oriented(env, yaw, pitch, 0, 'which describes nearly the same orientation', 2e-3)
+  expect.equal(env:shown 'roll', '0', 'so the roll entry shows none')
+  enter(env, 'pitch', '90')
+  yaw, pitch, roll = angles(env)
+  expect.near(pitch, 90, 1e-3, 'a pitch at the pole round-trips')
+  oriented(env, yaw, 90, roll, 'and the entries describe the orientation')
+  enter(env, 'yaw', '45')
+  oriented(env, 45, 90, 0, 'a yaw at the pole turns the panel about the up')
+  expect.equal(env:shown 'pitch', '90', 'and keeps it at the pole')
+  enter(env, 'pitch', '0')
+  oriented(env, 45, 0, 0, 'leaving the pole stands the panel upright at the yaw')
   env:close()
 end)
 

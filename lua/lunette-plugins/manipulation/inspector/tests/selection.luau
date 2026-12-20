@@ -1,9 +1,10 @@
 -- Covers the Transform section and the selection: selecting a panel opens its Settings popup at the section, which
--- offers Done while the panel is selected, the adjust action in the context menu does the same, and the gizmo's hide
--- and frame-axes toggles sit in the section through its outlet.
+-- offers Done while the panel is selected, and leaves keyboard focus on the panel's content; the adjust action in the
+-- context menu does the same; and the gizmo's hide and frame-axes toggles sit in the section through its outlet.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
 local surfaces = require '@lunette-contracts/surfaces'
+local focus = require '@lunette-contracts/focus'
 local fixture = require './support/fixture'
 local expect = testing.expect
 local test = testing.suite()
@@ -27,6 +28,21 @@ test('selecting a panel opens its Settings popup at the Transform section, whose
   expect.truthy(env:node 'title', 'while the section stays for the open popup')
   env:enter('x', '0.5')
   expect.equal(env:shown 'x', '0.5', 'and still edits the window')
+  env:close()
+end)
+
+test("selecting a panel opens its popup and leaves keyboard focus on the panel's content", function()
+  local env = fixture.new()
+  local service = assert(assert(env.running.session):observe(focus.capability).service)
+  local sink = assert(env.source.sink, 'the window has a sink')
+  -- A press on the content focuses it, as a user who works in the window does.
+  env:dismiss()
+  expect.equal(service:focusedSink(), sink, "the window's content holds keyboard focus")
+  assert(env.selection:select(assert(env.service:targetFor(env.window :: any))))
+  env.running:step()
+  env.running:step()
+  expect.truthy(env:node 'title', 'selecting the window opens its popup')
+  expect.equal(service:focusedSink(), sink, 'and its content keeps keyboard focus')
   env:close()
 end)
 
