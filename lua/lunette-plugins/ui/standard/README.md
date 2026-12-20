@@ -12,7 +12,7 @@ The fonts are under the SIL Open Font License; [CREDITS.md](../../../../CREDITS.
 
 ## Menu control
 
-A titled `Panel` shows a menu control in its header band. The control opens the panel's context menu, which holds the actions that plugins contribute through the [menu contract](../../../lunette-contracts/menu.luau), such as face, adjust, undo, and redo. A toolkit panel therefore reaches those actions by controller, as a window panel reaches them through its titlebar. [Menu contributions](../../../lunette-contracts/docs/manipulation.md#menu-contributions) states the contributors.
+A titled `Panel` shows a menu control in its header band while a menu provider runs, after any caller `HeaderActions` and before the Settings control. The control opens the panel's context menu, which holds the actions that plugins contribute through the [menu contract](../../../lunette-contracts/menu.luau), such as face, adjust, undo, and redo. A toolkit panel therefore reaches those actions by controller, as a window panel reaches them through its titlebar. An attached panel, such as a window's titlebar, lists the actions of the surface it is attached to. A row runs its action on that surface and closes the menu, and a row whose action changed after the menu listed it applies nothing and lists the actions again. A caller that also opens the menu another way, as the titlebar does for the mouse, controls whether it is open. [Menu contributions](../../../lunette-contracts/docs/manipulation.md#menu-contributions) states the contributors.
 
 ## Settings popup
 

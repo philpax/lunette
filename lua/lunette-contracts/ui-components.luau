@@ -25,9 +25,10 @@ export type TableRow = { read id: string, read cells: { read [number]: string } 
 export type Service = {
   -- Structure.
   -- A panel face. Given a title, it shows the standard header band with detail, onBack, onClose, and the children of
-  -- a HeaderActions child, and a trigger drag on the band's empty space moves the panel. `propertiesControl = false`
-  -- omits the header's Settings control; `properties` supplies the controller that targets another panel, such as a
-  -- native titlebar's target.
+  -- a HeaderActions child, and a trigger drag on the band's empty space moves the panel. While a menu provider runs,
+  -- the band shows a menu control that opens the panel's context menu: `menuControl = false` omits it, and `menuOpen`
+  -- with `onMenuOpenChange` lets a caller open it another way. `propertiesControl = false` omits the header's Settings
+  -- control; `properties` supplies the controller that targets another panel, such as a native titlebar's target.
   read Panel: Constructor,
   read HeaderActions: Constructor,
   read Body: Constructor,
