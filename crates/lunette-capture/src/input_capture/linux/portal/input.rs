@@ -82,12 +82,12 @@ pub(crate) trait EiStream {
 }
 
 /// The captured event an EI event stands for, or `None` for one with no
-/// captured form: a key code outside evdev's range, a button outside the mouse
+/// captured form: a key code outside evdev's keys, a button outside the mouse
 /// buttons, or motion or scrolling of zero.
 pub(crate) fn translate(raw: RawInput) -> Option<CapturedEvent> {
     match raw {
         RawInput::Key { key, pressed } => Some(CapturedEvent::Key {
-            key: KeyCode::new(u16::try_from(key).ok()?),
+            key: KeyCode::key(u16::try_from(key).ok()?)?,
             action: if pressed {
                 KeyAction::Press
             } else {
@@ -153,14 +153,15 @@ mod tests {
     }
 
     #[test]
-    fn a_key_code_beyond_evdev_has_no_captured_form() {
-        assert_eq!(
-            translate(RawInput::Key {
-                key: 0x1_0000,
-                pressed: true
-            }),
-            None
-        );
+    fn a_key_code_beyond_evdev_or_in_a_button_range_has_no_captured_form() {
+        // Beyond evdev, `BTN_TOUCH`, and `BTN_TRIGGER_HAPPY1`.
+        for key in [0x1_0000, 0x14a, 0x2c0] {
+            assert_eq!(
+                translate(RawInput::Key { key, pressed: true }),
+                None,
+                "{key:#x}"
+            );
+        }
     }
 
     #[test]

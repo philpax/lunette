@@ -3,7 +3,10 @@
 
 use std::{ffi::c_ulong, fmt, ops::RangeInclusive};
 
-use crate::hid::evdev::{ABS_CNT, EV_CNT, KEY_CNT, REL_CNT};
+use crate::{
+    hid::evdev::{ABS_CNT, EV_CNT, KEY_CNT, REL_CNT},
+    input_capture::event::Held,
+};
 
 /// The event types a device reports.
 pub(crate) type EventBits = Bits<{ words(EV_CNT) }>;
@@ -76,6 +79,19 @@ impl<const WORDS: usize> Bits<WORDS> {
         (0..=u16::MAX)
             .take(WORDS * WORD_BITS)
             .filter(|code| self.contains(*code))
+    }
+}
+
+impl KeyBits {
+    /// The codes that capture delivers as keys or mouse buttons, without the
+    /// touch, tool, and other button codes that a mouse with a touch surface
+    /// or an MMO mouse also reports.
+    pub(crate) fn capturable(&self) -> Self {
+        let mut kept = Self::EMPTY;
+        for code in self.codes().filter(|code| Held::from_code(*code).is_some()) {
+            kept.set(code, true);
+        }
+        kept
     }
 }
 

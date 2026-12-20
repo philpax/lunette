@@ -16,7 +16,7 @@ use crate::{
         REL_Y, SYN_DROPPED, SYN_REPORT, WHEEL_HI_RES_PER_DETENT,
     },
     input_capture::{
-        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+        event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
         linux::{
             clock::MonotonicTime,
             evdev::{
@@ -66,7 +66,7 @@ impl Translator {
         Self {
             hi_res_wheel: capabilities.relative.contains(REL_WHEEL_HI_RES),
             hi_res_hwheel: capabilities.relative.contains(REL_HWHEEL_HI_RES),
-            held,
+            held: held.capturable(),
             frame: Vec::new(),
             motion: None,
             wheel: None,
@@ -134,12 +134,17 @@ impl Translator {
     /// shows a key released and pressed at once. Each is stamped `time`,
     /// because the stream lost the events' own stamps.
     pub(crate) fn resync(&mut self, device: &KeyBits, time: MonotonicTime, out: &mut Vec<Stamped>) {
+        let device = device.capturable();
         let stamp = |event| Stamped { event, time };
         let released = self.held.codes().filter(|code| !device.contains(*code));
-        out.extend(released.map(|code| stamp(transition(code, false))));
+        out.extend(
+            released
+                .filter_map(|code| transition(code, false))
+                .map(stamp),
+        );
         let pressed = device.codes().filter(|code| !self.held.contains(*code));
-        out.extend(pressed.map(|code| stamp(transition(code, true))));
-        self.held = *device;
+        out.extend(pressed.filter_map(|code| transition(code, true)).map(stamp));
+        self.held = device;
     }
 
     /// Emits a pending motion and wheel turn into the frame.
@@ -171,7 +176,9 @@ fn detents(value: i32) -> f64 {
 
 /// A key or button event. A button does not repeat, so its autorepeat, which
 /// the kernel generates for a combined keyboard and pointer, is skipped, as is
-/// a value the kernel never sends.
+/// a value the kernel never sends. A code that is neither a key nor a mouse
+/// button, such as a resting finger's `BTN_TOUCH`, is skipped too, so it
+/// neither reaches Lua nor counts as held.
 fn key_event(code: u16, value: i32) -> Option<CapturedEvent> {
     if let Some(button) = ButtonCode::new(code) {
         return match value {
@@ -182,30 +189,28 @@ fn key_event(code: u16, value: i32) -> Option<CapturedEvent> {
             _ => None,
         };
     }
+    let key = KeyCode::key(code)?;
     let action = match value {
         0 => KeyAction::Release,
         1 => KeyAction::Press,
         2 => KeyAction::Repeat,
         _ => return None,
     };
-    Some(CapturedEvent::Key {
-        key: KeyCode::new(code),
-        action,
-    })
+    Some(CapturedEvent::Key { key, action })
 }
 
-fn transition(code: u16, pressed: bool) -> CapturedEvent {
-    match ButtonCode::new(code) {
-        Some(button) => CapturedEvent::Button { button, pressed },
-        None => CapturedEvent::Key {
-            key: KeyCode::new(code),
+fn transition(code: u16, pressed: bool) -> Option<CapturedEvent> {
+    Some(match Held::from_code(code)? {
+        Held::Button(button) => CapturedEvent::Button { button, pressed },
+        Held::Key(key) => CapturedEvent::Key {
+            key,
             action: if pressed {
                 KeyAction::Press
             } else {
                 KeyAction::Release
             },
         },
-    }
+    })
 }
 
 /// Moves the held set by one emitted event.
@@ -367,6 +372,36 @@ mod tests {
             ],
         );
         assert_eq!(out, [button(BTN_RIGHT, true), button(BTN_RIGHT, false)]);
+    }
+
+    #[test]
+    fn codes_that_are_neither_keys_nor_mouse_buttons_are_skipped() {
+        const BTN_TOUCH: u16 = 0x14a;
+        const BTN_TOOL_FINGER: u16 = 0x145;
+        const MMO_BUTTON: u16 = 0x118;
+        let mut translator = translator(&[]);
+        let (out, _) = translate(
+            &mut translator,
+            &[
+                event(EV_KEY, BTN_TOUCH, 1),
+                event(EV_KEY, BTN_TOOL_FINGER, 1),
+                event(EV_KEY, MMO_BUTTON, 1),
+                report(),
+            ],
+        );
+        assert_eq!(out, []);
+        assert!(translator.idle(), "a resting finger holds nothing");
+    }
+
+    #[test]
+    fn a_resting_finger_at_open_and_at_a_resync_holds_nothing() {
+        let finger = KeyBits::from_codes([0x14a, 0x145]);
+        let mut translator = Translator::new(&Capabilities::default(), finger);
+        assert!(translator.idle());
+        let mut out = Vec::new();
+        translator.resync(&finger, MonotonicTime::default(), &mut out);
+        assert_eq!(out, []);
+        assert!(translator.idle());
     }
 
     #[test]

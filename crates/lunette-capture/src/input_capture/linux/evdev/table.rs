@@ -218,7 +218,7 @@ impl<D: Device> Table<D> {
                 continue;
             }
             match entry.device.held() {
-                Ok(keys) => raced |= !keys.is_empty(),
+                Ok(keys) => raced |= !keys.capturable().is_empty(),
                 // Closing the descriptor drops the grab.
                 Err(DeviceError::Gone) => entry.grab = GrabState::Free,
                 Err(error) => {
@@ -255,7 +255,7 @@ impl<D: Device> Table<D> {
         let mut held = BTreeSet::new();
         for entry in self.entries.values_mut().filter(|entry| chosen(entry)) {
             if let Ok(keys) = entry.device.held() {
-                held.extend(keys.codes().map(Held::from_code));
+                held.extend(keys.codes().filter_map(Held::from_code));
             }
         }
         held.into_iter().collect()
@@ -394,7 +394,7 @@ impl<D: Device> Entry<D> {
     fn join_capture(&mut self) {
         match self.device.grab() {
             Ok(()) => match self.device.held() {
-                Ok(held) if held.is_empty() => self.grab = GrabState::Grabbed,
+                Ok(held) if held.capturable().is_empty() => self.grab = GrabState::Grabbed,
                 Ok(_) => {
                     self.ungrab();
                     self.grab = GrabState::Waiting;

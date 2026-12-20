@@ -96,6 +96,8 @@ Capture starts only once no key or button is held, so the host desktop never see
 
 The evdev source captures only devices that report keyboard keys or relative pointer axes. It never captures power buttons, lid switches, tablets, or game controllers, so the host keeps handling power and lid events. Gamepads and tablets as XR controls are out of scope.
 
+Capture delivers keys and the mouse buttons from `BTN_LEFT` through `BTN_TASK`. A captured device's other button codes, such as the touch and tool reports of a mouse with a touch surface or the buttons an MMO mouse reports past `BTN_TASK`, are withheld from the host while capture is active and do not reach lunette. They never count as held, so a finger resting on a touch surface neither blocks a start nor the toggle.
+
 The evdev source excludes the uinput devices that any lunette instance creates for [input injection](#input-injection), including the devices of another running instance. Captured input that reaches a host sink is injected again through those devices, and capturing them would feed the injected input back into capture.
 
 A device that reports a switch is left to the host even when it also reports keys, so the host keeps its lid and tablet-mode events.

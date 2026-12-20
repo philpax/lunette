@@ -236,6 +236,20 @@ fn a_held_key_grabs_nothing_and_answers_what_is_held() {
 }
 
 #[test]
+fn a_resting_finger_on_a_touch_mouse_does_not_hold_up_the_grab() {
+    let mut harness = Harness::new();
+    let (_, mouse) = harness.plug("event4", &mouse());
+    // `BTN_TOOL_FINGER` and `BTN_TOUCH`.
+    mouse.state().held = KeyBits::from_codes([0x145, 0x14a]);
+
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    assert!(mouse.grabbed());
+}
+
+#[test]
 fn a_press_that_races_the_grab_releases_every_device_and_names_it() {
     let mut harness = Harness::new();
     let (_, keyboard) = harness.plug("event3", &keyboard());
