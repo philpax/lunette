@@ -35,6 +35,7 @@ use crate::hid::{
         UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
         WHEEL_HI_RES_PER_DETENT,
     },
+    identity::{BUS_USB, Product, VENDOR},
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
     selection::{ProviderError, ProviderKind},
@@ -42,10 +43,6 @@ use crate::hid::{
 
 /// The device node uinput lives at.
 const DEVICE: &str = "/dev/uinput";
-
-/// Prefix for the names the host reports in `libinput list-devices`. The
-/// provider appends "Keyboard" and "Mouse".
-const DEVICE_PREFIX: &str = "lunette";
 
 /// A keyboard and a mouse, injected below the host's display server.
 pub struct UinputProvider {
@@ -75,45 +72,35 @@ impl UinputProvider {
     /// kernel refuses part of the setup. `ENOENT` means the `uinput` module is
     /// not loaded; `EACCES` means the user lacks write access.
     pub fn open() -> Result<Self, ProviderError> {
-        let keyboard = UinputDevice::create(
-            Path::new(DEVICE),
-            &format!("{DEVICE_PREFIX} Keyboard"),
-            KEYBOARD_PRODUCT,
-            |device| {
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
-                for key in VirtualKey::ALL {
-                    device.set_bit(UI_SET_KEYBIT, "key", c_int::from(key.evdev_code()))?;
-                }
-                Ok(Vec::new())
-            },
-        )?;
+        let keyboard = UinputDevice::create(Path::new(DEVICE), Product::Keyboard, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            for key in VirtualKey::ALL {
+                device.set_bit(UI_SET_KEYBIT, "key", c_int::from(key.evdev_code()))?;
+            }
+            Ok(Vec::new())
+        })?;
 
-        let mouse = UinputDevice::create(
-            Path::new(DEVICE),
-            &format!("{DEVICE_PREFIX} Mouse"),
-            MOUSE_PRODUCT,
-            |device| {
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_ABS))?;
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
-                device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_X))?;
-                device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_Y))?;
-                device.set_bit(
-                    UI_SET_RELBIT,
-                    "relative axis",
-                    c_int::from(REL_WHEEL_HI_RES),
-                )?;
-                device.set_bit(
-                    UI_SET_RELBIT,
-                    "relative axis",
-                    c_int::from(REL_HWHEEL_HI_RES),
-                )?;
-                for button in PointerButton::ALL {
-                    device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
-                }
-                Ok(vec![absolute_axis(ABS_X), absolute_axis(ABS_Y)])
-            },
-        )?;
+        let mouse = UinputDevice::create(Path::new(DEVICE), Product::Mouse, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_ABS))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_X))?;
+            device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_Y))?;
+            device.set_bit(
+                UI_SET_RELBIT,
+                "relative axis",
+                c_int::from(REL_WHEEL_HI_RES),
+            )?;
+            device.set_bit(
+                UI_SET_RELBIT,
+                "relative axis",
+                c_int::from(REL_HWHEEL_HI_RES),
+            )?;
+            for button in PointerButton::ALL {
+                device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
+            }
+            Ok(vec![absolute_axis(ABS_X), absolute_axis(ABS_Y)])
+        })?;
 
         debug!(device = DEVICE, "created uinput keyboard and mouse devices",);
 
@@ -258,17 +245,6 @@ const MOUSE_EXTENT: f64 = 32768.0;
 /// instead of a pointer.
 const ABS_RESOLUTION: i32 = 10;
 
-/// `BUS_USB`, the bus type a virtual device conventionally reports.
-const BUS_USB: u16 = 0x03;
-
-/// The vendor identifier the created devices report.
-///
-/// Arbitrary, and shared by both devices so that a host rule matching lunette's
-/// input matches all of it.
-const VENDOR: u16 = 0x1d6b;
-const KEYBOARD_PRODUCT: u16 = 0x0001;
-const MOUSE_PRODUCT: u16 = 0x0002;
-
 /// A uinput device the kernel has created, destroyed when it is dropped.
 ///
 /// Distinct from [`OpenNode`], which is the descriptor before `UI_DEV_CREATE`
@@ -287,10 +263,10 @@ impl UinputDevice {
     /// after their `ABSBIT`s and before `UI_DEV_CREATE`.
     fn create(
         path: &Path,
-        name: &str,
-        product: u16,
+        product: Product,
         declare: impl FnOnce(&OpenNode) -> Result<Vec<libc::uinput_abs_setup>, ProviderError>,
     ) -> Result<Self, ProviderError> {
+        let name = product.name();
         let node = OpenNode::open(path, name)?;
 
         for axis in declare(&node)? {
@@ -301,7 +277,7 @@ impl UinputDevice {
             id: libc::input_id {
                 bustype: BUS_USB,
                 vendor: VENDOR,
-                product,
+                product: product.id(),
                 version: 1,
             },
             name: device_name(name),

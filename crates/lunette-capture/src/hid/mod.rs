@@ -8,6 +8,7 @@
 pub mod dummy;
 #[cfg(target_os = "linux")]
 pub mod evdev;
+pub mod identity;
 pub mod key;
 pub mod mapping;
 pub mod pointer;
