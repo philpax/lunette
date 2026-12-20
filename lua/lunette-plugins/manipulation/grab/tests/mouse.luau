@@ -82,6 +82,43 @@ test('the lunette modifier with the secondary button rotates the panel, and its 
   f:close()
 end)
 
+test('a slow rotate drag turns past an assist that snaps its orientation', function()
+  local f = fixture()
+  -- An assist that snaps the panel's heading to zero within a tenth of a radian, as alignment snapping does to a level
+  -- or facing heading.
+  f.service:addStage(f.owner, {
+    kind = 'assist',
+    run = function(_session: any, state: any): any
+      local pose = state.pose
+      if not pose then
+        return state
+      end
+      local fx, _, fz = pose:mul(0, 0, 1, 0)
+      if math.abs(math.atan2(fx, fz)) >= 0.1 then
+        return state
+      end
+      return { pose = facing.place(facing.position(pose), lovr.math.newMat4(), facing.scale(pose)), scale = state.scale }
+    end,
+  })
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  f:keys { 'rgui' }
+  f:update(cursor, { panel }, { buttons = { right = true } })
+  f:update(cursor, { panel }, { buttons = { right = true } })
+  -- Each step turns the cursor right by a hundredth of a radian, so the panel turns by twice that, within the snap.
+  for step = 1, 8 do
+    f:update(
+      cursor,
+      { panel },
+      { buttons = { right = true }, pose = lovr.math.newMat4():rotate(-0.01 * step, 0, 1, 0) }
+    )
+  end
+  local fx, _, fz = panel.pose:mul(0, 0, 1, 0)
+  expect.near(math.atan2(fx, fz), 0.16, 1e-4, 'the drag accumulates its own turn and leaves the snap')
+  f:update(cursor, { panel }, {})
+  f:close()
+end)
+
 test('the lunette modifier with the wheel changes depth or scale through one coalescing session', function()
   local f = fixture()
   local cursor = f:pointer('mouse', TUNING)

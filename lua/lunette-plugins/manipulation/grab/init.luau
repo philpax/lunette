@@ -33,7 +33,9 @@ type Holding = 'grip' | 'primary' | 'secondary'
 type Reach = 'within' | 'beyond'
 
 -- How one interactor holds the target: its latest pose in the workspace frame, and either the hold that the target
--- follows, the pair that scales it against its partner, or the cursor direction of a rotate drag.
+-- follows, the pair that scales it against its partner, or the cursor direction of a rotate drag with the pose that
+-- the drag has turned the target to. The drag turns its own pose rather than the target's, so an assist that snaps the
+-- target does not hold back the next small turn.
 type Hand = {
   holding: Holding,
   pose: Mat4,
@@ -41,6 +43,7 @@ type Hand = {
   pair: pair.Pair?,
   partner: Pointer?,
   direction: vector?,
+  turned: Mat4?,
 }
 
 -- A grab's control, which only this plugin holds, and how each of its interactors holds the target. Reach is decided
@@ -54,8 +57,9 @@ type Grab = {
   rotate: boolean,
 }
 
--- The coalescing session of the wheel gestures, which at most one target has, because it holds key routing.
-type Wheel = { control: Control, target: Target }
+-- The coalescing session of the wheel gestures, which at most one target has, because it holds key routing, with the
+-- pose and the width that its notches have reached before any assist, so a snap does not hold back the next notch.
+type Wheel = { control: Control, target: Target, pose: Mat4?, width: number? }
 
 local UP = vector.pack(0, 1, 0)
 
@@ -185,9 +189,11 @@ local function init(context: plugin.Context, settings: Settings): ()
     local direction = forward(hand.pose)
     local before = hand.direction
     hand.direction = direction
-    local pose = grab.control.session.target:state().pose
+    local pose = hand.turned or grab.control.session.start.pose
     if before and pose then
-      grab.control:propose { pose = mouse.rotate(pose, before, direction, UP, settings.rotateGain) }
+      local turned = mouse.rotate(pose, before, direction, UP, settings.rotateGain)
+      hand.turned = turned
+      grab.control:propose { pose = turned }
     end
   end
 
@@ -393,10 +399,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     else
       return false
     end
-    local existing = if live and current then current.control else nil
-    local control: Control
+    local existing = if live then current else nil
+    local gesture: Wheel
     if existing then
-      control = existing
+      gesture = existing
     else
       if current and current.control.session.live then
         current.control:commit()
@@ -415,20 +421,23 @@ local function init(context: plugin.Context, settings: Settings): ()
       if not begun then
         return false
       end
-      wheel = { control = begun, target = target }
-      control = begun
+      local made: Wheel = { control = begun, target = target }
+      gesture, wheel = made, made
     end
-    local state = target:state()
+    local start = gesture.control.session.start
     if scaling then
-      local width = state.scale
+      local width = gesture.width or start.scale
       if width then
-        control:propose { scale = mouse.scale(width, steps, settings.scaleStep, pointer.tuning) }
+        local scaled = mouse.scale(width, steps, settings.scaleStep, pointer.tuning)
+        gesture.width = scaled
+        gesture.control:propose { scale = scaled }
       end
     else
-      local at = state.pose
+      local at = gesture.pose or start.pose
       local moved = if at then mouse.depth(at, facing.position(pose), steps, pointer.tuning) else nil
       if moved then
-        control:propose { pose = moved }
+        gesture.pose = moved
+        gesture.control:propose { pose = moved }
       end
     end
     return true
