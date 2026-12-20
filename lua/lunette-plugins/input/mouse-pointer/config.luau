@@ -10,6 +10,9 @@ local descriptor = schema.object {
   headset = schema.default(schema.boolean())(false),
   -- Radians the cursor turns per pixel of mouse movement.
   sensitivity = schema.default(positive)(0.002),
+  -- The fraction of the cursor's gain that remains while the precision modifier is held during a manipulation that the
+  -- mouse drives.
+  precision = schema.default(schema.number { positive = true, maximum = 1 })(0.25),
   -- The largest angle in radians between the cursor and the head's forward direction. It stays below a right angle, so
   -- the cursor never points behind the head.
   cone = schema.default(schema.number { positive = true, maximum = 1.5 })(0.7),

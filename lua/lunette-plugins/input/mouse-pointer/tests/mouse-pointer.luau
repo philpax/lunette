@@ -254,4 +254,71 @@ test('in the simulator the ray follows the window cursor, and a click there acti
   scene.state.fixture:close()
 end)
 
+-- The cursor's turn to the right of the head's forward direction, from where it draws.
+local function cursorYaw(scene: Scene): number
+  local cursors = spheres(scene)
+  local offset = vector.pack(cursors[1][2] :: number, cursors[1][3] :: number, cursors[1][4] :: number)
+    - headPosition(scene)
+  return math.atan2(offset.x, -offset.z)
+end
+
+test('holding Shift during a manipulation that the mouse drives slows the cursor to the precision fraction', function()
+  local scene = boot()
+  local held = scene.state.fixture.native.events.held
+  local dx, dy = movementTo(scene, 'go')
+  lovr.mousemoved(400, 300, dx, dy)
+  frame(scene)
+  held.lshift = true
+  local before = cursorYaw(scene)
+  lovr.mousemoved(400, 300, 10, 0)
+  frame(scene)
+  expect.near(cursorYaw(scene) - before, 10 * SENSITIVITY, 1e-4, 'outside a manipulation Shift leaves the gain')
+  held.lshift = nil
+  -- The lunette modifier with the primary button grabs the panel, which is a manipulation that the mouse drives.
+  held.lgui = true
+  lovr.mousepressed(400, 300, 1)
+  frame(scene)
+  held.lshift = true
+  before = cursorYaw(scene)
+  lovr.mousemoved(400, 300, 20, 0)
+  frame(scene)
+  expect.near(cursorYaw(scene) - before, 20 * SENSITIVITY * 0.25, 1e-4, 'Shift slows the cursor during the grab')
+  held.lshift = nil
+  before = cursorYaw(scene)
+  lovr.mousemoved(400, 300, 20, 0)
+  frame(scene)
+  expect.near(cursorYaw(scene) - before, 20 * SENSITIVITY, 1e-4, 'releasing Shift restores the gain')
+  lovr.mousereleased(400, 300, 1)
+  held.lgui = nil
+  frame(scene)
+  scene.state.fixture:close()
+end)
+
+test('in the simulator Shift during a mouse manipulation slows the ray against the window cursor', function()
+  local scene = boot()
+  local events = scene.state.fixture.native.events
+  events.headsetActive = false
+  local x, y = windowPoint(scene, 'go')
+  lovr.mousemoved(x, y, 0, 0)
+  frame(scene)
+  events.held.lgui = true
+  lovr.mousepressed(x, y, 1)
+  frame(scene)
+  local start = cursorYaw(scene)
+  events.held.lshift = true
+  lovr.mousemoved(x + 40, y, 40, 0)
+  frame(scene)
+  local slowed = cursorYaw(scene) - start
+  events.held.lshift = nil
+  lovr.mousemoved(x + 40, y, 0, 0)
+  frame(scene)
+  local full = cursorYaw(scene) - start
+  expect.truthy(full > 0.01, 'the window cursor turned the ray')
+  expect.near(slowed, full * 0.25, 1e-4, 'Shift moved the ray a quarter of the way, and its release returns it')
+  lovr.mousereleased(x + 40, y, 1)
+  events.held.lgui = nil
+  frame(scene)
+  scene.state.fixture:close()
+end)
+
 return test

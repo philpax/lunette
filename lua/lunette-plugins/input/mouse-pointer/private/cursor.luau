@@ -49,6 +49,14 @@ function cursor.move(aim: Aim, dx: number, dy: number, limits: Limits): Aim
   }, limits.cone)
 end
 
+-- Moves an aim by a fraction of the turn from one aim to another, as the precision modifier slows the window's cursor.
+function cursor.toward(aim: Aim, from: Aim, to: Aim, fraction: number): Aim
+  return table.freeze {
+    yaw = aim.yaw + (to.yaw - from.yaw) * fraction,
+    pitch = aim.pitch + (to.pitch - from.pitch) * fraction,
+  }
+end
+
 -- The view's half-angles in radians, as `lovr.headset.getViewAngles` reports them: each is positive away from the
 -- view's centre.
 export type View = {

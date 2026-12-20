@@ -143,12 +143,26 @@ local function init(context: plugin.Context, settings: Settings): ()
         inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
       },
     },
+    -- A session that the mouse drives holds key routing, so the modifier reaches the session rather than the broker,
+    -- and the plugin reads it from the frame's key state.
+    {
+      name = 'precision',
+      description = "Reduces the cursor's gain during any manipulation that the mouse drives, while held.",
+      context = 'session',
+      keyboardMouse = {
+        label = 'Hold Shift',
+        inputs = { { kind = 'key', controls = { 'lshift', 'rshift' }, gestures = { 'hold' } } },
+      },
+    },
   })
   local frameService: frame.Service = context:require(frame.capability)
   local surfaceService: surfaces.Service = context:require(surfaces.capability)
   local themes = context:require(theme.capability)
 
   local aim = cursor.CENTRE
+  -- The aim through the window's cursor at the last movement in the simulator, which the precision modifier measures
+  -- the window cursor's movement from.
+  local windowAim: cursor.Aim? = nil
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local mouse: Mouse? = nil
@@ -158,6 +172,22 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- without input it withdraws rather than hovering whatever the user looks at.
   local idle = 0
 
+  -- The fraction of the cursor's gain that applies now: the precision fraction while the modifier is held during a
+  -- manipulation that the mouse drives, and full gain otherwise.
+  local function gain(): number
+    local current = mouse
+    if
+      not current
+      or current.pointer.dead
+      or current.pointer.session == nil
+      or not bound:applies('precision', 'keyboardMouse')
+    then
+      return 1
+    end
+    local shift = frameService:isKeyDown 'lshift' or frameService:isKeyDown 'rshift'
+    return if shift then settings.precision else 1
+  end
+
   frameService:onMouse(context, {
     run = function(event: frame.HostMouseEvent)
       local view = simulatorView()
@@ -166,14 +196,19 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       idle = 0
       if event.kind == 'move' then
+        local fraction = gain()
         -- In the simulator the ray follows the window's own cursor, except while the window holds the mouse in
-        -- relative mode to turn the head, where the cursor has no place and the aim stays put.
+        -- relative mode to turn the head, where the cursor has no place and the aim stays put. The precision modifier
+        -- slows the ray against the window's cursor, and the ray returns to it once the modifier is released.
         if not view then
-          aim = cursor.move(aim, event.dx, event.dy, settings)
+          aim = cursor.move(aim, event.dx * fraction, event.dy * fraction, settings)
         elseif lovr.system.getMouseMode() ~= 'relative' then
           local width, height = lovr.system.getWindowDimensions()
           if width > 0 and height > 0 then
-            aim = cursor.fromWindow(event.x, event.y, width, height, view)
+            local through = cursor.fromWindow(event.x, event.y, width, height, view)
+            local last = windowAim
+            aim = if fraction < 1 and last then cursor.toward(aim, last, through, fraction) else through
+            windowAim = through
           end
         end
         if not mouse then
@@ -208,7 +243,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  -- Picking follows this frame's scene geometry, as the controller rays do. The ray applies no aim filter and no
+  -- Picking follows this frame's scene geometry, as the controller rays do. The ray passes through no gain pipeline and no
   -- trigger lock, because a mouse does not move when its button is pressed.
   frameService:onUpdate(context, {
     phase = 'pointing',
