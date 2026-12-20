@@ -69,7 +69,7 @@ bindings.CONTEXTS = table.freeze {
     name = 'focused-control',
     title = 'While a toolkit panel has focus',
     description = 'While a toolkit panel holds session focus. A controller input in this context applies only while '
-      .. "that hand's ray points at no surface and no manipulation is in progress.",
+      .. "that hand's ray points at no surface and no ray drives a manipulation.",
   },
   table.freeze {
     name = 'always',

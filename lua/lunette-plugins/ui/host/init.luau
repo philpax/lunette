@@ -117,6 +117,8 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
   return specs
 end
 
+local HANDS: { 'left' | 'right' } = { 'left', 'right' }
+
 type Live = {
   record: records.Panel,
   surface: vocabulary.Surface,
@@ -151,6 +153,21 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
     applies = function(binding: string): boolean
       return bound:applies(binding, 'controllers')
+    end,
+    free = function(hand: 'left' | 'right'): boolean
+      local connection = laserService()
+      if not connection then
+        return true
+      end
+      local service = connection.service
+      for _, other in HANDS do
+        local pointer = service:pointer(other)
+        if pointer and pointer.session ~= nil then
+          return false
+        end
+      end
+      local pointer = service:pointer(hand)
+      return pointer == nil or pointer.hovered == nil
     end,
   }
   local panelAdded = listeners.new<<(uiHost.Panel, uiHost.PanelOptions) -> ()>>(context)
@@ -421,12 +438,18 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       for _, record in faded do
         panels.destroy(provider, record)
       end
-      bound:hold(
-        'focused-control',
-        if traversal.active(traverse) ~= nil then { 'keyboardMouse', 'controllers' } :: { bindings.Method } else {}
-      )
+      -- The controller traversal bindings apply while a hand is free to traverse, so they do not shadow the laser's
+      -- bindings of the same controls while both rays point or manipulate.
+      local focusedMethods: { bindings.Method } = {}
+      if traversal.active(traverse) ~= nil then
+        focusedMethods[1] = 'keyboardMouse'
+        if settings.controllerTraversal and (controllers.free 'left' or controllers.free 'right') then
+          focusedMethods[2] = 'controllers'
+        end
+      end
+      bound:hold('focused-control', focusedMethods)
       if settings.controllerTraversal then
-        traversal.controllers(traverse, input.pointing(router), controllers)
+        traversal.controllers(traverse, controllers)
       end
       if settings.appearanceChord then
         local left, right = chord.read()

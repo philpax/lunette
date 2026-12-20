@@ -14,7 +14,7 @@ The contexts are listed from most to least specific, matching the [context order
 - While grabbing: while a grab holds a panel. Applies to the bindings of the input method that grabs.
 - While carrying a drag payload: while the mouse cursor carries a drag payload, such as an application pulled from the launcher.
 - With a selection: while a panel is selected.
-- While a toolkit panel has focus: while a toolkit panel holds session focus. A controller input in this context applies only while that hand's ray points at no surface and no manipulation is in progress.
+- While a toolkit panel has focus: while a toolkit panel holds session focus. A controller input in this context applies only while that hand's ray points at no surface and no ray drives a manipulation.
 - Always: whenever the input method reaches lunette.
 - In the desktop simulator, and in safe mode: bindings in the always context that exist only while no XR session runs, or only while lunette runs the compiled-in safe mode.
 

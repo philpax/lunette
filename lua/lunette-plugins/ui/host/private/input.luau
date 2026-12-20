@@ -645,16 +645,6 @@ function input.surface(
   end
 end
 
--- Whether any pointer hovers or holds a node of a host panel.
-function input.pointing(router: Router): boolean
-  for _, state in router.pointers do
-    if state.hovered or state.capture then
-      return true
-    end
-  end
-  return false
-end
-
 -- Moves what pointers hold on a node to the node that replaces it under a changed registration: a capture in
 -- progress, with its press point and drag, and hover. The new node continues the gesture, and its release or drag ends
 -- it, so an override that loads mid-drag does not drop the drag.

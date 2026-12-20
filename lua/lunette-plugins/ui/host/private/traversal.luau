@@ -250,10 +250,12 @@ local DIRECTION_CODES: { [string]: number } = {
 }
 
 -- What controller traversal reads beside the thumbstick: each hand's face buttons by role, through the laser's
--- mapping, and whether each traversal binding applies.
+-- mapping, whether each traversal binding applies, and whether a hand is free to traverse: its ray points at no surface
+-- and no ray drives a session.
 export type Controllers = {
   read face: (hand: 'left' | 'right', role: 'lower' | 'upper') -> boolean,
   read applies: (binding: string) -> boolean,
+  read free: (hand: 'left' | 'right') -> boolean,
 }
 
 -- The face-button role that activates and the one that dismisses, with the binding each belongs to.
@@ -262,9 +264,10 @@ local FACES: { { role: 'lower' | 'upper', code: number, binding: string } } = {
   { role = 'upper', code = keys.CODES.escape, binding = 'dismiss' },
 }
 
--- Reads each controller's thumbstick and face buttons. They traverse only while a host panel holds session focus
--- and no ray points at a host panel, so they do not take the thumbstick from scrolling or the session.
-function traversal.controllers(state: Traversal, pointing: boolean, controllers: Controllers): ()
+-- Reads each controller's thumbstick and face buttons. A hand traverses only while a host panel holds session focus,
+-- its ray points at no surface, and no ray drives a session, so traversal never takes the thumbstick or a face button
+-- from pointing, scrolling, or a manipulation.
+function traversal.controllers(state: Traversal, controllers: Controllers): ()
   local headset = lovr.headset
   if not headset or not headset.getAxis or not headset.isDown then
     return
@@ -282,9 +285,10 @@ function traversal.controllers(state: Traversal, pointing: boolean, controllers:
     end
     local direction = stickDirection(x or 0, y or 0)
     local previous = state.stick[hand]
+    local free = active and controllers.free(hand)
     if direction and direction ~= previous then
       state.stick[hand] = direction
-      if active and not pointing and controllers.applies 'move-focus' then
+      if free and controllers.applies 'move-focus' then
         traversal.key(state, DIRECTION_CODES[direction], 'controller')
       end
     elseif not direction and math.max(math.abs(x or 0), math.abs(y or 0)) < STICK_RELEASE then
@@ -292,7 +296,7 @@ function traversal.controllers(state: Traversal, pointing: boolean, controllers:
     end
     for _, face in FACES do
       local down = tracked and controllers.face(hand, face.role)
-      if down and not buttons[face.role] and active and not pointing and controllers.applies(face.binding) then
+      if down and not buttons[face.role] and free and controllers.applies(face.binding) then
         traversal.key(state, face.code, 'controller')
       end
       buttons[face.role] = down
