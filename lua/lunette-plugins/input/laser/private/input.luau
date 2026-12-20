@@ -1,4 +1,5 @@
--- Headset input uses each hand's pointing pose and controller. Per-laser readers can replace it.
+-- Headset input uses each hand's controller and its aim pose, or a tracked bare hand and its pinch ray. Per-laser
+-- readers can replace the reading, and the headset decides which interactor a hand is.
 
 local lunette = require '@lunette'
 local contracts = require '@lunette-contracts/laser'
@@ -32,6 +33,11 @@ local controllers: { [string]: Device } = {
   right = 'hand/right',
 }
 
+local pinches: { [string]: Device } = {
+  left = 'hand/left/pinch',
+  right = 'hand/right/pinch',
+}
+
 -- The interactor that each ray device belongs to: a controller's aim pose, or a tracked hand's pinch ray.
 local kinds: { [Device]: interaction.InteractorKind } = {
   ['hand/left/point'] = 'controller',
@@ -49,22 +55,49 @@ function input.kind(device: Device): interaction.InteractorKind
   return kind
 end
 
--- Reads one frame of a hand, or nothing while the hand is not tracked.
+-- The ray device of a hand: the pinch ray of a tracked bare hand, or otherwise the controller's aim pose. A hand that
+-- reports a skeleton is a bare hand rather than a controller, as the UI host's fingertip reads it.
+function input.device(hand: Hand, headset: HeadsetModule): Device
+  local controller = controllers[hand]
+  if
+    headset.getSkeleton ~= nil
+    and headset.isTracked(controller)
+    and headset.isTracked(pinches[hand])
+    and headset.getSkeleton(controller) ~= nil
+  then
+    return pinches[hand]
+  end
+  return devices[hand]
+end
+
+-- Reads one frame of a hand from its ray device, or nothing while the device is not tracked. A bare hand's pinch is
+-- its trigger, which presses the primary button, and its grasp is its grip; it has no thumbstick to scroll with.
 function input.fromHeadset(hand: Hand, headset: HeadsetModule, mappings: { read [number]: Mapping }): Input?
-  local device = devices[hand]
+  local device = input.device(hand, headset)
   if not headset.isTracked(device) then
     return nil
   end
 
   local controller = controllers[hand]
+  local bare = kinds[device] == 'hand'
   local buttons: { [lunette.PointerButton]: boolean } = {}
-  for index = 1, #mappings do
-    local mapping = mappings[index]
-    if headset.isDown(controller, mapping.control) then
-      buttons[mapping.button] = true
+  if bare then
+    if headset.isDown(controller, 'trigger') then
+      buttons.left = true
+    end
+  else
+    for index = 1, #mappings do
+      local mapping = mappings[index]
+      if headset.isDown(controller, mapping.control) then
+        buttons[mapping.button] = true
+      end
     end
   end
-  local scrollX, scrollY = headset.getAxis(controller, 'thumbstick')
+  local scrollX, scrollY = 0, 0
+  if not bare then
+    local x, y = headset.getAxis(controller, 'thumbstick')
+    scrollX, scrollY = x or 0, y or 0
+  end
   local poseX, poseY, poseZ, angle, axisX, axisY, axisZ = headset.getPose(device)
   return {
     pose = lovr.math.newMat4(poseX, poseY, poseZ, angle, axisX, axisY, axisZ),
@@ -73,8 +106,8 @@ function input.fromHeadset(hand: Hand, headset: HeadsetModule, mappings: { read 
     trigger = headset.getAxis(controller, 'trigger'),
     buttons = buttons,
     grip = headset.isDown(controller, 'grip') or false,
-    scrollX = scrollX or 0,
-    scrollY = scrollY or 0,
+    scrollX = scrollX,
+    scrollY = scrollY,
     dt = headset.getDeltaTime(),
   }
 end
@@ -135,5 +168,6 @@ end
 
 input.devices = devices
 input.controllers = controllers
+input.pinches = pinches
 
 return input

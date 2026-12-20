@@ -231,7 +231,7 @@ test('a hand has one laser, which attach answers to its own owner, and a laser o
   expect.equal(#attached, 2, 'the attached lasers')
   expect.truthy(attached[1].hand == 'left' and attached[2].hand == 'right', 'a laser per hand, left first')
   expect.truthy(lasers(env).left.ownsSeat and lasers(env).right.ownsSeat, 'a laser without a seat makes its own')
-  expect.equal(pointers(env), 2, 'each laser is a pointer')
+  expect.equal(pointers(env), 4, 'each laser keeps a pointer for a controller and one for a bare hand')
   expect.equal(attached[1].pointer.kind, 'controller', "a laser on a controller's aim pose is a controller")
   expect.equal(env.service:attach(env.owner)[2], attached[2], 'attach is idempotent')
 
@@ -243,7 +243,7 @@ test('a hand has one laser, which attach answers to its own owner, and a laser o
   local seatId = lasers(env).right.seatId
   attached[2]:destroy()
   expect.truthy(env.native.events.seats[seatId].dead, 'an owned seat ends with the laser')
-  expect.equal(pointers(env), 1, 'a destroyed laser releases its pointer')
+  expect.equal(pointers(env), 2, 'a destroyed laser releases its pointers')
   attached[1]:destroy()
 
   local seat = borrowedSeat()

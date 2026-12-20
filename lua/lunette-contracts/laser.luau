@@ -51,6 +51,8 @@ export type Options = {
 
 export type Laser = {
   read hand: Hand,
+  -- The pointer of the hand's interactor now: the controller's ray, or the pinch ray of a tracked hand that has no
+  -- controller. It changes when the hand changes between them, so a reader takes it again each frame.
   read pointer: interaction.Pointer,
   read dead: boolean,
   read destroy: (Laser) -> boolean,
@@ -64,6 +66,8 @@ export type Service = {
   read attach: (Service, Owner, Options?) -> { Laser },
   read update: (Service, { read [number]: Surface }) -> (),
   read draw: (Service, Pass) -> (),
+  -- The pointer of the hand's laser now, whichever owner holds it, or nil while the hand has no laser.
+  read pointer: (Service, Hand) -> interaction.Pointer?,
   -- Whether the hand's face button of the role is down now, through the configured profile buttons. Tracking is not
   -- consulted, so a hold that spans a tracking loss stays one hold.
   read faceButton: (Service, Hand, FaceButton) -> boolean,
@@ -71,7 +75,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 5 }
+local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 6 }
 
 laser.capability = capability
 

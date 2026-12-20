@@ -1,8 +1,11 @@
 -- Covers tracked hands: a pinch on a titlebar grabs, a grasp grabs nothing until the grab sphere exists, a pinch
 -- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER while one within
--- reach does not, and two pinching hands scale the panel and turn it about the workspace frame's up.
+-- reach does not, two pinching hands scale the panel and turn it about the workspace frame's up, and a bare hand grabs
+-- through the laser.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
+local laser = require '@lunette-contracts/laser'
+local vrUi = require '@testing/vr-ui'
 local fixture = require './support/fixture'
 local expect = testing.expect
 local test = testing.suite()
@@ -84,6 +87,30 @@ test("two pinching hands scale the panel and turn it about the frame's up by the
   expect.near(turned, math.pi / 4, 1e-3, 'the panel turns with the line between the hands')
   f:update(first, { panel }, {})
   f:update(second, { panel }, {})
+  f:close()
+end)
+
+test('a tracked bare hand grabs a titlebar by pinching through the laser', function()
+  local f = fixture { entries = { 'theme', 'laser' } }
+  local controls = vrUi.hands(f.native)
+  local beams = f.session:observe(laser.capability)
+  local service = assert(beams.service)
+  service:attach(assert(beams.context))
+  local panel = titlebar(f)
+  controls:pose('left', lovr.math.newMat4():translate(0.2, -0.3, 0))
+  f.native.events.controllers.left.skeleton = {}
+  service:update { panel }
+  local hand = assert(service:pointer 'left')
+  expect.equal(hand.kind, 'hand', 'the bare hand points with a hand pointer')
+  controls:button('left', 'trigger', true)
+  service:update { panel }
+  local grab = assert(hand.session, 'the pinch on the titlebar grabs')
+  expect.equal(grab.kind, 'hand', 'as a hand')
+  expect.equal(grab.target.surface, panel, 'the titlebar')
+  controls:button('left', 'trigger', false)
+  service:update { panel }
+  expect.falsy(grab.live, 'opening the pinch commits')
+  expect.equal(#f.drops, 1, 'with a drop')
   f:close()
 end)
 

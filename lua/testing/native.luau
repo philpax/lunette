@@ -202,6 +202,8 @@ type AudioStream = {
   pending: { AudioBlock },
   publication: AudioSnapshot,
 }
+-- A hand's tracked device. A hand with a skeleton is a bare hand rather than a controller: its pose, origin, and
+-- direction are its pinch ray, its `trigger` button is its pinch, and its `grip` button is its grasp.
 export type Controller = {
   tracked: boolean,
   origin: vector,
@@ -211,6 +213,7 @@ export type Controller = {
   axisX: number,
   axisY: number,
   trigger: number?,
+  skeleton: { { number } }?,
 }
 -- Generated sink methods retain even arguments they do not interpret.
 export type InputCall = { [number]: unknown, kind: string? }
@@ -1223,6 +1226,10 @@ installLovr = function(events: Events)
         return events.eyeTracking and events.eyeTracked
       end
       return false
+    end,
+    getSkeleton = function(device: string): { { number } }?
+      local state = controller(device)
+      return if state and state.tracked then state.skeleton else nil
     end,
     getPose = function(device: string): (number, number, number, number, number, number, number)
       local state = controller(device)
