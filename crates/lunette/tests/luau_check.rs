@@ -71,7 +71,8 @@ fn the_source_tree_checks_strictly_and_respects_plugin_ownership() -> Result<(),
     let mut leaves = BTreeSet::new();
     for source in &sources {
         let path = source.strip_prefix(&root)?;
-        if path.starts_with("lua/lunette-plugins") && path.ends_with("init.luau") {
+        if path.starts_with("lua/lunette-plugins") && path.ends_with("init.luau") && !exported(path)
+        {
             leaves.insert(path.with_file_name(""));
         }
     }
@@ -86,6 +87,34 @@ fn the_source_tree_checks_strictly_and_respects_plugin_ownership() -> Result<(),
         );
     }
     Ok(())
+}
+
+/// The category libraries and shared modules that any plugin may import.
+const LIBRARIES: [&str; 20] = [
+    "lua/lunette-plugins/diagnostics/protected-call.luau",
+    "lua/lunette-plugins/diagnostics/desktop-logging.luau",
+    "lua/lunette-plugins/graphics/pass-state.luau",
+    "lua/lunette-plugins/graphics/client-pixels.luau",
+    "lua/lunette-plugins/graphics/curved-surface.luau",
+    "lua/lunette-plugins/graphics/rounded-geometry.luau",
+    "lua/lunette-plugins/graphics/rounded-drawing.luau",
+    "lua/lunette-plugins/input/binding-registrations.luau",
+    "lua/lunette-plugins/registration/listeners.luau",
+    "lua/lunette-plugins/registration/registry.luau",
+    "lua/lunette-plugins/lifecycle/cleanup.luau",
+    "lua/lunette-plugins/interaction/picking.luau",
+    "lua/lunette-plugins/manipulation/alignment/init.luau",
+    "lua/lunette-plugins/manipulation/facing.luau",
+    "lua/lunette-plugins/manipulation/gain.luau",
+    "lua/lunette-plugins/menu/toggle.luau",
+    "lua/lunette-plugins/session/workspace-frame-follower.luau",
+    "lua/lunette-plugins/session/workspace-frame-store.luau",
+    "lua/lunette-plugins/storage/saved-settings.luau",
+    "lua/lunette-plugins/storage/versioned-file.luau",
+];
+
+fn exported(path: &Path) -> bool {
+    LIBRARIES.iter().any(|export| path == Path::new(export))
 }
 
 fn allowed(leaves: &BTreeSet<PathBuf>, source: &Path, target: &Path) -> bool {
@@ -109,30 +138,16 @@ fn allowed(leaves: &BTreeSet<PathBuf>, source: &Path, target: &Path) -> bool {
         return false;
     }
     let Some(owner) = target_owner else {
-        return !target.starts_with("lua/lunette-plugins")
-            || [
-                "lua/lunette-plugins/diagnostics/protected-call.luau",
-                "lua/lunette-plugins/diagnostics/desktop-logging.luau",
-                "lua/lunette-plugins/graphics/pass-state.luau",
-                "lua/lunette-plugins/graphics/client-pixels.luau",
-                "lua/lunette-plugins/graphics/curved-surface.luau",
-                "lua/lunette-plugins/graphics/rounded-geometry.luau",
-                "lua/lunette-plugins/graphics/rounded-drawing.luau",
-                "lua/lunette-plugins/input/binding-registrations.luau",
-                "lua/lunette-plugins/registration/listeners.luau",
-                "lua/lunette-plugins/registration/registry.luau",
-                "lua/lunette-plugins/lifecycle/cleanup.luau",
-                "lua/lunette-plugins/interaction/picking.luau",
-                "lua/lunette-plugins/manipulation/facing.luau",
-                "lua/lunette-plugins/manipulation/gain.luau",
-                "lua/lunette-plugins/menu/toggle.luau",
-                "lua/lunette-plugins/session/workspace-frame-follower.luau",
-                "lua/lunette-plugins/session/workspace-frame-store.luau",
-                "lua/lunette-plugins/storage/saved-settings.luau",
-                "lua/lunette-plugins/storage/versioned-file.luau",
-            ]
-            .iter()
-            .any(|export| target == Path::new(export));
+        if !target.starts_with("lua/lunette-plugins") || exported(target) {
+            return true;
+        }
+        // A library in a directory keeps its private parts beside its `init.luau`, and only the library imports them.
+        return LIBRARIES.iter().map(Path::new).any(|library| {
+            library.ends_with("init.luau")
+                && library
+                    .parent()
+                    .is_some_and(|root| target.starts_with(root) && source.starts_with(root))
+        });
     };
     if source_owner == Some(owner) {
         return true;
@@ -187,6 +202,23 @@ fn ownership_rejects_unknown_exports_and_shared_implementation_imports() {
         &leaves,
         &keyboard.join("init.luau"),
         Path::new("lua/lunette-desktop/init.luau")
+    ));
+    let alignment = Path::new("lua/lunette-plugins/manipulation/alignment/init.luau");
+    let part = Path::new("lua/lunette-plugins/manipulation/alignment/private/spacing.luau");
+    let sibling = Path::new("lua/lunette-plugins/manipulation/alignment/private/shape.luau");
+    assert!(allowed(&leaves, other, alignment));
+    assert!(allowed(&leaves, alignment, part));
+    assert!(allowed(&leaves, sibling, part));
+    assert!(!allowed(&leaves, other, part));
+    assert!(!allowed(
+        &leaves,
+        Path::new("lua/lunette-plugins/manipulation/facing.luau"),
+        part
+    ));
+    assert!(!allowed(
+        &leaves,
+        Path::new("lua/lunette-plugins/graphics/undocumented/part.luau"),
+        Path::new("lua/lunette-plugins/graphics/undocumented/other.luau")
     ));
 }
 
