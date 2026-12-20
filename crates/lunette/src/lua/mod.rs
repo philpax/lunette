@@ -88,6 +88,7 @@ use crate::{
         },
         subscribers::{Subscribers, SubscriptionId},
         values::{Cancel, ErrorListener},
+        window::ResizeRequests,
     },
     mirrors::MirrorRegistry,
     plugin::{
@@ -181,6 +182,8 @@ pub struct Session<T> {
     key_repeat: Cell<RepeatPolicy>,
     /// Per-window properties that survive Lua state reloads.
     properties: RefCell<WindowProperties>,
+    /// The latest size request of each window, which survives Lua state reloads.
+    resizes: RefCell<ResizeRequests>,
     /// Requested scene-rendering state. The frame latches it so layer submission and the headset
     /// gate use the same value. The value survives Lua reloads.
     scene: Cell<SceneRendering>,
@@ -231,6 +234,7 @@ impl<T> Session<T> {
             seat_names: RefCell::new(seat::SeatNames::default()),
             key_repeat: Cell::new(RepeatPolicy::default()),
             properties: RefCell::new(WindowProperties::new()),
+            resizes: RefCell::default(),
             scene: Cell::new(SceneRendering::default()),
             unflushed_copies: Cell::new(false),
             safe_mode: SafeModeRequest::default(),
@@ -240,6 +244,12 @@ impl<T> Session<T> {
     /// Answers what the boot that is starting runs, and resets any safe-mode request.
     pub fn take_boot_entry(&self) -> BootEntry {
         self.safe_mode.take()
+    }
+
+    /// Runs `body` against the windows' latest size requests, bounding the
+    /// borrow as [`Session::with_textures`] does.
+    pub(crate) fn with_resizes<R>(&self, body: impl FnOnce(&mut ResizeRequests) -> R) -> R {
+        body(&mut self.resizes.borrow_mut())
     }
 
     /// Runs `body` against the per-window properties, bounding the borrow as
@@ -321,6 +331,7 @@ impl<T> Session<T> {
             .map(|window| window.window)
             .collect();
         self.properties.borrow_mut().retain(&live);
+        self.resizes.borrow_mut().retain(&live);
     }
 
     /// Reports the frame to host input capture and queues what it delivered,

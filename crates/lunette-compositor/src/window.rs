@@ -16,8 +16,8 @@ use smithay::{
 
 use crate::{
     protocol::{
-        ContentType, OutputId, PixelSize, SinkId, SourceCrop, SurfaceId, ToplevelState, WindowId,
-        WindowSnapshot,
+        ContentType, OutputId, PixelSize, ResizeRequest, SinkId, SourceCrop, SurfaceId,
+        ToplevelState, WindowId, WindowSnapshot,
     },
     wayvr::window::{Window, WindowManager},
 };
@@ -52,6 +52,24 @@ impl Window {
             self.clamp_configure_size(Size::new(1, 1), self.bounds),
             self.clamp_configure_size(self.bounds, self.bounds),
         )
+    }
+
+    /// Records a size request before its configure is sent.
+    pub(crate) const fn note_request(&mut self, request: ResizeRequest) {
+        self.requested = Some(request);
+    }
+
+    /// Records that the client answered the latest size request once no
+    /// configure awaits its acknowledgement, and answers whether that changed
+    /// what the snapshot reports. A request whose size matched a pending
+    /// configure sent nothing of its own, so the answer to that configure
+    /// answers it, and so does the answer to a configure that replaced it.
+    pub(crate) fn settle_request(&mut self) -> bool {
+        if self.pending_configure.is_some() || self.acknowledged == self.requested {
+            return false;
+        }
+        self.acknowledged = self.requested;
+        true
     }
 
     /// Marks the window mapped after a buffer commit, and returns whether it
@@ -106,6 +124,7 @@ impl Window {
             size: self.size(),
             min_size: Some(pixel_size(min_size)),
             max_size: Some(pixel_size(max_size)),
+            acknowledged: self.acknowledged,
             parent: None,
             states: self.states.clone(),
             content_type: self.content_type,

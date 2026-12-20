@@ -301,9 +301,10 @@ impl Application {
         });
         let opened = window.map().then_some(window.id);
         let resized = window.remember_committed_size(size, configure_serial);
+        let answered = window.settle_request();
         let cropped = window.remember_source_crop(source_crop);
 
-        if opened.is_some() || resized || cropped || limited {
+        if opened.is_some() || resized || answered || cropped || limited {
             self.touch();
         }
         if let Some(window) = opened {

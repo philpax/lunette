@@ -160,6 +160,11 @@ export type Window = {
   -- request is lowered to it. Nil when the source reports no limits.
   read maxWidth: number?,
   read maxHeight: number?,
+  -- Whether the client has yet to answer the last size requested of it with a
+  -- commit. The commit that answers can carry another size than the one
+  -- requested, such as a terminal's whole cells. False before any request and
+  -- for a dead window.
+  read configuring: boolean,
   -- Whether the fourth pixel component is padding, so a consumer treats it as
   -- opaque. False until a texture exists.
   read opaque: boolean,

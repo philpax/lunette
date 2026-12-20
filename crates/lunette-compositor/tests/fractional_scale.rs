@@ -30,7 +30,8 @@ mod harness;
 use lunette_compositor::{
     config::DEFAULT_OUTPUT,
     protocol::{
-        Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate, ToplevelStates,
+        Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate, ResizeRequest,
+        ToplevelStates,
     },
     test_client::TestClient,
     testing::TestCompositor,
@@ -149,6 +150,7 @@ fn shrinking_an_output_clamps_the_size_a_window_was_last_asked_for() {
         window,
         size: Some(PixelSize::new(1200, 800)),
         states: ToplevelStates::new(),
+        request: ResizeRequest::new(1).expect("non-zero"),
     });
     client.settle(&mut compositor, |driver| {
         driver.toplevel_size == Some((1200, 800))

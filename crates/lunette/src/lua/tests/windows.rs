@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use lunette_compositor::protocol::{
     Command, ContentType, FramePacing, OutputId, OutputMode, OutputScale, OutputSnapshot,
-    PixelSize, RefreshRate, Snapshot, SourceCrop, ToplevelState, ToplevelStates, WindowSnapshot,
+    PixelSize, RefreshRate, ResizeRequest, Snapshot, SourceCrop, ToplevelState, ToplevelStates,
+    WindowSnapshot,
 };
 use pretty_assertions::assert_eq;
 
@@ -333,6 +334,7 @@ fn resizing_configures_the_toplevel_without_waiting_for_the_client() {
                 window,
                 size,
                 states,
+                ..
             },
         ] => {
             assert_eq!(*window, window_id(1));
@@ -341,6 +343,57 @@ fn resizing_configures_the_toplevel_without_waiting_for_the_client() {
         }
         other => panic!("expected a configure command, got {other:?}"),
     }
+}
+
+#[test]
+fn a_window_is_configuring_from_its_request_until_the_client_answers_it() {
+    let session = session(vec![window(1, "term", "foot", PixelSize::new(640, 480))]);
+    let lua = lua(&session);
+    run::<()>(&lua, "held = lunette.windows()[1]");
+    let configuring = || run::<bool>(&lua, "return held.configuring");
+    let answer = |request: Option<ResizeRequest>| {
+        session.begin(snapshot(
+            vec![WindowSnapshot {
+                acknowledged: request,
+                ..window(1, "term", "foot", PixelSize::new(796, 588))
+            }],
+            Vec::new(),
+        ));
+    };
+
+    assert!(!configuring(), "nothing has been asked of the client");
+    run::<bool>(&lua, "return held:resize(800, 600)");
+    assert!(
+        configuring(),
+        "the request holds at once, before any snapshot reports it"
+    );
+    let first = match session.flush().as_slice() {
+        [Command::ConfigureWindow { request, .. }] => *request,
+        other => panic!("expected a configure command, got {other:?}"),
+    };
+
+    answer(Some(first));
+    assert!(
+        !configuring(),
+        "the client answered, whatever size it committed"
+    );
+
+    run::<bool>(&lua, "return held:resize(1024, 768)");
+    let second = match session.flush().as_slice() {
+        [Command::ConfigureWindow { request, .. }] => *request,
+        other => panic!("expected a configure command, got {other:?}"),
+    };
+    assert!(second > first, "a later request compares greater");
+    answer(Some(first));
+    assert!(
+        configuring(),
+        "an answer to an earlier request leaves the later one waiting"
+    );
+    answer(Some(second));
+    assert!(!configuring());
+
+    session.begin(snapshot(Vec::new(), Vec::new()));
+    assert!(!configuring(), "a closed window waits for nothing");
 }
 
 #[test]

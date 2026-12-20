@@ -19,7 +19,8 @@ use crate::{
     protocol::{
         Argv, AudioAttributionRequest, AudioAttributionRequestId, AudioNodeSerial, Command, Event,
         PipeWireGeneration, PixelSize, ProcessId, ProcessInstance, ProcessOutcome, ProcessSignal,
-        SpawnRequest as SpawnCommand, Stream, ToplevelState, ToplevelStates, WindowSnapshot,
+        ResizeRequest, SpawnRequest as SpawnCommand, Stream, ToplevelState, ToplevelStates,
+        WindowSnapshot,
     },
     satellite::XwaylandSatellite,
     test_client::TestClient,
@@ -261,6 +262,7 @@ fn configuring_a_window_sizes_the_toplevel_without_changing_the_snapshot() {
         window,
         size: Some(PixelSize::new(800, 600)),
         states: ToplevelStates::new(),
+        request: ResizeRequest::new(1).expect("non-zero"),
     });
     client.settle(&mut compositor, |driver| {
         driver.toplevel_size == Some((800, 600))

@@ -2,7 +2,8 @@
 //!
 //! A configure stays pending until the client commits with its serial
 //! acknowledged. While it is pending, a request for the same size is not sent
-//! again.
+//! again. The snapshot names the latest request whose configure the client
+//! answered, whatever size it committed.
 
 #![expect(
     clippy::expect_used,
@@ -16,17 +17,87 @@
 mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
-use lunette_compositor::protocol::{Command, PixelSize, ToplevelStates, WindowId};
+use lunette_compositor::protocol::{Command, PixelSize, ResizeRequest, ToplevelStates, WindowId};
 use pretty_assertions::assert_eq;
 
 const REQUESTED: PixelSize = PixelSize::new(800, 600);
 
 fn configure(window: WindowId) -> Command {
+    configure_as(window, 1)
+}
+
+fn configure_as(window: WindowId, request: u64) -> Command {
     Command::ConfigureWindow {
         window,
         size: Some(REQUESTED),
         states: ToplevelStates::new(),
+        request: ResizeRequest::new(request).expect("the test names a non-zero request"),
     }
+}
+
+#[test]
+fn a_commit_that_answers_a_request_acknowledges_it_whatever_size_it_commits() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+    assert_eq!(only_window(&compositor).acknowledged, None);
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    assert_eq!(
+        only_window(&compositor).acknowledged,
+        None,
+        "the client has not answered yet"
+    );
+
+    // A client that rounds its size, such as a terminal sized in whole cells,
+    // commits another size than the one asked for.
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, PixelSize::new(796, 588));
+
+    let answered = only_window(&compositor);
+    assert_eq!(answered.size, PixelSize::new(796, 588));
+    assert_eq!(answered.acknowledged, ResizeRequest::new(1));
+}
+
+#[test]
+fn a_commit_that_has_not_answered_a_request_leaves_it_unacknowledged() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    client.attach_buffer(&mut compositor, PixelSize::new(800, 600));
+
+    let window = only_window(&compositor);
+    assert_eq!(
+        window.size,
+        PixelSize::new(800, 600),
+        "the size can arrive before the answer"
+    );
+    assert_eq!(window.acknowledged, None);
+}
+
+#[test]
+fn the_answer_to_a_pending_configure_answers_a_request_of_the_same_size() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+
+    compositor.send(configure_as(window, 1));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    // The second request matches the pending configure, so nothing new is
+    // sent, and the client's answer to the first answers both.
+    compositor.send(configure_as(window, 2));
+    client.settle_quiet(&mut compositor);
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, REQUESTED);
+
+    assert_eq!(only_window(&compositor).acknowledged, ResizeRequest::new(2));
 }
 
 #[test]

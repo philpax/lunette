@@ -20,8 +20,8 @@ use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
     protocol::{
         Command, ContentType, ModifierState, OutputMode, OutputScale, OutputSnapshot, PixelBuffer,
-        PixelSize, RefreshRate, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop, SurfaceId,
-        ToplevelStates, WindowId, WindowSnapshot,
+        PixelSize, RefreshRate, ResizeRequest, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop,
+        SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
     },
 };
 use lunette_lovr::raw::{lovrGraphicsIsInitialized, lovrGraphicsWait};
@@ -67,6 +67,10 @@ struct WindowCapture {
     // A static window might not repaint after a graphics restart.
     pixels: Option<PixelBuffer>,
     needs_upload: bool,
+    // The latest resize request, until the next change of the captured size
+    // answers it. A Windows window has no configure handshake, so a request
+    // that leaves the size unchanged stays unanswered.
+    requested: Option<ResizeRequest>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +116,9 @@ impl WindowCapture {
             info!(title = ?self.snapshot.title, width = description.size.width, height = description.size.height, "captured Windows window");
             Change::Opened
         } else if previous != description.size {
+            if let Some(request) = self.requested.take() {
+                self.snapshot.acknowledged = Some(request);
+            }
             Change::Resized
         } else {
             Change::Unchanged
@@ -281,6 +288,7 @@ impl FrameDriver {
             stream,
             pixels: None,
             needs_upload: false,
+            requested: None,
             snapshot: WindowSnapshot {
                 window,
                 surface,
@@ -292,6 +300,7 @@ impl FrameDriver {
                 size: NO_PIXELS,
                 min_size: None,
                 max_size: None,
+                acknowledged: None,
                 parent: None,
                 states: ToplevelStates::new(),
                 content_type: ContentType::None,
@@ -432,15 +441,18 @@ impl FrameDriver {
                 Command::ConfigureWindow {
                     window,
                     size: Some(size),
+                    request,
                     ..
                 } => {
                     if let Some(capture) = self
                         .captures
-                        .iter()
+                        .iter_mut()
                         .find(|capture| capture.snapshot.window == window)
-                        && let Err(error) = windows::resize_window(capture.window, size)
                     {
-                        warn!(%error, "Windows window could not be resized");
+                        capture.requested = Some(request);
+                        if let Err(error) = windows::resize_window(capture.window, size) {
+                            warn!(%error, "Windows window could not be resized");
+                        }
                     }
                 }
                 other => self

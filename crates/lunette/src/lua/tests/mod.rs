@@ -107,6 +107,7 @@ fn window(raw: u64, title: &str, app_id: &str, size: PixelSize) -> WindowSnapsho
         size,
         min_size: None,
         max_size: None,
+        acknowledged: None,
         parent: None,
         states: ToplevelStates::new(),
         content_type: ContentType::None,

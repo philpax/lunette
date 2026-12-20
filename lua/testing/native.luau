@@ -84,8 +84,11 @@ export type Window = {
   minHeight: number?,
   maxWidth: number?,
   maxHeight: number?,
-  -- The sizes asked of the client, oldest first. A test commits one by setting `width` and `height`.
+  -- The sizes asked of the client, oldest first. A test answers the last one with `answer`, or sets `width` and `height`
+  -- for a client that resizes itself.
   requests: { { width: number, height: number } },
+  -- Whether the client has yet to answer the last request, as the native field reports.
+  configuring: boolean,
   properties: { [string]: unknown },
   contentType: string,
   sourceCrop: { number },
@@ -104,6 +107,8 @@ export type Window = {
   getChildSurfaces: (Window) -> { ChildSurface },
   close: (Window) -> boolean,
   resize: (Window, number, number) -> boolean,
+  -- Commits a size in answer to the last request, which need not be the size requested.
+  answer: (Window, number, number) -> (),
 }
 export type Monitor = {
   id: string,
@@ -555,6 +560,7 @@ function native.new(): Fake
       width = 1000,
       height = 500,
       requests = {},
+      configuring = false,
       properties = {},
       contentType = 'none',
       sourceCrop = { 0, 0, 1, 1 },
@@ -597,7 +603,11 @@ function native.new(): Fake
         return false
       end
       table.insert(self.requests, { width = width, height = height })
+      self.configuring = true
       return true
+    end
+    function window.answer(self: Window, width: number, height: number): ()
+      self.width, self.height, self.configuring = width, height, false
     end
     return window
   end

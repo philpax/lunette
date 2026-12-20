@@ -7,8 +7,9 @@
 //! lunette adds fields for the identifiers Lua sees, which are minted
 //! monotonically beside the slotmap handles and never reused, the assigned
 //! output, the title and app id, the toplevel states, the content-type hint,
-//! the source crop, whether current imported content maps the window, and
-//! the popups and subsurfaces the snapshot reports.
+//! the source crop, whether current imported content maps the window, the
+//! popups and subsurfaces the snapshot reports, and the latest size request
+//! and the latest one the client answered.
 //! `crate::window` holds lunette's methods over them.
 
 use std::rc::Rc;
@@ -18,8 +19,8 @@ use smithay::utils::{Logical, Serial, Size};
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
 use crate::protocol::{
-    ChildSurface, ContentType, OutputId, ProcessId, SinkId, SourceCrop, SurfaceId, ToplevelStates,
-    WindowId,
+    ChildSurface, ContentType, OutputId, ProcessId, ResizeRequest, SinkId, SourceCrop, SurfaceId,
+    ToplevelStates, WindowId,
 };
 use crate::window::WindowIds;
 
@@ -57,6 +58,10 @@ pub struct Window {
     pub mapped: bool,
     /// The popups and subsurfaces with content, as the snapshot reports them.
     pub children: Vec<ChildSurface>,
+    /// The latest size request the main thread made.
+    pub requested: Option<ResizeRequest>,
+    /// The latest size request the client answered with a commit.
+    pub acknowledged: Option<ResizeRequest>,
 }
 
 impl Window {
@@ -88,6 +93,8 @@ impl Window {
             source_crop: SourceCrop::FULL,
             mapped: false,
             children: Vec::new(),
+            requested: None,
+            acknowledged: None,
         }
     }
 
