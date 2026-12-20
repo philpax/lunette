@@ -103,6 +103,27 @@ test('yaw, pitch, and roll compose back to the orientation, and a twist measures
   expect.near(facing.twist(start, turned, vector.pack(1, 0, 0)), 0, 1e-5, 'and none about another axis')
 end)
 
+test('an orientation turned onto the up or down axis in single-precision steps reads its whole turn as yaw', function()
+  for _, side in { 1, -1 } do
+    local turned = facing.fromAngles(3, side * (math.pi / 2 - 0.3), 0)
+    local right = vector.normalize(axis(turned, 1, 0, 0))
+    for _ = 1, 100 do
+      turned = facing.turn(turned, right, side * 0.003)
+    end
+    local front = vector.normalize(axis(turned, 0, 0, 1))
+    expect.truthy(math.abs(front.y) < 1, 'the turns leave the front a rounding error off the axis')
+    local yaw, pitch, roll = facing.angles(turned)
+    expect.near(yaw, 3, 1e-3, 'the turn is all yaw')
+    expect.near(pitch, side * math.pi / 2, 1e-3, 'the pitch is a quarter turn')
+    expect.equal(roll, 0, 'and there is no roll')
+    local again = facing.fromAngles(yaw, pitch, roll)
+    for _, unit in { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) } do
+      local x, y, z = vector.unpack(unit)
+      expect.near(vector.magnitude(axis(again, x, y, z) - axis(turned, x, y, z)), 0, 2e-3, 'the angles compose back')
+    end
+  end
+end)
+
 test('a move within a subspace meets an offset along a normal, and removing the normal keeps the rest', function()
   local plane = { vector.pack(1, 0, 0), vector.pack(0, 1, 0) }
   local slanted = vector.normalize(vector.pack(1, 0, 1))

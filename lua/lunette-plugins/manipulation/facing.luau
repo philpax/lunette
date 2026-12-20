@@ -16,6 +16,13 @@ local NEAR = 1e-6
 -- A span that reaches along a direction by less than this fraction of a move reaches nowhere along it.
 local REACH = 1e-3
 
+-- A front whose vertical component is within this of one points straight up or down, which is a front within about
+-- 1.4 milliradians of the axis. A matrix holds single-precision components, which step by 6e-8 near one, and a pose
+-- that went through a chain of single-precision products drifts by several of those steps. A front that drifted off
+-- the axis has a horizontal part made of rounding error, from which yaw and roll are arbitrary, so the threshold sits
+-- well above that drift and well below any tilt a user sets.
+local POLE = 1e-6
+
 local function direction(pose: Mat4, x: number, y: number, z: number): vector
   local dx, dy, dz = pose:mul(x, y, z, 0)
   return vector.pack(dx, dy, dz)
@@ -115,13 +122,14 @@ end
 
 -- The yaw about the workspace frame's up, +Y, the pitch about the turned right, and the roll about the front, in
 -- radians, applied in that order. An upright orientation has zero pitch and roll, and a positive pitch tilts the front
--- down. An orientation whose front points straight up or down has no defined roll, so its turn is all yaw.
+-- down. An orientation whose front points straight up or down, to within the drift of single-precision matrices, has
+-- no defined roll, so its turn is all yaw.
 function facing.angles(orientation: Mat4): (number, number, number)
   local front = vector.normalize(direction(orientation, 0, 0, 1))
   local right = vector.normalize(direction(orientation, 1, 0, 0))
   -- An arc tangent keeps its precision near a quarter turn, where an arc sine of a single-precision component does not.
   local pitch = math.atan2(-front.y, vector.magnitude(vector.pack(front.x, 0, front.z)))
-  if math.abs(front.y) > 1 - 1e-9 then
+  if math.abs(front.y) > 1 - POLE then
     return math.atan2(-right.z, right.x), pitch, 0
   end
   local up = vector.normalize(direction(orientation, 0, 1, 0))
