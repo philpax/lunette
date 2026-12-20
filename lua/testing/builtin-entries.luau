@@ -49,6 +49,7 @@ local modules: { [string]: string } = {
   ['desktop/keyboard'] = '@lunette-plugins/input/keyboard-display',
   ['desktop/menu'] = '@lunette-plugins/menu/wrist-menu',
   ['desktop/actions'] = '@lunette-plugins/session/menu-actions',
+  ['desktop/capture'] = '@lunette-plugins/input/host-capture',
   ['desktop/errors'] = '@lunette-plugins/diagnostics/error-display',
   ['diagnostics/recovery'] = '@lunette-plugins/diagnostics/recovery',
   ['desktop/workspaces'] = '@lunette-plugins/workspace/controller',
