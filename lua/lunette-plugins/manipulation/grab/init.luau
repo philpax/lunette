@@ -95,12 +95,6 @@ local function forward(pose: Mat4): vector
   return vector.normalize(vector.pack(x, y, z))
 end
 
--- A hand's grasp grabs a target within reach anywhere on a grabbable panel through the grab sphere that #69 specifies.
--- Until the grab sphere exists, a grasp grabs nothing, and a hand grabs by pinching a titlebar.
-local function grasps(_pointer: Pointer, _input: interaction.Input, _surface: Surface): boolean
-  return false
-end
-
 local function init(context: plugin.Context, settings: Settings): ()
   local service: interaction.Service = context:require(interaction.capability)
   local frames: frameContract.Service = context:require(frameContract.capability)
@@ -432,8 +426,6 @@ local function init(context: plugin.Context, settings: Settings): ()
       local rotate = false
       if edge.grip and pointer.kind == 'controller' and hit.grabbable ~= false and applies('grab', pointer) then
         holding = 'grip' :: Holding
-      elseif edge.grip and pointer.kind == 'hand' and grasps(pointer, input, hit) and applies('grasp', pointer) then
-        holding, mode = 'grip' :: Holding, 'rigid' :: hold.Mode
       elseif edge.primary and withModifier and hit.grabbable ~= false and applies('grab', pointer) then
         holding = 'primary' :: Holding
       elseif edge.secondary and withModifier and applies('rotate', pointer) then

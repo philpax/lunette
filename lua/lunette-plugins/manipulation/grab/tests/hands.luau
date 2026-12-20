@@ -1,5 +1,5 @@
--- Covers tracked hands: a pinch on a titlebar grabs, a grasp grabs nothing until the grab sphere exists, a pinch
--- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER, from the pose
+-- Covers tracked hands: a pinch on a titlebar grabs, a hand's grip grabs nothing, because the grasp of a grab sphere is
+-- a separate interactor, a pinch beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER, from the pose
 -- that the hold follows, while one within reach does not, two pinching hands scale the panel and turn it about the
 -- workspace frame's up, also when they start one above the other, and a bare hand grabs through the laser.
 local testing = require '@testing'
@@ -27,12 +27,12 @@ local function at(x: number, y: number, z: number): Mat4
   return lovr.math.newMat4():translate(x, y, z)
 end
 
-test('a pinch on a titlebar grabs, and a grasp grabs nothing until the grab sphere exists', function()
+test("a pinch on a titlebar grabs, and a hand's grip grabs nothing", function()
   local f = fixture()
   local hand = f:pointer 'hand'
   local panel = titlebar(f)
   f:update(hand, { panel }, { grip = true })
-  expect.equal(hand.session, nil, 'a grasp waits for the grab sphere')
+  expect.equal(hand.session, nil, 'the grip grabs nothing')
   f:update(hand, { panel }, {})
   f:update(hand, { panel }, { buttons = { left = true } })
   expect.equal(hand.session and hand.session.target.surface, panel, 'a pinch on the titlebar grabs')

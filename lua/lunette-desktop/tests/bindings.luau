@@ -26,7 +26,6 @@ local LABELS: { [string]: { string } } = {
   ['desktop/grab.depth'] = { 'Super+wheel over a panel', 'None', 'None' },
   ['desktop/grab.depth-axis'] = { 'Wheel', 'Thumbstick up and down', 'None' },
   ['desktop/grab.grab'] = { 'Super+primary drag anywhere on a panel', 'Grip on a grabbable surface', 'None' },
-  ['desktop/grab.grasp'] = { 'None', 'None', 'Grasp anywhere on a grabbable panel within reach' },
   ['desktop/grab.rigid-follow'] = { 'None', 'Hold the trigger during a grip grab', 'None' },
   ['desktop/grab.rotate'] = { 'Super+secondary drag over a panel', 'None', 'None' },
   ['desktop/grab.scale'] = { 'Super+Shift+wheel over a panel', 'None', 'None' },

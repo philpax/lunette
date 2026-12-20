@@ -44,7 +44,7 @@ On a curved opener, an overlay stays flat and tangent at its centre. Attached ch
 
 The host tests node boxes and clipping ancestors. Raised targets win before lower targets, then later siblings break ties. It does not publish a per-kind arbitrary hit function or a registry of rectangle, polyline, sector, and polygon items within one node.
 
-Rays use the shared surfaces protocol, and fingertip points use the host's touch path. A manipulation session moves or shapes a whole target through the target interface rather than through node hit volumes, as [Targets](../../../lua/lunette-contracts/docs/manipulation.md#targets) states. A hand grasps a target within reach with a grab sphere, as [Manipulation](manipulation.md#hands) describes. Grab spheres themselves are specified by [#69](https://github.com/philpax/lunette/issues/69) and deferred with it; only their use in manipulation is designed. Proximity queries that select nearby nodes a ray missed are deferred in [#70](https://github.com/philpax/lunette/issues/70).
+Rays use the shared surfaces protocol, and fingertip points use the host's touch path. A manipulation session moves or shapes a whole target through the target interface rather than through node hit volumes, as [Targets](../../../lua/lunette-contracts/docs/manipulation.md#targets) states. A hand grabs a target by pinching, as [Manipulation](manipulation.md#hands) describes. The grasp of the grab sphere that [#69](https://github.com/philpax/lunette/issues/69) specifies is a separate interactor, which starts sessions through the interaction contract. Proximity queries that select nearby nodes a ray missed are deferred in [#70](https://github.com/philpax/lunette/issues/70).
 
 ## Clip volumes
 

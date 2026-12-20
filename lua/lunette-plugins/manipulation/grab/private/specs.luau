@@ -43,15 +43,6 @@ local specs: { bindings.Spec } = {
     },
   },
   {
-    name = 'grasp',
-    description = "Grabs a panel within reach, which then follows the hand's full pose.",
-    context = 'always',
-    hands = {
-      label = 'Grasp anywhere on a grabbable panel within reach',
-      inputs = { { kind = 'hand', controls = { 'grasp' }, gestures = { 'hold' }, surfaces = PANEL } },
-    },
-  },
-  {
     name = 'depth',
     description = 'Moves the panel under the cursor nearer or farther without grabbing it.',
     context = 'always',
