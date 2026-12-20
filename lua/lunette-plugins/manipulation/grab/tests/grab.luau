@@ -30,6 +30,24 @@ test('a grip carries the surface rigidly with the hand, and its release commits 
   f:close()
 end)
 
+test('in a turned workspace frame the surface still follows the tracked hand rigidly in runtime space', function()
+  local frame = lovr.math.newMat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0):rotate(0.4, 1, 0, 0)
+  local f = fixture(frame)
+  local pointer = f:pointer()
+  local plate = f:surface('plate', -1)
+  local initial = lovr.math.newMat4(plate.pose)
+  f:update(pointer, { plate }, { grip = true })
+  expect.equal(pointer.session and pointer.session.target.surface, plate, 'the grip grabs')
+  local moved = lovr.math.newMat4():translate(0.2, 0.1, 0):rotate(0.8, 0, 1, 0)
+  f:update(pointer, { plate }, { grip = true, pose = moved })
+  -- The hand moved by `moved` from the identity in runtime space, so the surface's runtime pose moved by it too.
+  local expected = lovr.math.newMat4(frame):invert():mul(moved):mul(frame):mul(initial)
+  for index, value in { plate.pose:unpack(true) } do
+    expect.near(value, ({ expected:unpack(true) })[index], 1e-5, `component {index} of the frame-relative pose`)
+  end
+  f:close()
+end)
+
 test(
   'the hand stays within the dead zone without moving the surface, and the depth axis pushes it along the ray',
   function()

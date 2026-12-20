@@ -8,6 +8,7 @@ local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
 local hostFixture = require '@testing/ui-host'
 local battery = require '../private/battery'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -25,8 +26,17 @@ type Action = { calls: number, registration: menu.Registration }
 
 local PANEL, LIST = wristMenu.PANEL, wristMenu.LIST
 
-local function boot(config: Config?, placed: { [string]: any }?, saves: { { [string]: unknown } }?): Environment
+local function boot(
+  config: Config?,
+  placed: { [string]: any }?,
+  saves: { { [string]: unknown } }?,
+  frame: Mat4?
+): Environment
   local panels = uiPanels.new()
+  local native = testing.native()
+  if frame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
   local running = vrUi.boot({
     'frame',
     'surfaces',
@@ -48,6 +58,7 @@ local function boot(config: Config?, placed: { [string]: any }?, saves: { { [str
     },
     { id = 'desktop/menu', definition = require('../').definition, config = config or {} },
   }, {
+    native = native,
     save = function(_id: string, changes: { [string]: unknown }): ()
       if saves then
         table.insert(saves, changes)
@@ -209,6 +220,23 @@ test(
     expect.equal(migrate { shortcuts = { 'other' } }, nil, 'saved shortcuts without the earlier id are left alone')
   end
 )
+
+test('the gauntlet is posed in the workspace frame, so it stays on the tracked wrist in any frame', function()
+  local wrist = lovr.math.newMat4():translate(0.2, 1.1, -0.3):rotate(0.6, 0, 1, 0)
+  local function runtimePose(frame: Mat4?): { number }
+    local env = boot(nil, nil, nil, frame)
+    env.running:pose(env.hand, wrist)
+    env.running:step()
+    local pose = lovr.math.newMat4(frame or lovr.math.mat4()):mul(assert(env.panels:panel(PANEL)):pose())
+    env.running:close()
+    return { pose:unpack(true) }
+  end
+  local default = runtimePose(nil)
+  local turned = lovr.math.newMat4():translate(2, 0.3, -1):rotate(math.pi / 2, 0, 1, 0):rotate(1.2, 1, 0, 0)
+  for index, value in runtimePose(turned) do
+    expect.near(value, default[index], 1e-5, `component {index} of the gauntlet's runtime pose`)
+  end
+end)
 
 test('a list longer than the menu scrolls to reach its last action', function()
   local env = boot()

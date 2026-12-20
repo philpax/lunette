@@ -2,6 +2,7 @@
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local drops = require '@lunette-contracts/drops'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 
 export type Fields = {
   read x: number?,
@@ -46,8 +47,13 @@ export type Fixture = {
   close: (Fixture) -> (),
 }
 
-return function(): Fixture
+-- `frame` is the workspace frame that surfaces are posed in, as the last persisted frame; the default frame is the
+-- identity.
+return function(frame: Mat4?): Fixture
   local native = testing.native()
+  if frame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
   local lunette = require '@lunette'
   local seat = lunette.newSeat { name = 'grab-fixture' }
   lunette.defaultSeat = function(): typeof(seat)
