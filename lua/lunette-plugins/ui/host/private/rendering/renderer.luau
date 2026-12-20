@@ -271,7 +271,7 @@ local function page(resources: Resources, index: number): Texture?
   return texture
 end
 
--- The local transform of a panel's centre, from its pose and zoom.
+-- The local transform of a panel's centre, from its pose and scale.
 local function centre(panel: records.Panel): Mat4
   return shape.basis(panel)
 end

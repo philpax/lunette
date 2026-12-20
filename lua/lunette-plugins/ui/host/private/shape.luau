@@ -36,13 +36,13 @@ function shape.ray(
   return curved.ray(shape.surface(panel), origin, direction, bounded)
 end
 
--- The panel's pose with its zoom: the transform from panel-frame metres to the world.
+-- The panel's pose with its scale: the transform from panel-frame metres to the world.
 function shape.basis(panel: records.Panel): Mat4
   local scale = panel.scale
   return lovr.math.mat4(panel.pose):scale(scale, scale, scale)
 end
 
--- The world pose of a point on the panel at an elevation, facing out of the surface there, with the panel's zoom.
+-- The world pose of a point on the panel at an elevation, facing out of the surface there, with the panel's scale.
 function shape.frame(panel: records.Panel, u: number, v: number, elevation: number): Mat4
   return shape.basis(panel):mul(curved.frame(shape.surface(panel), u, v, elevation))
 end

@@ -68,7 +68,7 @@ test('a saved theme mode and panel placement apply at the start', function()
   expect.near(position.z, -1, 1e-6)
 end)
 
-test('a panel opens where placement memory saved it, zoomed to its saved width', function()
+test('a panel opens where placement memory saved it, scaled to its saved width', function()
   local desktop = desktopStart()
   local opened = assert(desktop.panels['remembered-panel'])
   local position = vector.pack(opened:pose():getPosition())
@@ -80,7 +80,7 @@ test('a panel opens where placement memory saved it, zoomed to its saved width',
       remembered = surface.width
     end
   end
-  expect.near(assert(remembered, 'the panel is a surface'), 0.6, 1e-6, 'the zoom restores the width in the world')
+  expect.near(assert(remembered, 'the panel is a surface'), 0.6, 1e-6, 'the scale restores the width in the world')
   expect.near(opened:size(), 0.3, 1e-6, 'layout keeps the logical width')
 end)
 

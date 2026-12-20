@@ -286,7 +286,8 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       local u, v, distance = shape.ray(record, localOrigin, localDirection, false)
       return u, v, if distance then distance * record.scale else nil
     end,
-    -- A scale zooms the panel: the width it asks for, in world metres, sets a uniform scale and keeps the layout.
+    -- A scale changes the panel's physical size: the width it asks for, in world metres, sets a uniform scale factor
+    -- and keeps the layout.
     setSize = function(_self: vocabulary.Surface, width: number?, _height: number?): ()
       if record.dead or not width or not (width > 0) or width == math.huge or not (record.width > 0) then
         return
@@ -294,7 +295,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       record.scale = width / record.width
       record.sync()
     end,
-    -- A resize reflows the layout into a fixed layout size at the current zoom, or at the zoom that a width in metres
+    -- A resize reflows the layout into a fixed layout size at the current scale, or at the scale that a width in metres
     -- gives the new size. An attached panel takes its size from its target, so it does not resize.
     setContentSize = if record.presentation == 'attach'
       then nil
@@ -350,7 +351,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
   record.surface = surface
   record.sync = function(): ()
     fields.width, fields.height = record.width * record.scale, record.height * record.scale
-    -- The content size is the layout size, which a resize sets and a zoom keeps.
+    -- The content size is the layout size, which a resize sets and a scale keeps.
     local measured = record.width > 0 and record.height > 0
     fields.contentWidth = if measured then record.width else nil
     fields.contentHeight = if measured then record.height else nil

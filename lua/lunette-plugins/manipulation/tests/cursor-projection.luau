@@ -78,9 +78,9 @@ test('a window or mirror pixel is its logical pixel, and a toolkit pixel is a mi
     lovr.math.newMat4()
   )
   expect.near(assert(mirror).pixel, 0.002, 1e-12, 'a mirror pixel')
-  local zoomed =
+  local scaled =
     projection.panelOf({ pose = pose, width = 0.8, height = 0.4, contentWidth = 0.4 } :: any, lovr.math.newMat4())
-  expect.near(assert(zoomed).pixel, 0.002, 1e-12, 'a toolkit panel zoomed twofold has a pixel of two millimetres')
+  expect.near(assert(scaled).pixel, 0.002, 1e-12, 'a toolkit panel scaled twofold has a pixel of two millimetres')
   local bare = projection.panelOf({ pose = pose, width = 0.1, height = 0.1 } :: any, lovr.math.newMat4())
   expect.near(assert(bare).pixel, projection.SURFACE_PIXEL, 1e-12, 'a surface without content')
   expect.equal(projection.panelOf({ width = 1, height = 1 } :: any, lovr.math.newMat4()), nil, 'no pose, no panel')

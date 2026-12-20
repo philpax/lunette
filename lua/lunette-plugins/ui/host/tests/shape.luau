@@ -9,7 +9,7 @@ local function panel(curve: number, axis: number?): any
     height = 0.4,
     curve = curve,
     curveAxis = axis or 0,
-    -- A zoom other than one checks that every mapping goes through the panel's basis.
+    -- A scale factor other than one checks that every mapping goes through the panel's basis.
     scale = 1.5,
     pose = lovr.math.newMat4():translate(0.2, 1.4, -0.8),
   }
