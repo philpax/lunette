@@ -171,6 +171,9 @@ export type Service = {
   -- The surface that a live pointer of the kind hovers, the earliest made such pointer first, or nil. A key binding
   -- that acts on the panel under the mouse cursor reads the mouse's.
   read hoveredBy: (Service, InteractorKind) -> Surface?,
+  -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
+  -- attaches the mouse's.
+  read pointerOf: (Service, InteractorKind) -> Pointer?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
@@ -190,7 +193,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 11 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 12 }
 
 interaction.capability = capability
 

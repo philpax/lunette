@@ -800,6 +800,18 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return nil
     end,
+    pointerOf = function(_self: Service, kind: contracts.InteractorKind): Pointer?
+      if not KINDS[kind] then
+        error('interaction: pointerOf takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
+      end
+      for _, pointer in ipairs(pointers) do
+        local state = states[pointer]
+        if state and state.kind == kind and live(state) then
+          return pointer
+        end
+      end
+      return nil
+    end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
       for _, pointer in ipairs(pointers) do
