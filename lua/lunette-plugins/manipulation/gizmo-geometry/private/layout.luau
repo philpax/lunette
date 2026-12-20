@@ -30,12 +30,14 @@ export type Options = {
 }
 
 -- `pivot` is the target's centre, which a turn and a scale keep. `centre` is where the handles stand, in front of the
--- target's surface. `axes` are the three unit axes of the handles, right-handed.
+-- target's surface. `axes` are the three unit axes of the handles, right-handed. `shapes` holds each handle's shape in
+-- the order of `HANDLES`, so hit tests and drawing on one placement share them.
 export type Placement = {
   read pivot: vector,
   read centre: vector,
   read axes: { read [number]: vector },
   read size: number,
+  read shapes: { read [number]: Shape },
 }
 
 -- The geometry of one handle in metres, which hit tests and drawing share. An arrow runs from `from` to `tip`, with
@@ -83,6 +85,11 @@ layout.HANDLES = table.freeze {
   handle('done', 0),
 } :: { read [number]: Handle }
 
+local INDEX: { [Handle]: number } = {}
+for index, which in layout.HANDLES do
+  INDEX[which] = index
+end
+
 -- How far in front of the target's surface the handles stand.
 local LIFT = 0.2
 -- An arrow's start, the start of its head, and its tip along its axis; its shaft's radius, its head's radius, and how
@@ -91,8 +98,8 @@ local ARROW_START, ARROW_NECK, ARROW_TIP = 0.2, 0.78, 1
 local SHAFT, HEAD, ARROW_REACH = 0.025, 0.07, 0.09
 -- A plane handle's centre along each of the two axes it spans, and its half-width.
 local PLANE_OFFSET, PLANE_HALF = 0.34, 0.09
--- A ring's radius, its drawn thickness, how far from its circle a hit lands, and the segments it is tested in.
-local RING_RADIUS, RING_THICKNESS, RING_REACH, RING_SEGMENTS = 1.25, 0.02, 0.07, 48
+-- A ring's radius, its drawn thickness, and how far from its circle a hit lands.
+local RING_RADIUS, RING_THICKNESS, RING_REACH = 1.25, 0.02, 0.07
 -- The scale and done handles' distance from the centre along their diagonals, and their radius.
 local BALL_DISTANCE, BALL_RADIUS = 1.55, 0.1
 -- The nearest the head is measured from, so a gizmo at the head keeps a size.
@@ -129,30 +136,8 @@ function layout.chord(width: number, height: number, curve: number, curveAxis: n
   return (1 - math.cos(math.min(math.abs(bend) * half, math.pi))) / bend
 end
 
--- Places a gizmo on a target. It pivots at the target's centre and stands a little in front of the target's surface,
--- or of the chord through a curved panel's edges where that lies in front of the centre.
-function layout.place(target: Target, options: Options): Placement
-  local pose = target.pose
-  local pivot = facing.position(pose)
-  local normal = column(pose, 0, 0, 1)
-  local base = pivot + normal * math.max(layout.chord(target.width, target.height, target.curve, target.curveAxis), 0)
-  local head = options.head
-  local distance = if head then math.max(vector.magnitude(head - base), NEAREST) else 1
-  local size = math.tan(options.angle) * distance
-  local axes = if options.frameAxes
-    then { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) }
-    else { column(pose, 1, 0, 0), column(pose, 0, 1, 0), normal }
-  return table.freeze {
-    pivot = pivot,
-    centre = base + normal * (size * LIFT),
-    axes = table.freeze(axes),
-    size = size,
-  }
-end
-
--- The geometry of a handle on a placement.
-function layout.shape(placement: Placement, which: Handle): Shape
-  local centre, axes, size = placement.centre, placement.axes, placement.size
+-- The geometry of a handle about a centre with the axes and the size.
+local function shapeAt(centre: vector, axes: { read [number]: vector }, size: number, which: Handle): Shape
   local kind = which.kind
   if kind == 'move' then
     local axis = axes[which.axis]
@@ -198,16 +183,40 @@ function layout.shape(placement: Placement, which: Handle): Shape
   }
 end
 
--- The points of a ring's circle, closed, in `segments` pieces.
-function layout.circle(shape: Shape, segments: number?): { vector }
-  assert(shape.kind == 'ring', 'gizmo: only a ring has a circle')
-  local count = segments or RING_SEGMENTS
-  local points: { vector } = {}
-  for index = 0, count do
-    local angle = 2 * math.pi * index / count
-    points[index + 1] = shape.centre + (shape.u * math.cos(angle) + shape.v * math.sin(angle)) * shape.radius
+-- Places a gizmo on a target. It pivots at the target's centre and stands a little in front of the target's surface,
+-- or of the chord through a curved panel's edges where that lies in front of the centre.
+function layout.place(target: Target, options: Options): Placement
+  local pose = target.pose
+  local pivot = facing.position(pose)
+  local normal = column(pose, 0, 0, 1)
+  local base = pivot + normal * math.max(layout.chord(target.width, target.height, target.curve, target.curveAxis), 0)
+  local head = options.head
+  local distance = if head then math.max(vector.magnitude(head - base), NEAREST) else 1
+  local size = math.tan(options.angle) * distance
+  local axes = table.freeze(
+    if options.frameAxes
+      then { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) }
+      else { column(pose, 1, 0, 0), column(pose, 0, 1, 0), normal }
+  )
+  local centre = base + normal * (size * LIFT)
+  local shapes: { Shape } = {}
+  for index, which in layout.HANDLES do
+    shapes[index] = table.freeze(shapeAt(centre, axes, size, which))
   end
-  return points
+  return table.freeze {
+    pivot = pivot,
+    centre = centre,
+    axes = axes,
+    size = size,
+    shapes = table.freeze(shapes),
+  }
+end
+
+-- The geometry of a handle on a placement.
+function layout.shape(placement: Placement, which: Handle): Shape
+  local index = INDEX[which]
+  assert(index, 'gizmo: a handle is one of the listed handles')
+  return placement.shapes[index]
 end
 
 return table.freeze(layout)

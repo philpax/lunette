@@ -1,7 +1,7 @@
 -- Draws a gizmo's handles: each translation arrow, plane handle, and rotation ring in the colour of its axis, the scale
 -- handle in the theme's ink, and the done handle in the theme's success colour with a check mark. A handle that a
--- pointer hovers or that a drag holds is drawn lighter. The caller has set the pass to the workspace frame and saves
--- and restores its state.
+-- pointer hovers or that a drag holds is drawn lighter. Each ring is one torus. The caller has set the pass to the
+-- workspace frame and saves and restores its state.
 local theme = require '@lunette-contracts/theme'
 local geometry = require '@lunette-plugins/manipulation/gizmo-geometry'
 
@@ -17,6 +17,8 @@ local AXES: { { number } } = {
 local LIGHTEN = 0.5
 -- The scale handle's cube, as a fraction of its ball's diameter.
 local CUBE = 0.8
+-- The segments around a ring and around its tube.
+local RING_SEGMENTS, TUBE_SEGMENTS = 48, 6
 
 local function colorOf(which: geometry.Handle, colors: theme.Colors, lit: boolean): (number, number, number, number)
   local color: { read [number]: number } = if which.kind == 'scale'
@@ -49,10 +51,15 @@ local function drawShape(pass: Pass, placement: geometry.Placement, which: geome
     local turn = lovr.math.mat4():target(vector.zero, -normal, shape.v)
     pass:plane(lovr.math.mat4():translate(shape.centre):mul(turn):scale(side, side, 1))
   elseif shape.kind == 'ring' then
-    local points = geometry.circle(shape)
-    for index = 1, #points - 1 do
-      pass:capsule(points[index], points[index + 1], shape.thickness)
-    end
+    -- A torus lies in its transform's x and y, and is as wide as its x scale and as thick as its z scale.
+    local normal = vector.cross(shape.u, shape.v)
+    local turn = lovr.math.mat4():target(vector.zero, -normal, shape.v)
+    local width, thickness = shape.radius * 2, shape.thickness * 2
+    pass:torus(
+      lovr.math.mat4():translate(shape.centre):mul(turn):scale(width, width, thickness),
+      RING_SEGMENTS,
+      TUBE_SEGMENTS
+    )
   elseif which.kind == 'scale' then
     local side = shape.radius * 2 * CUBE
     pass:box(oriented(placement, shape.centre, side, side, side))

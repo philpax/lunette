@@ -45,6 +45,66 @@ function hits.onPlane(origin: vector, direction: vector, point: vector, normal: 
   return if distance >= 0 then distance else nil
 end
 
+-- The nearer of a ray's distance so far and a distance `along` it, where the ray, given by its start and direction in
+-- a ring's plane and its height and rate along the ring's normal, passes within `reach` of the ring's circle.
+local function nearerOnRing(
+  flat: vector,
+  run: vector,
+  height: number,
+  rate: number,
+  radius: number,
+  reach: number,
+  along: number,
+  best: number?
+): number?
+  if along < 0 or (best and along >= best) then
+    return best
+  end
+  local radial = vector.magnitude(flat + run * along) - radius
+  local lifted = height + rate * along
+  return if radial * radial + lifted * lifted <= reach * reach then along else best
+end
+
+-- The distance along a ray with a unit direction to where it passes within a ring's reach of its circle, or nil where
+-- it misses. The nearest approach is sought where the ray crosses the ring's plane and beside that crossing, where it
+-- crosses the cylinder through the circle, and where it passes nearest the ring's axis, which together cover a ray
+-- seen through the ring and one that runs along its plane.
+local function ringHit(shape: Shape, origin: vector, direction: vector): number?
+  assert(shape.kind == 'ring', 'gizmo: a ring hit takes a ring')
+  local normal = vector.cross(shape.u, shape.v)
+  local radius, reach = shape.radius, shape.reach
+  local offset = origin - shape.centre
+  local height, rate = vector.dot(offset, normal), vector.dot(direction, normal)
+  local flat, run = offset - normal * height, direction - normal * rate
+  local best: number? = nil
+  if math.abs(rate) > 1e-9 then
+    local crossing = -height / rate
+    best = nearerOnRing(flat, run, height, rate, radius, reach, crossing, best)
+    -- Beside the crossing, the distance from the circle is nearly that of two straight lines, which a ray at a slant
+    -- to the plane passes nearest away from the crossing.
+    local at = flat + run * crossing
+    local apart = vector.magnitude(at)
+    if apart > 1e-9 then
+      local outward = vector.dot(at / apart, run)
+      local radial = apart - radius
+      local slope = outward * outward + rate * rate
+      best = nearerOnRing(flat, run, height, rate, radius, reach, crossing - radial * outward / slope, best)
+    end
+  end
+  local squared = vector.dot(run, run)
+  if squared > 1e-12 then
+    local b = vector.dot(flat, run)
+    best = nearerOnRing(flat, run, height, rate, radius, reach, -b / squared, best)
+    local discriminant = b * b - squared * (vector.dot(flat, flat) - radius * radius)
+    if discriminant >= 0 then
+      local root = math.sqrt(discriminant)
+      best = nearerOnRing(flat, run, height, rate, radius, reach, (-b - root) / squared, best)
+      best = nearerOnRing(flat, run, height, rate, radius, reach, (-b + root) / squared, best)
+    end
+  end
+  return best
+end
+
 -- The distance along a ray with a unit direction to where it meets a handle's shape, or nil where it misses.
 local function rayHit(shape: Shape, origin: vector, direction: vector): number?
   if shape.kind == 'arrow' then
@@ -62,15 +122,7 @@ local function rayHit(shape: Shape, origin: vector, direction: vector): number?
       then distance
       else nil
   elseif shape.kind == 'ring' then
-    local points = layout.circle(shape)
-    local best: number? = nil
-    for index = 1, #points - 1 do
-      local distance, apart = nearSegment(origin, direction, points[index], points[index + 1])
-      if apart <= shape.reach and (best == nil or distance < best) then
-        best = distance
-      end
-    end
-    return best
+    return ringHit(shape, origin, direction)
   end
   local offset = shape.centre - origin
   local along = vector.dot(offset, direction)

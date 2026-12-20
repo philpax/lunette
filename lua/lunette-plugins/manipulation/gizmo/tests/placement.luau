@@ -46,6 +46,7 @@ test('a handle takes a press where it overlaps the content, and the content take
   env:select(panel)
   local counts = drawn(env)
   expect.equal(counts.cone, 3, 'the gizmo draws three arrow heads')
+  expect.equal(counts.torus, 3, 'three rings, each one torus')
   expect.equal(counts.plane, 3, 'three plane handles')
   expect.equal(counts.box, 1, 'a scale handle')
   expect.equal(counts.sphere, 1, 'and a done handle')
