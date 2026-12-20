@@ -10,6 +10,7 @@ local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
+local clientPixels = require '@lunette-plugins/graphics/client-pixels'
 local picking = require '@lunette-plugins/interaction/picking'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local projection = require '@lunette-plugins/manipulation/cursor-projection'
@@ -17,6 +18,7 @@ local follower = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local appearance = require '@self/private/appearance'
 local buttons = require '@self/private/buttons'
+local image = require '@self/private/image'
 local mirror = require '@self/private/mirror'
 local model = require '@self/private/model'
 local specs = require '@self/private/specs'
@@ -421,9 +423,20 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  -- The cursor draws with the controller feedback, after all scene and overlay UI, so a panel never hides it. Over a
-  -- monitor mirror the host cursor in the mirror's image can stand for it, except during a manipulation, which the host
-  -- cursor does not follow.
+  -- A client's cursor image draws through the client-pixel shaders, and its quad is the plugin's until it stops.
+  local shaders = clientPixels.shaders(context, function(): boolean
+    return true
+  end)
+  local picture = image.new()
+  context:effect(function(): () -> ()
+    return function(): ()
+      image.release(picture)
+    end
+  end)
+
+  -- The cursor draws with the controller feedback, after all scene and overlay UI, so a panel never hides it. What it
+  -- draws follows the appearance policies, except during a manipulation, which neither a client's cursor nor the host
+  -- cursor follows, so the lunette cursor shows then.
   frameService:onDraw(context, {
     phase = 'feedback',
     run = function(pass: Pass)
@@ -433,7 +446,20 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       local pointer = current.pointer
       local hovered = pointer.hovered
-      if pointer.session == nil and appearance.shown(settings, hovered) ~= 'lunette' then
+      local shown = if pointer.session == nil
+        then appearance.shown(settings, hovered, current.seat)
+        else appearance.LUNETTE
+      if shown.kind == 'none' then
+        return
+      elseif shown.kind == 'image' then
+        local panel = if hovered then projection.panelOf(hovered, frames:current()) else nil
+        local scale = if panel then panel.pixel else projection.SURFACE_PIXEL
+        local up: vector = vector.pack(0, 1, 0)
+        if panel then
+          local ux, uy, uz = panel.pose:mul(0, 1, 0, 0)
+          up = vector.pack(ux, uy, uz)
+        end
+        image.draw(picture, pass, shown.image, line.point, line.origin, scale, up, shaders)
         return
       end
       local distance = vector.magnitude(line.point - line.origin)

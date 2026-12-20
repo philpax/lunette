@@ -27,8 +27,8 @@ local descriptor = schema.object {
   cursorAngle = schema.default(positive)(0.004),
   -- The angular width in radians of the outline around the cursor. Zero draws no outline.
   outlineAngle = schema.default(nonnegative)(0.0015),
-  -- Which cursor shows over a window panel, a monitor mirror, and a toolkit panel: the cursor image that the target
-  -- requests, the lunette cursor, or, over a monitor mirror, always the host cursor in the mirror's image.
+  -- Which cursor shows over a window panel, a monitor mirror, and a toolkit panel: the cursor that the target
+  -- requests, the lunette cursor, or, over a monitor mirror, the host cursor wherever the mirror's image carries it.
   windowCursor = schema.default(policy) 'requested',
   mirrorCursor = schema.default(schema.enum<<'requested' | 'lunette' | 'host'>> { 'requested', 'lunette', 'host' }) 'requested',
   toolkitCursor = schema.default(policy) 'requested',

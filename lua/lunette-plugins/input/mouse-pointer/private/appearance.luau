@@ -1,8 +1,11 @@
--- Which cursor shows over a target: the lunette cursor that the plugin draws, or the host cursor embedded in a monitor
--- mirror's captured image, in which case the plugin draws none. Each kind of target has its own policy. The requested
--- policy shows the cursor image that the target requests. The native layer reports neither a client's seat cursor nor
--- the capture source's cursor metadata, so a window or toolkit panel shows the lunette cursor under it, and a mirror
--- shows the host cursor in its image. The lunette cursor is a disc with an outline.
+-- Which cursor shows over a target: the lunette cursor that the plugin draws, the image that the client under the
+-- cursor requested, or none, because the client hides its cursor or a monitor mirror's image carries the host cursor.
+-- Each kind of target has its own policy. The requested policy shows what the target requests. Over a window panel
+-- that is the cursor the client set for the mouse's seat: its image, nothing for a hidden cursor, and the lunette
+-- cursor where the client leaves the cursor to the compositor. Over a monitor mirror it is the host cursor where the
+-- mirror's image carries it, and the lunette cursor where capture leaves it out. A toolkit panel requests no cursor,
+-- so it shows the lunette cursor. The lunette cursor is a disc with an outline.
+local lunette = require '@lunette'
 local theme = require '@lunette-contracts/theme'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local passState = require '@lunette-plugins/graphics/pass-state'
@@ -18,14 +21,54 @@ export type Policies = {
   read toolkitCursor: Policy,
 }
 
-export type Shown = 'lunette' | 'host'
+-- A client's cursor image: its size in surface coordinates, the hotspot that sits at the pointer from its top-left
+-- corner, the part of its texture that it shows, and this frame's texture.
+export type Image = {
+  read width: number,
+  read height: number,
+  read hotspotX: number,
+  read hotspotY: number,
+  read crop: lunette.Crop,
+  read texture: Texture | false,
+  read opaque: boolean,
+}
 
--- The cursor that shows over a surface, or over empty space for nil.
-function appearance.shown(policies: Policies, surface: vocabulary.Surface?): Shown
-  if surface and surface.kind == 'monitor' then
-    return if policies.mirrorCursor == 'lunette' then 'lunette' else 'host'
+export type Shown = { read kind: 'lunette' } | { read kind: 'none' } | { read kind: 'image', read image: Image }
+
+-- The lunette cursor, which also shows over every target during a manipulation.
+local LUNETTE: Shown = { kind = 'lunette' }
+table.freeze(LUNETTE)
+appearance.LUNETTE = LUNETTE
+local NONE: Shown = { kind = 'none' }
+table.freeze(NONE)
+
+-- What shows over a surface, or over empty space for nil. `seat` is the mouse's seat, whose cursor the client under
+-- it sets.
+function appearance.shown(policies: Policies, surface: vocabulary.Surface?, seat: lunette.Seat): Shown
+  if not surface then
+    return LUNETTE
   end
-  return 'lunette'
+  if surface.kind == 'monitor' then
+    if policies.mirrorCursor == 'lunette' or surface.source.hostCursor ~= 'embedded' then
+      return LUNETTE
+    end
+    return NONE
+  end
+  if surface.kind ~= 'window' or policies.windowCursor ~= 'requested' or seat.dead then
+    return LUNETTE
+  end
+  local cursor = seat:getCursor()
+  if not cursor then
+    return LUNETTE
+  elseif cursor.kind == 'hidden' then
+    return NONE
+  elseif cursor.kind == 'image' then
+    -- An image that this frame cannot draw stands as the lunette cursor, so the cursor does not vanish.
+    if cursor.texture and cursor.width > 0 and cursor.height > 0 then
+      return { kind = 'image', image = cursor }
+    end
+  end
+  return LUNETTE
 end
 
 -- Draws the lunette cursor. The outline draws first and the cursor over it, with no depth test, so the pair reads as a
