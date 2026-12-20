@@ -33,10 +33,6 @@ export type Mirror = {
   read mouse: (Mirror, frame.HostMouseEvent) -> boolean,
 }
 
--- The host sink counts a detent of the wheel as this many surface units, `SURFACE_UNITS_PER_DETENT` in the
--- compositor's input protocol.
-local UNITS_PER_DETENT = 10
-
 -- Runs before key routing, which runs at -100 in the binding phase, as the key routing order requires.
 local KEY_ORDER = -200
 
@@ -251,7 +247,8 @@ function mirror.new(
         end
       elseif event.kind == 'wheel' then
         keys.flush(held, host)
-        sink:scroll(event.dx * UNITS_PER_DETENT, -event.dy * UNITS_PER_DETENT)
+        local units = lunette.scrollUnitsPerDetent()
+        sink:scroll(event.dx * units, -event.dy * units)
       end
       return true
     end,

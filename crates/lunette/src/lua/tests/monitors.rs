@@ -16,7 +16,7 @@ use lunette_capture::{
         PixelExtent,
     },
 };
-use lunette_compositor::protocol::PixelPoint;
+use lunette_compositor::protocol::{PixelPoint, SURFACE_UNITS_PER_DETENT};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -617,6 +617,31 @@ fn two_sinks_in_different_domains_route_independently_in_one_frame() {
                 pressed: true,
             },
         ],
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_host_sink_scrolls_one_detent_for_each_scroll_unit_per_detent() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    mirrors.set_mirrored(true);
+    let lua = lua(&session);
+
+    let units: f64 = lua
+        .load(
+            "local units = lunette.scrollUnitsPerDetent()
+             lunette.monitors()[1].sink:scroll(units, -2 * units)
+             return units",
+        )
+        .eval()
+        .expect("a host sink scrolls by the units of a detent");
+
+    assert!((units - SURFACE_UNITS_PER_DETENT).abs() < f64::EPSILON);
+    assert_eq!(
+        host.events(),
+        vec![HostEvent::Wheel {
+            delta: WheelDelta::new(1.0, -2.0),
+        }],
     );
 }
 

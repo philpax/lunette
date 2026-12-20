@@ -813,6 +813,10 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   lunette.relativeMotion = function(): lunette.RelativeMotionSupport
     return table.clone(events.capture.relative)
   end
+  -- The compositor's `SURFACE_UNITS_PER_DETENT`.
+  lunette.scrollUnitsPerDetent = function(): number
+    return 10
+  end
   lunette.outputs = function(): { Output }
     return table.clone(events.outputs)
   end

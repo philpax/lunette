@@ -46,7 +46,7 @@ use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
     protocol::{
         ADOPTED_PROCESS_ID_MIN, Argv, Command, OutputId, PixelSize, ProcessId, RepeatPolicy,
-        SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
+        SURFACE_UNITS_PER_DETENT, SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
     },
 };
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Texture};
@@ -799,6 +799,9 @@ module! {
 
     /// Whether host injection takes the raw relative motion `sink:moveRelative` sends for mirror passthrough, and why not when it does not.
     fn relativeMotion(_lua, session) -> RelativeMotionSupport { Ok(relative_motion_support(session)) }
+
+    /// The scroll distance in surface pixels that a host sink sends the host desktop as one wheel detent. A caller that counts a wheel in detents, as mirror passthrough does, passes `sink:scroll` its detents times this.
+    fn scrollUnitsPerDetent(_lua, _session) -> f64 { Ok(SURFACE_UNITS_PER_DETENT) }
 
     /// Every modifier name a seat accepts, in the order a keymap numbers them. `sink:setModifiers` takes these names.
     fn modifierNames(_lua, _session) -> Vec<ModifierName> { Ok(modifier_names()) }

@@ -1052,6 +1052,10 @@ export type Lunette = {
   -- Whether host injection takes the raw relative motion `sink:moveRelative`
   -- sends for mirror passthrough, and why not when it does not.
   read relativeMotion: () -> RelativeMotionSupport,
+  -- The scroll distance in surface pixels that a host sink sends the host
+  -- desktop as one wheel detent. A caller that counts a wheel in detents, as
+  -- mirror passthrough does, passes `sink:scroll` its detents times this.
+  read scrollUnitsPerDetent: () -> number,
   -- Every modifier name a seat accepts, in the order a keymap numbers them.
   -- `sink:setModifiers` takes these names.
   read modifierNames: () -> { ModifierName },
