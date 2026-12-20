@@ -149,14 +149,15 @@ export type Window = {
   -- when the client scales it down.
   read width: number,
   read height: number,
-  -- The client's minimum size hint in surface coordinates, or one pixel when it
-  -- sets none. A resize request is raised to it. Nil when the source reports no
-  -- limits.
+  -- The least size a resize request asks of the client, in surface coordinates:
+  -- its minimum size hint, or one pixel when it sets none, within its output's
+  -- bounds. A request is raised to it. Nil when the source reports no limits.
   read minWidth: number?,
   read minHeight: number?,
-  -- The client's maximum size hint in surface coordinates, limited by its
-  -- output. A resize request is lowered to it. Nil when the source reports no
-  -- limits.
+  -- The greatest size a resize request asks of the client, in surface
+  -- coordinates: its maximum size hint, or its output's bounds when it sets
+  -- none, never below the minimum or 160 pixels and never beyond the bounds. A
+  -- request is lowered to it. Nil when the source reports no limits.
   read maxWidth: number?,
   read maxHeight: number?,
   -- Whether the fourth pixel component is padding, so a consumer treats it as

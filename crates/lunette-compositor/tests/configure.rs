@@ -4,6 +4,11 @@
 //! acknowledged. While it is pending, a request for the same size is not sent
 //! again.
 
+#![expect(
+    clippy::expect_used,
+    reason = "a failed expectation is how a test reports a failure; the ban is on production code"
+)]
+
 #[allow(
     dead_code,
     reason = "each integration test binary is its own crate and uses a subset of the harness"
@@ -46,6 +51,57 @@ fn a_commit_that_has_not_acknowledged_a_configure_leaves_it_pending() {
         client.driver().configure_serials().len(),
         sent,
         "the first configure is still pending, so the same size is not sent again"
+    );
+}
+
+#[test]
+fn a_commit_that_changes_only_the_size_hints_publishes_them() {
+    let (mut compositor, mut client) = with_one_window();
+
+    client.set_size_hints((300, 200), (900, 700));
+    client.commit_toplevel(&mut compositor);
+
+    let window = only_window(&compositor);
+    assert_eq!(window.size, WINDOW_SIZE, "the commit carried no new size");
+    assert_eq!(window.min_size, Some(PixelSize::new(300, 200)));
+    assert_eq!(window.max_size, Some(PixelSize::new(900, 700)));
+}
+
+#[test]
+fn the_published_size_limits_are_those_a_configure_is_held_within() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+
+    // The compositor never asks for less than 160 pixels, and never for more
+    // than its output's bounds, whatever the client's hints say.
+    client.set_size_hints((4000, 1), (100, 100));
+    client.commit_toplevel(&mut compositor);
+    let limits = only_window(&compositor);
+
+    let sent = client.driver().configure_serials().len();
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.configure_serials().len() > sent
+    });
+    let asked = client
+        .driver()
+        .toplevel_size
+        .expect("the configure carried a size");
+
+    let minimum = limits.min_size.expect("a window reports its limits");
+    let maximum = limits.max_size.expect("a window reports its limits");
+    assert_eq!(minimum, PixelSize::new(2560, 1));
+    assert_eq!(maximum, PixelSize::new(2560, 160));
+    assert_eq!(
+        (
+            u32::try_from(asked.0).expect("a configure size is positive"),
+            u32::try_from(asked.1).expect("a configure size is positive"),
+        ),
+        (
+            REQUESTED.width.clamp(minimum.width, maximum.width),
+            REQUESTED.height.clamp(minimum.height, maximum.height),
+        ),
+        "the configure holds the request within the published limits"
     );
 }
 

@@ -128,16 +128,15 @@ function content.followAspect(target: Sized): ()
   end
 end
 
--- The content sizes a window's client accepts: its size hints in whole logical pixels.
+-- The content sizes a window's client is asked for: the limits that the compositor holds a request within, in whole
+-- logical pixels.
 function content.limits(target: Sized): vocabulary.ContentLimits
   local source: Source = target
   local minWidth, minHeight, maxWidth, maxHeight = 1, 1, math.huge, math.huge
   if source.kind == 'window' then
     local window = source.source
+    minWidth, minHeight = window.minWidth or 1, window.minHeight or 1
     maxWidth, maxHeight = window.maxWidth or math.huge, window.maxHeight or math.huge
-    -- The compositor raises a request to the minimum only as far as the maximum it allows.
-    minWidth = math.max(1, math.min(window.minWidth or 1, maxWidth))
-    minHeight = math.max(1, math.min(window.minHeight or 1, maxHeight))
   end
   return table.freeze {
     minWidth = minWidth,

@@ -1019,6 +1019,14 @@ impl TestClient {
         self.settle_quiet(compositor);
     }
 
+    /// Sets the toplevel's minimum and maximum size hints, which its next
+    /// commit applies.
+    pub fn set_size_hints(&mut self, minimum: (i32, i32), maximum: (i32, i32)) {
+        let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
+        toplevel.set_min_size(minimum.0, minimum.1);
+        toplevel.set_max_size(maximum.0, maximum.1);
+    }
+
     pub fn close_toplevel(&mut self, compositor: &mut TestCompositor) {
         if let Some(toplevel) = self.toplevel.take() {
             toplevel.destroy();

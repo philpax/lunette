@@ -173,8 +173,9 @@ handle! {
         Ok(this.known.borrow().size.height)
     }
 
-    /// The client's minimum size hint in surface coordinates, or one pixel when it sets none. A
-    /// resize request is raised to it. Nil when the source reports no limits.
+    /// The least size a resize request asks of the client, in surface coordinates: its minimum
+    /// size hint, or one pixel when it sets none, within its output's bounds. A request is raised
+    /// to it. Nil when the source reports no limits.
     field minWidth(_lua, this) -> Option<u32> {
         this.refresh();
         Ok(this.known.borrow().min_size.map(|size| size.width))
@@ -185,8 +186,10 @@ handle! {
         Ok(this.known.borrow().min_size.map(|size| size.height))
     }
 
-    /// The client's maximum size hint in surface coordinates, limited by its output. A resize
-    /// request is lowered to it. Nil when the source reports no limits.
+    /// The greatest size a resize request asks of the client, in surface coordinates: its maximum
+    /// size hint, or its output's bounds when it sets none, never below the minimum or 160 pixels
+    /// and never beyond the bounds. A request is lowered to it. Nil when the source reports no
+    /// limits.
     field maxWidth(_lua, this) -> Option<u32> {
         this.refresh();
         Ok(this.known.borrow().max_size.map(|size| size.width))

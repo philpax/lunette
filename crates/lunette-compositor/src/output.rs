@@ -416,9 +416,12 @@ impl Application {
         self.rescale_output(DEFAULT_OUTPUT);
     }
 
-    /// Updates surface scales, size limits, and toplevel configures together.
-    /// Windows keep their committed size when it fits the new bounds and are
-    /// clamped when it does not.
+    /// Updates surface scales, and the size limits and toplevel configures of
+    /// windows whose bounds changed. A scale alone changes no window's bounds,
+    /// so a window keeps its logical size and a panel its size in metres. A
+    /// window keeps the size it was last asked for, or its committed size when
+    /// nothing is pending, where that fits new bounds, and is clamped where it
+    /// does not.
     pub(crate) fn rescale_output(&mut self, output: OutputId) {
         for surface in self.outputs.surfaces_on(output) {
             self.send_surface_scale(&surface);
@@ -426,9 +429,18 @@ impl Application {
 
         let bounds = self.output_bounds(output);
         for window in self.windows.on_output(output) {
+            if window.bounds == bounds {
+                continue;
+            }
             window.refresh_constraints(bounds);
-            let size = logical_size(window.size());
-            window.request_size(size, bounds);
+            let wanted = window
+                .pending_configure
+                .map_or_else(|| logical_size(window.size()), |pending| pending.size);
+            // A window that has committed nothing yet chooses its own first
+            // size, so it is not asked for one.
+            if !wanted.is_empty() {
+                window.request_size(wanted, bounds);
+            }
         }
     }
 

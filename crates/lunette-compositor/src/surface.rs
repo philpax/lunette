@@ -291,7 +291,7 @@ impl Application {
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        window.refresh_constraints(bounds);
+        let limited = window.refresh_constraints(bounds);
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states
@@ -303,7 +303,7 @@ impl Application {
         let resized = window.remember_committed_size(size, configure_serial);
         let cropped = window.remember_source_crop(source_crop);
 
-        if opened.is_some() || resized || cropped {
+        if opened.is_some() || resized || cropped || limited {
             self.touch();
         }
         if let Some(window) = opened {
