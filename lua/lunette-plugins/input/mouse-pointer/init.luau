@@ -32,11 +32,13 @@ type Mouse = {
   read seat: lunette.Seat,
 }
 
--- The ray of the latest pointing update, which the cursor is drawn along, and the cursor's point on it.
+-- The ray of the latest pointing update, which the cursor is drawn along, the cursor's point on it, and the scene
+-- that update read, whose panels the cursor draws over.
 type Ray = {
   read origin: vector,
   read direction: vector,
   read point: vector,
+  read scene: model.Scene,
 }
 
 local required: plugin.Declaration = {
@@ -124,14 +126,21 @@ local function init(context: plugin.Context, settings: Settings): ()
   local diverged = false
   -- The cursor where mirror passthrough started, where it shows again when passthrough ends.
   local saved: model.Cursor? = nil
-
+  -- A scene computes each surface's panel geometry once, so the steps of one update share it.
   local function scene(head: vector): model.Scene
     local current = frames:current()
+    local panels: { [model.Surface]: projection.Panel | false } = {}
     return {
       head = head,
       frame = current,
       panel = function(surface: model.Surface): projection.Panel?
-        return projection.panelOf(surface, current)
+        local known = panels[surface]
+        if known ~= nil then
+          return known or nil
+        end
+        local made = projection.panelOf(surface, current)
+        panels[surface] = if made then made else false
+        return made
       end,
     }
   end
@@ -422,7 +431,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         model.reanchor(cursor, here, direction, hit, distance)
         point = model.point(cursor, here)
       end
-      ray = { origin = origin, direction = direction, point = point }
+      ray = { origin = origin, direction = direction, point = point, scene = here }
       -- A frame without elapsed time cannot carry a rate, so its wheel distance waits for the next frame.
       local scrollX, scrollY = 0, 0
       if dt > 0 then
@@ -473,7 +482,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       if shown.kind == 'none' then
         return
       elseif shown.kind == 'image' then
-        local panel = if hovered then projection.panelOf(hovered, frames:current()) else nil
+        local panel = if hovered then line.scene.panel(hovered) else nil
         local scale = if panel then panel.pixel else projection.SURFACE_PIXEL
         local up: vector = vector.pack(0, 1, 0)
         if panel then
