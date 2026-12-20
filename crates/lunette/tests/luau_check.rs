@@ -90,7 +90,7 @@ fn the_source_tree_checks_strictly_and_respects_plugin_ownership() -> Result<(),
 }
 
 /// The category libraries and shared modules that any plugin may import.
-const LIBRARIES: [&str; 21] = [
+const LIBRARIES: [&str; 22] = [
     "lua/lunette-plugins/diagnostics/protected-call.luau",
     "lua/lunette-plugins/diagnostics/desktop-logging.luau",
     "lua/lunette-plugins/graphics/pass-state.luau",
@@ -104,6 +104,7 @@ const LIBRARIES: [&str; 21] = [
     "lua/lunette-plugins/lifecycle/cleanup.luau",
     "lua/lunette-plugins/interaction/picking.luau",
     "lua/lunette-plugins/manipulation/alignment/init.luau",
+    "lua/lunette-plugins/manipulation/cursor-projection.luau",
     "lua/lunette-plugins/manipulation/facing.luau",
     "lua/lunette-plugins/manipulation/gain.luau",
     "lua/lunette-plugins/manipulation/gizmo-geometry/init.luau",
