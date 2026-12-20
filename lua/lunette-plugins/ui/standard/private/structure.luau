@@ -31,7 +31,8 @@ function structure.register(
 
   -- Panel props: the container props, and the chrome. A title gives the panel a header band along its bottom edge,
   -- which shows the detail beside the title, a back button for onBack, a close button for onClose, the children of
-  -- any HeaderActions child, the menu control, and the Settings control. The band's empty space is a handle, so a trigger drag on it moves a grabbable panel.
+  -- any HeaderActions child, the menu control, and the Settings control. The band's empty space is a handle, so a
+  -- trigger drag on it moves a grabbable panel.
   constructors.Panel = service:registerKind(owner, {
     name = 'lunette/panel',
     props = shapes.container {

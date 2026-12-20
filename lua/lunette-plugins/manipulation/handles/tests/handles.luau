@@ -1,8 +1,8 @@
 -- Covers the handles plugin with window and monitor panels: an edge drag by controller, a corner drag by a hand's
 -- pinch, and a scale drag by the mouse each start a session that the release commits, on flat, turned, and curved
 -- panels; a resize enters the history once the client answers; a frame shows and takes input only while its panel is
--- attended, including while it is selected; a frame gives way to a neighbour's content in its plane; a monitor mirror offers only its scale handle; and
--- a hidden or transform-locked panel has no frame.
+-- attended, including while it is selected; a frame gives way to a neighbour's content in its plane; a monitor mirror
+-- offers only its scale handle; and a hidden or transform-locked panel has no frame.
 local testing = require '@testing'
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
