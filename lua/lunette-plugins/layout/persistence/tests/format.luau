@@ -262,6 +262,10 @@ test('version four keeps content size and density, and earlier poses read unchan
   expect.equal(again.file.entries[1].density, 1600, 'a render writes them back')
   local refused = format.read(text(4, 'density = 0,'))
   expect.equal(#refused.skipped, 1, 'a density that is not positive refuses the entry')
+  local partial = format.read(text(4, 'contentWidth = 1280, contentHeight = 720,'))
+  expect.equal(#partial.skipped, 1, 'a content size without its density refuses the entry')
+  local plain = format.read(text(4, ''))
+  expect.equal(#plain.skipped, 0, 'an entry without a content size reads')
 end)
 
 test('lock toggles save the properties store, not the arrangement', function()

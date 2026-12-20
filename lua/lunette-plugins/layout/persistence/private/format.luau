@@ -14,8 +14,8 @@ export type Entry = {
   width: number?,
   height: number?,
   -- The content size in logical pixels and the logical pixels per metre across, which version 4 writes beside the
-  -- size in metres. Restore asks a window's client for the content size, and the density determines the size in
-  -- metres.
+  -- size in metres for a window panel at a density, all three or none. Restore asks the window's client for the content
+  -- size, and the density determines the size in metres.
   contentWidth: number?,
   contentHeight: number?,
   density: number?,
@@ -163,6 +163,12 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   local current = version >= 4
   if current and (not size(stored.contentWidth) or not size(stored.contentHeight) or not size(stored.density)) then
     return refuse 'has a content size or density that is not a positive number'
+  end
+  local given = (if stored.contentWidth == nil then 0 else 1)
+    + (if stored.contentHeight == nil then 0 else 1)
+    + (if stored.density == nil then 0 else 1)
+  if current and given ~= 0 and given ~= 3 then
+    return refuse 'has a content size or a density without the others'
   end
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'

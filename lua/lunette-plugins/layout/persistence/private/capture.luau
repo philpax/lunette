@@ -94,7 +94,10 @@ function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, 
             names[#names + 1] = existing.name
           end
         end
-        local contentWidth, contentHeight = target.contentWidth, target.contentHeight
+        -- Only a panel at a density, which a resize or a restore put it at, saves its content size. Another panel keeps
+        -- the width, the height, or both that its creator or an owner gave, and restores them.
+        local density = target.density
+        local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
         entries[#entries + 1] = {
           kind = target.kind,
           key = key,
@@ -102,9 +105,9 @@ function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, 
           pose = vocabulary.encodePose(target.pose),
           width = target.width,
           height = target.height,
-          contentWidth = contentWidth,
-          contentHeight = contentHeight,
-          density = if contentWidth and target.width > 0 then contentWidth / target.width else nil,
+          contentWidth = if atDensity then target.contentWidth else nil,
+          contentHeight = if atDensity then target.contentHeight else nil,
+          density = if atDensity then density else nil,
           tags = names,
         }
       else
@@ -129,10 +132,10 @@ function arrangement.merge(previous: format.File, captured: format.File): format
 end
 
 -- Applies saved pose, size, and tag membership. Tag holds belong to the binding context. The format refuses an entry
--- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store. A version 4
--- entry's density determines the size in metres: a window asks its client for the saved content size, and a monitor
--- mirror, whose content size is fixed, takes the density at its current size. An earlier entry restores its size in
--- metres.
+-- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store. A window entry
+-- with a density asks the client for the saved content size, and the density determines the size in metres. Any other
+-- entry restores its size in metres; a monitor mirror restores its width, so a change of the host's resolution or scale
+-- between runs keeps its size in metres.
 function arrangement.apply(
   context: plugin.Context,
   tags: tagsContract.Service,
@@ -141,11 +144,9 @@ function arrangement.apply(
 ): ()
   target:setPose(assert(vocabulary.decodePose(entry.pose)))
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
-  local setContentSize, current = target.setContentSize, target.contentWidth
+  local setContentSize = target.setContentSize
   if target.kind == 'window' and contentWidth and contentHeight and density and setContentSize then
     setContentSize(target, contentWidth, contentHeight, contentWidth / density)
-  elseif target.kind == 'monitor' and density and current then
-    target:setSize(current / density, nil)
   elseif entry.width or entry.height then
     if target.kind == 'monitor' and entry.width then
       target:setSize(entry.width, nil)
