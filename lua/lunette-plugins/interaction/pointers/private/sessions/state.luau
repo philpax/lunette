@@ -25,7 +25,9 @@ export type Host = {
   read bind: (Pointer, Session) -> boolean,
   read unbind: (Pointer) -> (),
   -- Publish a session's hover phase after a proposal that it applied, and a commit's drop phase with the drop of the
-  -- target's surface.
+  -- target's surface. `observed` answers whether any phase observer listens, so a session builds a hover phase only
+  -- for one.
+  read observed: () -> boolean,
   read hover: (Session, TargetState) -> (),
   read dropped: (Target, TargetState) -> (),
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at

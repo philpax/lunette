@@ -140,8 +140,9 @@ function endings.commit(current: State, record: Record): boolean
       notify(current, record, ending)
       return
     end
-    -- The drop is published while the session is still the target's, so a listener can inspect it.
-    current.host.dropped(target, targetState.pick(record.last, targetState.ALL))
+    -- The drop is published while the session is still the target's, so a listener can inspect it. It carries the
+    -- target's state as the waiting path's drop does.
+    current.host.dropped(target, targetState.pick(after, targetState.ALL))
     endings.finish(current, record)
     if #ending.changed > 0 and recorded(current, record) then
       current.host.committed(target, ending)

@@ -144,6 +144,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         state.generation += 1
       end
     end,
+    observed = function(): boolean
+      return phases:any()
+    end,
     hover = function(session: contracts.Session, state: contracts.TargetState): ()
       if active then
         publish(table.freeze { kind = 'hover' :: 'hover', session = session, state = state })
