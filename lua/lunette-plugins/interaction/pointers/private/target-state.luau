@@ -44,8 +44,12 @@ function targetState.checked(value: unknown, what: string): TargetState
   if not number(fields.scale) then
     fail('whose scale is a number, not a ' .. type(fields.scale))
   end
-  if not number(fields.curvature) then
-    fail('whose curvature is a number, not a ' .. type(fields.curvature))
+  local curvature = fields.curvature
+  if curvature ~= nil then
+    local bend = if type(curvature) == 'table' then curvature :: { [string]: unknown } else nil
+    if not bend or type(bend.curve) ~= 'number' or type(bend.axis) ~= 'number' then
+      fail 'whose curvature has a numeric curve and axis'
+    end
   end
   local size = fields.contentSize
   if size ~= nil then
@@ -79,19 +83,25 @@ function targetState.same(component: Component, first: TargetState, second: Targ
   elseif component == 'scale' then
     return first.scale == second.scale
   end
-  return first.curvature == second.curvature
+  local a, b = first.curvature, second.curvature
+  if a == nil or b == nil then
+    return a == nil and b == nil
+  end
+  return a.curve == b.curve and a.axis == b.axis
 end
 
 -- The named components of a state, copied, so a later change to the target cannot alter them.
 function targetState.pick(state: TargetState, wanted: { read [Component]: boolean }): TargetState
-  local pose, size = state.pose, state.contentSize
+  local pose, size, curvature = state.pose, state.contentSize, state.curvature
   return table.freeze {
     pose = if wanted.pose and pose then lovr.math.newMat4(pose) else nil,
     scale = if wanted.scale then state.scale else nil,
     contentSize = if wanted.contentSize and size
       then table.freeze { width = size.width, height = size.height }
       else nil,
-    curvature = if wanted.curvature then state.curvature else nil,
+    curvature = if wanted.curvature and curvature
+      then table.freeze { curve = curvature.curve, axis = curvature.axis }
+      else nil,
   }
 end
 

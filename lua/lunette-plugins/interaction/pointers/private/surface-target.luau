@@ -1,9 +1,11 @@
 -- Adapts a posed surface to the manipulation target interface. Its scale is its width in metres, which its owner's
 -- `setSize` applies with the surface's aspect ratio, and its content size is the surface's own, which its owner's
 -- `setContentSize` requests at the kept size of one content unit. A window panel's state reports the size its client
--- commits, never the size requested of it.
+-- commits, never the size requested of it. Its curvature is the surface's curve and axis, which its owner's
+-- `setCurvature` previews while a session applies it and keeps once the session commits.
 local contracts = require '@lunette-contracts/interaction'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 
 local surfaceTarget = {}
 
@@ -11,6 +13,7 @@ type Surface = contracts.Surface
 type Target = contracts.Target
 type TargetState = contracts.TargetState
 type ContentSize = contracts.ContentSize
+type Curvature = contracts.Curvature
 
 -- A surface scales while it has a width and a way to set it, which can change during its life.
 local function scalable(surface: Surface): boolean
@@ -23,6 +26,38 @@ local function contentOf(surface: Surface): ContentSize?
     return table.freeze { width = width :: number, height = height :: number }
   end
   return nil
+end
+
+-- A surface bends while it has a way to set its curve.
+local function bendable(surface: Surface): boolean
+  return surface.setCurvature ~= nil
+end
+
+local function curvatureOf(surface: Surface): Curvature?
+  if not bendable(surface) then
+    return nil
+  end
+  return table.freeze { curve = surface.curve or 0, axis = surface.curveAxis or 0 }
+end
+
+local function finite(value: number): boolean
+  return value == value and math.abs(value) ~= math.huge
+end
+
+-- The proposed curvature with its axis wrapped as the surface stores it, so a state compares equal to the state the
+-- target then reports.
+local function bent(surface: Surface, curvature: Curvature): Curvature
+  if not bendable(surface) then
+    error('interaction: the surface cannot bend', 0)
+  end
+  if not finite(curvature.curve) or not finite(curvature.axis) then
+    error(`interaction: a proposed curvature is finite, not {curvature.curve} about {curvature.axis}`, 0)
+  end
+  local axis = curved.normalizeAxis(curvature.axis)
+  if axis == curvature.axis then
+    return curvature
+  end
+  return table.freeze { curve = curvature.curve, axis = axis }
 end
 
 -- A surface resizes while it has content and a way to request a content size. A monitor mirror has content and no
@@ -69,12 +104,10 @@ function surfaceTarget.new(surface: Surface): Target?
         pose = if pose then lovr.math.newMat4(pose) else nil,
         scale = if scalable(surface) then surface.width else nil,
         contentSize = contentOf(surface),
+        curvature = curvatureOf(surface),
       }
     end,
     limit = function(_self: Target, state: TargetState): TargetState
-      if state.curvature ~= nil then
-        error('interaction: a surface target has no curvature to set', 0)
-      end
       local pose = state.pose
       if pose ~= nil then
         for _, element in { pose:unpack(true) } do
@@ -92,15 +125,14 @@ function surfaceTarget.new(surface: Surface): Target?
           error('interaction: a proposed scale is a positive finite width, not ' .. tostring(scale), 0)
         end
       end
+      local curvature = state.curvature
+      local wrapped = if curvature then bent(surface, curvature) else nil
       local size = state.contentSize
-      if size == nil then
+      local within = if size then limited(surface, size) else nil
+      if within == size and wrapped == curvature then
         return state
       end
-      local within = limited(surface, size)
-      if within == size then
-        return state
-      end
-      return table.freeze { pose = state.pose, scale = state.scale, contentSize = within }
+      return table.freeze { pose = state.pose, scale = state.scale, contentSize = within, curvature = wrapped }
     end,
     -- The content size applies first, so a scale given with it sets the size of one content unit from that size.
     apply = function(_self: Target, state: TargetState): ()
@@ -121,6 +153,17 @@ function surfaceTarget.new(surface: Surface): Target?
       if pose ~= nil and setPose and not surface.dead then
         setPose(surface, pose)
       end
+      local curvature, setCurvature = state.curvature, surface.setCurvature
+      if curvature ~= nil and setCurvature and not surface.dead then
+        setCurvature(surface, curvature, false)
+      end
+    end,
+    -- A curve is a property its owner saves, so a committed one is kept as a commit.
+    committed = function(_self: Target, state: TargetState): ()
+      local curvature, setCurvature = state.curvature, surface.setCurvature
+      if curvature ~= nil and setCurvature and not surface.dead then
+        setCurvature(surface, curvature, true)
+      end
     end,
   }
   local view = setmetatable({}, {
@@ -136,7 +179,12 @@ function surfaceTarget.new(surface: Surface): Target?
       elseif key == 'surface' then
         return surface
       elseif key == 'supports' then
-        return table.freeze { pose = surface.setPose ~= nil, scale = scalable(surface), contentSize = resizable(surface) }
+        return table.freeze {
+          pose = surface.setPose ~= nil,
+          scale = scalable(surface),
+          contentSize = resizable(surface),
+          curvature = bendable(surface),
+        }
       end
       return (methods :: any)[key]
     end,

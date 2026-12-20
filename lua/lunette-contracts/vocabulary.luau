@@ -174,16 +174,23 @@ function vocabulary.positiveSize(value: unknown): boolean
   return type(value) == 'number' and value > 0 and value < math.huge
 end
 
+-- A surface's cylindrical curve and the axis in radians that it bends about, as its `curve` and `curveAxis` hold them.
+export type Curvature = {
+  read curve: number,
+  read axis: number,
+}
+
 -- A target's state, or a proposal for it, in which an absent component stays as it is. The pose is the target's pose
 -- in the workspace frame, as its owner places it, and the scale is its width in metres, so a uniform scale keeps the
 -- aspect ratio. The content size is its surface's content size: a scale keeps it, and a resize changes it and keeps
 -- the size of one content unit, so the width in metres follows. A target applies a content size before a scale, so a
--- state with both sets the size of one content unit from the content size it holds.
+-- state with both sets the size of one content unit from the content size it holds. The curvature is the curve and
+-- its axis together, so a bend and an axis edit are one component.
 export type TargetState = {
   read pose: Mat4?,
   read scale: number?,
   read contentSize: ContentSize?,
-  read curvature: number?,
+  read curvature: Curvature?,
 }
 
 -- Anything a session moves or shapes. A session acts on a target only through these fields.
@@ -203,6 +210,10 @@ export type Target = {
   -- Answers the proposal within the target's own limits, which run after every constraint stage.
   read limit: (Target, TargetState) -> TargetState,
   read apply: (Target, TargetState) -> (),
+  -- Runs once a session that changed the target commits, with the committed values of the components it changed, for
+  -- a target whose owner keeps a change only on commit, such as a curve that a properties store saves. Absent where
+  -- the applied state is all there is to keep.
+  read committed: ((Target, TargetState) -> ())?,
 }
 
 -- The reason a session is cancelled. A cancellation restores the components the session changed.
@@ -343,6 +354,9 @@ type SurfaceFields = {
   read setPose: ((Surface, Mat4) -> ())?,
   -- Sets the width in metres, or the height, and keeps the content size.
   read setSize: ((Surface, number?, number?) -> ())?,
+  -- Sets the curve and its axis. A commit keeps the change as the owner keeps its committed properties, and a preview
+  -- only shows it. Absent where the surface does not bend.
+  read setCurvature: ((Surface, Curvature, boolean) -> ())?,
   read setHighlighted: ((Surface, boolean) -> ())?,
   -- The content size: logical pixels for a window or a monitor mirror, and layout units for a toolkit panel. The width
   -- in metres over the content width is the size of one content unit, which a resize keeps and a scale changes. A
@@ -389,6 +403,7 @@ type MovableFields = {
   read onPointer: ((Surface, PointerEvent) -> ())?,
   read setPose: (Surface, Mat4) -> (),
   read setSize: ((Surface, number?, number?) -> ())?,
+  read setCurvature: ((Surface, Curvature, boolean) -> ())?,
   read setHighlighted: ((Surface, boolean) -> ())?,
   read contentWidth: number?,
   read contentHeight: number?,

@@ -1,7 +1,8 @@
 -- Makes the interaction service a producer for the history. It declares the manipulation kind, records the changed
 -- components of each committed session, reports closed panels, and applies an entry as a session that commits at once
--- through the target's limits, reporting the state that the target settles on. A target without a stable identity records nothing. The check finds a window or monitor
--- subject through the panels service and a toolkit subject through the surfaces service, which it connects to itself.
+-- through the target's limits, reporting the state that the target settles on. A target without a stable identity
+-- records nothing. The check finds a window or monitor subject through the panels service and a toolkit subject through
+-- the surfaces service, which it connects to itself.
 
 local plugin = require '@lunette-plugin'
 local schema = require '@lunette-plugin/schema'
@@ -27,11 +28,15 @@ local VALUES = schema.object {
     width = schema.number { minimum = 0 },
     height = schema.number { minimum = 0 },
   }),
-  curvature = schema.optional(schema.number()),
+  -- The curve and the axis in radians it bends about.
+  curvature = schema.optional(schema.object {
+    curve = schema.number(),
+    axis = schema.number(),
+  }),
 }
 export type Values = schema.Output<typeof(VALUES)>
 
-local KIND = history.kind<<Values>> { name = 'lunette/manipulation', version = 1, schema = VALUES }
+local KIND = history.kind<<Values>> { name = 'lunette/manipulation', version = 2, schema = VALUES }
 manipulationHistory.KIND = KIND
 
 local VERBS: { [Component]: string } = { pose = 'move', scale = 'scale', contentSize = 'resize', curvature = 'bend' }
@@ -83,22 +88,24 @@ end
 local function valuesOf(state: TargetState): Values
   local pose = state.pose
   local size = state.contentSize
+  local curvature = state.curvature
   return {
     pose = if pose then { pose:unpack(true) } else nil,
     scale = state.scale,
     contentSize = if size then { width = size.width, height = size.height } else nil,
-    curvature = state.curvature,
+    curvature = if curvature then { curve = curvature.curve, axis = curvature.axis } else nil,
   }
 end
 
 local function stateOf(values: Values): TargetState
   local pose = values.pose
   local size = values.contentSize
+  local curvature = values.curvature
   return table.freeze {
     pose = if pose then lovr.math.newMat4():set(table.unpack(pose :: { number })) else nil,
     scale = values.scale,
     contentSize = if size then table.freeze { width = size.width, height = size.height } else nil,
-    curvature = values.curvature,
+    curvature = if curvature then table.freeze { curve = curvature.curve, axis = curvature.axis } else nil,
   }
 end
 
@@ -132,7 +139,8 @@ local function holds(values: Values, current: TargetState): boolean
   if scale ~= nil and (held == nil or math.abs(scale - held) > SCALE_TOLERANCE * math.max(scale, held)) then
     return false
   end
-  return values.curvature == nil or values.curvature == current.curvature
+  local curvature, bent = values.curvature, current.curvature
+  return curvature == nil or (bent ~= nil and bent.curve == curvature.curve and bent.axis == curvature.axis)
 end
 
 -- The values of the components that `applied` names, as the target holds them.

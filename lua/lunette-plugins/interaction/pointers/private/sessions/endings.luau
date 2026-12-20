@@ -113,6 +113,15 @@ local function difference(record: Record, after: contracts.TargetState): Commit
   }
 end
 
+-- A target whose owner keeps a change only on commit hears the components that the session changed, whichever
+-- context began it, so an undone curve is kept as a committed one is.
+local function keep(target: contracts.Target, ending: Commit): ()
+  local committed = target.committed
+  if committed and #ending.changed > 0 and not target.dead then
+    committed(target, ending.after)
+  end
+end
+
 -- The provider's own context begins the sessions that apply history entries, which record nothing.
 local function recorded(current: State, record: Record): boolean
   return record.owner ~= current.context
@@ -133,6 +142,7 @@ function endings.commit(current: State, record: Record): boolean
     local after = targetState.checked(target:state(), "a target's state")
     local ending = difference(record, after)
     record.last = targetState.pick(after, targetState.ALL)
+    keep(target, ending)
     if record.touched.contentSize and target.resizing then
       endings.finish(current, record)
       local waiting: Waiting = { record = record, records = recorded(current, record), settled = {}, elapsed = 0 }

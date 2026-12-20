@@ -106,6 +106,7 @@ type PanelMethods = {
   read setHighlighted: (vocabulary.Surface, boolean) -> (),
   read setPose: (vocabulary.Surface, Mat4) -> (),
   read setSize: (vocabulary.Surface, number?, number?) -> (),
+  read setCurvature: (vocabulary.Surface, vocabulary.Curvature, boolean) -> (),
   read setContentSize: ((vocabulary.Surface, number, number, number?) -> ())?,
   read contentLimits: ((vocabulary.Surface) -> vocabulary.ContentLimits)?,
   read abandonResize: ((vocabulary.Surface) -> ())?,
@@ -154,6 +155,29 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   local curve = checkCurve(if settings.curve == nil then 0 else settings.curve, 4)
   local curveAxis = checkAxis(if settings.curveAxis == nil then 0 else settings.curveAxis, 4)
   local created: State
+
+  -- A commit notifies even when the value is unchanged; a preview of the same value does nothing.
+  local function bend(curve: number, axis: number?, commit: boolean): boolean
+    local value = checkCurve(curve, 3)
+    local angle = if axis == nil then created.curveAxis else checkAxis(axis, 3)
+    if created.dead then
+      return false
+    end
+    local changed = created.curve ~= value or created.curveAxis ~= angle
+    if not changed and not commit then
+      return false
+    end
+    created.curve, created.curveAxis = value, angle
+    -- The next update re-decides whether the layer or the scene draws the curve.
+    if created.claim then
+      layer.release(created)
+    end
+    if commit then
+      host.curveChanged(created)
+    end
+    return true
+  end
+
   local exposed: PanelMethods = {
     attachFrame = function(
       _self: vocabulary.Surface,
@@ -172,6 +196,10 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     end,
     setSize = function(_self: vocabulary.Surface, width: number?, height: number?)
       content.resize(created, width, height)
+    end,
+    -- The interaction service bends a panel through this, so a session previews the curve and its commit saves it.
+    setCurvature = function(_self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean)
+      bend(curvature.curve, curvature.axis, commit)
     end,
     -- A monitor mirror's content size is fixed, so it scales and does not resize.
     setContentSize = if source.kind == 'window'
@@ -273,25 +301,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       return true
     end,
     setCurve = function(_self: Panel, curve: number, axis: number?, commit: boolean?): boolean
-      local value = checkCurve(curve, 2)
-      local angle = if axis == nil then created.curveAxis else checkAxis(axis, 2)
-      if created.dead then
-        return false
-      end
-      local changed = created.curve ~= value or created.curveAxis ~= angle
-      -- A commit notifies even when the value is unchanged; a preview of the same value does nothing.
-      if not changed and commit ~= true then
-        return false
-      end
-      created.curve, created.curveAxis = value, angle
-      -- The next update re-decides whether the layer or the scene draws the curve.
-      if created.claim then
-        layer.release(created)
-      end
-      if commit == true then
-        host.curveChanged(created)
-      end
-      return true
+      return bend(curve, axis, commit == true)
     end,
     setTransformLocked = function(_self: Panel, caller: Owner, locked: boolean): boolean
       if type(locked) ~= 'boolean' then

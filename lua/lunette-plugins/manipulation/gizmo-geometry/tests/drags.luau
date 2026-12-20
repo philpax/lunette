@@ -205,7 +205,7 @@ test("each handle's constraint keeps a free proposal on its degree of freedom an
     pose = lovr.math.newMat4():translate(0.3, 0.2, -0.7):rotate(0.5, 1, 1, 0),
     scale = 1.3,
     contentSize = { width = 10, height = 10 },
-    curvature = 1,
+    curvature = { curve = 1, axis = 0 },
   }
   local session = { start = START } :: any
   for _, which in gizmo.HANDLES do

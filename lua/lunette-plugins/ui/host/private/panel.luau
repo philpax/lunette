@@ -322,6 +322,15 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       else function(_self: vocabulary.Surface): vocabulary.ContentLimits
         return CONTENT_LIMITS
       end,
+    -- A session previews a bend, and its commit reaches the properties listeners, as the Settings popup's commit did.
+    -- An attached panel takes its curve from its target, so it does not bend.
+    setCurvature = if record.presentation == 'attach'
+      then nil
+      else function(_self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean): ()
+        if not record.dead then
+          record.setCurve(record, curvature.curve, curvature.axis, commit)
+        end
+      end,
     resizing = false,
     triggerGrabs = function(_self: vocabulary.Surface, x: number, y: number): boolean
       return not record.dead and input.grabs(record, env, x, y)

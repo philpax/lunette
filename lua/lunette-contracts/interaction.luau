@@ -28,6 +28,7 @@ export type CancelReason = vocabulary.CancelReason
 export type InteractorKind = vocabulary.InteractorKind
 export type Component = vocabulary.Component
 export type ContentSize = vocabulary.ContentSize
+export type Curvature = vocabulary.Curvature
 export type TargetState = vocabulary.TargetState
 export type Target = vocabulary.Target
 export type SessionCancelReason = vocabulary.SessionCancelReason
@@ -197,7 +198,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 13 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 14 }
 
 interaction.capability = capability
 
