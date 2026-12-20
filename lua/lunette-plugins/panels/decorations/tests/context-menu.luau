@@ -1,7 +1,8 @@
 -- Covers a window titlebar's context menu: its menu control lists the window's actions, Face, Adjust, Undo, and Redo,
--- and runs them on the window; and the mouse's secondary button on the titlebar opens it, unless a modifier makes the
--- press another binding's.
+-- and runs them on the window; the mouse's secondary button on the titlebar opens it, unless a modifier or AltGr makes
+-- the press another binding's; and without a menu provider the secondary button opens nothing and passes on.
 local testing = require '@testing'
+local plugin = require '@lunette-plugin'
 local expect = testing.expect
 local uiHost = require '@lunette-contracts/ui-host'
 local panels = require '@lunette-contracts/panels'
@@ -23,9 +24,10 @@ type Environment = {
   interaction: testing.Observed<interaction.Service>,
 }
 
-local function boot(): Environment
+-- Boots the desktop's titlebars, with the menu provider unless `withoutMenu` holds.
+local function boot(withoutMenu: boolean?): Environment
   local native = testing.native()
-  local running = vrUi.boot({
+  local entries: { testing.Entry } = {
     'frame',
     'surfaces',
     'drops',
@@ -44,7 +46,11 @@ local function boot(): Environment
     'selection',
     'desktop/render',
     'desktop/decorations',
-  }, { native = native })
+  }
+  if withoutMenu then
+    table.remove(entries, assert(table.find(entries, 'menu')))
+  end
+  local running = vrUi.boot(entries, { native = native })
   local session = assert(running.session)
   local registry = session:observe(panels.capability)
   local panel = assert(registry.service):fromWindow(assert(registry.context), native.newWindow(7), {
@@ -132,11 +138,38 @@ test('the secondary mouse button on a titlebar opens its context menu, and not w
   expect.truthy(control.props.active, 'and the menu control shows it open')
   click(env, `{MENU}/control/face`)
   expect.equal(find(env, `{MENU}/popup`), nil, 'the menu control closes it again')
-  env.running.native.events.held.lgui = true
+  for _, key in { 'lgui', 'ralt' } :: { KeyCode } do
+    env.running.native.events.held[key] = true
+    secondary(env, mouse, `{WINDOW}:header/band/title`)
+    env.running.native.events.held[key] = nil
+    env.running:step()
+    expect.equal(find(env, `{MENU}/popup`), nil, `{key} makes the press another binding, so the menu stays shut`)
+  end
+  env.running:close()
+end)
+
+test('without a menu provider the secondary button on a titlebar opens nothing and passes on', function()
+  local env = boot(true)
+  local seen = 0
+  assert(env.running.session):use(plugin.consumer<<{}, {}>>({
+    name = 'testing/secondary-edges',
+    requires = { interaction.capability },
+    init = function(context: plugin.Context, _settings: {}): ()
+      local service: interaction.Service = context:require(interaction.capability)
+      service:onEdge(context, {
+        run = function(_pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge): ()
+          if edge.secondary then
+            seen += 1
+          end
+        end,
+      })
+    end,
+  }).definition)
+  local mouse = assert(env.interaction.service):newPointer(assert(env.interaction.context), { kind = 'mouse' })
   secondary(env, mouse, `{WINDOW}:header/band/title`)
-  env.running.native.events.held.lgui = nil
-  env.running:step()
-  expect.equal(find(env, `{MENU}/popup`), nil, 'a modifier makes the press another binding, so the menu stays shut')
+  expect.equal(seen, 1, 'the press is not consumed')
+  local control = find(env, `{MENU}/control`)
+  expect.truthy(control == nil or not control.props.active, 'and no menu opens')
   env.running:close()
 end)
 

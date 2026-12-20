@@ -7,6 +7,7 @@ local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
+local menuContract = require '@lunette-contracts/menu'
 local panels = require '@lunette-contracts/panels'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
@@ -20,8 +21,9 @@ export type Config = config.Config
 export type Settings = config.Settings
 
 -- The binding takes the secondary button without a modifier, so a modifier drag on the titlebar stays another
--- binding's, such as direct grab's rotate drag.
-local MODIFIER_KEYS: { KeyCode } = { 'lctrl', 'rctrl', 'lalt', 'lshift', 'rshift', 'lgui', 'rgui' }
+-- binding's, such as direct grab's rotate drag. AltGr counts as a modifier here, because a layout's third level is a
+-- chord the user is typing rather than a click.
+local MODIFIER_KEYS: { KeyCode } = { 'lctrl', 'rctrl', 'lalt', 'ralt', 'lshift', 'rshift', 'lgui', 'rgui' }
 
 local SPECS: { bindings.Spec } = {
   {
@@ -30,7 +32,16 @@ local SPECS: { bindings.Spec } = {
     context = 'always',
     keyboardMouse = {
       label = 'Secondary button on a titlebar',
-      inputs = { { kind = 'mouse', controls = { 'secondary' }, gestures = { 'tap' }, surfaces = { 'titlebar' } } },
+      -- The press opens the menu, as a desktop titlebar's does, so the binding takes every gesture that the press
+      -- begins.
+      inputs = {
+        {
+          kind = 'mouse',
+          controls = { 'secondary' },
+          gestures = { 'tap', 'hold', 'drag', 'double-tap' },
+          surfaces = { 'titlebar' },
+        },
+      },
     },
   },
 }
@@ -178,9 +189,11 @@ return plugin.consumer<<Config, Settings>> {
       end
       return false
     end
+    -- The binding runs only while a menu provider runs, so a press opens a menu that a provider lists, and without one
+    -- the press reaches the titlebar as any other press does.
     context:child(plugin.consumer<<{}, {}>>({
       name = 'desktop/decorations/context-menu',
-      requires = { interaction.capability },
+      requires = { interaction.capability, menuContract.capability },
       init = function(child: plugin.Context, _settings: {}): ()
         local service: interaction.Service = child:require(interaction.capability)
         service:onEdge(child, {
