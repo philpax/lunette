@@ -187,4 +187,4 @@ Default appearance renders every toolkit panel with the standard controls and th
 
 ## Pointer and panel appearance
 
-The [laser provider](../../lua/lunette-plugins/input/laser/README.md) configures pointer behavior. The [panels provider](../../lua/lunette-plugins/panels/service/README.md) configures window rendering. Their schemas define the options.
+The [laser provider](../../lua/lunette-plugins/input/laser/README.md) configures pointer behavior. Its `faceButtons` setting names the controller buttons that act as each hand's lower and upper face buttons, which the [bindings reference](bindings/README.md) names by role; the default suits Touch and Index controllers, and a controller without face buttons, such as a Vive wand, names other buttons there. The [panels provider](../../lua/lunette-plugins/panels/service/README.md) configures window rendering. Their schemas define the options.

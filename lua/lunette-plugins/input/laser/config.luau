@@ -66,6 +66,14 @@ local CONTROL = schema.enum<<DeviceButton>> {
 }
 local BUTTON = schema.enum<<lunette.PointerButton>> { 'left', 'right', 'middle', 'back', 'forward' }
 local MAPPING = schema.object { control = CONTROL, button = BUTTON }
+-- The profile buttons that act as each hand's lower and upper face buttons, which bindings name by role. A controller
+-- whose hands carry different labels, such as Touch, reports x and y on the left hand and a and b on the right; one
+-- labelled alike on both hands, such as Index, reports a and b on each. A profile without face buttons, such as Vive
+-- wands, names other buttons here.
+local FACE_BUTTONS = schema.object {
+  lower = schema.array(CONTROL, { minLength = 1 }),
+  upper = schema.array(CONTROL, { minLength = 1 }),
+}
 local STYLE = style.configuration
 local OVERLAY_BEAM = schema.enum<<visibility.Mode>> { 'engaged', 'always' }
 local NONNEGATIVE = schema.number { minimum = 0 }
@@ -77,6 +85,7 @@ type ConfigurationShape<R, D> = {
   aim: schema.Schema<schema.Input<typeof(aim.schema)>?, schema.Output<typeof(aim.schema)>>,
   triggerLock: schema.Schema<schema.Input<typeof(triggerLock.schema)>?, schema.Output<typeof(triggerLock.schema)>>,
   buttons: schema.Schema<{ schema.Input<typeof(MAPPING)> }?, { read [number]: schema.Output<typeof(MAPPING)> }>,
+  faceButtons: schema.Schema<schema.Input<typeof(FACE_BUTTONS)>?, schema.Output<typeof(FACE_BUTTONS)>>,
   overlayBeam: schema.Schema<visibility.Mode?, visibility.Mode>,
   fadeOut: schema.Schema<number?, number>,
   readInput: schema.Schema<R?, R>,
@@ -94,6 +103,7 @@ local function configuration<R, D>(
     aim = schema.default(aim.schema)(aim.schema.parse {}),
     triggerLock = schema.default(triggerLock.schema)(triggerLock.schema.parse {}),
     buttons = schema.default(schema.array(MAPPING)) { { control = 'trigger', button = 'left' } },
+    faceButtons = schema.default(FACE_BUTTONS) { lower = { 'x', 'a' }, upper = { 'y', 'b' } },
     -- Over another application's scene, 'engaged' draws a beam only while it hovers a surface, holds a grab, or holds
     -- a button, and 'always' draws it whenever its hand is tracked.
     overlayBeam = schema.default(OVERLAY_BEAM) 'engaged',

@@ -9,6 +9,7 @@ local interaction = require '@lunette-contracts/interaction'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 local config = require '@self/config'
 local cursor = require '@self/private/cursor'
 local buttons = require '@self/private/buttons'
@@ -105,6 +106,44 @@ local function drawCursor(pass: Pass, position: vector, radius: number, color: t
 end
 
 local function init(context: plugin.Context, settings: Settings): ()
+  -- Registered at activation, before any mouse input, so the bindings exist without a mouse. The interaction service
+  -- delivers presses and the wheel to the content under the cursor.
+  local bound = registrations.connect(context, 'desktop/mouse-pointer/bindings', {
+    {
+      name = 'press',
+      description = 'Presses the left, right, or middle button on the content under the cursor.',
+      context = 'always',
+      keyboardMouse = {
+        label = 'Primary, secondary, or middle button on content',
+        inputs = {
+          {
+            kind = 'mouse',
+            controls = { 'primary', 'secondary', 'middle' },
+            gestures = { 'tap', 'drag' },
+            surfaces = { 'content' },
+          },
+        },
+      },
+    },
+    {
+      name = 'scroll',
+      description = 'Scrolls the content under the cursor.',
+      context = 'always',
+      keyboardMouse = {
+        label = 'Wheel on content',
+        inputs = { { kind = 'mouse', controls = { 'wheel' }, surfaces = { 'content' } } },
+      },
+    },
+    {
+      name = 'clear-focus',
+      description = 'Ends the keyboard focus that a mouse click gave a window.',
+      context = 'always',
+      keyboardMouse = {
+        label = 'Primary click on empty space',
+        inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
+      },
+    },
+  })
   local frameService: frame.Service = context:require(frame.capability)
   local surfaceService: surfaces.Service = context:require(surfaces.capability)
   local themes = context:require(theme.capability)
@@ -148,7 +187,13 @@ local function init(context: plugin.Context, settings: Settings): ()
         -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going
         -- to the window that was clicked last.
         local current = mouse
-        if button == 'left' and current and not current.pointer.dead and current.pointer.hovered == nil then
+        if
+          button == 'left'
+          and current
+          and not current.pointer.dead
+          and current.pointer.hovered == nil
+          and bound:applies('clear-focus', 'keyboardMouse')
+        then
           current.pointer:focus(nil)
         end
       elseif event.kind == 'release' then

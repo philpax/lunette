@@ -33,9 +33,89 @@ local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local bindings = require '@lunette-contracts/bindings'
+local laser = require '@lunette-contracts/laser'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 export type Config = config.Config
 export type Settings = config.Settings
+
+-- Traversal's controller inputs apply only while the hand's ray points at no surface.
+local function traversalInputs(traversing: boolean, label: string, input: bindings.ControllerInput): bindings.Inputs?
+  return if traversing then { label = label, inputs = { input } } else nil
+end
+
+-- The bindings the host acts on. Its focus route receives the traversal keys, and it reads the controllers itself.
+local function bindingSpecs(settings: Settings): { bindings.Spec }
+  local traversing = settings.controllerTraversal
+  local specs: { bindings.Spec } = {
+    {
+      name = 'activate',
+      description = 'Activates or engages the focused control.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Enter, Space, or keypad Enter',
+        inputs = { { kind = 'key', controls = { 'return', 'space', 'kpenter' } } },
+      },
+      controllers = traversalInputs(
+        traversing,
+        'Lower face button',
+        { kind = 'controller', controls = { 'lower-face' }, surfaces = { 'empty' } }
+      ),
+    },
+    {
+      name = 'dismiss',
+      description = 'Releases an engaged control, closes the innermost overlay, or clears focus.',
+      context = 'focused-control',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' } } } },
+      controllers = traversalInputs(
+        traversing,
+        'Upper face button',
+        { kind = 'controller', controls = { 'upper-face' }, surfaces = { 'empty' } }
+      ),
+    },
+    {
+      name = 'move-focus',
+      description = 'Moves focus to the nearest control in a direction.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Arrow keys',
+        inputs = { { kind = 'key', controls = { 'up', 'down', 'left', 'right' } } },
+      },
+      controllers = traversalInputs(traversing, 'Thumbstick in a direction', {
+        kind = 'controller',
+        controls = { 'thumbstick-up', 'thumbstick-down', 'thumbstick-left', 'thumbstick-right' },
+        surfaces = { 'empty' },
+      }),
+    },
+    {
+      name = 'next-control',
+      description = 'Moves focus to the next control, or to the previous one.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Tab, or Shift+Tab for the previous one',
+        inputs = {
+          { kind = 'key', controls = { 'tab' } },
+          { kind = 'key', controls = { 'tab' }, modifiers = { 'shift' } },
+        },
+      },
+    },
+  }
+  if settings.appearanceChord then
+    local appearance: bindings.Spec = {
+      name = 'default-appearance',
+      description = 'Switches default appearance on or off.',
+      context = 'always',
+      controllers = {
+        label = `Hold both thumbstick presses for {bindings.DEFAULT_APPEARANCE_HOLD} seconds`,
+        inputs = { bindings.DEFAULT_APPEARANCE },
+      },
+      recovery = true,
+    }
+    table.insert(specs, 1, appearance)
+  end
+  return specs
+end
 
 type Live = {
   record: records.Panel,
@@ -62,6 +142,17 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   local recordsOf: { [uiHost.Panel]: records.Panel } = setmetatable({}, { __mode = 'k' }) :: any
   local reportedMissing: { [string]: boolean } = {}
   local held = chord.new()
+  local bound = registrations.connect(context, 'ui-host/bindings', bindingSpecs(settings))
+  local laserService = plugin.connectOptional(context, 'ui-host/laser', laser.capability)
+  local controllers: traversal.Controllers = {
+    face = function(hand: 'left' | 'right', role: 'lower' | 'upper'): boolean
+      local connection = laserService()
+      return connection ~= nil and connection.service:faceButton(hand, role)
+    end,
+    applies = function(binding: string): boolean
+      return bound:applies(binding, 'controllers')
+    end,
+  }
   local panelAdded = listeners.new<<(uiHost.Panel, uiHost.PanelOptions) -> ()>>(context)
   local propertiesChanged = listeners.new<<(uiHost.Panel) -> ()>>(context)
   local resources: renderer.Resources? = nil
@@ -330,12 +421,13 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       for _, record in faded do
         panels.destroy(provider, record)
       end
+      bound:hold('focused-control', traversal.active(traverse) ~= nil)
       if settings.controllerTraversal then
-        traversal.controllers(traverse, input.pointing(router))
+        traversal.controllers(traverse, input.pointing(router), controllers)
       end
       if settings.appearanceChord then
         local left, right = chord.read()
-        if chord.step(held, left, right, dt) then
+        if chord.step(held, left, right, dt) and bound:applies('default-appearance', 'controllers') then
           setDefaultAppearance(not kinds.defaultAppearance)
         end
       end

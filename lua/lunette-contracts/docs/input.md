@@ -37,7 +37,7 @@ Physical key and text events, from the desktop window and from host input captur
 
 The native capture toggle is outside this order. The native layer recognises it before Lua dispatch, as [host desktop](../../../docs/development/native/host-desktop.md#activation-and-release) states.
 
-The passthrough binding makes the broker forward the next chord or mouse gesture unchanged, even when a plugin binds it. A chord that both lunette and a nested window manager in a monitor mirror bind therefore still reaches the nested window manager. The [bindings reference](../../../docs/users/bindings/README.md) names the lunette modifier and the passthrough binding, and [Key routing](../../../docs/development/ui/manipulation.md#key-routing) records the reasons for this order.
+The passthrough binding makes the broker forward the next chord or mouse gesture unchanged, even when a plugin binds it. No modifier is withheld until that chord or gesture comes, and no mouse and keyboard binding applies while the forwarded mouse gesture lasts, so the mouse pointer delivers it to the content under the cursor with the modifiers held. A chord that both lunette and a nested window manager in a monitor mirror bind therefore still reaches the nested window manager. The [bindings reference](../../../docs/users/bindings/README.md) names the lunette modifier and the passthrough binding, and [Key routing](../../../docs/development/ui/manipulation.md#key-routing) records the reasons for this order.
 
 ## Surface pointer delivery
 

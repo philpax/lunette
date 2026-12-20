@@ -1,0 +1,81 @@
+-- Covers the bindings that the shipped desktop registers at activation, before any input device is used.
+local testing = require '@testing'
+local expect = testing.expect
+local desktop = require '@lunette-desktop'
+local bindings = require '@lunette-contracts/bindings'
+
+local test = testing.suite()
+
+-- The labels of the shipped defaults, by binding id: mouse and keyboard, controllers, and hands.
+local LABELS: { [string]: { string } } = {
+  ['bindings.modifier'] = { 'Super', 'None', 'None' },
+  ['bindings.passthrough'] = { 'Super+Escape', 'None', 'None' },
+  ['desktop/actions.hide-panels'] = { 'None', "Double-tap the left hand's upper face button", 'None' },
+  ['desktop/grab.depth-axis'] = { 'Wheel', 'Thumbstick up and down', 'None' },
+  ['desktop/grab.grab'] = { 'None', 'Grip on a grabbable surface', 'None' },
+  ['desktop/grab.titlebar-grab'] = {
+    'Primary drag on a titlebar outside its buttons',
+    'Trigger on a titlebar outside its buttons',
+    'None',
+  },
+  ['desktop/grab.two-handed-scale'] = { 'None', 'Grip the same panel with the other controller', 'None' },
+  ['desktop/menu.open-list'] = { 'Super+Space', 'None', 'None' },
+  ['desktop/mouse-pointer.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },
+  ['desktop/mouse-pointer.press'] = { 'Primary, secondary, or middle button on content', 'None', 'None' },
+  ['desktop/mouse-pointer.scroll'] = { 'Wheel on content', 'None', 'None' },
+  ['desktop/simulator.descend'] = { 'E, with no modifier held other than Shift or Ctrl', 'None', 'None' },
+  ['desktop/simulator.faster'] = { 'Hold Shift', 'None', 'None' },
+  ['desktop/simulator.look'] = {
+    'Secondary drag in the desktop window while the cursor points at no surface',
+    'None',
+    'None',
+  },
+  ['desktop/simulator.move'] = {
+    'W, A, S, and D, or the arrow keys, with no modifier held other than Shift or Ctrl',
+    'None',
+    'None',
+  },
+  ['desktop/simulator.rise'] = { 'Q, with no modifier held other than Shift or Ctrl', 'None', 'None' },
+  ['desktop/simulator.slower'] = { 'Hold Ctrl', 'None', 'None' },
+  ['laser.press'] = { 'None', 'Trigger on content', 'None' },
+  ['laser.scroll'] = { 'None', 'Thumbstick on content', 'None' },
+  ['ui-host.activate'] = { 'Enter, Space, or keypad Enter', 'Lower face button', 'None' },
+  ['ui-host.default-appearance'] = { 'None', 'Hold both thumbstick presses for 1.5 seconds', 'None' },
+  ['ui-host.dismiss'] = { 'Escape', 'Upper face button', 'None' },
+  ['ui-host.move-focus'] = { 'Arrow keys', 'Thumbstick in a direction', 'None' },
+  ['ui-host.next-control'] = { 'Tab, or Shift+Tab for the previous one', 'None', 'None' },
+}
+
+local function label(described: bindings.Described?): string
+  return if described then described.label else 'None'
+end
+
+test('the shipped desktop registers its default bindings at activation, and none is refused', function()
+  local session = testing.boot(desktop.compose())
+  local service = assert(session:observe(bindings.capability).service)
+  local seen: { [string]: boolean } = {}
+  for _, listed in service:list().bindings do
+    expect.equal(listed.refused, nil, listed.id .. ' is accepted')
+    local wanted = LABELS[listed.id]
+    expect.truthy(wanted, listed.id .. ' is a shipped binding')
+    expect.equal(
+      table.concat({ label(listed.keyboardMouse), label(listed.controllers), label(listed.hands) }, ' | '),
+      table.concat(wanted, ' | '),
+      'the inputs of ' .. listed.id
+    )
+    seen[listed.id] = true
+  end
+  for id in LABELS do
+    expect.truthy(seen[id], id .. ' is registered')
+  end
+  local reserved = false
+  for _, listed in service:list().bindings do
+    if listed.id == 'ui-host.default-appearance' then
+      reserved = listed.reserved == 'every-context'
+    end
+  end
+  expect.truthy(reserved, 'the default appearance binding holds its reservation in every context')
+  session:close()
+end)
+
+return test

@@ -249,17 +249,30 @@ local DIRECTION_CODES: { [string]: number } = {
   right = keys.CODES.right,
 }
 
+-- What controller traversal reads beside the thumbstick: each hand's face buttons by role, through the laser's
+-- mapping, and whether each traversal binding applies.
+export type Controllers = {
+  read face: (hand: 'left' | 'right', role: 'lower' | 'upper') -> boolean,
+  read applies: (binding: string) -> boolean,
+}
+
+-- The face-button role that activates and the one that dismisses, with the binding each belongs to.
+local FACES: { { role: 'lower' | 'upper', code: number, binding: string } } = {
+  { role = 'lower', code = keys.CODES.enter, binding = 'activate' },
+  { role = 'upper', code = keys.CODES.escape, binding = 'dismiss' },
+}
+
 -- Reads each controller's thumbstick and face buttons. They traverse only while a host panel holds session focus
 -- and no ray points at a host panel, so they do not take the thumbstick from scrolling or the session.
-function traversal.controllers(state: Traversal, pointing: boolean): ()
+function traversal.controllers(state: Traversal, pointing: boolean, controllers: Controllers): ()
   local headset = lovr.headset
   if not headset or not headset.getAxis or not headset.isDown then
     return
   end
   local active = traversal.active(state)
-  local hands: { 'hand/left' | 'hand/right' } = { 'hand/left', 'hand/right' }
+  local hands: { 'left' | 'right' } = { 'left', 'right' }
   for _, hand in hands do
-    local device = hand
+    local device: Device = if hand == 'left' then 'hand/left' else 'hand/right'
     local buttons = state.buttons[hand] or {}
     state.buttons[hand] = buttons
     local tracked = headset.isTracked(device)
@@ -271,19 +284,18 @@ function traversal.controllers(state: Traversal, pointing: boolean): ()
     local previous = state.stick[hand]
     if direction and direction ~= previous then
       state.stick[hand] = direction
-      if active and not pointing then
+      if active and not pointing and controllers.applies 'move-focus' then
         traversal.key(state, DIRECTION_CODES[direction], 'controller')
       end
     elseif not direction and math.max(math.abs(x or 0), math.abs(y or 0)) < STICK_RELEASE then
       state.stick[hand] = nil
     end
-    local faces: { [string]: number } = { a = keys.CODES.enter, b = keys.CODES.escape }
-    for button, code in faces do
-      local down = tracked and headset.isDown(device, button :: any) == true
-      if down and not buttons[button] and active and not pointing then
-        traversal.key(state, code, 'controller')
+    for _, face in FACES do
+      local down = tracked and controllers.face(hand, face.role)
+      if down and not buttons[face.role] and active and not pointing and controllers.applies(face.binding) then
+        traversal.key(state, face.code, 'controller')
       end
-      buttons[button] = down
+      buttons[face.role] = down
     end
   end
 end

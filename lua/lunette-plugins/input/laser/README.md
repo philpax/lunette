@@ -6,6 +6,8 @@ The pipeline does not delay buttons or grabs. Trigger lock stabilizes a hit duri
 
 Over another application's scene, a beam draws only while it hovers a surface, holds a grab, or holds a button, and fades out when it stops; `overlayBeam = 'always'` keeps idle beams. A hidden beam still aims, so it appears as soon as it reaches content. On OpenXR, its input also reaches the application beneath, as every overlay input does.
 
+Bindings name a controller's face buttons by role. The `faceButtons` option names the profile buttons that act as each hand's lower and upper face button; the default covers Touch, which labels the left hand x and y and the right hand a and b, and Index, which labels both a and b. A profile without face buttons, such as Vive wands, names other buttons. The service answers whether a hand's face button of a role is down, which UI traversal and the hide panels binding read. A button mapping that names a face button without a role stops the laser from starting, because no binding could name it. The laser registers its press and scroll bindings, whose controls follow the button mappings.
+
 Each hand creates its own seat unless an attachment supplies one. Both hands must name the same seat to share keyboard and pointer authority. Replacing the draw callback also replaces drag-icon drawing.
 
 [Options](config.luau) · [Contract](../../../lunette-contracts/laser.luau) · [Bindings](../../../../docs/users/bindings/laser.md) · [Desktop consumer](../hand-pointers/README.md)

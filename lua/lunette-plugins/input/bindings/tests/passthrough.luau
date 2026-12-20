@@ -1,0 +1,56 @@
+-- Covers the passthrough binding, which forwards the next chord or mouse gesture unchanged.
+local testing = require '@testing'
+local expect = testing.expect
+local fixture = require './support/fixture'
+
+local test = testing.suite()
+
+test('the passthrough binding forwards the next chord unchanged even when lunette binds it', function()
+  local env = fixture.start()
+  fixture.down(env, 'lgui')
+  fixture.down(env, 'escape')
+  expect.equal(fixture.joined(env), '', 'the passthrough chord is consumed whole')
+  fixture.up(env, 'escape')
+  fixture.down(env, 'g')
+  fixture.again(env, 'g')
+  expect.equal(fixture.joined(env), 'g g', 'the bound chord and its repeat reach delivery')
+  expect.equal(#env.ran, 0, 'the chord did not run')
+  fixture.up(env, 'g')
+  fixture.down(env, 'g')
+  expect.equal(table.concat(env.ran, ' '), 'g', 'only the next chord passes')
+  env.session:close()
+end)
+
+test('a modifier is not withheld while the passthrough binding waits for its chord', function()
+  local env = fixture.start()
+  fixture.down(env, 'lgui')
+  fixture.down(env, 'escape')
+  fixture.up(env, 'escape')
+  fixture.up(env, 'lgui')
+  fixture.update(env)
+  fixture.down(env, 'lgui')
+  fixture.down(env, 'lshift')
+  fixture.down(env, 'z')
+  expect.equal(fixture.joined(env), 'lgui lshift z', 'the whole chord in its original order')
+  expect.equal(#env.ran, 0, 'the chord did not run')
+  env.session:close()
+end)
+
+test('the passthrough binding forwards the next mouse gesture, during which no mouse binding applies', function()
+  local env = fixture.start()
+  expect.truthy(env.set:applies('gesture', 'keyboardMouse'), 'the gesture applies')
+  fixture.down(env, 'lgui')
+  fixture.down(env, 'escape')
+  fixture.up(env, 'escape')
+  lovr.mousepressed(10, 10, 1)
+  expect.falsy(env.set:applies('gesture', 'keyboardMouse'), 'a passed gesture belongs to the application')
+  lovr.mousereleased(10, 10, 1)
+  expect.truthy(env.set:applies('gesture', 'keyboardMouse'), 'the gesture ended')
+  fixture.up(env, 'lgui')
+  fixture.update(env)
+  fixture.down(env, 'lgui')
+  expect.equal(fixture.joined(env), '', 'the next modifier is withheld again')
+  env.session:close()
+end)
+
+return test

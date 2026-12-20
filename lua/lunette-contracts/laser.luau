@@ -10,6 +10,8 @@ local laser = {}
 
 export type Owner = plugin.Owner
 export type Hand = 'left' | 'right'
+-- A face-button role, which the laser's configuration maps to the buttons of a controller profile.
+export type FaceButton = 'lower' | 'upper'
 export type Input = interaction.Input
 export type Surface = vocabulary.Surface
 export type PointerEvent = vocabulary.PointerEvent
@@ -81,11 +83,14 @@ export type Service = {
   read attach: (Service, Owner, Options?) -> { Laser },
   read update: (Service, { read [number]: Surface }) -> (),
   read draw: (Service, Pass) -> (),
+  -- Whether the hand's face button of the role is down now, through the configured profile buttons. Tracking is not
+  -- consulted, so a hold that spans a tracking loss stays one hold.
+  read faceButton: (Service, Hand, FaceButton) -> boolean,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 3 }
+local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 4 }
 
 laser.capability = capability
 

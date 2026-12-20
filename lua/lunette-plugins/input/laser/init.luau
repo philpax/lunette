@@ -16,6 +16,8 @@ local style = require '@self/private/style'
 local dragIcon = require '@self/private/drag-icon'
 local visibility = require '@self/private/visibility'
 local clientPixels = require '@lunette-plugins/graphics/client-pixels'
+local bindings = require '@lunette-contracts/bindings'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 export type Service = contracts.Service
 export type Owner = contracts.Owner
@@ -37,6 +39,53 @@ export type Config = config.Config
 export type Beam = config.Beam
 
 local HANDS: { Hand } = { 'left', 'right' }
+
+-- The press and scroll bindings, whose controls follow the button mappings. Every mapped button presses its pointer
+-- button, and a face button must have a role so that a binding can name it.
+local function bindingSpecs(settings: Settings): { bindings.Spec }
+  local controls: { bindings.ControllerControl } = {}
+  for index, mapping in settings.buttons do
+    local control = input.bindingControl(mapping.control, settings.faceButtons)
+    if not control then
+      error(`laser: buttons[{index}] maps the face button {mapping.control}, which faceButtons gives no role`, 0)
+    end
+    if not table.find(controls, control) then
+      controls[#controls + 1] = control
+    end
+  end
+  local specs: { bindings.Spec } = {}
+  if #controls > 0 then
+    local press: bindings.Spec = {
+      name = 'press',
+      description = 'Presses the primary button on the content under the ray, and drags while held.',
+      context = 'always',
+      controllers = {
+        inputs = {
+          { kind = 'controller', controls = controls, gestures = { 'tap', 'drag' }, surfaces = { 'content' } },
+        },
+      },
+    }
+    table.insert(specs, press)
+  end
+  local scroll: bindings.Spec = {
+    name = 'scroll',
+    description = 'Scrolls the content under the ray.',
+    context = 'always',
+    controllers = {
+      label = 'Thumbstick on content',
+      inputs = {
+        {
+          kind = 'controller',
+          controls = { 'thumbstick-up', 'thumbstick-down', 'thumbstick-left', 'thumbstick-right' },
+          gestures = { 'hold' },
+          surfaces = { 'content' },
+        },
+      },
+    },
+  }
+  table.insert(specs, scroll)
+  return specs
+end
 
 type MutableLaser = {
   owner: Owner,
@@ -439,7 +488,25 @@ local function build(context: plugin.Context, settings: Settings): Service
         target:draw(pass)
       end
     end,
+    faceButton = function(_self: Service, hand: Hand, role: contracts.FaceButton): boolean
+      if hand ~= 'left' and hand ~= 'right' then
+        error('laser faceButton: the hand is left or right, not ' .. tostring(hand), 2)
+      end
+      if role ~= 'lower' and role ~= 'upper' then
+        error('laser faceButton: the role is lower or upper, not ' .. tostring(role), 2)
+      end
+      local headset = lovr.headset
+      if not headset then
+        return false
+      end
+      return input.faceButton(
+        headset,
+        hand,
+        if role == 'lower' then settings.faceButtons.lower else settings.faceButtons.upper
+      )
+    end,
   }
+  registrations.connect(context, 'laser/bindings', bindingSpecs(settings))
   refreshStyle()
   return service
 end

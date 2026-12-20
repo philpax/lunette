@@ -1,3 +1,4 @@
+-- Covers the broker's execution of bound key chords during the frame provider's binding phase.
 local testing = require '@testing'
 local expect = testing.expect
 local plugin = require '@lunette-plugin'
@@ -15,6 +16,7 @@ type Environment = {
   hotkeys: adapter.Instance<{}>?,
   owner: plugin.Context?,
   bindings: bindingsContract.Service?,
+  twin: bindingsContract.Registration?,
 }
 
 local function start(): Environment
@@ -28,15 +30,30 @@ local function start(): Environment
       env.owner = context
       env.bindings = context:require(bindingsContract.capability)
       env.bindings:register(context, {
-        chord = { key = 'backspace', modifiers = { 'alt', 'control' } },
+        name = 'erase',
+        description = 'Records the press.',
+        context = 'always',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'backspace' }, modifiers = { 'alt', 'control' } } } },
         run = function(press: bindingsContract.Press)
           env.ran[#env.ran + 1] = press
         end,
       })
       env.bindings:register(context, {
-        chord = { key = 'f9' },
+        name = 'fail',
+        description = 'Raises.',
+        context = 'always',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'f9' } } } },
         run = function()
           error 'binding failure'
+        end,
+      })
+      env.twin = env.bindings:register(context, {
+        name = 'twin',
+        description = 'Takes the erase chord a second time.',
+        context = 'always',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'backspace' }, modifiers = { 'control', 'alt' } } } },
+        run = function()
+          error 'the refused twin ran'
         end,
       })
     end,
@@ -96,17 +113,14 @@ test('a chord matches the modifiers the host event reports, as delivery sees the
   env.session:close()
 end)
 
-test('a chord is bound once, whatever order its modifiers are written in, and ends with its owner', function()
+test('a chord bound twice runs only the first binding, and ends with its owner', function()
   local env = start()
-  expect.raises(function()
-    env.bindings:register(env.owner, {
-      chord = { key = 'backspace', modifiers = { 'control', 'alt' } },
-      run = function() end,
-    })
-  end, 'already registered', 'the second registration')
+  expect.falsy(assert(env.twin):accepted(), 'the second binding of the chord is refused')
+  press(env, 'backspace', { 'lctrl', 'lalt' })
+  expect.equal(#env.ran, 1, 'the first binding ran')
   env.hotkeys:disable()
   press(env, 'backspace', { 'lctrl', 'lalt' })
-  expect.equal(#env.ran, 0, 'the runs of the binding')
+  expect.equal(#env.ran, 1, 'the runs of the binding')
   expect.equal(#env.delivered, 1, 'the press reaches delivery')
   env.session:close()
 end)

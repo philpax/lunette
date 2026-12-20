@@ -3,6 +3,7 @@
 local lunette = require '@lunette'
 local contracts = require '@lunette-contracts/laser'
 local interaction = require '@lunette-contracts/interaction'
+local bindings = require '@lunette-contracts/bindings'
 
 local input = {}
 
@@ -76,6 +77,60 @@ function input.fromHeadset(hand: Hand, headset: HeadsetModule, mappings: { read 
     scrollY = scrollY or 0,
     dt = headset.getDeltaTime(),
   }
+end
+
+-- The profile buttons that act as each face-button role.
+export type FaceButtons = {
+  read lower: { read [number]: DeviceButton },
+  read upper: { read [number]: DeviceButton },
+}
+
+-- Whether any of a face-button role's profile buttons is down on the hand's controller. Tracking is not consulted, so
+-- a hold that spans a tracking loss stays one hold.
+function input.faceButton(headset: HeadsetModule, hand: Hand, buttons: { read [number]: DeviceButton }): boolean
+  local controller = controllers[hand]
+  for index = 1, #buttons do
+    if headset.isDown(controller, buttons[index]) then
+      return true
+    end
+  end
+  return false
+end
+
+local CONTROLS: { [string]: bindings.ControllerControl } = {
+  trigger = 'trigger',
+  thumbstick = 'thumbstick-press',
+  thumbrest = 'thumbrest',
+  thumbtap = 'thumbtap',
+  touchpad = 'touchpad',
+  grip = 'grip',
+  menu = 'menu',
+  dpup = 'dpad-up',
+  dpdown = 'dpad-down',
+  dpleft = 'dpad-left',
+  dpright = 'dpad-right',
+  shoulder = 'shoulder',
+  nib = 'nib',
+}
+
+-- The control a binding names for a profile button: its face-button role where the face buttons name it, or the
+-- button itself. A face button that neither role names has no binding control, and answers nil.
+local function names(buttons: { read [number]: DeviceButton }, button: DeviceButton): boolean
+  for index = 1, #buttons do
+    if buttons[index] == button then
+      return true
+    end
+  end
+  return false
+end
+
+function input.bindingControl(button: DeviceButton, faces: FaceButtons): bindings.ControllerControl?
+  if names(faces.lower, button) then
+    return 'lower-face'
+  elseif names(faces.upper, button) then
+    return 'upper-face'
+  end
+  return CONTROLS[button]
 end
 
 input.devices = devices
