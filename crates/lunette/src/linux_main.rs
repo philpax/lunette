@@ -250,6 +250,7 @@ pub(super) fn run() -> ExitCode {
         mirrors,
         sinks,
         audio,
+        Rc::new(lunette::capture::NoCapture::new(Vec::new())),
     );
     boot::run(
         SessionPaths {

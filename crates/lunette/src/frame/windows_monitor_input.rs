@@ -18,6 +18,8 @@ use crate::{lua::monitor_input::MonitorInput, mirrors::WindowsMirrors};
 pub(super) struct MonitorSeat {
     pub(super) pointers: HashMap<SeatId, (MonitorKey, PanelPoint)>,
     pub(super) drag: Option<(SeatId, MonitorKey, WindowId)>,
+    /// The fraction of a mickey relative motion has not yet sent.
+    pub(super) relative_residue: (f64, f64),
     pub(super) focus: Option<(SeatId, MonitorKey, WindowId)>,
 }
 
@@ -126,6 +128,18 @@ impl DesktopInput {
                         .is_none()
                 {
                     self.release_buttons();
+                }
+            }
+            MonitorInput::Relative(delta) => {
+                // `SendInput` takes whole mickeys; the fraction carries into later motion.
+                let dx = self.monitor.relative_residue.0 + delta.dx;
+                let dy = self.monitor.relative_residue.1 + delta.dy;
+                let (whole_x, whole_y) = (dx.trunc(), dy.trunc());
+                self.monitor.relative_residue = (dx - whole_x, dy - whole_y);
+                if (whole_x != 0.0 || whole_y != 0.0)
+                    && let Err(error) = windows::relative_motion(whole_x as i32, whole_y as i32)
+                {
+                    tracing::debug!(%error, "relative motion could not be sent to Windows");
                 }
             }
             MonitorInput::Button(button, pressed) => {

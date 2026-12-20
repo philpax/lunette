@@ -11,6 +11,10 @@ export type UpdatePhase = 'input' | 'scene' | 'pointing' | 'overlay'
 export type DrawPhase = UpdatePhase | 'feedback'
 export type InputPhase = 'binding' | 'delivery'
 
+-- Where a key, text, or mouse event came from: the desktop window while it has input, or host input capture while
+-- capture is active. Both pass through the same phases and handlers.
+export type InputSource = 'window' | 'capture'
+
 -- IDs increase within one provider activation, not across replacements.
 -- Each update opens a batch before update handlers; the first key or text callback opens one if none exists.
 -- Key and text callbacks between update boundaries share the batch.
@@ -37,14 +41,17 @@ export type HostKeyEvent = {
   read modifiers: { read [number]: lunette.ModifierName },
   -- Nil means the backend cannot report modifiers at the host event boundary.
   read physicalModifiers: keys.PhysicalModifiers?,
+  read source: InputSource,
 }
 
--- What lovr.textinput reports: the text, its first code point, and the modifiers held now.
+-- What lovr.textinput reports: the text, its first code point, and the modifiers held now. Captured text comes from
+-- the session keymap, because captured keys pass through no host input method.
 export type HostTextEvent = {
   read batch: number,
   read text: string,
   read code: number,
   read modifiers: { read [number]: lunette.ModifierName },
+  read source: InputSource,
 }
 
 export type UpdateHandler = {
@@ -75,14 +82,16 @@ export type TextHandler = {
   read run: (HostTextEvent) -> boolean?,
 }
 
--- What LÖVR's mouse callbacks report while its desktop window has input. Positions and movement are window pixels with
--- y downward, and `button` is LÖVR's number: 1 is primary, 2 secondary, and 3 middle. Wheel deltas are positive
--- rightward and upward.
+-- What LÖVR's mouse callbacks report. From the desktop window, positions and movement are window pixels with y
+-- downward. From host input capture, movement is the mouse's relative motion in device units with y downward, and the
+-- position is that motion summed since capture started, which no window bounds. `button` is LÖVR's number: 1 is
+-- primary, 2 secondary, 3 middle, and captured side buttons follow from 4. Wheel deltas are detents, positive rightward
+-- and upward.
 export type HostMouseEvent =
-  { read kind: 'move', read x: number, read y: number, read dx: number, read dy: number }
-  | { read kind: 'press', read x: number, read y: number, read button: number }
-  | { read kind: 'release', read x: number, read y: number, read button: number }
-  | { read kind: 'wheel', read dx: number, read dy: number }
+  { read kind: 'move', read x: number, read y: number, read dx: number, read dy: number, read source: InputSource }
+  | { read kind: 'press', read x: number, read y: number, read button: number, read source: InputSource }
+  | { read kind: 'release', read x: number, read y: number, read button: number, read source: InputSource }
+  | { read kind: 'wheel', read dx: number, read dy: number, read source: InputSource }
 
 -- Mouse handlers run in registration order and cannot consume an event.
 export type MouseHandler = {
@@ -135,6 +144,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 5 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 6 }
 
 return frame

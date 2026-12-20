@@ -157,6 +157,7 @@ fn run_session(arguments: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Rc::clone(&mirrors) as _,
         Rc::new(NoHostSinks),
         Rc::new(audio),
+        Rc::new(lunette::capture::NoCapture::new(Vec::new())),
     );
     let control_setting = env::var_os("LUNETTE_CONTROL");
     let switch = ControlSwitch::from_setting(

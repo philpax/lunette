@@ -43,7 +43,7 @@
 use std::rc::Rc;
 
 use lunette_capture::{
-    hid::{PanelPoint, WheelDelta},
+    hid::{PanelPoint, RelativeMotion, WheelDelta},
     monitor::MonitorKey,
 };
 use lunette_compositor::{
@@ -229,6 +229,17 @@ handle! {
         Ok(scroll(this, seat, dx, dy))
     }
 
+    /// Moves the host cursor by raw relative motion in device units, x rightward and y downward, which mirror passthrough sends so that an application locking the host pointer reads it. Only a host sink takes it, and a window sink answers false. Answers false as well when relative motion has no path to the host, which `lunette.relativeMotion()` explains.
+    method moveRelative(_lua, this, dx: f64, dy: f64) -> bool {
+        let delta = RelativeMotion::new(dx, dy).ok_or_else(|| {
+            mlua::Error::runtime("sink:moveRelative: the motion must be two finite numbers")
+        })?;
+        if !this.alive() {
+            return Ok(false);
+        }
+        Ok(move_relative(this, delta))
+    }
+
     /// Presses or releases an evdev keycode on the seat's keyboard.
     method key(_lua, this, key: u32, pressed: bool, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
@@ -298,6 +309,21 @@ fn pointer<T>(sink: &Sink<T>, seat: SeatId, position: PixelPoint) -> bool {
             #[cfg(not(windows))]
             sink.session.host().pointer(monitor, hit)
         }
+    }
+}
+
+/// `sink:moveRelative(dx, dy)`: moves the host cursor by relative motion.
+///
+/// The host has one cursor, so no seat applies.
+fn move_relative<T>(sink: &Sink<T>, delta: RelativeMotion) -> bool {
+    match &sink.target {
+        SinkTarget::Window(_) => false,
+        #[cfg(windows)]
+        SinkTarget::Host(monitor) => {
+            queue_monitor(sink, monitor, DEFAULT_SEAT, MonitorInput::Relative(delta))
+        }
+        #[cfg(not(windows))]
+        SinkTarget::Host(_) => sink.session.host().relative(delta),
     }
 }
 

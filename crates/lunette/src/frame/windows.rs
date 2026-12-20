@@ -195,6 +195,11 @@ impl FrameDriver {
         for monitor in monitors {
             self.session.push_event(LuaEvent::MonitorAdded { monitor });
         }
+        // Every frame, so the stall watchdog sees the frame run. An ended capture also releases
+        // what monitor injection holds, so the desktop keeps no stuck key.
+        if self.session.pump_capture(crate::capture::presence()) {
+            self.input.release_held();
+        }
         self.session.audio().begin_frame(&self.snapshot);
 
         if graphics_ready {

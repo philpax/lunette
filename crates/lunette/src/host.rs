@@ -8,7 +8,8 @@ use std::fmt;
 
 use lunette_capture::{
     hid::{
-        KeyModifiers, PanelPoint, PointerButton as HostButton, VirtualKey, WheelDelta, XkbKeymap,
+        KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
+        VirtualKey, WheelDelta, XkbKeymap,
     },
     monitor::MonitorKey,
 };
@@ -19,7 +20,10 @@ use {
         hid::{DesktopLayout, HostInput, MonitorMapping, ProviderError},
         monitor::Roster,
     },
-    std::cell::RefCell,
+    std::{
+        cell::RefCell,
+        collections::{BTreeSet, VecDeque},
+    },
     tracing::{debug, warn},
 };
 
@@ -62,6 +66,17 @@ pub trait HostSinks: fmt::Debug {
     ///
     /// `HidProvider` sends one motion per frame however many moves accumulated.
     fn commit(&self);
+
+    /// Moves the host cursor by raw relative motion, which mirror passthrough
+    /// sends. Reports whether relative motion reaches the host.
+    fn relative(&self, delta: RelativeMotion) -> bool;
+
+    /// Whether relative motion reaches the host.
+    fn relative_support(&self) -> RelativeSupport;
+
+    /// Releases every key and button that host injection holds, so the host
+    /// desktop keeps no stuck key when host input capture ends.
+    fn release_held(&self);
 }
 
 /// The host desktop of the machine lunette is running on.
@@ -73,15 +88,29 @@ pub struct HostPointer {
     input: RefCell<HostInput>,
     /// One mapping per mappable monitor, in the roster's own order.
     monitors: RefCell<Vec<(MonitorKey, MonitorMapping)>>,
+    /// The keys and buttons host injection pressed and has not released.
+    held: RefCell<Held>,
+}
+
+/// What host injection holds down.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+struct Held {
+    keys: BTreeSet<VirtualKey>,
+    buttons: BTreeSet<HostButton>,
+    /// Buttons waiting to be released, one per frame, because the provider
+    /// sends one button change per frame.
+    releasing: VecDeque<HostButton>,
 }
 
 #[cfg(target_os = "linux")]
 impl HostPointer {
     #[must_use]
-    pub const fn new(input: HostInput) -> Self {
+    pub fn new(input: HostInput) -> Self {
         Self {
             input: RefCell::new(input),
             monitors: RefCell::new(Vec::new()),
+            held: RefCell::default(),
         }
     }
 
@@ -142,6 +171,12 @@ impl HostSinks for HostPointer {
     }
 
     fn button(&self, button: HostButton, pressed: bool) {
+        let mut held = self.held.borrow_mut();
+        if pressed {
+            held.buttons.insert(button);
+        } else {
+            held.buttons.remove(&button);
+        }
         self.input
             .borrow_mut()
             .provider()
@@ -153,9 +188,16 @@ impl HostSinks for HostPointer {
     }
 
     fn key(&self, key: VirtualKey, pressed: bool) -> bool {
-        report("a key could not be sent to the host desktop", || {
+        let sent = report("a key could not be sent to the host desktop", || {
             self.input.borrow_mut().send_key(key, pressed)
-        })
+        });
+        let mut held = self.held.borrow_mut();
+        if pressed && sent {
+            held.keys.insert(key);
+        } else if !pressed {
+            held.keys.remove(&key);
+        }
+        sent
     }
 
     fn modifiers(&self, modifiers: KeyModifiers) -> bool {
@@ -171,7 +213,39 @@ impl HostSinks for HostPointer {
     }
 
     fn commit(&self) {
-        self.input.borrow_mut().commit();
+        let mut input = self.input.borrow_mut();
+        if let Some(button) = self.held.borrow_mut().releasing.pop_front() {
+            input.provider().send_button(button, false);
+        }
+        input.commit();
+    }
+
+    fn relative(&self, delta: RelativeMotion) -> bool {
+        let mut input = self.input.borrow_mut();
+        if input.relative_support() != RelativeSupport::Available {
+            return false;
+        }
+        input.provider().move_by(delta);
+        true
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        self.input.borrow().relative_support()
+    }
+
+    fn release_held(&self) {
+        let keys = {
+            let mut held = self.held.borrow_mut();
+            let buttons = std::mem::take(&mut held.buttons);
+            held.releasing.extend(buttons);
+            std::mem::take(&mut held.keys)
+        };
+        for key in keys {
+            report(
+                "a held key could not be released on the host desktop",
+                || self.input.borrow_mut().send_key(key, false),
+            );
+        }
     }
 }
 
@@ -219,6 +293,16 @@ impl HostSinks for NoHostSinks {
     }
 
     fn commit(&self) {}
+
+    fn relative(&self, _delta: RelativeMotion) -> bool {
+        false
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Unavailable("host input is switched off".to_owned())
+    }
+
+    fn release_held(&self) {}
 }
 
 /// The host's name for a button the Lua surface named.

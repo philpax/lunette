@@ -110,6 +110,8 @@ The pinned direct backend cannot cancel or join a dropped worker, pause does not
 
 PipeWire identifier reuse and delayed removal can stop a newly granted stream. Roster/node ordering can also mistake unplug for revocation; loss of the watch connection disables revocation detection for the run. Exposing the portal session's closure upstream would remove these limits.
 
+While the Lua frame is stalled, the watchdog returns the devices to the host at once, but the releases that host injection and lunette's clients need wait until the frame runs again, because the frame thread owns both.
+
 There is no provider-order option. Hosts that bind absolute uinput to one display may have no usable whole-layout pointer until libei injection exists. Host scroll conversion remains unmeasured, and dynamic output scale can flicker in clients such as GTK. Live checks must establish capture orientation, permission and revocation behavior, hotplug identity, host pointer mapping, keyboard layout, scrolling, and clipboard transfer on the intended host. Live checks must also establish input capture activation and release under each portal backend, remapper devices under the evdev source, injection into a mirror while capture is active, and relative injection during mirror passthrough, including pointer-locked applications.
 
 ## Windows

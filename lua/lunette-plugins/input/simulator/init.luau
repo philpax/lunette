@@ -51,6 +51,10 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   frameService:onMouse(context, {
     run = function(event: frame.HostMouseEvent): ()
+      -- The look drag follows the desktop window's cursor, which captured motion does not move.
+      if event.source ~= 'window' then
+        return
+      end
       if event.kind == 'press' and event.button == button then
         looking = simulatorView() ~= nil
       elseif event.kind == 'release' and event.button == button then

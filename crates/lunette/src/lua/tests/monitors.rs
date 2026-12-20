@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use lunette_capture::{
     FrameTransform,
     hid::{
-        KeyModifiers, PanelPoint, PointerButton as HostButton, VirtualKey, WheelDelta, XkbKeymap,
+        KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
+        VirtualKey, WheelDelta, XkbKeymap,
     },
     mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{
@@ -146,6 +147,10 @@ pub(super) enum HostEvent {
         text: String,
     },
     Committed,
+    Relative {
+        delta: RelativeMotion,
+    },
+    ReleasedHeld,
 }
 
 impl RecordingHost {
@@ -196,6 +201,19 @@ impl HostSinks for RecordingHost {
 
     fn commit(&self) {
         self.events.borrow_mut().push(HostEvent::Committed);
+    }
+
+    fn relative(&self, delta: RelativeMotion) -> bool {
+        self.events.borrow_mut().push(HostEvent::Relative { delta });
+        true
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
+    }
+
+    fn release_held(&self) {
+        self.events.borrow_mut().push(HostEvent::ReleasedHeld);
     }
 }
 

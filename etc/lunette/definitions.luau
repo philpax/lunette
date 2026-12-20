@@ -2203,7 +2203,7 @@ export type VectorModule = {
   unpack: (v: vector) -> (number, number, number),
 }
 
-export type LovrConfiguration = { version: string, identity: string, saveprecedence: boolean, modules: { audio: boolean, data: boolean, event: boolean, graphics: boolean, headset: boolean, math: boolean, physics: boolean, system: boolean, task: boolean, thread: boolean, timer: boolean }, audio: { debug: boolean, samplerate: number?, read start: boolean, write start: boolean?, read reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }, write reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }? }, graphics: { debug: boolean, vsync: boolean, stencil: boolean, antialias: boolean, lowpower: boolean, hdr: boolean, shadercache: boolean }, headset: { backend: "auto" | "openxr" | "openvr", connect: boolean, start: boolean, hdr: boolean, debug: boolean, read supersample: boolean, write supersample: boolean | number | nil, read origin: HeadsetOrigin, write origin: HeadsetOrigin?, compressedfoveation: boolean, read antialias: boolean, write antialias: boolean?, stencil: boolean, read dynamicresolution: boolean, write dynamicresolution: boolean?, submitdepth: boolean, read overlay: boolean, write overlay: boolean | number, read controllerskeleton: "none" | "controller" | "natural", write controllerskeleton: "none" | "controller" | "natural" | nil, extensions: {string}? }, math: { globals: boolean }, thread: { read workers: number, write workers: number? }, read window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }, write window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }? }
+export type LovrConfiguration = { version: string, identity: string, saveprecedence: boolean, modules: { audio: boolean, data: boolean, event: boolean, graphics: boolean, headset: boolean, math: boolean, physics: boolean, system: boolean, task: boolean, thread: boolean, timer: boolean }, audio: { debug: boolean, samplerate: number?, read start: boolean, write start: boolean?, read reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }, write reverb: { type: "none" | "convolution" | "parametric", rays: number, bounces: number, duration: number, rate: number }? }, graphics: { debug: boolean, vsync: boolean, stencil: boolean, antialias: boolean, lowpower: boolean, hdr: boolean, shadercache: boolean }, headset: { backend: "auto" | "openxr" | "openvr", connect: boolean, start: boolean, hdr: boolean, debug: boolean, read supersample: boolean, write supersample: boolean | number | nil, read origin: HeadsetOrigin, write origin: HeadsetOrigin?, compressedfoveation: boolean, read antialias: boolean, write antialias: boolean?, stencil: boolean, read dynamicresolution: boolean, write dynamicresolution: boolean?, submitdepth: boolean, read overlay: boolean, write overlay: boolean | number, read controllerskeleton: "none" | "controller" | "natural", write controllerskeleton: "none" | "controller" | "natural" | nil, extensions: {string}? }, math: { globals: boolean }, thread: { read workers: number, write workers: number? }, read window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }, write window: { read width: number, write width: number?, read height: number, write height: number?, centered: boolean, fullscreen: boolean, resizable: boolean, read title: string, write title: string?, icon: string | Blob | Image | nil }?, lunette: { capture: { toggle: KeyCode | false | nil }? }? }
 
 declare lovr: {
   handlers: { [string]: ((...any) -> ...any)? },
@@ -2216,16 +2216,16 @@ declare lovr: {
   filechanged: ((path: string, action: FileAction, oldpath: string?) -> ())?,
   filedropped: ((path: string) -> ())?,
   focus: ((focused: boolean, display: DisplayType) -> ())?,
-  keypressed: ((key: KeyCode, scancode: number, isrepeat: boolean, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?) -> ())?,
-  keyreleased: ((key: KeyCode, scancode: number, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?) -> ())?,
+  keypressed: ((key: KeyCode, scancode: number, isrepeat: boolean, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?, source: string?) -> ())?,
+  keyreleased: ((key: KeyCode, scancode: number, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?, source: string?) -> ())?,
   load: ((arg: {}) -> ())?,
   log: ((message: string, level: string, tag: string) -> ())?,
   mirror: ((pass: Pass) -> boolean?)?,
   modelschanged: (() -> ())?,
   mount: ((mounted: boolean) -> ())?,
-  mousemoved: ((x: number, y: number, dx: number, dy: number) -> ())?,
-  mousepressed: ((x: number, y: number, button: number) -> ())?,
-  mousereleased: ((x: number, y: number, button: number) -> ())?,
+  mousemoved: ((x: number, y: number, dx: number, dy: number, source: string?) -> ())?,
+  mousepressed: ((x: number, y: number, button: number, source: string?) -> ())?,
+  mousereleased: ((x: number, y: number, button: number, source: string?) -> ())?,
   permission: ((permission: Permission, granted: boolean) -> ())?,
   quit: ((code: number, display: DisplayType) -> boolean?)?,
   recenter: (() -> ())?,
@@ -2235,11 +2235,11 @@ declare lovr: {
   run: (() -> (() -> any))?,
   simulate: ((dt: number) -> ())?,
   taskready: ((task: thread) -> ())?,
-  textinput: ((text: string, code: number) -> ())?,
+  textinput: ((text: string, code: number, modifiers: { read shift: boolean, read control: boolean, read alt: boolean, read super: boolean, read capsLock: boolean, read numLock: boolean }?, source: string?) -> ())?,
   threaderror: ((thread: Thread, message: string) -> ())?,
   update: ((dt: number) -> ())?,
   visible: ((visible: boolean, display: DisplayType) -> ())?,
-  wheelmoved: ((dx: number, dy: number) -> ())?,
+  wheelmoved: ((dx: number, dy: number, source: string?) -> ())?,
 
   audio: AudioModule,
   data: DataModule,
