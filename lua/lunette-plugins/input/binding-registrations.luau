@@ -13,6 +13,9 @@ export type Set = {
   -- Whether the plugin acts on the named binding's inputs of the method now. While no bindings provider runs, every
   -- binding applies, so an outage never takes an input away from its mechanism.
   read applies: (Set, string, bindings.Method) -> boolean,
+  -- Whether a bindings provider runs, so a context that another plugin holds can be active. A plugin that reacts to a
+  -- context it does not hold, such as the mouse cursor to the payload context, reads it with `applies` only then.
+  read connected: (Set) -> boolean,
   -- The modifier that the bindings service takes as the lunette modifier, which a mechanism matches its own mouse
   -- gestures against. While no bindings provider runs, it is the shipped default, Super.
   read modifier: (Set) -> lunette.ModifierName,
@@ -96,6 +99,10 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
       end
       local handle = handles[binding]
       return handle ~= nil and handle:applies(method)
+    end,
+    connected = function(_self: Set): boolean
+      local current = connection
+      return current ~= nil and current.owner:active()
     end,
     modifier = function(_self: Set): lunette.ModifierName
       local current = connection

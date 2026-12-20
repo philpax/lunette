@@ -1,18 +1,25 @@
--- Drives one interaction pointer from the mouse while LÖVR's desktop window receives mouse input. The ray starts at
--- the head and points through a cursor that mouse movement turns, or, in the desktop simulator, through the window's
--- own cursor. The pointer and its seat are made at the first
--- movement, so a session without a mouse has no extra seat and draws no cursor.
+-- Drives one interaction pointer, the mouse cursor, from the mouse, through host input capture or the desktop window.
+-- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion moves at a
+-- pixel gain on a panel and at an angular gain off panels. In the desktop simulator the ray passes through the
+-- window's own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
+-- extra seat and draws no cursor.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
-local passState = require '@lunette-plugins/graphics/pass-state'
+local picking = require '@lunette-plugins/interaction/picking'
 local registrations = require '@lunette-plugins/input/binding-registrations'
+local projection = require '@lunette-plugins/manipulation/cursor-projection'
+local follower = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
-local cursor = require '@self/private/cursor'
+local appearance = require '@self/private/appearance'
 local buttons = require '@self/private/buttons'
+local model = require '@self/private/model'
+local specs = require '@self/private/specs'
+local window = require '@self/private/window'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -22,10 +29,11 @@ type Mouse = {
   read seat: lunette.Seat,
 }
 
--- The ray of the latest pointing update, which the cursor is drawn along.
+-- The ray of the latest pointing update, which the cursor is drawn along, and the cursor's point on it.
 type Ray = {
   read origin: vector,
   read direction: vector,
+  read point: vector,
 }
 
 local required: plugin.Declaration = {
@@ -34,20 +42,6 @@ local required: plugin.Declaration = {
   surfaces.capability,
   theme.capability,
 }
-
--- The view the desktop simulator shows in its window, or nil while a headset session runs. LÖVR answers the
--- simulator's view angles from the window.
-local function simulatorView(): cursor.View?
-  local headset = lovr.headset
-  if not headset or headset.isActive() then
-    return nil
-  end
-  local left, right, up, down = headset.getViewAngles(1)
-  if not left or not right or not up or not down then
-    return nil
-  end
-  return { left = left, right = right, up = up, down = down }
-end
 
 local function headPose(): Mat4?
   local headset = lovr.headset
@@ -58,9 +52,14 @@ local function headPose(): Mat4?
   return lovr.math.newMat4():translate(x, y, z):rotate(angle, ax, ay, az)
 end
 
+local function forwardOf(head: Mat4): vector
+  local x, y, z = head:mul(0, 0, -1, 0)
+  return vector.normalize(vector.pack(x, y, z))
+end
+
 -- The pointer's own seat gives native windows a separate pointer and keyboard focus from the controllers. The wheel
 -- reaches the pointer as a rate over the frame, so the scroll scale converts a wheel unit to pixels and the push scale
--- converts it to metres, with no dead zone.
+-- converts it to a change of distance, with no dead zone.
 local function makeMouse(context: plugin.Context, settings: Settings): Mouse
   local interactionService: interaction.Service = context:require(interaction.capability)
   local made = context:resource(context, function(): (Mouse, () -> ())
@@ -93,84 +92,42 @@ local function makeMouse(context: plugin.Context, settings: Settings): Mouse
   return made
 end
 
-local function drawCursor(pass: Pass, position: vector, radius: number, color: theme.Color): ()
-  local x, y, z = vector.unpack(position)
-  passState.withRestore(pass, function()
-    pass:setShader()
-    pass:setMaterial(nil)
-    pass:setColor(color[1], color[2], color[3], color[4])
-    pass:setDepthTest()
-    pass:setDepthWrite(false)
-    pass:sphere(x, y, z, radius)
-  end)
-end
-
 local function init(context: plugin.Context, settings: Settings): ()
-  -- Registered at activation, before any mouse input, so the bindings exist without a mouse. The interaction service
-  -- delivers presses and the wheel to the content under the cursor.
-  local bound = registrations.connect(context, 'desktop/mouse-pointer/bindings', {
-    {
-      name = 'press',
-      description = 'Presses the left, right, or middle button on the content under the cursor.',
-      context = 'always',
-      keyboardMouse = {
-        label = 'Primary, secondary, or middle button on content',
-        inputs = {
-          {
-            kind = 'mouse',
-            controls = { 'primary', 'secondary', 'middle' },
-            gestures = { 'tap', 'drag' },
-            surfaces = { 'content' },
-          },
-        },
-      },
-    },
-    {
-      name = 'scroll',
-      description = 'Scrolls the content under the cursor.',
-      context = 'always',
-      keyboardMouse = {
-        label = 'Wheel on content',
-        inputs = { { kind = 'mouse', controls = { 'wheel' }, surfaces = { 'content' } } },
-      },
-    },
-    {
-      name = 'clear-focus',
-      description = 'Ends the keyboard focus that a mouse click gave a window.',
-      context = 'always',
-      keyboardMouse = {
-        label = 'Primary click on empty space',
-        inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
-      },
-    },
-    -- A session that the mouse drives holds key routing, so the modifier reaches the session rather than the broker,
-    -- and the plugin reads it from the frame's key state.
-    {
-      name = 'precision',
-      description = "Reduces the cursor's gain during any manipulation that the mouse drives, while held.",
-      context = 'session',
-      keyboardMouse = {
-        label = 'Hold Shift',
-        inputs = { { kind = 'key', controls = { 'lshift', 'rshift' }, gestures = { 'hold' } } },
-      },
-    },
-  })
   local frameService: frame.Service = context:require(frame.capability)
   local surfaceService: surfaces.Service = context:require(surfaces.capability)
   local themes = context:require(theme.capability)
+  local frames = follower.follow(context, 'desktop/mouse-pointer/workspace-frame')
 
-  local aim = cursor.CENTRE
-  -- The aim through the window's cursor at the last movement in the simulator, which the precision modifier measures
-  -- the window cursor's movement from.
-  local windowAim: cursor.Aim? = nil
+  local cursor = model.new({ yaw = 0, pitch = 0 }, settings.distance)
+  local pendingX, pendingY = 0, 0
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
+  local depthSteps = 0
   local mouse: Mouse? = nil
   local ray: Ray? = nil
   local withdrawn = false
-  -- Seconds since the last mouse input. In a headset session the cursor sits ahead of the head, so after a while
-  -- without input it withdraws rather than hovering whatever the user looks at.
+  -- Seconds since the last mouse input. In a headset session the cursor withdraws after a while without input, so
+  -- it does not hover whatever lies under it.
   local idle = 0
+  -- The source of the latest mouse input.
+  local latest: frame.InputSource = 'window'
+  -- The simulator's window cursor: its aim at the last movement, the cursor's offset from it after a manipulation,
+  -- whether the plugin holds the window in relative mode for a manipulation, and whether one just ended.
+  local windowAim: window.Aim? = nil
+  local offset: window.Aim? = nil
+  local relative = false
+  local diverged = false
+
+  local function scene(head: vector): model.Scene
+    local current = frames:current()
+    return {
+      head = head,
+      frame = current,
+      panel = function(surface: model.Surface): projection.Panel?
+        return projection.panelOf(surface, current)
+      end,
+    }
+  end
 
   -- Whether the mouse drives a manipulation now.
   local function driving(): boolean
@@ -178,7 +135,36 @@ local function init(context: plugin.Context, settings: Settings): ()
     return current ~= nil and not current.pointer.dead and current.pointer.session ~= nil
   end
 
-  -- The fraction of the cursor's gain that applies now: the precision fraction while the modifier is held during a
+  local function aimForward(): ()
+    local head = headPose()
+    if head then
+      model.aim(cursor, scene(vector.pack(head:getPosition())), forwardOf(head))
+    end
+  end
+
+  local function recenter(): ()
+    aimForward()
+    -- In the simulator the window's cursor stays where it is, so the cursor keeps its offset from it.
+    diverged = mouse ~= nil
+  end
+
+  local bound = registrations.connect(
+    context,
+    'desktop/mouse-pointer/bindings',
+    specs.list {
+      recenter = function(_press: bindings.Press): ()
+        recenter()
+      end,
+    }
+  )
+
+  -- Whether the cursor carries a drag payload: the plugin that carries it holds the payload context, in which the
+  -- depth binding applies.
+  local function carrying(): boolean
+    return bound:connected() and bound:applies('depth', 'keyboardMouse')
+  end
+
+  -- The fraction of the cursor's gains that applies now: the precision fraction while the modifier is held during a
   -- manipulation that the mouse drives, and full gain otherwise.
   local function gain(): number
     if not driving() or not bound:applies('precision', 'keyboardMouse') then
@@ -188,33 +174,70 @@ local function init(context: plugin.Context, settings: Settings): ()
     return if shift then settings.precision else 1
   end
 
+  local function ensureMouse(): ()
+    if not mouse then
+      mouse = makeMouse(context, settings)
+      aimForward()
+    end
+  end
+
+  -- The simulator's window shows the head's view, so the ray passes through the window's cursor, except while the
+  -- window holds the mouse in relative mode. During a manipulation that the mouse drives the plugin holds that mode
+  -- itself, and the motion turns the cursor at the angular gain, so the precision modifier slows it; another holder
+  -- turns the head, and the cursor stays where it is in the world.
+  local function simulatorMove(event: frame.HostMouseEvent, view: window.View): ()
+    if event.kind ~= 'move' then
+      return
+    end
+    if relative then
+      local fraction = gain()
+      pendingX += event.dx * fraction
+      pendingY += event.dy * fraction
+      return
+    end
+    if lovr.system.getMouseMode() == 'relative' then
+      return
+    end
+    local width, height = lovr.system.getWindowDimensions()
+    local head = headPose()
+    if width <= 0 or height <= 0 or not head then
+      return
+    end
+    local through = window.aimAt(event.x, event.y, width, height, view)
+    local origin = vector.pack(head:getPosition())
+    local current = scene(origin)
+    if diverged then
+      local here = model.point(cursor, current) - origin
+      offset = if vector.magnitude(here) > 1e-9 then window.offset(through, window.aimOf(head, here)) else nil
+      diverged = false
+    else
+      local last, shift = windowAim, offset
+      if last and shift then
+        offset = window.converge(shift, last, through)
+      end
+    end
+    windowAim = through
+    local shift = offset
+    model.aim(cursor, current, window.directionOf(head, if shift then window.add(through, shift) else through))
+  end
+
   frameService:onMouse(context, {
     run = function(event: frame.HostMouseEvent)
-      local view = simulatorView()
-      if not view and not settings.headset then
+      local view = window.view()
+      if event.source == 'window' and not view and not settings.headset then
         return
       end
       idle = 0
+      latest = event.source
       if event.kind == 'move' then
-        local fraction = gain()
-        -- In the simulator the ray follows the window's own cursor, except while the window holds the mouse in
-        -- relative mode to turn the head, where the cursor has no place and the aim stays put. During a manipulation
-        -- that the mouse drives, the ray instead turns by the window cursor's turn at the cursor's gain, so the
-        -- precision modifier slows it and its release leaves the ray where it is. The ray returns to the window's
-        -- cursor at the first movement after the manipulation ends.
-        if not view then
-          aim = cursor.move(aim, event.dx * fraction, event.dy * fraction, settings)
-        elseif lovr.system.getMouseMode() ~= 'relative' then
-          local width, height = lovr.system.getWindowDimensions()
-          if width > 0 and height > 0 then
-            local through = cursor.fromWindow(event.x, event.y, width, height, view)
-            local last = windowAim
-            aim = if last and driving() then cursor.toward(aim, last, through, fraction) else through
-            windowAim = through
-          end
-        end
-        if not mouse then
-          mouse = makeMouse(context, settings)
+        ensureMouse()
+        if event.source == 'window' and view then
+          simulatorMove(event, view)
+        else
+          -- Captured positions are motion summed since capture started, so only the movement counts.
+          local fraction = gain()
+          pendingX += event.dx * fraction
+          pendingY += event.dy * fraction
         end
       elseif event.kind == 'press' then
         local button = buttons.fromNumber(event.button)
@@ -239,8 +262,12 @@ local function init(context: plugin.Context, settings: Settings): ()
           buttons.release(held, button)
         end
       elseif mouse then
-        wheelX += event.dx
-        wheelY += event.dy
+        if carrying() then
+          depthSteps += event.dy
+        else
+          wheelX += event.dx
+          wheelY += event.dy
+        end
       end
     end,
   })
@@ -261,6 +288,36 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   }
 
+  -- The plugin holds the window in relative mode only during a manipulation that the window's mouse drives in the
+  -- simulator, and hands it back when the manipulation ends or the plugin stops.
+  local function holdRelative(view: window.View?): ()
+    local wanted = view ~= nil and latest == 'window' and driving()
+    if wanted and not relative and lovr.system.getMouseMode() ~= 'relative' then
+      lovr.system.setMouseMode 'relative'
+      relative = true
+    elseif not wanted and relative then
+      lovr.system.setMouseMode 'normal'
+      relative = false
+      diverged = true
+    end
+  end
+  context:effect(function(): () -> ()
+    return function(): ()
+      if relative then
+        relative = false
+        lovr.system.setMouseMode 'normal'
+      end
+    end
+  end)
+
+  local function withdraw(current: Mouse): ()
+    ray = nil
+    if not withdrawn then
+      withdrawn = true
+      current.pointer:withdraw()
+    end
+  end
+
   -- Picking follows this frame's scene geometry, as the controller rays do. The ray passes through no gain pipeline
   -- and no trigger lock, because a mouse does not move when its button is pressed.
   frameService:onUpdate(context, {
@@ -271,29 +328,49 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       idle += dt
-      local view = simulatorView()
+      local view = window.view()
       -- A mouse held still through a manipulation stays with it, however long the hold.
       local idled = idle > settings.idleTimeout and current.pointer.session == nil
-      local resting = view == nil and (not settings.headset or idled)
-      local head = if resting then nil else headPose()
+      local head = if view == nil and idled then nil else headPose()
       if not head then
-        ray = nil
-        if not withdrawn then
-          withdrawn = true
-          current.pointer:withdraw()
-        end
+        withdraw(current)
+        holdRelative(view)
         return
       end
       withdrawn = false
-      local pose = cursor.pose(head, aim)
-      local origin, direction = cursor.ray(pose)
-      ray = { origin = origin, direction = direction }
+      local origin = vector.pack(head:getPosition())
+      local here = scene(origin)
+      -- A manipulation moves its target with the cursor, and a carried payload sits at the cursor's depth, so the
+      -- cursor is held as a direction for both.
+      local holding = driving() or carrying()
+      if holding then
+        model.detach(cursor, here)
+      end
+      model.move(cursor, pendingX, pendingY, { pixel = settings.pixelGain, angular = settings.angularGain }, here)
+      pendingX, pendingY = 0, 0
+      if depthSteps ~= 0 then
+        local tuning = current.pointer.tuning
+        local wanted = cursor.depth * math.exp(depthSteps * settings.pushScale)
+        model.setDepth(cursor, math.clamp(wanted, tuning.reachMinimum, tuning.reachMaximum))
+        depthSteps = 0
+      end
+      local point = model.point(cursor, here)
+      local outward = point - origin
+      local direction = if vector.magnitude(outward) > 1e-9 then vector.normalize(outward) else forwardOf(head)
+      local offered = surfaceService:all()
+      if not holding then
+        local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
+        model.reanchor(cursor, here, direction, hit, distance)
+        point = model.point(cursor, here)
+      end
+      ray = { origin = origin, direction = direction, point = point }
       -- A frame without elapsed time cannot carry a rate, so its wheel distance waits for the next frame.
       local scrollX, scrollY = 0, 0
       if dt > 0 then
         scrollX, scrollY = wheelX / dt, wheelY / dt
         wheelX, wheelY = 0, 0
       end
+      local pose = projection.pose(here.frame, origin, projection.fromRuntime(here.frame, direction))
       current.pointer:update({
         pose = pose,
         origin = origin,
@@ -303,11 +380,14 @@ local function init(context: plugin.Context, settings: Settings): ()
         scrollX = scrollX,
         scrollY = scrollY,
         dt = dt,
-      }, surfaceService:all())
+      }, offered)
+      holdRelative(view)
     end,
   })
 
-  -- The cursor draws with the controller feedback, after all scene and overlay UI, so a panel never hides it.
+  -- The cursor draws with the controller feedback, after all scene and overlay UI, so a panel never hides it. Over a
+  -- monitor mirror the host cursor in the mirror's image can stand for it, except during a manipulation, which the host
+  -- cursor does not follow.
   frameService:onDraw(context, {
     phase = 'feedback',
     run = function(pass: Pass)
@@ -316,12 +396,22 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       local pointer = current.pointer
-      local hovered = pointer.hovered ~= nil
-      local distance = if hovered and pointer.distance then pointer.distance else settings.distance
+      local hovered = pointer.hovered
+      if pointer.session == nil and appearance.shown(settings, hovered) ~= 'lunette' then
+        return
+      end
+      local distance = vector.magnitude(line.point - line.origin)
       -- The cursor takes the colours the controller beams take: muted ink, and the accent over a surface.
       local colors = themes:current().colors
       local color = if hovered then settings.hoverColor or colors.accent else settings.color or colors.muted
-      drawCursor(pass, line.origin + line.direction * distance, distance * settings.cursorAngle, color)
+      appearance.draw(
+        pass,
+        line.origin + line.direction * distance,
+        distance * settings.cursorAngle,
+        color,
+        distance * settings.outlineAngle,
+        settings.outlineColor or colors.surface
+      )
     end,
   })
 end

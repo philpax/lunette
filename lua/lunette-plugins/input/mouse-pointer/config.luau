@@ -3,34 +3,43 @@ local color = require '@lunette-contracts/schemas/color'
 
 local positive = schema.number { positive = true }
 local nonnegative = schema.number { minimum = 0 }
+local policy = schema.enum<<'requested' | 'lunette'>> { 'requested', 'lunette' }
 
 local descriptor = schema.object {
-  -- Drives the pointer in a headset session too, where mouse movement turns a cursor ahead of the head. Off by
-  -- default, because the desktop window's mouse input then reaches the scene whenever the window is used.
+  -- Drives the pointer from the desktop window in a headset session too. Off by default, because the desktop window's
+  -- mouse input then reaches the scene whenever the window is used. Host input capture drives the pointer either way.
   headset = schema.default(schema.boolean())(false),
-  -- Radians the cursor turns per pixel of mouse movement.
-  sensitivity = schema.default(positive)(0.002),
-  -- The fraction of the cursor's gain that remains while the precision modifier is held during a manipulation that the
-  -- mouse drives.
+  -- Panel pixels that the cursor moves per unit of mouse motion while it is on a panel.
+  pixelGain = schema.default(positive)(1),
+  -- Radians that the cursor turns per unit of mouse motion while it is off panels.
+  angularGain = schema.default(positive)(0.002),
+  -- The fraction of the cursor's gains that remains while the precision modifier is held during a manipulation that
+  -- the mouse drives.
   precision = schema.default(schema.number { positive = true, maximum = 1 })(0.25),
-  -- The largest angle in radians between the cursor and the head's forward direction. It stays below a right angle, so
-  -- the cursor never points behind the head.
-  cone = schema.default(schema.number { positive = true, maximum = 1.5 })(0.7),
   -- Logical pixels that one wheel unit scrolls.
   scrollScale = schema.default(nonnegative)(15),
-  -- Metres that one wheel unit pushes a carried panel away or pulls it nearer.
+  -- How far one wheel unit pushes a grabbed panel, or the cursor while it carries a drag payload, away or pulls it
+  -- nearer, as the exponent of the factor by which its distance changes.
   pushScale = schema.default(nonnegative)(0.1),
-  -- Metres along the ray where the cursor draws when the ray hits nothing.
+  -- Metres from the head where the cursor sits before it has been on a panel.
   distance = schema.default(positive)(1.5),
   -- The cursor's angular radius in radians, so the cursor keeps its apparent size at any distance.
   cursorAngle = schema.default(positive)(0.004),
+  -- The angular width in radians of the outline around the cursor. Zero draws no outline.
+  outlineAngle = schema.default(nonnegative)(0.0015),
+  -- Which cursor shows over a window panel, a monitor mirror, and a toolkit panel: the cursor image that the target
+  -- requests, the lunette cursor, or, over a monitor mirror, always the host cursor in the mirror's image.
+  windowCursor = schema.default(policy) 'requested',
+  mirrorCursor = schema.default(schema.enum<<'requested' | 'lunette' | 'host'>> { 'requested', 'lunette', 'host' }) 'requested',
+  toolkitCursor = schema.default(policy) 'requested',
   -- Seconds without mouse input after which a headset session withdraws the cursor, so it does not hover whatever
-  -- the user looks at; the next mouse input brings it back. The desktop simulator keeps it, and so does a manipulation
-  -- that the mouse drives, however long the mouse is held still.
+  -- lies under it; the next mouse input brings it back where it was. The desktop simulator keeps it, and so does a
+  -- manipulation that the mouse drives, however long the mouse is held still.
   idleTimeout = schema.default(positive)(3),
-  -- The colours default to the toolkit theme's muted ink and accent.
+  -- The colours default to the toolkit theme's muted ink, its accent, and its surface.
   color = schema.optional(color),
   hoverColor = schema.optional(color),
+  outlineColor = schema.optional(color),
 }
 
 export type Config = schema.Input<typeof(descriptor)>
