@@ -29,7 +29,10 @@ use lunette_compositor::protocol::{KeyModifier, Keycode, ModifierState, ScrollAx
 use tracing::debug;
 
 use crate::{
-    hid::PanelPoint,
+    hid::{
+        PanelPoint,
+        scancode::{self, Set1},
+    },
     windows::desktop::{DpiContext, MonitorId, WindowId, window_bounds},
 };
 
@@ -259,28 +262,7 @@ pub struct ScanCode {
 
 impl ScanCode {
     pub fn from_evdev(key: Keycode) -> Option<Self> {
-        let (code, extended) = match key.evdev() {
-            // The original PC keyboard block uses the same positions in both numbering schemes.
-            raw @ (1..=83 | 86..=88) => (raw as u16, false),
-            96 => (0x1c, true),  // Keypad Enter.
-            97 => (0x1d, true),  // Right Control.
-            98 => (0x35, true),  // Keypad Divide.
-            100 => (0x38, true), // Right Alt.
-            102 => (0x47, true), // Home.
-            103 => (0x48, true), // Up.
-            104 => (0x49, true), // Page Up.
-            105 => (0x4b, true), // Left.
-            106 => (0x4d, true), // Right.
-            107 => (0x4f, true), // End.
-            108 => (0x50, true), // Down.
-            109 => (0x51, true), // Page Down.
-            110 => (0x52, true), // Insert.
-            111 => (0x53, true), // Delete.
-            125 => (0x5b, true), // Left Windows.
-            126 => (0x5c, true), // Right Windows.
-            127 => (0x5d, true), // Menu.
-            _ => return None,
-        };
+        let Set1 { code, extended } = scancode::from_evdev(key.evdev())?;
         Some(Self { code, extended })
     }
 
