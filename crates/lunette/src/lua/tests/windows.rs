@@ -60,6 +60,32 @@ fn a_snapshot_of_two_windows_becomes_two_handles_and_an_empty_one_none() {
 }
 
 #[test]
+fn a_window_reports_its_client_s_size_hints_and_nil_where_its_source_has_none() {
+    let hinted = WindowSnapshot {
+        min_size: Some(PixelSize::new(200, 100)),
+        max_size: Some(PixelSize::new(1600, 900)),
+        ..window(1, "htop", "foot", PixelSize::new(1280, 720))
+    };
+    let session = session(vec![
+        hinted,
+        window(2, "game", "game", PixelSize::new(640, 480)),
+    ]);
+    let lua = lua(&session);
+
+    let limits: (u32, u32, u32, u32) = run(
+        &lua,
+        "local w = lunette.windows()[1] return w.minWidth, w.minHeight, w.maxWidth, w.maxHeight",
+    );
+    assert_eq!(limits, (200, 100, 1600, 900));
+
+    let unknown: (Option<u32>, Option<u32>, Option<u32>, Option<u32>) = run(
+        &lua,
+        "local w = lunette.windows()[2] return w.minWidth, w.minHeight, w.maxWidth, w.maxHeight",
+    );
+    assert_eq!(unknown, (None, None, None, None));
+}
+
+#[test]
 fn a_window_reports_the_identifier_it_keeps_for_its_whole_life() {
     let session = session(vec![window(7, "term", "foot", PixelSize::new(64, 32))]);
     let lua = lua(&session);

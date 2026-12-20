@@ -102,6 +102,8 @@ struct Known {
     title: Option<String>,
     app_id: Option<String>,
     size: PixelSize,
+    min_size: Option<PixelSize>,
+    max_size: Option<PixelSize>,
     content_type: ContentType,
     source_crop: SourceCrop,
     server_side_decorations: bool,
@@ -121,6 +123,8 @@ impl From<&WindowSnapshot> for Known {
             title: window.title.clone(),
             app_id: window.app_id.clone(),
             size: window.size,
+            min_size: window.min_size,
+            max_size: window.max_size,
             content_type: window.content_type,
             source_crop: window.source_crop,
             server_side_decorations: window.server_side_decorations,
@@ -167,6 +171,30 @@ handle! {
     field height(_lua, this) -> u32 {
         this.refresh();
         Ok(this.known.borrow().size.height)
+    }
+
+    /// The client's minimum size hint in surface coordinates, or one pixel when it sets none. A
+    /// resize request is raised to it. Nil when the source reports no limits.
+    field minWidth(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().min_size.map(|size| size.width))
+    }
+
+    field minHeight(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().min_size.map(|size| size.height))
+    }
+
+    /// The client's maximum size hint in surface coordinates, limited by its output. A resize
+    /// request is lowered to it. Nil when the source reports no limits.
+    field maxWidth(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().max_size.map(|size| size.width))
+    }
+
+    field maxHeight(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().max_size.map(|size| size.height))
     }
 
     /// Whether the fourth pixel component is padding, so a consumer treats it as opaque. False

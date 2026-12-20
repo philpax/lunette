@@ -149,6 +149,16 @@ export type Window = {
   -- when the client scales it down.
   read width: number,
   read height: number,
+  -- The client's minimum size hint in surface coordinates, or one pixel when it
+  -- sets none. A resize request is raised to it. Nil when the source reports no
+  -- limits.
+  read minWidth: number?,
+  read minHeight: number?,
+  -- The client's maximum size hint in surface coordinates, limited by its
+  -- output. A resize request is lowered to it. Nil when the source reports no
+  -- limits.
+  read maxWidth: number?,
+  read maxHeight: number?,
   -- Whether the fourth pixel component is padding, so a consumer treats it as
   -- opaque. False until a texture exists.
   read opaque: boolean,
