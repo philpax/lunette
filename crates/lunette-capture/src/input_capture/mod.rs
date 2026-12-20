@@ -15,13 +15,29 @@ mod event;
 pub mod fake;
 #[cfg(target_os = "linux")]
 mod linux;
+// The Windows source's pure core compiles everywhere, so its tests run on
+// every platform.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows source reads hook reports")
+)]
+mod hook_stream;
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows source watches its hooks")
+)]
+mod hook_watch;
 mod source;
 mod state;
 mod tap;
+#[cfg(windows)]
+mod windows;
 mod worker;
 
 #[cfg(target_os = "linux")]
 pub use crate::input_capture::linux::{EvdevConfig, EvdevSource, EvdevUnavailable};
+#[cfg(windows)]
+pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, WindowsUnavailable};
 pub use crate::input_capture::{
     controller::STALL_TIMEOUT,
     event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
