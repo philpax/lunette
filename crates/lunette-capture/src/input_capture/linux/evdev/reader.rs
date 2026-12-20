@@ -1,0 +1,315 @@
+//! Linux-only: the evdev source's reading thread, and the [`Platform`] seam it
+//! reaches the device directory, the device nodes, and its wait through.
+//!
+//! The thread waits on every device, on the directory's changes, and on a
+//! wake from the source. It reads and translates a ready device's events under
+//! the table's lock and reports them after letting go, opens and classifies a
+//! node that appears, and drops a device that leaves. It exits when the source
+//! stops it, when the worker stops taking reports, or when its wait fails,
+//! which it reports as the end of capture. On every exit, including a panic,
+//! it releases the devices and closes the table to later grabs, so no device
+//! stays withheld with nothing reading it.
+
+use std::{
+    collections::BTreeSet,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
+
+use parking_lot::Mutex;
+use tracing::{debug, warn};
+
+use crate::input_capture::{
+    linux::evdev::{
+        device::{Device, Opened},
+        hotplug::{NodeChange, NodeName},
+        selection::{self, Selection},
+        table::{DeviceKey, Read, Table},
+        unavailable::ScanOutcome,
+    },
+    source::{Reporter, SourceReport},
+    state::EndReason,
+};
+
+/// The reading thread's outside world.
+pub(crate) trait Platform: Send + 'static {
+    type Device: Device;
+    type Waker: Waker;
+
+    /// What another thread wakes the reading thread's wait through.
+    fn waker(&self) -> Self::Waker;
+
+    /// The event nodes the directory holds now, in name order.
+    fn scan(&mut self) -> io::Result<Vec<NodeName>>;
+
+    /// Opens a node and reads what its device reports about itself.
+    fn open(&mut self, node: &NodeName) -> io::Result<Opened<Self::Device>>;
+
+    /// Includes a device in the wait.
+    fn watch(&mut self, key: DeviceKey, device: &Self::Device) -> io::Result<()>;
+
+    /// Removes a device from the wait, before it closes.
+    fn unwatch(&mut self, key: DeviceKey, device: &Self::Device);
+
+    /// Blocks until a device, the directory, or a wake is ready, and appends
+    /// what is. Appends nothing when a signal interrupted the wait.
+    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()>;
+}
+
+/// Wakes the reading thread's wait from another thread.
+pub(crate) trait Waker: Send + 'static {
+    fn wake(&self);
+}
+
+/// Something the reading thread's wait found ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ready {
+    /// The source woke the thread.
+    Control,
+    Device(DeviceKey),
+    Node(NodeChange),
+}
+
+/// What the source and the reading thread share.
+#[derive(Debug)]
+pub(crate) struct Shared<D> {
+    pub(crate) table: Mutex<Table<D>>,
+    /// Set by the source before it wakes the thread to stop it.
+    pub(crate) stopping: AtomicBool,
+}
+
+impl<D: Device> Shared<D> {
+    pub(crate) fn new() -> Self {
+        Self {
+            table: Mutex::new(Table::new()),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) struct Reader<P: Platform> {
+    platform: P,
+    shared: Arc<Shared<P::Device>>,
+    reporter: Reporter,
+    /// Nodes whose devices capture leaves to the host. An attribute change does
+    /// not make such a device capturable, so the node is not opened again
+    /// until it is removed.
+    ignored: BTreeSet<NodeName>,
+    reports: Vec<SourceReport>,
+    finished: bool,
+}
+
+/// Why the reading thread exits.
+enum Exit {
+    /// The source stopped it.
+    Stopped,
+    /// The worker stopped taking reports.
+    WorkerGone,
+    Failed(String),
+}
+
+/// Whether the thread goes on after sending reports.
+enum Flow {
+    Continue,
+    WorkerGone,
+}
+
+impl<P: Platform> Reader<P> {
+    pub(crate) fn new(platform: P, shared: Arc<Shared<P::Device>>, reporter: Reporter) -> Self {
+        Self {
+            platform,
+            shared,
+            reporter,
+            ignored: BTreeSet::new(),
+            reports: Vec::new(),
+            finished: false,
+        }
+    }
+
+    /// Opens every node in the directory, before the thread starts, and
+    /// answers what each was.
+    pub(crate) fn scan(&mut self) -> io::Result<Vec<ScanOutcome>> {
+        let nodes = self.platform.scan()?;
+        Ok(nodes.into_iter().map(|node| self.admit(node)).collect())
+    }
+
+    /// The thread's body.
+    pub(crate) fn run(mut self) {
+        let exit = self.serve();
+        self.finish(exit);
+    }
+
+    fn serve(&mut self) -> Exit {
+        let mut ready = Vec::new();
+        loop {
+            if let Err(error) = self.platform.wait(&mut ready) {
+                return Exit::Failed(format!("could not wait for input devices: {error}"));
+            }
+            if self.shared.stopping() {
+                return Exit::Stopped;
+            }
+            for item in ready.drain(..) {
+                let flow = match item {
+                    Ready::Control => Flow::Continue,
+                    Ready::Device(key) => self.read(key),
+                    Ready::Node(change) => self.change(change),
+                };
+                if let Flow::WorkerGone = flow {
+                    return Exit::WorkerGone;
+                }
+            }
+        }
+    }
+
+    fn read(&mut self, key: DeviceKey) -> Flow {
+        let removed = {
+            let mut table = self.shared.table.lock();
+            match table.read(key, &mut self.reports) {
+                Read::Done => None,
+                Read::Gone => table.remove(key, &mut self.reports),
+            }
+        };
+        if let Some(removed) = removed {
+            self.platform.unwatch(key, &removed.device);
+            debug!(node = %removed.node, "input capture lost a device");
+        }
+        self.send()
+    }
+
+    fn change(&mut self, change: NodeChange) -> Flow {
+        match change {
+            NodeChange::Appeared(node) => {
+                self.admit(node);
+            }
+            NodeChange::Removed(node) => {
+                self.ignored.remove(&node);
+                let removed = self
+                    .shared
+                    .table
+                    .lock()
+                    .remove_node(&node, &mut self.reports);
+                if let Some((key, removed)) = removed {
+                    self.platform.unwatch(key, &removed.device);
+                    debug!(%node, "input capture lost a device");
+                }
+            }
+            NodeChange::Rescan => self.rescan(),
+            NodeChange::Unwatched => {
+                warn!(
+                    "input capture no longer watches the device directory, so it does not capture devices plugged in later"
+                );
+            }
+        }
+        self.send()
+    }
+
+    /// Opens a node that is not open yet, and adds its device to the table if
+    /// capture takes it.
+    fn admit(&mut self, node: NodeName) -> ScanOutcome {
+        if self.ignored.contains(&node) {
+            return ScanOutcome::Ignored;
+        }
+        if self.shared.table.lock().contains(&node) {
+            return ScanOutcome::Captured;
+        }
+        let opened = match self.platform.open(&node) {
+            Ok(opened) => opened,
+            // udev may not have applied the node's permissions yet; an
+            // attribute change follows when it does.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                debug!(%node, "input capture cannot open a device yet: {error}");
+                return ScanOutcome::Refused;
+            }
+            Err(error) => {
+                debug!(%node, "input capture cannot open a device: {error}");
+                return ScanOutcome::Failed(error);
+            }
+        };
+        let name = opened.info.identity.name.clone();
+        if let Selection::Ignore(reason) = selection::classify(&opened.info) {
+            debug!(%node, device = %name, reason = reason.as_str(), "input capture leaves a device to the host");
+            self.ignored.insert(node);
+            return ScanOutcome::Ignored;
+        }
+        let mut table = self.shared.table.lock();
+        let key = table.insert(node.clone(), opened);
+        let watched = match table.device(key) {
+            Some(device) => self.platform.watch(key, device),
+            None => Ok(()),
+        };
+        if let Err(error) = watched {
+            warn!(%node, device = %name, "input capture cannot wait on a device, so it leaves it to the host: {error}");
+            table.remove(key, &mut self.reports);
+            return ScanOutcome::Failed(error);
+        }
+        debug!(%node, device = %name, "input capture reads a device");
+        ScanOutcome::Captured
+    }
+
+    /// Reads the directory again after its change queue overflowed: drops the
+    /// devices that went unnoticed, and opens the nodes that appeared.
+    fn rescan(&mut self) {
+        let gone = self.shared.table.lock().prune(&mut self.reports);
+        for (key, removed) in gone {
+            self.platform.unwatch(key, &removed.device);
+            debug!(node = %removed.node, "input capture lost a device");
+        }
+        // A node's device may have been replaced while changes were lost.
+        self.ignored.clear();
+        match self.platform.scan() {
+            Ok(nodes) => {
+                for node in nodes {
+                    self.admit(node);
+                }
+            }
+            Err(error) => warn!("input capture could not read the device directory again: {error}"),
+        }
+    }
+
+    fn send(&mut self) -> Flow {
+        for report in self.reports.drain(..) {
+            if !self.reporter.source(report) {
+                return Flow::WorkerGone;
+            }
+        }
+        Flow::Continue
+    }
+
+    /// Releases the devices and closes the table, and reports a failure as the
+    /// end of capture.
+    fn finish(&mut self, exit: Exit) {
+        self.finished = true;
+        let reason = match &exit {
+            Exit::Stopped | Exit::WorkerGone => "the evdev reading thread has stopped".to_owned(),
+            Exit::Failed(detail) => format!("the evdev reading thread failed: {detail}"),
+        };
+        self.shared.table.lock().close(reason);
+        if let Exit::Failed(detail) = exit {
+            warn!("input capture stops reading devices: {detail}");
+            self.reporter.source(SourceReport::Ended {
+                reason: EndReason::Failed,
+                detail: Some(detail),
+            });
+        }
+    }
+}
+
+impl<P: Platform> Drop for Reader<P> {
+    fn drop(&mut self) {
+        if thread::panicking() && !self.finished {
+            self.finish(Exit::Failed("the evdev reading thread panicked".to_owned()));
+        }
+    }
+}

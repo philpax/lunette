@@ -90,7 +90,9 @@ The evdev source captures only devices that report keyboard keys or relative poi
 
 The evdev source excludes the uinput devices that any lunette instance creates for [input injection](#input-injection), including the devices of another running instance. Captured input that reaches a host sink is injected again through those devices, and capturing them would feed the injected input back into capture.
 
-A device that another process already grabs, such as a physical keyboard that a key remapper reads, refuses a second grab. The source skips such a device and captures the virtual device that the remapper creates instead, so the user's remapping still applies. While capture is active, the source also grabs devices that appear later.
+A device that reports a switch is left to the host even when it also reports keys, so the host keeps its lid and tablet-mode events.
+
+A device that another process already grabs, such as a physical keyboard that a key remapper reads, refuses a second grab. The source skips such a device and captures the virtual device that the remapper creates instead, so the user's remapping still applies. While capture is active, the source also grabs devices that appear later. A device that appears with a key or button held joins capture once its input shows nothing held, so the host never keeps a press whose release it does not see; a device that another process stops grabbing joins the same way. A device unplugged during capture releases the keys it held, and capture stays active with the remaining devices.
 
 ### Stopped process
 

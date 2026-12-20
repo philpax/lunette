@@ -13,11 +13,15 @@ mod controller;
 mod event;
 #[cfg(any(test, feature = "test-fakes"))]
 pub mod fake;
+#[cfg(target_os = "linux")]
+mod linux;
 mod source;
 mod state;
 mod tap;
 mod worker;
 
+#[cfg(target_os = "linux")]
+pub use crate::input_capture::linux::{EvdevConfig, EvdevSource, EvdevUnavailable};
 pub use crate::input_capture::{
     controller::STALL_TIMEOUT,
     event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},

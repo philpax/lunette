@@ -30,7 +30,7 @@ use tracing::{debug, warn};
 use crate::hid::{
     HidProvider,
     evdev::{
-        ABS_X, ABS_Y, BitRequest, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_HWHEEL_HI_RES,
+        ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, IntRequest, REL_HWHEEL_HI_RES,
         REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
         UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
         WHEEL_HI_RES_PER_DETENT,
@@ -437,12 +437,12 @@ impl OpenNode {
 
     fn set_bit(
         &self,
-        request: BitRequest,
+        request: IntRequest,
         what: &'static str,
         bit: c_int,
     ) -> Result<(), ProviderError> {
-        // SAFETY: `BitRequest` is constructed only for the `UI_SET_*BIT`
-        // requests, every one of which takes the bit by value as an `int`, and
+        // SAFETY: `IntRequest` is constructed only for requests that take
+        // their argument by value as an `int`, as every `UI_SET_*BIT` does, and
         // the descriptor is open for the duration of the call.
         let result = unsafe { libc::ioctl(self.raw_fd(), request.code(), bit) };
         if result < 0 {
