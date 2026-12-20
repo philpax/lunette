@@ -72,8 +72,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     -- Mirror passthrough takes every key before the broker, so the plugin matches this chord itself.
     {
       name = 'end-mirror-passthrough',
-      description = 'Ends mirror passthrough and shows the cursor where passthrough started. Reserved within mirror '
-        .. 'passthrough.',
+      description = 'Ends mirror passthrough and shows the cursor where passthrough started.',
       context = 'mirror-passthrough',
       keyboardMouse = { inputs = { specs.PASSTHROUGH_INPUT } },
     },
