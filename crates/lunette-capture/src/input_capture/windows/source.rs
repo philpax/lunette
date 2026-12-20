@@ -9,6 +9,7 @@ use std::{
         mpsc::{self, Receiver},
     },
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
 use ::windows::{
@@ -20,6 +21,7 @@ use tracing::{debug, warn};
 
 use crate::input_capture::{
     event::{ButtonCode, Held},
+    heartbeat::Heartbeat,
     hook_stream::{HookKey, HookStream, Item, Output, key_code},
     hook_watch::Device,
     source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind, SourceReport},
@@ -63,7 +65,7 @@ impl WindowsSource {
     }
 
     fn start(reporter: Reporter) -> Result<Self, WindowsUnavailable> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared::new(reporter.heartbeat()));
         let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
         let mut hook_thread = HookThread::spawn(Arc::clone(&shared), sender)?;
         let forwarder = {
@@ -277,19 +279,55 @@ impl error::Error for HookFailure {
 }
 
 /// The state the worker, the hook thread, and the forwarding thread share.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Shared {
     /// Whether the hooks swallow input.
     grabbed: AtomicBool,
     /// Set when the hook thread could not queue an item.
     overflowed: AtomicBool,
+    /// Set when a hook found the worker stopped responding and stopped
+    /// swallowing, until the forwarding thread reports it.
+    took_back: AtomicBool,
     /// Why the source can no longer capture, once it cannot.
     failure: Mutex<Option<HookFailure>>,
+    worker: Heartbeat,
 }
 
 impl Shared {
+    fn new(worker: Heartbeat) -> Self {
+        Self {
+            grabbed: AtomicBool::new(false),
+            overflowed: AtomicBool::new(false),
+            took_back: AtomicBool::new(false),
+            failure: Mutex::new(None),
+            worker,
+        }
+    }
+
     pub(crate) fn grabbed(&self) -> bool {
         self.grabbed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the hooks swallow input: capture is grabbed, and the worker
+    /// still responds. The hook procedure asks on every event, so a worker
+    /// that stops responding gets the input back at the next event; the
+    /// forwarding thread then reports the end of capture. It reads an atomic
+    /// and the clock, which keeps the hook procedure quick.
+    pub(crate) fn swallowing(&self) -> bool {
+        if !self.grabbed() {
+            return false;
+        }
+        if self.worker.stale(Instant::now()) {
+            if self.grabbed.swap(false, Ordering::SeqCst) {
+                self.took_back.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        true
+    }
+
+    fn take_took_back(&self) -> bool {
+        self.took_back.swap(false, Ordering::SeqCst)
     }
 
     /// Stops swallowing. Idempotent.
@@ -324,6 +362,15 @@ fn forward(items: &Receiver<Item>, reporter: &Reporter, shared: &Shared, hook_th
     while let Ok(item) = items.recv() {
         if shared.take_overflow() {
             stream.overflowed(&mut out);
+        }
+        if shared.take_took_back() {
+            out.push(Output::End {
+                reason: EndReason::Failed,
+                detail: Some(
+                    "the capture worker stopped responding, so the Windows source returned the input to the host"
+                        .to_owned(),
+                ),
+            });
         }
         stream.push(item, &mut out);
         for output in out.drain(..) {

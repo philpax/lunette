@@ -3,11 +3,16 @@
 
 use std::{
     error, fmt,
-    sync::{Arc, mpsc::SyncSender},
+    sync::{
+        Arc,
+        mpsc::{SyncSender, TrySendError},
+    },
+    time::Instant,
 };
 
 use crate::input_capture::{
     event::{Held, TimedEvent},
+    heartbeat::Heartbeat,
     state::{Activation, EndReason, HostReport, SourceKind},
     worker::Message,
 };
@@ -161,7 +166,8 @@ pub enum SourceReport {
     },
 }
 
-/// Where a source and the host-session watcher send their reports.
+/// Where a source and the host-session watcher send their reports, and how
+/// they tell that the worker stopped responding.
 ///
 /// Cloneable, so each reading thread holds its own. The channel is bounded: a
 /// reading thread blocks while the worker catches up, and the kernel or the
@@ -169,11 +175,12 @@ pub enum SourceReport {
 #[derive(Clone, Debug)]
 pub struct Reporter {
     inbox: SyncSender<Message>,
+    heartbeat: Heartbeat,
 }
 
 impl Reporter {
-    pub(crate) const fn new(inbox: SyncSender<Message>) -> Self {
-        Self { inbox }
+    pub(crate) const fn new(inbox: SyncSender<Message>, heartbeat: Heartbeat) -> Self {
+        Self { inbox, heartbeat }
     }
 
     /// Sends a source report. Answers false once the worker has stopped, which
@@ -182,10 +189,59 @@ impl Reporter {
         self.inbox.send(Message::Source(report)).is_ok()
     }
 
+    /// Sends a source report if the inbox has room, and otherwise hands it
+    /// back, so a reading thread can watch the worker's heartbeat while it
+    /// waits.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only the evdev source sends without waiting")
+    )]
+    pub(crate) fn try_source(&self, report: SourceReport) -> Result<(), Unsent> {
+        match self.inbox.try_send(Message::Source(report)) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(Message::Source(report))) => Err(Unsent::Full(report)),
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => Err(Unsent::Stopped),
+        }
+    }
+
+    /// The worker's heartbeat, for a source thread that checks it without a
+    /// reporter at hand.
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "only the Windows hooks check the heartbeat themselves"
+        )
+    )]
+    pub(crate) fn heartbeat(&self) -> Heartbeat {
+        self.heartbeat.clone()
+    }
+
+    /// Whether the worker has stopped responding: it is alive, or its inbox
+    /// would be closed, but it has not taken a message or woken for its
+    /// watchdog within [`crate::input_capture::WORKER_TIMEOUT`].
+    #[must_use]
+    pub fn worker_stale(&self) -> bool {
+        self.heartbeat.stale(Instant::now())
+    }
+
     /// Sends a host-session report. Answers false once the worker has stopped.
     pub fn host(&self, report: HostReport) -> bool {
         self.inbox.send(Message::Host(report)).is_ok()
     }
+}
+
+/// Why [`Reporter::try_source`] did not send a report.
+#[derive(Debug)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "only the evdev source sends without waiting")
+)]
+pub(crate) enum Unsent {
+    /// The inbox is full; the report is handed back.
+    Full(SourceReport),
+    /// The worker has stopped.
+    Stopped,
 }
 
 /// Keeps the host from treating the user as idle while capture withholds every

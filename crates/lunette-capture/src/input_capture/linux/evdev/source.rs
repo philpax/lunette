@@ -32,10 +32,8 @@ pub struct EvdevConfig {
 /// The evdev capture source: reads every keyboard and mouse under the device
 /// directory, and grabs each exclusively while capture is active.
 ///
-/// Dropping it releases the devices and stops and joins its reading thread.
-/// That thread waits while the worker's inbox is full, so the source is dropped
-/// by the worker, which closes its inbox first, or after the
-/// [`Inbox`](crate::input_capture::Inbox) is dropped.
+/// Dropping it releases the devices and stops and joins its reading thread,
+/// which notices the stop between attempts to send into a full inbox too.
 pub struct EvdevSource {
     inner: Source<System>,
 }

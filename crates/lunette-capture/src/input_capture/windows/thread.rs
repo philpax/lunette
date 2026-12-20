@@ -192,8 +192,10 @@ impl Queue {
         }
     }
 
+    /// Whether the hooks swallow input, which a worker that stopped
+    /// responding ends.
     pub(crate) fn grabbed(&self) -> bool {
-        self.shared.grabbed()
+        self.shared.swallowing()
     }
 
     pub(crate) fn shared(&self) -> &Shared {

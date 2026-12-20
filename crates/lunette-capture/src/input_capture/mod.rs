@@ -13,6 +13,7 @@ mod controller;
 mod event;
 #[cfg(any(test, feature = "test-fakes"))]
 pub mod fake;
+mod heartbeat;
 #[cfg(target_os = "linux")]
 mod linux;
 // The Windows source's pure core compiles everywhere, so its tests run on
@@ -45,6 +46,7 @@ pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, Windows
 pub use crate::input_capture::{
     controller::{PENDING_TIMEOUT, STALL_TIMEOUT},
     event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode, TimedEvent},
+    heartbeat::WORKER_TIMEOUT,
     source::{
         CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Reporter,
         SourceError, SourceErrorKind, SourceReport,

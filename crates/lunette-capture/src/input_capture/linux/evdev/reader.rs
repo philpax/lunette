@@ -9,6 +9,12 @@
 //! which it reports as the end of capture. On every exit, including a panic,
 //! it releases the devices and closes the table to later grabs, so no device
 //! stays withheld with nothing reading it.
+//!
+//! The thread also watches the worker's heartbeat, at least every quarter of a
+//! second and while it waits for room in a full inbox. A worker that stops
+//! responding while capture holds the devices gets them taken back: the
+//! thread releases them and reports the end of capture, which the worker
+//! reads if it recovers.
 
 use std::{
     collections::BTreeSet,
@@ -18,6 +24,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -34,7 +41,7 @@ use crate::input_capture::{
             unavailable::ScanOutcome,
         },
     },
-    source::{Reporter, SourceError, SourceErrorKind, SourceReport},
+    source::{Reporter, SourceError, SourceErrorKind, SourceReport, Unsent},
     state::EndReason,
 };
 
@@ -58,9 +65,10 @@ pub(crate) trait Platform: Send + 'static {
     /// Removes a device from the wait, before it closes.
     fn unwatch(&mut self, key: DeviceKey, device: &Self::Device);
 
-    /// Blocks until a device, the directory, or a wake is ready, and appends
-    /// what is. Appends nothing when a signal interrupted the wait.
-    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()>;
+    /// Blocks until a device, the directory, or a wake is ready, or until
+    /// `timeout` passes, and appends what is ready. Appends nothing when the
+    /// timeout passed or a signal interrupted the wait.
+    fn wait(&mut self, ready: &mut Vec<Ready>, timeout: Duration) -> io::Result<()>;
 }
 
 /// Wakes the reading thread's wait from another thread.
@@ -111,8 +119,24 @@ pub(crate) struct Reader<P: Platform> {
     /// until it is removed.
     ignored: BTreeSet<NodeName>,
     reports: Vec<SourceReport>,
+    /// Whether the thread took the devices back from a worker that stopped
+    /// responding, and has yet to report it.
+    took_back: bool,
     finished: bool,
 }
+
+/// How often the reading thread checks the worker's heartbeat while nothing
+/// else wakes it.
+const HEARTBEAT_CHECK: Duration = Duration::from_millis(250);
+
+/// How long the reading thread waits for room in a full inbox before it
+/// checks the worker's heartbeat and its stop flag again.
+const SEND_RETRY: Duration = Duration::from_millis(20);
+
+/// What the end of capture reports when the reading thread took the devices
+/// back.
+const TOOK_BACK: &str =
+    "the capture worker stopped responding, so the evdev source returned the devices to the host";
 
 /// Why the reading thread exits.
 enum Exit {
@@ -152,6 +176,19 @@ impl error::Error for ReaderFailure {
 enum Flow {
     Continue,
     WorkerGone,
+    /// The source stopped the thread while it waited for room in the inbox.
+    Stopped,
+}
+
+impl Flow {
+    /// How the thread exits, if it does.
+    const fn exit(self) -> Option<Exit> {
+        match self {
+            Self::Continue => None,
+            Self::WorkerGone => Some(Exit::WorkerGone),
+            Self::Stopped => Some(Exit::Stopped),
+        }
+    }
 }
 
 impl<P: Platform> Reader<P> {
@@ -162,6 +199,7 @@ impl<P: Platform> Reader<P> {
             reporter,
             ignored: BTreeSet::new(),
             reports: Vec::new(),
+            took_back: false,
             finished: false,
         }
     }
@@ -182,7 +220,7 @@ impl<P: Platform> Reader<P> {
     fn serve(&mut self) -> Exit {
         let mut ready = Vec::new();
         loop {
-            if let Err(error) = self.platform.wait(&mut ready) {
+            if let Err(error) = self.platform.wait(&mut ready, HEARTBEAT_CHECK) {
                 return Exit::Failed(ReaderFailure::Wait(error));
             }
             if self.shared.stopping() {
@@ -194,12 +232,19 @@ impl<P: Platform> Reader<P> {
                     Ready::Device(key) => self.read(key),
                     Ready::Node(change) => self.change(change),
                 };
-                if let Flow::WorkerGone = flow {
-                    return Exit::WorkerGone;
+                if let Some(exit) = flow.exit() {
+                    return exit;
                 }
             }
-            if let Flow::WorkerGone = self.reopen() {
-                return Exit::WorkerGone;
+            self.watch_worker();
+            if std::mem::take(&mut self.took_back) {
+                self.reports.push(SourceReport::Ended {
+                    reason: EndReason::Failed,
+                    detail: Some(TOOK_BACK.to_owned()),
+                });
+            }
+            if let Some(exit) = self.reopen().exit() {
+                return exit;
             }
         }
     }
@@ -332,13 +377,42 @@ impl<P: Platform> Reader<P> {
         }
     }
 
+    /// Sends the queued reports. While the inbox is full, it watches the
+    /// worker's heartbeat and the stop flag between attempts, so a worker that
+    /// stopped responding neither keeps the devices nor keeps the thread.
     fn send(&mut self) -> Flow {
-        for report in self.reports.drain(..) {
-            if !self.reporter.source(report) {
-                return Flow::WorkerGone;
+        let mut reports = std::mem::take(&mut self.reports);
+        for mut report in reports.drain(..) {
+            loop {
+                match self.reporter.try_source(report) {
+                    Ok(()) => break,
+                    Err(Unsent::Stopped) => return Flow::WorkerGone,
+                    Err(Unsent::Full(unsent)) => {
+                        if self.shared.stopping() {
+                            return Flow::Stopped;
+                        }
+                        self.watch_worker();
+                        report = unsent;
+                        thread::sleep(SEND_RETRY);
+                    }
+                }
             }
         }
+        self.reports = reports;
         Flow::Continue
+    }
+
+    /// Takes the devices back from a worker that stopped responding.
+    fn watch_worker(&mut self) {
+        if !self.reporter.worker_stale() {
+            return;
+        }
+        let mut table = self.shared.table.lock();
+        if table.is_active() {
+            table.release();
+            warn!("input capture: {TOOK_BACK}");
+            self.took_back = true;
+        }
     }
 
     /// Releases the devices and closes the table, and reports a failure as the

@@ -246,7 +246,10 @@ mod tests {
 
     use super::*;
     use crate::input_capture::{
-        linux::session::signal::FOLLOWED, state::HostReport, worker::Message as WorkerMessage,
+        heartbeat::{Heartbeat, WORKER_TIMEOUT},
+        linux::session::signal::FOLLOWED,
+        state::HostReport,
+        worker::Message as WorkerMessage,
     };
 
     const SESSION: &str = "/org/freedesktop/login1/session/_32";
@@ -349,7 +352,13 @@ mod tests {
 
     fn reporter() -> (Reporter, Receiver<WorkerMessage>) {
         let (sender, receiver) = mpsc::sync_channel(4 * DRAIN);
-        (Reporter::new(sender), receiver)
+        (
+            Reporter::new(
+                sender,
+                Heartbeat::new(std::time::Instant::now(), WORKER_TIMEOUT),
+            ),
+            receiver,
+        )
     }
 
     fn reports(receiver: &Receiver<WorkerMessage>) -> Vec<HostReport> {

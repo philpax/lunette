@@ -12,6 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use tracing::warn;
@@ -174,8 +175,9 @@ impl Platform for System {
         }
     }
 
-    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()> {
+    fn wait(&mut self, ready: &mut Vec<Ready>, timeout: Duration) -> io::Result<()> {
         let capacity = libc::c_int::try_from(self.events.len()).unwrap_or(libc::c_int::MAX);
+        let timeout = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
         // SAFETY: the epoll descriptor is open, and `events` holds `capacity`
         // entries for the kernel to write.
         let count = unsafe {
@@ -183,7 +185,7 @@ impl Platform for System {
                 self.epoll.as_raw_fd(),
                 self.events.as_mut_ptr(),
                 capacity,
-                -1,
+                timeout,
             )
         };
         let Ok(count) = usize::try_from(count) else {

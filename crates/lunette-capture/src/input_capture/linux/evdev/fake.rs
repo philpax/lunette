@@ -326,13 +326,16 @@ impl Platform for FakePlatform {
         self.0.world().watched.remove(&key);
     }
 
-    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()> {
+    fn wait(&mut self, ready: &mut Vec<Ready>, timeout: Duration) -> io::Result<()> {
         let (world, changed) = &*self.0.0;
         let mut world = world.lock();
         world.idle = true;
         changed.notify_all();
+        let deadline = Instant::now() + timeout;
         while world.ready.is_empty() && !world.fail_wait {
-            changed.wait(&mut world);
+            if changed.wait_until(&mut world, deadline).timed_out() {
+                break;
+            }
         }
         world.idle = false;
         if world.fail_wait {

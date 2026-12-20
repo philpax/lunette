@@ -21,10 +21,14 @@ use tracing::{debug, info, warn};
 
 use crate::input_capture::{
     controller::{Controller, Effect, Input, SourceInfo},
-    event::CapturedEvent,
+    event::{CapturedEvent, HeldInputs},
+    heartbeat::{Heartbeat, WORKER_TIMEOUT},
     inhibition::InhibitionThread,
     source::{CaptureSource, IdleInhibitor, Reporter, SourceError, SourceErrorKind, SourceReport},
-    state::{Availability, CaptureChange, Delivery, HostReport, Presence, Toggle},
+    state::{
+        Availability, CaptureChange, CaptureState, Delivery, EndReason, HostReport, Presence,
+        SourceKind, Toggle,
+    },
 };
 
 /// How many reports the worker's inbox holds before a reading thread waits.
@@ -51,17 +55,31 @@ pub(crate) enum Message {
 }
 
 /// Creates the inbox before the source, because a source starts reporting as
-/// soon as it opens.
+/// soon as it opens. The reporter carries the worker's heartbeat, which the
+/// worker beats once it runs.
 #[must_use]
 pub fn channel() -> (Reporter, Inbox) {
+    channel_with(Heartbeat::new(Instant::now(), WORKER_TIMEOUT))
+}
+
+/// [`channel`] with a heartbeat a test controls.
+pub(crate) fn channel_with(heartbeat: Heartbeat) -> (Reporter, Inbox) {
     let (sender, receiver) = mpsc::sync_channel(INBOX_CAPACITY);
-    (Reporter::new(sender.clone()), Inbox { sender, receiver })
+    (
+        Reporter::new(sender.clone(), heartbeat.clone()),
+        Inbox {
+            sender,
+            receiver,
+            heartbeat,
+        },
+    )
 }
 
 /// The receiving end of the worker's inbox, handed to [`CaptureHandle::spawn`].
 pub struct Inbox {
     sender: SyncSender<Message>,
     receiver: Receiver<Message>,
+    heartbeat: Heartbeat,
 }
 
 impl fmt::Debug for Inbox {
@@ -107,12 +125,77 @@ impl fmt::Debug for WorkerConfig {
 
 /// The frame thread's side of capture.
 ///
-/// Dropping it stops the worker, which releases the devices.
+/// Dropping it stops the worker, which releases the devices. A worker that
+/// dies cannot deliver the end of capture, so the handle delivers it: the
+/// releases of every key and button delivered as held, then an end with the
+/// failed reason.
 pub struct CaptureHandle {
     inbox: SyncSender<Message>,
     deliveries: Arc<DeliveryQueue>,
     availability: Availability,
+    told: Mutex<Told>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the handle delivered to the frame thread, so it can end capture for a
+/// worker that died.
+#[derive(Debug, Default)]
+struct Told {
+    state: CaptureState,
+    source: Option<SourceKind>,
+    /// What the frame thread was told is held.
+    held: HeldInputs,
+    /// Whether the worker's inbox closed. A drain then ends capture, once
+    /// what the worker delivered before it died has been applied.
+    worker_died: bool,
+}
+
+/// What the end of capture reports when the worker died.
+const WORKER_DIED: &str = "the capture worker stopped";
+
+impl Told {
+    fn apply(&mut self, delivery: &Delivery) {
+        match delivery {
+            Delivery::Input(event) => {
+                self.held.apply(event);
+            }
+            Delivery::Changed(change) => {
+                self.state = change.state();
+                match change {
+                    CaptureChange::Pending { source }
+                    | CaptureChange::Started { source }
+                    | CaptureChange::Ended { source, .. } => self.source = Some(*source),
+                    CaptureChange::Refused { .. } | CaptureChange::Unchanged { .. } => {}
+                }
+            }
+        }
+    }
+
+    /// The deliveries that end capture for a worker that died, once: the end
+    /// leaves the state inactive, which nothing changes afterwards.
+    fn end_for_dead_worker(&mut self) -> Vec<Delivery> {
+        if !self.worker_died || self.state == CaptureState::Inactive {
+            return Vec::new();
+        }
+        let Some(source) = self.source else {
+            return Vec::new();
+        };
+        let mut ending: Vec<Delivery> = self
+            .held
+            .releases()
+            .into_iter()
+            .map(Delivery::Input)
+            .collect();
+        ending.push(Delivery::Changed(CaptureChange::Ended {
+            source,
+            reason: EndReason::Failed,
+            detail: Some(WORKER_DIED.to_owned()),
+        }));
+        for delivery in &ending {
+            self.apply(delivery);
+        }
+        ending
+    }
 }
 
 impl CaptureHandle {
@@ -132,6 +215,7 @@ impl CaptureHandle {
             inbox: sender,
             deliveries,
             availability,
+            told: Mutex::new(Told::default()),
             thread: Some(thread),
         })
     }
@@ -161,20 +245,39 @@ impl CaptureHandle {
     pub fn frame(&self, presence: Presence) {
         match self.inbox.try_send(Message::Frame(presence)) {
             Ok(()) | Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(_)) => {
-                debug!("input capture: the worker has stopped");
-            }
+            Err(TrySendError::Disconnected(_)) => self.worker_died(),
         }
     }
 
-    /// Everything delivered since the last drain, in order.
+    /// Everything delivered since the last drain, in order, and the end of
+    /// capture once the worker has died.
     pub fn drain(&self) -> Vec<Delivery> {
-        self.deliveries.drain()
+        if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.worker_died();
+        }
+        let mut deliveries = self.deliveries.drain();
+        let mut told = self.told.lock();
+        for delivery in &deliveries {
+            told.apply(delivery);
+        }
+        deliveries.extend(told.end_for_dead_worker());
+        deliveries
     }
 
     fn send(&self, message: Message) {
         if self.inbox.send(message).is_err() {
-            warn!("input capture: the worker has stopped, so the request goes unanswered");
+            self.worker_died();
+        }
+    }
+
+    /// Notes that the worker's inbox closed, so a drain ends capture.
+    fn worker_died(&self) {
+        let mut told = self.told.lock();
+        if !told.worker_died {
+            warn!(
+                "input capture: the worker has stopped, so capture ends and nothing starts it again"
+            );
+            told.worker_died = true;
         }
     }
 }
@@ -204,6 +307,7 @@ pub(crate) struct Worker {
     controller: Controller,
     source: Option<Box<dyn CaptureSource>>,
     inhibition: InhibitionThread,
+    heartbeat: Heartbeat,
     clock: Box<dyn Clock>,
     deliveries: Arc<DeliveryQueue>,
 }
@@ -224,11 +328,13 @@ impl Worker {
         });
         let deliveries = Arc::new(DeliveryQueue::new(DELIVERY_CAPACITY));
         let now = config.clock.now();
+        config.inbox.heartbeat.beat(now);
         Ok((
             Self {
                 controller: Controller::new(info, config.toggle, now),
                 source: config.source,
                 inhibition: InhibitionThread::spawn(config.inhibitor)?,
+                heartbeat: config.inbox.heartbeat,
                 clock: config.clock,
                 deliveries: Arc::clone(&deliveries),
             },
@@ -239,6 +345,7 @@ impl Worker {
 
     fn run(mut self, receiver: Receiver<Message>) {
         loop {
+            self.heartbeat.beat(self.clock.now());
             match receiver.recv_timeout(TICK) {
                 Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(message) => self.handle(message),

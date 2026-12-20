@@ -363,6 +363,74 @@ fn the_worker_thread_captures_through_a_reporter_and_releases_when_dropped() {
     ))));
 }
 
+/// A source whose release panics, which kills the worker thread.
+struct DyingSource;
+
+impl CaptureSource for DyingSource {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Evdev
+    }
+
+    fn activation(&self) -> Activation {
+        Activation::Request
+    }
+
+    fn grab(&mut self) -> Result<Grab, crate::input_capture::SourceError> {
+        Ok(Grab::Grabbed)
+    }
+
+    fn release(&mut self) {
+        panic!("the source fails as the worker releases it");
+    }
+}
+
+#[test]
+fn a_worker_that_dies_still_ends_capture_with_the_releases() {
+    let (reporter, inbox) = channel();
+    let handle = CaptureHandle::spawn(WorkerConfig {
+        inbox,
+        source: Some(Box::new(DyingSource)),
+        availability: Availability::default(),
+        inhibitor: Box::new(FakeInhibitor::default()),
+        clock: Box::new(SystemClock),
+        toggle: None,
+    })
+    .expect("the worker thread");
+    handle.frame(Presence::Simulator);
+    handle.request_start();
+    wait_for(&handle, |seen| {
+        seen.iter()
+            .any(|delivery| matches!(delivery, Delivery::Changed(CaptureChange::Started { .. })))
+    });
+    let a = CapturedEvent::Key {
+        key: KeyCode::new(30),
+        action: KeyAction::Press,
+    };
+    assert!(reporter.source(SourceReport::Captured(TimedEvent::new(a, Instant::now()))));
+    handle.frame(Presence::Simulator);
+    wait_for(&handle, |seen| seen.contains(&Delivery::Input(a)));
+
+    // The release kills the worker before it delivers anything.
+    handle.request_stop();
+    let seen = wait_for(&handle, |seen| !seen.is_empty());
+    assert_eq!(
+        seen,
+        [
+            Delivery::Input(CapturedEvent::Key {
+                key: KeyCode::new(30),
+                action: KeyAction::Release,
+            }),
+            Delivery::Changed(CaptureChange::Ended {
+                source: SourceKind::Evdev,
+                reason: EndReason::Failed,
+                detail: Some("the capture worker stopped".to_owned()),
+            }),
+        ]
+    );
+    handle.frame(Presence::Simulator);
+    assert_eq!(handle.drain(), [], "the end is delivered once");
+}
+
 /// A source whose drop joins a thread that reports until the inbox closes, as a
 /// platform source joins its reading thread.
 struct FloodingSource {

@@ -274,6 +274,11 @@ impl<D: Device> Table<D> {
         }
     }
 
+    /// Whether capture holds the devices.
+    pub(crate) const fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// Whether a device that refused to let go waits to be opened again.
     pub(crate) fn needs_reopen(&self) -> bool {
         self.entries.values().any(|entry| entry.reopen)
