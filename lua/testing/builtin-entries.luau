@@ -5,6 +5,7 @@ local compose = require '@lunette-plugin/compose'
 
 local modules: { [string]: string } = {
   frame = '@lunette-plugins/session/frame',
+  ['workspace-frame'] = '@lunette-plugins/session/workspace-frame',
   theme = '@lunette-plugins/ui/theme',
   surfaces = '@lunette-plugins/interaction/surfaces',
   panels = '@lunette-plugins/panels/service',
@@ -41,7 +42,6 @@ local modules: { [string]: string } = {
   ['desktop/keyboard'] = '@lunette-plugins/input/keyboard-display',
   ['desktop/menu'] = '@lunette-plugins/menu/wrist-menu',
   ['desktop/actions'] = '@lunette-plugins/session/menu-actions',
-  ['desktop/recenter'] = '@lunette-plugins/session/playspace-recenter',
   ['desktop/errors'] = '@lunette-plugins/diagnostics/error-display',
   ['diagnostics/recovery'] = '@lunette-plugins/diagnostics/recovery',
   ['desktop/workspaces'] = '@lunette-plugins/workspace/controller',

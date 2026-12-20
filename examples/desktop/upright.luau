@@ -1,5 +1,5 @@
 -- A constraint stage keeps every manipulated target level: each proposed pose keeps its position and yaw and loses its
--- pitch and roll.
+-- pitch and roll. Poses are in the workspace frame, so level means level with the frame's horizontal plane.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 

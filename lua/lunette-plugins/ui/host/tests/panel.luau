@@ -6,6 +6,9 @@ local fixture = require '@testing/ui-host'
 local expect = testing.expect
 local test = testing.suite()
 
+-- The workspace frame the panels in `made` are posed in.
+local workspace = lovr.math.newMat4()
+
 local function made(): (any, any, any, any, () -> (number, number))
   local releases, unmounts = 0, 0
   local record
@@ -14,6 +17,9 @@ local function made(): (any, any, any, any, () -> (number, number))
       protect = function(_label: string, run: () -> ()): boolean
         run()
         return true
+      end,
+      workspaceFrame = function(): Mat4
+        return lovr.math.mat4(workspace)
       end,
     },
     router = input.new(),
@@ -119,6 +125,18 @@ test('a size from a two-handed grab zooms the panel, and hits follow the zoom', 
   expect.near(distance, 1, 1e-6, 'the distance is in world metres')
   surface:setSize(0)
   expect.near(record.scale, 2, 1e-9, 'a size of zero is ignored')
+end)
+
+test('a panel is posed in the workspace frame, so a runtime ray hits it where the frame carries it', function()
+  local _, _, _, surface = made()
+  workspace:set(lovr.math.mat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0))
+  expect.falsy(hits(surface), 'the frame has carried the panel away from the runtime origin')
+  local u, v, distance = surface:raycast(vector.pack(3, 0, 0), vector.pack(-1, 0, 0))
+  workspace:set(lovr.math.mat4())
+  assert(u and v and distance, 'a ray towards where the frame carries the panel hits it')
+  expect.near(u, 0.1, 1e-6, 'it hits the centre across')
+  expect.near(v, 0.05, 1e-6, 'and down')
+  expect.near(distance, 1, 1e-6, 'the frame is rigid, so the distance is the runtime distance')
 end)
 
 test('a panel publishes its curve, locks, and properties, and only commits notify', function()

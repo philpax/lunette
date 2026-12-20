@@ -81,7 +81,8 @@ export type Tuning = {
 
 vocabulary.POINTER_BUTTONS = table.freeze { 'left', 'right', 'middle', 'back', 'forward' } :: { lunette.PointerButton }
 
--- A button absent from `buttons` is up.
+-- A button absent from `buttons` is up. The pose, origin, and direction are in runtime space, where devices are
+-- tracked, and a mechanism converts them to the workspace frame that targets are posed in.
 export type Input = {
   read pose: Mat4?,
   read origin: vector,
@@ -153,7 +154,8 @@ export type ContentSize = {
 }
 
 -- A target's state, or a proposal for it, in which an absent component stays as it is. The pose is the target's pose
--- as its owner places it, and the scale is its width in metres, so a uniform scale keeps the aspect ratio.
+-- in the workspace frame, as its owner places it, and the scale is its width in metres, so a uniform scale keeps the
+-- aspect ratio.
 export type TargetState = {
   read pose: Mat4?,
   read scale: number?,
@@ -257,6 +259,7 @@ type SurfaceFields = {
   read locked: boolean?,
   -- Transform lock: the pointer grab path refuses to move or resize the surface. Its owner still poses and sizes it.
   read transformLocked: boolean?,
+  -- Relative to the workspace frame; `raycast` takes runtime-space rays.
   read pose: Mat4?,
   read width: number?,
   read height: number?,

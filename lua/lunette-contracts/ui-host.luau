@@ -71,7 +71,7 @@ export type Node = {
   read setState: (Node, { [string]: any } | ({ read [string]: any }) -> { [string]: any }) -> (),
   -- The node's box in panel coordinates.
   read panelBounds: (Node) -> Rect,
-  -- The world pose of the centre of the node's surface, facing out of its panel.
+  -- The pose of the centre of the node's surface in the workspace frame, facing out of its panel.
   read pose: (Node) -> Mat4,
   -- Focuses the node, taking session focus for a text node, and answers whether the node is focusable.
   read focus: (Node) -> boolean,

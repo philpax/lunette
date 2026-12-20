@@ -2,6 +2,7 @@
 
 local plugin = require '@lunette-plugin'
 local frame = require '@lunette-plugins/session/frame'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame'
 local savedSettings = require '@lunette-plugins/storage/saved-settings'
 local surfaces = require '@lunette-plugins/interaction/surfaces'
 local panels = require '@lunette-plugins/panels/service'
@@ -42,7 +43,6 @@ local input = require '@lunette-plugins/input/physical-routing'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
 local wristMenu = require '@lunette-plugins/menu/wrist-menu'
 local actions = require '@lunette-plugins/session/menu-actions'
-local recenter = require '@lunette-plugins/session/playspace-recenter'
 local errors = require '@lunette-plugins/diagnostics/error-display'
 local recovery = require '@lunette-plugins/diagnostics/recovery'
 local workspaces = require '@lunette-plugins/workspace/controller'
@@ -69,6 +69,7 @@ local OPTION_KEYS: { string } = { 'patches', 'settings' }
 -- Persistence and arrangement use factories to preserve state across activations. Rule sources precede adoption so they resolve the first window.
 local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'frame', definition = frame.definition },
+  { id = 'workspace-frame', definition = workspaceFrame.definition },
   { id = 'theme', definition = theme.definition },
   { id = 'surfaces', definition = surfaces.definition },
   { id = 'panels', definition = panels.definition },
@@ -104,7 +105,6 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/keyboard', definition = keyboardDisplay.definition },
   { id = 'desktop/menu', definition = wristMenu.definition },
   { id = 'desktop/actions', definition = actions.definition },
-  { id = 'desktop/recenter', definition = recenter.definition },
   { id = 'desktop/errors', definition = errors.definition },
   { id = 'diagnostics/recovery', definition = recovery.definition },
   { id = 'desktop/workspaces', definition = workspaces.definition },

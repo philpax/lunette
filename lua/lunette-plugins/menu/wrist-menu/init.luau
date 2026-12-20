@@ -8,6 +8,7 @@ local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
 local frame = require '@lunette-contracts/frame'
 local ui = require '@lunette-plugins/ui/react'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local rows = require '@self/private/rows'
 local view = require '@self/private/view'
@@ -70,6 +71,23 @@ end
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
 local LIST_GAP = 0.01
 
+-- Action ids that a later version renamed, so a shortcut configured or saved under the earlier id keeps its button.
+local RENAMED: { [string]: string } = {
+  ['desktop/playspace/recenter'] = 'workspace-frame/recenter',
+}
+
+-- The shortcuts under their current ids, and whether any was renamed.
+local function currentShortcuts(ids: { read [number]: string }): ({ string }, boolean)
+  local result: { string } = {}
+  local renamed = false
+  for index, id in ids do
+    local current = RENAMED[id]
+    renamed = renamed or current ~= nil
+    result[index] = current or id
+  end
+  return result, renamed
+end
+
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/menu',
   schema = config.schema,
@@ -79,6 +97,11 @@ return plugin.consumer<<Config, Settings>> {
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
+    local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
+    local shortcuts, renamed = currentShortcuts(settings.shortcuts)
+    if renamed then
+      context:save { shortcuts = shortcuts }
+    end
     local expanded = settings.expanded
     -- Both panels hold the control that brings hidden panels back, so they stay when panels are hidden.
     local gauntlet = host:newPanel(context, {
@@ -167,7 +190,7 @@ return plugin.consumer<<Config, Settings>> {
         time = time,
         date = date,
         kinds = constructors,
-        shortcuts = settings.shortcuts,
+        shortcuts = shortcuts,
         size = settings.size,
         toggle = function(): ()
           if tracked then
@@ -269,10 +292,12 @@ return plugin.consumer<<Config, Settings>> {
           showList(opened:get() and detached)
           return
         end
-        local pose = wristPose(device, settings.offset, settings.size)
-        gauntlet:setPose(pose)
+        -- The wrist and the head are tracked in runtime space, and the menu is posed in the workspace frame.
+        local wrist = wristPose(device, settings.offset, settings.size)
         local hx, hy, hz = lovr.headset.getPose 'head'
-        local opacity = facing.opacity(facing.angle(pose, vector.pack(hx, hy, hz)), settings.facing)
+        local opacity = facing.opacity(facing.angle(wrist, vector.pack(hx, hy, hz)), settings.facing)
+        local pose = lovr.math.newMat4(workspace:toFrame(wrist))
+        gauntlet:setPose(pose)
         gauntlet:setOpacity(opacity)
         showGauntlet(true)
         if #batteries:get() > 0 then

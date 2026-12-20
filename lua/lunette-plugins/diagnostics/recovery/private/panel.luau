@@ -3,6 +3,7 @@
 
 local quad = require '@lunette-contracts/quad'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local config = require '../config'
 local layout = require './layout'
@@ -15,6 +16,8 @@ export type ActionId = layout.ActionId
 export type Options = {
   read activate: (ActionId) -> (),
   read live: () -> boolean,
+  -- The workspace frame that the surface's pose is relative to, as a grab moves it.
+  read workspaceFrame: () -> Mat4,
 }
 
 -- The surface fields picking reads, and the methods the interaction service calls.
@@ -106,7 +109,7 @@ function panel.new(settings: Settings, options: Options): Panel
         return nil, nil, nil
       end
       return quad.hit({
-        pose = surface.pose,
+        pose = workspaceFrame.toRuntime(options.workspaceFrame(), surface.pose),
         width = surface.width,
         height = surface.height,
         pixelWidth = layout.WIDTH,
@@ -162,7 +165,8 @@ function panel.new(settings: Settings, options: Options): Panel
         return
       end
       if not shown then
-        surface.pose:set(panel.placement(headPose(), settings.distance, settings.drop))
+        local placed = panel.placement(headPose(), settings.distance, settings.drop)
+        surface.pose:set(workspaceFrame.toFrame(options.workspaceFrame(), placed))
         shown = true
       end
       current = layout.build(content, limits)
@@ -186,6 +190,7 @@ function panel.new(settings: Settings, options: Options): Panel
       passState.withRestore(pass, function(): ()
         pass:setShader()
         pass:setMaterial(nil)
+        pass:transform(options.workspaceFrame())
         pass:transform(surface.pose)
         setColor(pass, settings.background)
         pass:plane(0, 0, 0, width, height, 0, 0, 0, 0, 'fill', 1, 1)

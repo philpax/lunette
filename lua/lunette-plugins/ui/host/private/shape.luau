@@ -47,9 +47,9 @@ function shape.frame(panel: records.Panel, u: number, v: number, elevation: numb
   return shape.basis(panel):mul(curved.frame(shape.surface(panel), u, v, elevation))
 end
 
--- A world ray in the panel's local frame.
-function shape.localRay(panel: records.Panel, origin: vector, direction: vector): (vector, vector)
-  local inverse = shape.basis(panel):invert()
+-- A runtime-space ray in the panel's local frame, through the workspace frame that the panel is posed in.
+function shape.localRay(panel: records.Panel, frame: Mat4, origin: vector, direction: vector): (vector, vector)
+  local inverse = lovr.math.mat4(frame):mul(shape.basis(panel)):invert()
   local ox, oy, oz = inverse:mul(origin.x, origin.y, origin.z)
   local tx, ty, tz = inverse:mul(origin.x + direction.x, origin.y + direction.y, origin.z + direction.z)
   return vector.pack(ox, oy, oz), vector.pack(tx - ox, ty - oy, tz - oz)

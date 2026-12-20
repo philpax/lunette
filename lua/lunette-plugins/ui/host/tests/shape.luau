@@ -59,7 +59,7 @@ test('a ray towards a point on the surface hits it there', function()
       local u, v = nextNumber() * target.width, nextNumber() * target.height
       local surface = vector.pack(shape.frame(target, u, v, 0):getPosition())
       local origin = vector.pack(0.2 + (nextNumber() - 0.5) * 0.2, 1.4, 0.2)
-      local localOrigin, localDirection = shape.localRay(target, origin, surface - origin)
+      local localOrigin, localDirection = shape.localRay(target, lovr.math.mat4(), origin, surface - origin)
       local hu, hv, distance = shape.ray(target, localOrigin, localDirection, true)
       assert(hu and hv and distance, `curve {curve}: the ray hits`)
       expect.near(hu, u, 1e-4, `curve {curve}: u`)
@@ -73,7 +73,7 @@ test('a ray beside a panel misses, and an unbounded projection still reports it'
   local target = panel(1)
   -- Half a panel-frame metre right of the centre, which is beyond the panel's half width but on the curved surface.
   local origin = vector.pack(0.2 + 0.5 * target.scale, 1.4, 0.2)
-  local localOrigin, localDirection = shape.localRay(target, origin, vector.pack(0, 0, -1))
+  local localOrigin, localDirection = shape.localRay(target, lovr.math.mat4(), origin, vector.pack(0, 0, -1))
   expect.equal(shape.ray(target, localOrigin, localDirection, true), nil)
   local u, v, distance = shape.ray(target, localOrigin, localDirection, false)
   assert(u and v and distance, 'an unbounded projection reports the hit beside the panel')

@@ -4,6 +4,7 @@ local plugin = require '@lunette-plugin'
 local frame = require '@lunette-contracts/frame'
 local panels = require '@lunette-contracts/panels'
 local scale = require '@lunette-contracts/scale'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 
 export type Config = {}
 export type Settings = {}
@@ -34,6 +35,8 @@ return plugin.consumer<<Config, Settings>> {
     local panelService: panels.Service = context:require(panels.capability)
     local scaleService: scale.Service = context:require(scale.capability)
     local scaled: { [number]: Scaled } = {}
+    -- Panel poses are in the workspace frame, so the head is measured in it too.
+    local workspace = workspaceFrame.follow(context, 'desktop/scale/workspace-frame')
 
     local function track(id: number, output: lunette.Output): Scaled
       local entry: Scaled = { output = output, chooser = scaleService:newChooser(), original = nil, applied = nil }
@@ -65,8 +68,8 @@ return plugin.consumer<<Config, Settings>> {
     frameService:onUpdate(context, {
       phase = 'overlay',
       run = function(_dt: number)
-        local hx, hy, hz = lovr.headset.getPosition 'head'
-        for id, near in nearestPanels(hx, hy, hz) do
+        local head = workspace:pointToFrame(vector.pack(lovr.headset.getPosition 'head'))
+        for id, near in nearestPanels(head.x, head.y, head.z) do
           local entry: Scaled = scaled[id] or track(id, near.output)
           entry.output = near.output
           local chosen = entry.chooser:choose(near.distance)

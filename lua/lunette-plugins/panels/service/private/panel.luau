@@ -42,6 +42,8 @@ export type Host = {
   read transformLockChanged: (State) -> (),
   -- Whether the headset composites curved layers, cached once per update.
   read layerCurve: () -> boolean,
+  -- A temporary runtime-space pose for a pose in the workspace frame.
+  read toRuntime: (Mat4) -> Mat4,
 }
 
 type Override = {
@@ -541,9 +543,10 @@ function panel.raycast(
       polygon = contour
     end
   end
+  -- The frame is rigid, so a hit's distance along the runtime ray is its distance in the frame.
   return shape.hit({
     polygon = polygon,
-    pose = target.pose,
+    pose = target.host.toRuntime(target.pose),
     width = target.width,
     height = target.height,
     pixelWidth = pixelWidth,
@@ -632,8 +635,9 @@ function panel.update(target: State)
   local textureWidth, textureHeight = panel.textureSize(target)
   if textureWidth and textureHeight then
     layer.drive(target, cropViewport(target, textureWidth, textureHeight), function(held: Layer): ()
-      held:setPosition(target.pose:getPosition())
-      held:setOrientation(target.pose:getOrientation())
+      local pose = target.host.toRuntime(target.pose)
+      held:setPosition(pose:getPosition())
+      held:setOrientation(pose:getOrientation())
       held:setDimensions(target.width, target.height)
       -- One shared clamp serves the layer, the hit test, and the scene mesh.
       held:setCurve(curved.curvature(target.width, target.height, target.curve, target.curveAxis))

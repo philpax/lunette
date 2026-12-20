@@ -25,9 +25,9 @@ type Action = { calls: number, registration: menu.Registration }
 
 local PANEL, LIST = wristMenu.PANEL, wristMenu.LIST
 
-local function boot(config: Config?, placed: { [string]: any }?): Environment
+local function boot(config: Config?, placed: { [string]: any }?, saves: { { [string]: unknown } }?): Environment
   local panels = uiPanels.new()
-  local running = vrUi.boot {
+  local running = vrUi.boot({
     'frame',
     'surfaces',
     'drops',
@@ -47,7 +47,13 @@ local function boot(config: Config?, placed: { [string]: any }?): Environment
       config = { placed = placed or {} },
     },
     { id = 'desktop/menu', definition = require('../').definition, config = config or {} },
-  }
+  }, {
+    save = function(_id: string, changes: { [string]: unknown }): ()
+      if saves then
+        table.insert(saves, changes)
+      end
+    end,
+  })
   local env: Environment = { running = running, panels = panels } :: any
   env.hand = config and config.hand or 'left'
   env.pointer = if env.hand == 'left' then 'right' else 'left'
@@ -180,6 +186,22 @@ test('disabled reasons render in the list and shortcuts, then clear when availab
   expect.equal(row.props.disabledReason, nil, 'the reason disappears on recovery')
   pick(env, wristMenu.row 'recenter')
   expect.equal(action.calls, 1)
+  env.running:close()
+end)
+
+test('a shortcut to the recenter action under its earlier id shows the action and saves its current id', function()
+  local saves: { { [string]: unknown } } = {}
+  local env = boot({ shortcuts = { 'desktop/playspace/recenter', 'other' } }, nil, saves)
+  register(env, 'workspace-frame/recenter', { label = 'Recenter' })
+  env.running:step()
+  local key = 'shortcuts/' .. uiHost.keyOf 'workspace-frame/recenter'
+  expect.truthy(env.panels:node(PANEL, key), 'the shortcut shows the action')
+  local saved = nil :: { string }?
+  for _, changes in saves do
+    saved = (changes.shortcuts :: { string }?) or saved
+  end
+  local ids = assert(saved, 'the menu saves the shortcuts')
+  expect.equal(table.concat(ids, ' '), 'workspace-frame/recenter other', 'under the current id, in order')
   env.running:close()
 end)
 

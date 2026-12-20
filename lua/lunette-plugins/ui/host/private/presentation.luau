@@ -2,6 +2,7 @@
 -- panels lazily ahead of the head, and world panels made without a pose ahead of the head when they first show.
 
 local uiHost = require '@lunette-contracts/ui-host'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local records = require './records'
 
@@ -18,19 +19,20 @@ local DIALOG_DISTANCE = 0.6
 
 export type Head = { position: vector, forward: vector }
 
--- The head's position and horizontal forward direction, or nil when the head is untracked.
-function presentation.head(): Head?
+-- The head's position and its forward direction levelled in the workspace frame, both in the frame, or nil when the
+-- head is untracked. Panels are posed in the frame, so they open level with its horizontal plane.
+function presentation.head(frame: Mat4): Head?
   local headset = lovr.headset
   if not headset or not headset.getPosition then
     return nil
   end
-  local x, y, z = headset.getPosition 'head'
-  local fx, _, fz = headset.getDirection 'head'
-  local length = math.sqrt(fx * fx + fz * fz)
+  local position = workspaceFrame.pointToFrame(frame, vector.pack(headset.getPosition 'head'))
+  local forward = workspaceFrame.directionToFrame(frame, vector.pack(headset.getDirection 'head'))
+  local length = math.sqrt(forward.x * forward.x + forward.z * forward.z)
   if length < 1e-6 then
     return nil
   end
-  return { position = vector.pack(x, y, z), forward = vector.pack(fx / length, 0, fz / length) }
+  return { position = position, forward = vector.pack(forward.x / length, 0, forward.z / length) }
 end
 
 -- A pose at the point, facing the head.

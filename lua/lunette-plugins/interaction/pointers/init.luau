@@ -15,6 +15,7 @@ local surfaceTarget = require '@self/private/surface-target'
 local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 
 local CLEANUP = 'interaction: pointer cleanup'
 
@@ -388,6 +389,12 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
     end,
   }).definition)
+
+  -- A state proposed in the old frame, or against the old runtime origin, means nothing after a change, so every
+  -- session reverts. A provider that starts with the frame already held changes nothing.
+  workspaceFrame.follow(context, 'interaction/workspace-frame', function(_kind: workspaceFrame.Kind): ()
+    manipulation.cancelAll 'frame'
+  end)
 
   local function tuningFor(overrides: contracts.TuningOverride?): contracts.Tuning
     if not overrides then

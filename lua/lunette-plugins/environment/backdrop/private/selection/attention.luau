@@ -6,6 +6,7 @@ local panels = require '@lunette-contracts/panels'
 local surfaces = require '@lunette-contracts/surfaces'
 local picking = require '@lunette-plugins/interaction/picking'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local selection = require './selection'
 
 local attention = {}
@@ -21,7 +22,7 @@ export type Dwell = {
 export type Badge = { read panel: panels.WindowPanel, read progress: number, read selected: boolean }
 local reset: (Dwell) -> ()
 local target: (surfaces.Surface?, panels.Service) -> panels.WindowPanel?
-local drawBadge: (Pass, Badge) -> ()
+local drawBadge: (Pass, Badge, Mat4) -> ()
 local finiteVector: (vector) -> boolean
 
 function attention.new(): Dwell
@@ -84,6 +85,7 @@ function attention.attach(context: plugin.Context, choice: selection.State): ()
       local offered: surfaces.Service = childContext:require(surfaces.capability)
       local dwell = attention.new()
       local badge: Badge? = nil
+      local workspace = workspaceFrame.follow(childContext, 'desktop/backdrop/attention/workspace-frame')
       childContext:effect(function(): () -> ()
         choice.attentionAvailable = true
         return function(): ()
@@ -126,7 +128,7 @@ function attention.attach(context: plugin.Context, choice: selection.State): ()
         run = function(pass: Pass): ()
           local current = badge
           if current and not current.panel.dead and not current.panel.hidden and not current.panel.source.dead then
-            drawBadge(pass, current)
+            drawBadge(pass, current, workspace:current())
           end
         end,
       })
@@ -151,10 +153,12 @@ target = function(hit: surfaces.Surface?, service: panels.Service): panels.Windo
   return nil
 end
 
--- Feedback is outside the owning panel and is never offered as an input surface.
-drawBadge = function(pass: Pass, badge: Badge): ()
+-- Feedback is outside the owning panel and is never offered as an input surface. The panel's pose is in the workspace
+-- frame.
+drawBadge = function(pass: Pass, badge: Badge, frame: Mat4): ()
   local panel = badge.panel
   passState.withRestore(pass, function(): ()
+    pass:transform(frame)
     pass:setDepthTest 'none'
     pass:setDepthWrite(false)
     pass:setShader 'unlit'

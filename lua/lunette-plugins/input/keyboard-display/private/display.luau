@@ -6,6 +6,7 @@ local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local keyboard = require '@lunette-contracts/keyboard'
 local listeners = require '@lunette-plugins/registration/listeners'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '../config'
 local place = require './placement'
 
@@ -16,6 +17,7 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
   local keys: keyboard.Service = context:require(keyboard.capability)
   local routes: focus.Service = context:require(focus.capability)
   local clock: frame.Service = context:require(frame.capability)
+  local workspace = workspaceFrame.follow(context, 'desktop/keyboard/workspace-frame')
   local board: keyboard.Keyboard? = nil
   local stopped, visible, manual = false, false, false
   -- The local target whose focus requested automatic visibility.
@@ -83,7 +85,7 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     end
     if show then
       local target, fresh = ensure()
-      place(target.panel, settings.placement)
+      place(target.panel, settings.placement, workspace:current())
       if fresh or opening then
         opening = if restoring then nil else lovr.math.newMat4(target.panel:pose())
       end

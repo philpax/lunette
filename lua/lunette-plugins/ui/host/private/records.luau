@@ -309,6 +309,9 @@ export type Environment = {
   read blurNode: (Node) -> (),
   -- The children of an outlet node: a wrapper around each contribution's content, with its slots.
   read outlet: (Panel, Node) -> ({ uiHost.Element }, { string }),
+  -- The workspace frame, as a temporary transform from frame space, where panels are posed, to runtime space, where
+  -- rays, fingertips, and the head are tracked.
+  read workspaceFrame: () -> Mat4,
 }
 
 return {}

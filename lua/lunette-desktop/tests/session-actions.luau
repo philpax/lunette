@@ -75,9 +75,17 @@ test('wrist menu actions are VR accessible', function(): ()
   expect.falsy(services.display:isVisible(), 'Keyboard hides the shared board')
   invoke 'desktop/workspace/side'
   expect.truthy(services.tags:find('side').selected, 'a pointer chooses the side workspace')
-  invoke 'desktop/playspace/recenter'
+  invoke 'workspace-frame/recenter'
   fixture:step()
-  expect.equal(recenters, 1, 'a pointer queues public playspace recenter for the next input phase')
+  expect.equal(recenters, 1, 'a pointer queues the recenter, with the runtime recenter, for the next input phase')
+  invoke 'workspace-frame/lying-down'
+  local lyingDown = false
+  for _, action in assert(services.menu):list() do
+    if action.id == 'workspace-frame/lying-down' then
+      lyingDown = action.selected
+    end
+  end
+  expect.truthy(lyingDown, 'a pointer turns the lying-down setting on, and the toggle shows it')
   invoke 'desktop/reload'
   expect.equal(reloads, 1, 'a pointer invokes public reload once')
   local beforeManager = #services.surfaces:all()

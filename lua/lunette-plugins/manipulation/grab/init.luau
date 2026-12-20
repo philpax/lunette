@@ -3,6 +3,7 @@
 -- the release commits it. A second interactor of the same kind on the same target scales it.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local follow = require '@self/private/follow'
 
 type Pointer = interaction.Pointer
@@ -48,6 +49,13 @@ end
 
 local function init(context: plugin.Context, _settings: Settings): ()
   local service: interaction.Service = context:require(interaction.capability)
+  -- Targets are posed in the workspace frame and hands are tracked in runtime space, so the hand is converted. A frame
+  -- change cancels every session, so a hold never spans two frames.
+  local frame = workspaceFrame.follow(context, 'desktop/grab/workspace-frame')
+  local function handPose(input: interaction.Input): Mat4?
+    local pose = input.pose
+    return if pose then frame:toFrame(pose) else nil
+  end
   -- Keyed by the session's read-only view, which `sessionOf` and a pointer's `session` answer.
   local grabs: { [Session]: Grab } = {}
 
@@ -100,7 +108,7 @@ local function init(context: plugin.Context, _settings: Settings): ()
       release(grab, pointer)
       return
     end
-    local pose = input.pose
+    local pose = handPose(input)
     if not pose then
       return
     end
@@ -213,7 +221,7 @@ local function init(context: plugin.Context, _settings: Settings): ()
       then
         return
       end
-      local pose = input.pose
+      local pose = handPose(input)
       local target = if pose then service:targetFor(grabTarget) else nil
       if not pose or not target then
         return

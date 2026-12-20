@@ -11,6 +11,8 @@ local theme = require '@lunette-contracts/theme'
 local appearance = require '@self/private/appearance'
 local frame = require '@self/private/frame'
 local clientPixels = require '@lunette-plugins/graphics/client-pixels'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local passState = require '@lunette-plugins/graphics/pass-state'
 
 export type Service = contracts.Service
 export type Owner = contracts.Owner
@@ -97,6 +99,8 @@ end
 local function build(context: plugin.Context, settings: Settings): Service
   local themes = context:require(theme.capability)
   local paint = appearance.prepare(themes:current(), settings)
+  -- Panel poses are relative to the workspace frame, and drawing, picking, and layers are in runtime space.
+  local workspace = workspaceFrame.follow(context, 'panels/workspace-frame')
   local state: ProviderState
   local function currentPaint(): appearance.Paint
     if not state.active or not context:active() then
@@ -140,6 +144,9 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     layerCurve = function(): boolean
       return state.layerCurve
+    end,
+    toRuntime = function(pose: Mat4): Mat4
+      return workspace:toRuntime(pose)
     end,
     removed = function(target: panel.State)
       local index = table.find(state.panels, target)
@@ -304,9 +311,12 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     draw = function(_self: Service, pass: Pass)
       currentPaint()
-      for _, target in ipairs(livePanels(state)) do
-        target:draw(pass)
-      end
+      passState.withRestore(pass, function(): ()
+        pass:transform(workspace:current())
+        for _, target in ipairs(livePanels(state)) do
+          target:draw(pass)
+        end
+      end)
     end,
     isInputLocked = function(_self: Service, sink: lunette.Sink): boolean
       for _, target in ipairs(state.panels) do

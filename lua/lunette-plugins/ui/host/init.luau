@@ -31,6 +31,7 @@ local pack = require '@self/private/rendering/pack'
 local renderer = require '@self/private/rendering/renderer'
 local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -64,6 +65,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   local propertiesChanged = listeners.new<<(uiHost.Panel) -> ()>>(context)
   local resources: renderer.Resources? = nil
   local releaseResources: (() -> ())? = nil
+  -- Panels are posed in the workspace frame; rays, fingertips, the head, and drawing are in runtime space.
+  local workspace = workspaceFrame.follow(context, 'ui-host/workspace-frame')
 
   local env: records.Environment
   local provider: panels.Provider
@@ -80,6 +83,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
     theme = function(): uiHost.Theme
       return current
+    end,
+    workspaceFrame = function(): Mat4
+      return workspace:current()
     end,
     protect = protected.call,
     carried = function(from: records.Node, to: records.Node): ()
@@ -301,7 +307,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     order = -100,
     run = function(dt: number): ()
       -- Overlays opened during this loop are appended to the list and committed after their openers.
-      local head = presentation.head()
+      local head = presentation.head(workspace:current())
       local faded: { records.Panel } = {}
       local index = 1
       while index <= #live do
@@ -368,6 +374,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end
       local held = assert(resources)
       renderer.beginFrame(held)
+      pass:push 'transform'
+      pass:transform(workspace:current())
       local drawn: { records.Panel } = {}
       for _, entry in live do
         drawn[#drawn + 1] = entry.record
@@ -402,6 +410,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
           end)
         end
       end
+      pass:pop 'transform'
       renderer.endFrame(held)
     end,
   })

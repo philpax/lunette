@@ -79,7 +79,7 @@ The hierarchy is a clean break. Removed paths have no forwarding modules or comp
 | `tags` | `@lunette-plugins/workspace/tags` |
 | `desktop/workspaces` | `@lunette-plugins/workspace/controller` |
 
-The [workspace frame provider](session/workspace-frame/README.md), `@lunette-plugins/session/workspace-frame` with the entry `workspace-frame`, replaces `@lunette-plugins/session/playspace-recenter` and its `desktop/recenter` entry. It is a replacement rather than a move: the entry id changes, and the recenter action resets the workspace frame and, where the runtime supports it, the runtime origin, as the provider's README describes. A configuration that disables or replaces `desktop/recenter` names `workspace-frame` instead.
+The [workspace frame provider](session/workspace-frame/README.md), `@lunette-plugins/session/workspace-frame` with the entry `workspace-frame`, replaces `@lunette-plugins/session/playspace-recenter` and its `desktop/recenter` entry. It is a replacement rather than a move: the entry id changes, and the recenter action resets the workspace frame and, where the runtime supports it, the runtime origin, as the provider's README describes. A configuration that disables or replaces `desktop/recenter` names `workspace-frame` instead. The recenter action's id changes from `desktop/playspace/recenter` to `workspace-frame/recenter`. The wrist menu shows a shortcut configured or saved under the earlier id as the recenter action and saves it under the new id.
 
 ## Library, schema, and extension migration
 

@@ -36,6 +36,7 @@ local desktopAdoption = require '@lunette-plugins/window/adoption-controller/con
 local desktopPacing = require '@lunette-plugins/pacing/controller/config'
 local desktopManager = require '@lunette-plugins/session/plugin-manager/config'
 local desktopActions = require '@lunette-plugins/session/menu-actions/config'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame/config'
 
 -- Typed constructor witnesses avoid expanding nested key unions and recursive rule contracts at each wrapper.
 local optional = (schema.optional :: unknown) :: <I, O>(schema.Schema<I, O>) -> schema.Schema<I?, O?>
@@ -75,6 +76,7 @@ local shape: {
   read ['desktop/manager']: schema.Schema<desktopManager.Config?, desktopManager.Settings?>,
   read ['desktop/actions']: schema.Schema<desktopActions.Config?, desktopActions.Settings?>,
   read ['desktop/accessibility']: schema.Schema<desktopAccessibility.Config?, desktopAccessibility.Settings?>,
+  read ['workspace-frame']: schema.Schema<workspaceFrame.Config?, workspaceFrame.Settings?>,
 } =
   {
     interaction = optional<<interaction.Config, interaction.Settings>>(interaction.schema),
@@ -122,6 +124,7 @@ local shape: {
     ['desktop/accessibility'] = optional<<desktopAccessibility.Config, desktopAccessibility.Settings>>(
       desktopAccessibility.schema
     ),
+    ['workspace-frame'] = optional<<workspaceFrame.Config, workspaceFrame.Settings>>(workspaceFrame.schema),
   }
 local descriptor = schema.object<<typeof(shape)>>(shape)
 

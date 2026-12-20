@@ -257,7 +257,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       if record.dead or record.closing or not motion.shown(record) or record.width <= 0 or record.height <= 0 then
         return nil, nil, nil
       end
-      local localOrigin, localDirection = shape.localRay(record, origin, direction)
+      local localOrigin, localDirection = shape.localRay(record, env.workspaceFrame(), origin, direction)
       -- A flat panel answers rays from behind only when asked, as window panels do.
       if record.curve == 0 and localDirection.z >= 0 and not backFace then
         return nil, nil, nil
@@ -269,7 +269,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       if record.width <= 0 or record.height <= 0 then
         return nil, nil, nil
       end
-      local localOrigin, localDirection = shape.localRay(record, origin, direction)
+      local localOrigin, localDirection = shape.localRay(record, env.workspaceFrame(), origin, direction)
       local u, v, distance = shape.ray(record, localOrigin, localDirection, false)
       return u, v, if distance then distance * record.scale else nil
     end,

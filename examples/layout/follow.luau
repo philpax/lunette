@@ -1,7 +1,9 @@
 -- The continuous layout applies every frame and turns the arc after the head exceeds `threshold` radians. Each registration keeps an independent heading.
+-- Panel poses are in the workspace frame, so the head is read in the frame too.
 
 local plugin = require '@lunette-plugin'
 local layouts = require '@lunette-contracts/layouts'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local geometry = require '@lunette-plugins/layout/arc/geometry'
 
 local schema = require '@lunette-plugin/schema'
@@ -21,14 +23,16 @@ local function turn(from: number, to: number): number
   return (to - from + math.pi) % (2 * math.pi) - math.pi
 end
 
-local function follow(options: Settings): ({ read [number]: layouts.Panel }) -> ()
+local function follow(options: Settings, frames: workspaceFrame.Service): ({ read [number]: layouts.Panel }) -> ()
   -- Each registration keeps an independent heading and turn state.
   local heading: number? = nil
   local turning = false
   return function(panels: { read [number]: layouts.Panel }): ()
-    local x, y, z = lovr.headset.getPosition 'head'
-    local dx, _, dz = lovr.headset.getDirection 'head'
-    local facing = math.atan2(-dx, -dz)
+    local frame = frames:current()
+    local head = workspaceFrame.pointToFrame(frame, vector.pack(lovr.headset.getPosition 'head'))
+    local direction = workspaceFrame.directionToFrame(frame, vector.pack(lovr.headset.getDirection 'head'))
+    local x, y, z = head.x, head.y, head.z
+    local facing = math.atan2(-direction.x, -direction.z)
     local current = heading or facing
     local away = turn(current, facing)
     if math.abs(away) > options.threshold then
@@ -67,10 +71,11 @@ end
 
 return plugin.consumer<<Config, Settings>> {
   name = 'follow-layout',
-  requires = { layouts.capability },
+  requires = { layouts.capability, workspaceFrame.capability },
   schema = descriptor,
   init = function(context: plugin.Context, settings: Settings)
     local service: layouts.Service = context:require(layouts.capability)
-    service:register(context, { name = 'follow', apply = follow(settings), continuous = true })
+    local frames: workspaceFrame.Service = context:require(workspaceFrame.capability)
+    service:register(context, { name = 'follow', apply = follow(settings, frames), continuous = true })
   end,
 }
