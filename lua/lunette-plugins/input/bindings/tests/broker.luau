@@ -1,4 +1,5 @@
--- Covers the broker's execution of bound key chords during the frame provider's binding phase.
+-- Covers the broker's execution of bound key chords during the frame provider's binding phase, and the repeats of a
+-- chord, which run only a binding that repeats, and only while it still matches.
 local testing = require '@testing'
 local expect = testing.expect
 local plugin = require '@lunette-plugin'
@@ -10,6 +11,7 @@ local test = testing.suite()
 
 type Environment = {
   ran: { bindingsContract.Press },
+  stepped: { bindingsContract.Press },
   delivered: { string },
   session: testing.Session?,
   native: testing.Native?,
@@ -20,7 +22,7 @@ type Environment = {
 }
 
 local function start(): Environment
-  local env: Environment = { ran = {}, delivered = {} }
+  local env: Environment = { ran = {}, stepped = {}, delivered = {} }
   env.session = testing.boot { 'frame', 'bindings' }
   env.native = env.session.native
   env.hotkeys = env.session:use(adapter.define {
@@ -36,6 +38,16 @@ local function start(): Environment
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'backspace' }, modifiers = { 'alt', 'control' } } } },
         run = function(press: bindingsContract.Press)
           env.ran[#env.ran + 1] = press
+        end,
+      })
+      env.bindings:register(context, {
+        name = 'step',
+        description = 'Records each press and repeat.',
+        context = 'always',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'pagedown' }, modifiers = { 'control' } } } },
+        repeats = true,
+        run = function(press: bindingsContract.Press)
+          env.stepped[#env.stepped + 1] = press
         end,
       })
       env.bindings:register(context, {
@@ -96,6 +108,23 @@ test('a chord matches with exactly its modifiers held, whatever order, and is co
   expect.equal(#reported, 1, 'the errors reported')
   expect.truthy(reported[1].message:find('binding failure', 1, true), 'the report: ' .. reported[1].message)
   expect.equal(#env.delivered, 2, 'a press whose binding raised is still consumed')
+  env.session:close()
+end)
+
+test('a binding that repeats runs again for each repeat while its chord still matches', function()
+  local env = start()
+  press(env, 'pagedown', { 'lctrl' })
+  press(env, 'pagedown', { 'lctrl' }, true)
+  press(env, 'pagedown', { 'lctrl' }, true)
+  expect.equal(#env.stepped, 3, 'the press and each repeat run the binding')
+  expect.falsy(env.stepped[1].isRepeat, 'the press is no repeat')
+  expect.truthy(env.stepped[2].isRepeat, 'and each repeat is marked as one')
+  press(env, 'pagedown', {}, true)
+  expect.equal(#env.stepped, 3, 'a repeat once the modifier is released runs nothing')
+  expect.equal(#env.delivered, 0, 'and no press or repeat reaches delivery')
+  press(env, 'backspace', { 'lctrl', 'lalt' })
+  press(env, 'backspace', { 'lctrl', 'lalt' }, true)
+  expect.equal(#env.ran, 1, 'a binding that does not repeat runs once')
   env.session:close()
 end)
 

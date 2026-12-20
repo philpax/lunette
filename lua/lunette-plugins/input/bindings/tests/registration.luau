@@ -157,6 +157,14 @@ test('a malformed registration raises with the problem', function()
     },
     'run needs a tapped key input'
   )
+  expect.raises(
+    register { name = 'x', description = 'd', context = 'always', keyboardMouse = inputs, repeats = true },
+    'repeats needs run'
+  )
+  expect.raises(
+    register { name = 'x', description = 'd', context = 'always', keyboardMouse = inputs, repeats = 'yes' },
+    'repeats is a boolean'
+  )
   expect.raises(function()
     service:register(owner, chord('toggle', 'h'))
     service:register(owner, chord('toggle', 'j'))

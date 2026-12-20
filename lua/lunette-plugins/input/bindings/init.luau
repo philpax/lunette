@@ -18,8 +18,18 @@ export type Config = config.Config
 export type Settings = config.Settings
 export type Service = contract.Service
 
-local SPEC_KEYS: { string } =
-  { 'name', 'description', 'context', 'availability', 'keyboardMouse', 'controllers', 'hands', 'run', 'recovery' }
+local SPEC_KEYS: { string } = {
+  'name',
+  'description',
+  'context',
+  'availability',
+  'keyboardMouse',
+  'controllers',
+  'hands',
+  'run',
+  'repeats',
+  'recovery',
+}
 
 local CONTEXT_NAMES: { [string]: boolean } = {}
 for _, description in contract.CONTEXTS do
@@ -46,6 +56,7 @@ type Record = {
   read owner: plugin.Owner,
   read candidate: resolution.Candidate,
   read run: ((contract.Press) -> ())?,
+  read repeats: boolean,
   refused: string?,
 }
 
@@ -77,6 +88,12 @@ local function problemOf(raw: { [unknown]: unknown }): string?
   end
   if raw.run ~= nil and type(raw.run) ~= 'function' then
     return 'run is a function, not a ' .. type(raw.run)
+  end
+  if raw.repeats ~= nil and type(raw.repeats) ~= 'boolean' then
+    return 'repeats is a boolean, not a ' .. type(raw.repeats)
+  end
+  if raw.repeats == true and raw.run == nil then
+    return 'repeats needs run, because the broker repeats only a binding it runs'
   end
   if raw.recovery ~= nil and type(raw.recovery) ~= 'boolean' then
     return 'recovery is a boolean, not a ' .. type(raw.recovery)
@@ -202,7 +219,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     couldMatch = function(holding: withholding.Held): boolean
       return resolution.couldMatch(candidates, outcomes, holding, current)
     end,
-    matchKey = function(event: frame.HostKeyEvent, holding: withholding.Held): (() -> ())?
+    matchKey = function(event: frame.HostKeyEvent, holding: withholding.Held): withholding.Match?
       local index = resolution.matchKey(candidates, outcomes, event.key, identity.chordString(holding), current)
       local record = if index then order[index] else nil
       local run = if record then record.run else nil
@@ -214,11 +231,15 @@ local function build(context: plugin.Context, settings: Settings): Service
         modifiers = event.modifiers,
         isRepeat = event.isRepeat,
       }
-      return function(): ()
-        protected.call('bindings: ' .. record.id, function(): ()
-          run(press)
-        end)
-      end
+      return table.freeze {
+        id = record.id,
+        repeats = record.repeats,
+        run = function(): ()
+          protected.call('bindings: ' .. record.id, function(): ()
+            run(press)
+          end)
+        end,
+      }
     end,
     matchMouse = function(control: contract.MouseControl, holding: withholding.Held): boolean
       return resolution.matchMouse(candidates, outcomes, control, identity.chordString(holding), current)
@@ -383,6 +404,7 @@ local function build(context: plugin.Context, settings: Settings): Service
           recovery = spec.recovery == true,
         },
         run = spec.run,
+        repeats = spec.repeats == true,
         refused = nil,
       }
       local effect = registry:add(owner, record)

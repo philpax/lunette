@@ -16,11 +16,14 @@ local withholding = {}
 
 export type Held = { [lunette.ModifierName]: boolean }
 
+-- A broker binding that a press matched: its id, whether its repeats run it again, and how to run it for the press.
+export type Match = { read id: string, read repeats: boolean, read run: () -> () }
+
 export type Hooks = {
   -- Whether a live bound chord or mouse gesture could still match while these chord modifiers are held.
   read couldMatch: (Held) -> boolean,
   -- The broker binding that a press of the key with these chord modifiers runs, or nil when none matches.
-  read matchKey: (frame.HostKeyEvent, Held) -> (() -> ())?,
+  read matchKey: (frame.HostKeyEvent, Held) -> Match?,
   -- Whether a live mouse binding takes the control with exactly these chord modifiers.
   read matchMouse: (contract.MouseControl, Held) -> boolean,
   read forward: (frame.HostKeyEvent) -> (),
@@ -41,6 +44,8 @@ export type State = {
   passed: KeyCode?,
   -- The key of the chord the broker last matched, whose repeats it consumes whatever modifiers remain held.
   bound: KeyCode?,
+  -- The id of that chord's binding when its repeats run it again, which they do while it still matches.
+  repeating: string?,
 }
 
 local MODIFIER_OF: { [string]: lunette.ModifierName } = {
@@ -64,7 +69,15 @@ local KEYS_OF: { [lunette.ModifierName]: { KeyCode } } = {
 local BUTTONS: { [number]: contract.MouseControl } = { 'primary', 'secondary', 'middle' }
 
 function withholding.new(): State
-  return { pending = {}, armed = false, passing = nil, passingSource = nil, passed = nil, bound = nil }
+  return {
+    pending = {},
+    armed = false,
+    passing = nil,
+    passingSource = nil,
+    passed = nil,
+    bound = nil,
+    repeating = nil,
+  }
 end
 
 -- The chord modifier that a key changes, or nil for any other key.
@@ -120,7 +133,8 @@ local function hasAltGr(modifiers: { read [number]: lunette.ModifierName }): boo
   return false
 end
 
--- Answers whether the broker consumes the press, which it does for a withheld modifier and for a bound chord.
+-- Answers whether the broker consumes the press, which it does for a withheld modifier and for a bound chord. A repeat
+-- of a bound chord's key runs its binding again where the binding repeats and still matches the chord.
 function withholding.key(state: State, event: frame.HostKeyEvent, held: Held, hooks: Hooks): boolean
   local key = event.key
   if event.isRepeat then
@@ -131,11 +145,19 @@ function withholding.key(state: State, event: frame.HostKeyEvent, held: Held, ho
     end
     if state.passed == key then
       return false
+    elseif state.bound ~= key then
+      return false
     end
-    return state.bound == key
+    local repeating = state.repeating
+    local match = if repeating then hooks.matchKey(event, held) else nil
+    if match and match.id == repeating then
+      match.run()
+    end
+    return true
   end
   state.passed = nil
   state.bound = nil
+  state.repeating = nil
   releaseStale(state, function(pending: frame.HostKeyEvent): boolean
     if pending.key == ALTGR then
       return hasAltGr(event.modifiers)
@@ -170,11 +192,12 @@ function withholding.key(state: State, event: frame.HostKeyEvent, held: Held, ho
     withholding.flush(state, hooks)
     return false
   end
-  local run = hooks.matchKey(event, held)
-  if run then
+  local match = hooks.matchKey(event, held)
+  if match then
     state.pending = {}
     state.bound = key
-    run()
+    state.repeating = if match.repeats then match.id else nil
+    match.run()
     return true
   end
   withholding.flush(state, hooks)

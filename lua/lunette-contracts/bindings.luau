@@ -1,5 +1,6 @@
 -- Registers every binding that a plugin acts on, whatever the input method, and executes the key chords it binds. The
--- broker takes physical key presses before delivery, and a matched press, repeats included, goes no further.
+-- broker takes physical key presses before delivery, and a matched press, repeats included, goes no further. A matched
+-- chord's repeats run its binding again only where the binding opts in.
 -- docs/manipulation.md#bindings states the registration, context, shadowing, reservation, conflict, and inspection
 -- guarantees, and docs/input.md#key-routing-order states where the broker runs.
 
@@ -198,6 +199,10 @@ export type Spec = {
   -- The broker runs this for a press of one of the binding's key chords. Without it, the registering mechanism
   -- executes the binding itself and registers it for inspection and conflict checking.
   read run: ((Press) -> ())?,
+  -- The broker runs `run` again for each repeat of a chord it matched, with the press marked as a repeat, while the
+  -- binding still matches the chord, so the host's key repeat drives it. Without it, the broker consumes the repeats
+  -- without running the binding. Only a binding with `run` repeats.
+  read repeats: boolean?,
   -- The binding holds a reserved recovery input, which the reservation then admits. Every input must be reserved.
   read recovery: boolean?,
 }
@@ -277,6 +282,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 3 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 4 }
 
 return bindings
