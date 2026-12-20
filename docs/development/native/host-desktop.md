@@ -80,7 +80,7 @@ The native layer also releases capture without a request from Lua:
 
 - A watchdog releases capture when the Lua frame stalls, so a stalled Lua thread cannot hold the user's input.
 - Capture releases when the XR session stops being visible. Loss of XR focus alone, such as a runtime dashboard opening over the session, does not release capture.
-- Capture releases when the host locks its screen, when a virtual terminal switch or logind makes the session inactive, and when the host sleeps, so the lock screen and the other session receive the input.
+- Capture releases when the host locks its screen, when a virtual terminal switch or logind makes the session inactive, and when the host sleeps, so the lock screen and the other session receive the input. On Linux, capture holds a logind sleep delay while it is active and lets go of it after the release, so the host suspends only once the devices are back. A screen saver's activation counts only from the process that owns the screen saver's bus name, so another session-bus client cannot pose as the locker.
 - With the portal source, capture ends when the host compositor deactivates it.
 - On Windows, a removed low-level hook releases capture, as [Sources](#sources) describes.
 - Process exit releases capture with every source. The kernel drops evdev grabs when their descriptors close, including after a crash, and the portal session and the Windows hooks end with the process.

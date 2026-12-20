@@ -14,7 +14,10 @@
 //!   which GNOME's idle handling reads rather than logind's idle inhibitor.
 //!
 //! Inhibition succeeds when any of them is taken, because each desktop honours
-//! only some. Each inhibition opens its own connection when it is taken, so an
+//! only some. Beside them the inhibitor takes logind's `sleep` inhibitor in
+//! `delay` mode, so that when the host starts to sleep, logind waits for
+//! capture to release the devices before it suspends: the release ends every
+//! inhibition, the delay last. It does not count towards idle inhibition. Each inhibition opens its own connection when it is taken, so an
 //! inhibitor that never inhibits opens none. A session-bus call does not start
 //! a service that is not running. A session-bus service ends an inhibition
 //! when the connection that took it closes, so releasing closes the
@@ -38,6 +41,9 @@ const APPLICATION: &str = "lunette";
 /// The reason each inhibition gives, which a desktop shows in its list of
 /// inhibitions.
 const REASON: &str = "Host input capture is active";
+
+/// The reason the sleep delay gives.
+const SLEEP_REASON: &str = "Host input capture returns the keyboard and mouse before sleep";
 
 /// How long one call may take. The inhibitor's own thread makes the calls, so
 /// this bounds how long a service that does not answer delays the next
@@ -108,22 +114,37 @@ impl IdleInhibitor for DbusInhibitor {
     }
 }
 
-/// One way of inhibiting the host's idle handling.
+/// One inhibition the inhibitor takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mechanism {
     Logind,
     ScreenSaver,
     GnomeSession,
+    /// logind's sleep delay, which holds off suspend until capture releases.
+    SleepDelay,
 }
 
 impl Mechanism {
-    const ALL: [Self; 3] = [Self::Logind, Self::ScreenSaver, Self::GnomeSession];
+    /// Every inhibition, in the order they are taken; the sleep delay last.
+    const ALL: [Self; 4] = [
+        Self::Logind,
+        Self::ScreenSaver,
+        Self::GnomeSession,
+        Self::SleepDelay,
+    ];
+
+    /// Whether the mechanism inhibits idle handling, which the inhibitor's
+    /// success depends on.
+    const fn idle(self) -> bool {
+        !matches!(self, Self::SleepDelay)
+    }
 
     const fn describe(self) -> &'static str {
         match self {
             Self::Logind => "logind's idle inhibitor",
             Self::ScreenSaver => "the freedesktop screen saver",
             Self::GnomeSession => "the GNOME session manager",
+            Self::SleepDelay => "logind's sleep delay",
         }
     }
 }
@@ -167,8 +188,10 @@ impl<B: InhibitBus> Inhibitions<B> {
         self.held.iter().map(|(mechanism, _)| *mechanism).collect()
     }
 
-    /// Takes every mechanism not already held. Succeeds when any is held
-    /// afterwards, and otherwise names every failure.
+    /// Takes every mechanism not already held. Succeeds when any idle
+    /// mechanism is held afterwards, and otherwise names every idle failure.
+    /// A missing sleep delay is a warning and not a failure, because idle
+    /// inhibition works without it.
     fn inhibit(&mut self) -> Result<(), InhibitError> {
         let mut failures = Vec::new();
         for mechanism in Mechanism::ALL {
@@ -177,10 +200,15 @@ impl<B: InhibitBus> Inhibitions<B> {
             }
             match self.bus.take(mechanism) {
                 Ok(hold) => self.held.push((mechanism, hold)),
+                Err(error) if !mechanism.idle() => warn!(
+                    "idle inhibition: {} could not be taken ({}), so the host may sleep before capture returns the keyboard and mouse",
+                    mechanism.describe(),
+                    describe(&error),
+                ),
                 Err(error) => failures.push((mechanism, describe(&error))),
             }
         }
-        if self.held.is_empty() {
+        if !self.held.iter().any(|(mechanism, _)| mechanism.idle()) {
             return Err(InhibitError::with_source(
                 InhibitErrorKind::NoMechanism,
                 Failures(failures),
@@ -197,7 +225,8 @@ impl<B: InhibitBus> Inhibitions<B> {
         Ok(())
     }
 
-    /// Releases every held inhibition. Idempotent.
+    /// Releases every held inhibition, in the order they were taken, so the
+    /// sleep delay ends last. Idempotent.
     fn allow(&mut self) {
         for (mechanism, hold) in std::mem::take(&mut self.held) {
             if let Err(error) = self.bus.release(hold) {
@@ -273,18 +302,8 @@ impl InhibitBus for DbusBuses {
 
     fn take(&mut self, mechanism: Mechanism) -> Result<DbusHold, dbus::Error> {
         match mechanism {
-            Mechanism::Logind => {
-                // The descriptor outlives the connection that received it.
-                let connection = Connection::new_system()?;
-                let (descriptor,): (OwnedFd,) = connection
-                    .with_proxy(LOGIND, LOGIND_PATH, CALL_TIMEOUT)
-                    .method_call(
-                        LOGIND_MANAGER,
-                        "Inhibit",
-                        ("idle", APPLICATION, REASON, "block"),
-                    )?;
-                Ok(DbusHold::Logind(descriptor))
-            }
+            Mechanism::Logind => take_logind(("idle", APPLICATION, REASON, "block")),
+            Mechanism::SleepDelay => take_logind(("sleep", APPLICATION, SLEEP_REASON, "delay")),
             Mechanism::ScreenSaver => take_cookie(&SCREEN_SAVER, (APPLICATION, REASON)),
             Mechanism::GnomeSession => take_cookie(
                 &GNOME_SESSION,
@@ -306,6 +325,16 @@ impl InhibitBus for DbusBuses {
             }) => call_running(&connection, service, service.uninhibit, (cookie,)),
         }
     }
+}
+
+/// Takes a logind inhibitor. The descriptor outlives the connection that
+/// received it, and the inhibition lasts until the descriptor closes.
+fn take_logind(arguments: (&str, &str, &str, &str)) -> Result<DbusHold, dbus::Error> {
+    let connection = Connection::new_system()?;
+    let (descriptor,): (OwnedFd,) = connection
+        .with_proxy(LOGIND, LOGIND_PATH, CALL_TIMEOUT)
+        .method_call(LOGIND_MANAGER, "Inhibit", arguments)?;
+    Ok(DbusHold::Logind(descriptor))
 }
 
 /// Opens a session-bus connection and calls the service's `Inhibit` on it.
@@ -415,19 +444,62 @@ mod tests {
     }
 
     #[test]
-    fn succeeds_when_any_mechanism_is_taken() {
-        for taken in Mechanism::ALL {
+    fn succeeds_when_any_idle_mechanism_is_taken() {
+        for taken in Mechanism::ALL
+            .into_iter()
+            .filter(|mechanism| mechanism.idle())
+        {
             let refused = Mechanism::ALL
                 .into_iter()
-                .filter(|mechanism| *mechanism != taken)
+                .filter(|mechanism| *mechanism != taken && mechanism.idle())
                 .collect::<Vec<_>>();
             let (mut inhibitions, log) = inhibitions(&refused);
 
             assert!(inhibitions.inhibit().is_ok(), "{taken:?}");
 
-            assert_eq!(log.borrow().taken, [taken]);
-            assert_eq!(inhibitions.held(), [taken]);
+            assert_eq!(log.borrow().taken, [taken, Mechanism::SleepDelay]);
+            assert_eq!(inhibitions.held(), [taken, Mechanism::SleepDelay]);
         }
+    }
+
+    #[test]
+    fn the_sleep_delay_alone_is_no_idle_inhibition_and_is_still_released() {
+        let idle: Vec<Mechanism> = Mechanism::ALL
+            .into_iter()
+            .filter(|mechanism| mechanism.idle())
+            .collect();
+        let (mut inhibitions, log) = inhibitions(&idle);
+
+        assert!(inhibitions.inhibit().is_err());
+        assert_eq!(inhibitions.held(), [Mechanism::SleepDelay]);
+
+        inhibitions.allow();
+        assert_eq!(log.borrow().released, [Mechanism::SleepDelay]);
+    }
+
+    #[test]
+    fn idle_inhibition_succeeds_without_the_sleep_delay() {
+        let (mut inhibitions, _log) = inhibitions(&[Mechanism::SleepDelay]);
+
+        assert!(inhibitions.inhibit().is_ok());
+        assert_eq!(
+            inhibitions.held(),
+            [
+                Mechanism::Logind,
+                Mechanism::ScreenSaver,
+                Mechanism::GnomeSession
+            ]
+        );
+    }
+
+    #[test]
+    fn the_sleep_delay_is_released_last() {
+        let (mut inhibitions, log) = inhibitions(&[]);
+        assert!(inhibitions.inhibit().is_ok());
+
+        inhibitions.allow();
+
+        assert_eq!(log.borrow().released.last(), Some(&Mechanism::SleepDelay));
     }
 
     #[test]
@@ -458,7 +530,11 @@ mod tests {
 
         assert_eq!(
             log.borrow().released,
-            [Mechanism::Logind, Mechanism::ScreenSaver]
+            [
+                Mechanism::Logind,
+                Mechanism::ScreenSaver,
+                Mechanism::SleepDelay
+            ]
         );
         assert_eq!(inhibitions.held(), []);
     }
@@ -486,6 +562,7 @@ mod tests {
             [
                 Mechanism::Logind,
                 Mechanism::GnomeSession,
+                Mechanism::SleepDelay,
                 Mechanism::ScreenSaver
             ]
         );

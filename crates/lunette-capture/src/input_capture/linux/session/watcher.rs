@@ -20,7 +20,10 @@ use dbus::{Message, Path};
 use tracing::{debug, warn};
 
 use crate::input_capture::{
-    linux::session::{bus, signal::classify},
+    linux::session::{
+        bus,
+        signal::{Owners, classify},
+    },
     source::Reporter,
 };
 
@@ -145,9 +148,11 @@ pub(crate) trait SignalBus {
     fn next(&mut self, timeout: Duration) -> Result<Option<Message>, dbus::Error>;
 }
 
-/// A bus being read, and what goes unwatched if it is lost.
+/// A bus being read, the owners of the names whose signals it follows, and
+/// what goes unwatched if it is lost.
 pub(crate) struct Watched {
     pub(crate) bus: Box<dyn SignalBus>,
+    pub(crate) owners: Owners,
     pub(crate) covers: &'static str,
 }
 
@@ -167,7 +172,7 @@ pub(crate) fn watch(
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            match turn(buses[index].bus.as_mut(), session, reporter) {
+            match turn(&mut buses[index], session, reporter) {
                 Turn::Continue => index += 1,
                 Turn::WorkerStopped => {
                     debug!("host session watcher: the capture worker has stopped");
@@ -195,12 +200,13 @@ enum Turn {
 
 /// Waits up to a slice for the bus's first message, then takes whatever else is
 /// already queued, up to the drain limit.
-fn turn(bus: &mut dyn SignalBus, session: Option<&Path<'_>>, reporter: &Reporter) -> Turn {
+fn turn(watched: &mut Watched, session: Option<&Path<'_>>, reporter: &Reporter) -> Turn {
     let mut timeout = SLICE;
     for _ in 0..DRAIN {
-        match bus.next(timeout) {
+        match watched.bus.next(timeout) {
             Ok(Some(message)) => {
-                if let Some(report) = classify(&message, session)
+                watched.owners.follow(&message);
+                if let Some(report) = classify(&message, session, &watched.owners)
                     && !reporter.host(report)
                 {
                     return Turn::WorkerStopped;
@@ -239,7 +245,9 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::input_capture::{state::HostReport, worker::Message as WorkerMessage};
+    use crate::input_capture::{
+        linux::session::signal::FOLLOWED, state::HostReport, worker::Message as WorkerMessage,
+    };
 
     const SESSION: &str = "/org/freedesktop/login1/session/_32";
 
@@ -283,9 +291,14 @@ mod tests {
                 reads: Rc::clone(&self.reads),
                 stop: Arc::clone(&self.stop),
             };
+            let mut owners = Owners::default();
+            for name in FOLLOWED {
+                owners.set(name, Some(SCREEN_SAVER.to_owned()));
+            }
             (
                 Watched {
                     bus: Box::new(bus),
+                    owners,
                     covers: "a scripted bus",
                 },
                 script,
@@ -372,15 +385,29 @@ mod tests {
         )))
     }
 
+    /// The unique name of the process that owns the screen savers' names.
+    const SCREEN_SAVER: &str = ":1.7";
+
     fn screen_saver(active: bool) -> Answer {
-        Ok(Some(
-            signal(
-                "/org/gnome/ScreenSaver",
-                "org.gnome.ScreenSaver",
-                "ActiveChanged",
-            )
-            .append1(active),
-        ))
+        let mut message = signal(
+            "/org/gnome/ScreenSaver",
+            "org.gnome.ScreenSaver",
+            "ActiveChanged",
+        )
+        .append1(active);
+        message.set_sender(Some(SCREEN_SAVER.into()));
+        Ok(Some(message))
+    }
+
+    fn owner_changed(new: &str) -> Answer {
+        let mut message = signal(
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameOwnerChanged",
+        )
+        .append3("org.gnome.ScreenSaver", SCREEN_SAVER, new);
+        message.set_sender(Some("org.freedesktop.DBus".into()));
+        Ok(Some(message))
     }
 
     fn lost() -> Answer {
@@ -408,6 +435,22 @@ mod tests {
             reports(&receiver),
             [HostReport::Sleeping, HostReport::Locked, HostReport::Locked]
         );
+    }
+
+    #[test]
+    fn a_screen_saver_that_loses_its_name_no_longer_locks() {
+        let fixture = Fixture::new();
+        let (session_bus, _) = fixture.bus(vec![
+            screen_saver(true),
+            owner_changed(""),
+            screen_saver(true),
+        ]);
+        let (reporter, receiver) = reporter();
+
+        watch(vec![session_bus], None, &reporter, &fixture.stop);
+
+        assert!(!fixture.overran());
+        assert_eq!(reports(&receiver), [HostReport::Locked]);
     }
 
     #[test]
@@ -493,6 +536,7 @@ mod tests {
             bus: Box::new(StopOnRead {
                 stop: Arc::clone(&fixture.stop),
             }),
+            owners: Owners::default(),
             covers: "a bus that stops the run",
         };
 
