@@ -141,10 +141,7 @@ function endings.commit(current: State, record: Record): boolean
       return
     end
     -- The drop is published while the session is still the target's, so a listener can inspect it.
-    local surface = target.surface
-    if surface then
-      current.host.dropped(surface)
-    end
+    current.host.dropped(target, targetState.pick(record.last, targetState.ALL))
     endings.finish(current, record)
     if #ending.changed > 0 and recorded(current, record) then
       current.host.committed(target, ending)
@@ -179,10 +176,7 @@ local function publish(current: State, waiting: Waiting): ()
     local after = targetState.checked(target:state(), "a target's state")
     taken = after
     local ending = difference(record, after)
-    local surface = target.surface
-    if surface then
-      current.host.dropped(surface)
-    end
+    current.host.dropped(target, targetState.pick(after, targetState.ALL))
     if #ending.changed > 0 and waiting.records then
       current.host.committed(target, ending)
     end

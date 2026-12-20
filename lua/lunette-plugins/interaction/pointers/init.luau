@@ -18,6 +18,7 @@ local manipulationHistory = require '@self/private/manipulation-history'
 local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local listeners = require '@lunette-plugins/registration/listeners'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 
@@ -108,6 +109,12 @@ local function build(context: plugin.Context, settings: Settings): Service
   -- context for the mouse and keyboard while a session holds key routing, so the bindings of those contexts apply and
   -- shadow the less specific bindings of the same controls.
   local contexts = registrations.connect(context, 'interaction/bindings', {})
+  local phases = listeners.new<<(contracts.Phase) -> ()>>(context)
+  local function publish(phase: contracts.Phase): ()
+    phases:each('interaction: phase observer', function(run: (contracts.Phase) -> ()): ()
+      run(phase)
+    end)
+  end
 
   local manipulation = sessions.new {
     context = context,
@@ -137,10 +144,19 @@ local function build(context: plugin.Context, settings: Settings): Service
         state.generation += 1
       end
     end,
-    dropped = function(surface: Surface): ()
+    hover = function(session: contracts.Session, state: contracts.TargetState): ()
+      if active then
+        publish(table.freeze { kind = 'hover' :: 'hover', session = session, state = state })
+      end
+    end,
+    dropped = function(target: contracts.Target, state: contracts.TargetState): ()
       -- Pending unload forbids acquisition but still permits this terminal notification before cleanup.
       if active then
-        dropService:emit(context, { surface = surface })
+        publish(table.freeze { kind = 'drop' :: 'drop', target = target, state = state })
+        local surface = target.surface
+        if surface then
+          dropService:emit(context, { surface = surface })
+        end
       end
     end,
     committed = function(
@@ -803,6 +819,9 @@ local function build(context: plugin.Context, settings: Settings): Service
       for _, registration in manipulation.inspect() do
         result[#result + 1] = registration
       end
+      for _, registration in phases:inspect 'interaction.onPhase' do
+        result[#result + 1] = registration
+      end
       for position, entry in edges:list() do
         result[#result + 1] = inspection.registration(
           'listener',
@@ -821,6 +840,11 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     newPointer = function(_self: Service, owner: contracts.Owner, options: contracts.PointerOptions?): Pointer
       return newPointer(owner, options)
+    end,
+    onPhase = function(_self: Service, owner: contracts.Owner, observer: contracts.PhaseObserver): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('interaction onPhase', observer)
+      return phases:add(owner, observer.run)
     end,
     onEdge = function(_self: Service, owner: contracts.Owner, observer: contracts.EdgeObserver): plugin.Effect
       context:checkOwner(owner)

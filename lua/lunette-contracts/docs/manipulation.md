@@ -57,7 +57,7 @@ A mechanism can request key routing when it starts a session. Every session that
 
 ### Hover and drop phases
 
-A session publishes a hover phase while it moves its target and a drop phase when it commits. The drop phase is the drop that [Drops](input.md#drops) describes. A layout reads these phases to offer slots and to decide membership; a mechanism does not decide layout membership. [#71](https://github.com/philpax/lunette/issues/71) owns the layout policy.
+A session publishes a hover phase while it moves its target and a drop phase when it commits. A hover phase follows each proposal that the session applies and carries the state its target took. The drop phase is the drop that [Drops](input.md#drops) describes, and it carries the target's state at the drop. A cancelled session publishes no drop, so a layout that offers slots during a hover withdraws them once the session is no longer live. A layout reads these phases to offer slots and to decide membership; a mechanism does not decide layout membership. [#71](https://github.com/philpax/lunette/issues/71) owns the layout policy.
 
 A session that changed its target's content size while the client has not answered the request publishes its drop once the client answers it with a commit, whatever size that commit carries, or once the deadline passes, when the target stops waiting for the answer, as its history entry is recorded, so a listener that saves the arrangement saves the size the client committed. The mechanism that started the session hears the commit at once. A new session on the target publishes the waiting drop and records the waiting entry first.
 

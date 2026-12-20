@@ -104,6 +104,16 @@ export type Ending =
   }
   | { read kind: 'cancel', read reason: SessionCancelReason }
 
+-- A session's phases, which a layout reads to offer slots and to decide membership. A hover follows each proposal that
+-- a session applies, with the state its target took. A drop follows a commit, with the target's state then, at the drop
+-- that lunette/drops publishes, so a commit that waits for its client drops once the client answers. A cancelled
+-- session publishes no drop, and its `live` answers false once it ends.
+export type Phase =
+  { read kind: 'hover', read session: Session, read state: TargetState }
+  | { read kind: 'drop', read target: Target, read state: TargetState }
+
+export type PhaseObserver = { read run: (Phase) -> () }
+
 -- The handle that `begin` answers to the session's owner, and the only way to change the session. `session` is the
 -- read-only view that `sessionOf` and `Pointer.session` answer to every plugin.
 export type SessionControl = {
@@ -171,11 +181,13 @@ export type Service = {
   read begin: (Service, Owner, SessionRequest) -> SessionControl?,
   -- Registered stages run in composition order of their owners' entries, then in registration order.
   read addStage: (Service, Owner, Stage) -> plugin.Effect,
+  -- Observers run under a protected call, which reports what they raise, and hear every session's phases.
+  read onPhase: (Service, Owner, PhaseObserver) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 9 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 10 }
 
 interaction.capability = capability
 

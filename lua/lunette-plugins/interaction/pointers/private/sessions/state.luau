@@ -24,7 +24,10 @@ export type Host = {
   -- Binds a pointer to the session and cancels its gestures, answering whether the pointer stayed live and bound.
   read bind: (Pointer, Session) -> boolean,
   read unbind: (Pointer) -> (),
-  read dropped: (contracts.Surface) -> (),
+  -- Publish a session's hover phase after a proposal that it applied, and a commit's drop phase with the drop of the
+  -- target's surface.
+  read hover: (Session, TargetState) -> (),
+  read dropped: (Target, TargetState) -> (),
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
   -- the commit.
   read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),

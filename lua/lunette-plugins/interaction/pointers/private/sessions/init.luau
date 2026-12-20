@@ -104,6 +104,9 @@ function sessions.new(host: Host): Sessions
         error(result, 0)
       elseif result then
         record.last = result
+        if record.live then
+          current.host.hover(record.view, targetState.pick(result, targetState.ALL))
+        end
       end
     end
     return targetState.pick(record.last, targetState.ALL)
