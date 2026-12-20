@@ -1,7 +1,7 @@
 -- Covers key routing: the holding session receives keys and text before the bindings broker and consumes them, at most
--- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request, a consumed key,
--- captured or not, stays consumed until it is released, and the provider holds the session and key routing binding
--- contexts for the input methods that drive its sessions.
+-- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request and to a key that
+-- is not a modifier, a consumed key, captured or not, stays consumed until it is released, and the provider holds the
+-- session and key routing binding contexts for the input methods that drive its sessions.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
@@ -135,6 +135,38 @@ test('a session request rejects malformed key routing fields', function()
   expect.raises(function()
     f.service:begin(f.owner, { target = target, onKey = true } :: any)
   end, 'onKey is a function')
+  f:close()
+end)
+
+test('a key other than a modifier commits a coalescing holder and then follows the routing order', function()
+  local f = fixture()
+  local seen = broker(f)
+  local keys: { string } = {}
+  local control = assert(f.service:begin(f.owner, {
+    target = f:target(f:surface()),
+    keyRouting = true,
+    coalesce = true,
+    onKey = function(_control: interaction.SessionControl, event: frame.HostKeyEvent)
+      keys[#keys + 1] = event.key
+    end,
+  }))
+  for _, key in { 'lgui', 'lshift', 'rctrl', 'lalt', 'ralt' } do
+    lovr.keypressed(key, 0, false)
+  end
+  expect.truthy(control.session.live, 'modifier presses stay with the burst')
+  expect.equal(table.concat(keys, ','), 'lgui,lshift,rctrl,lalt,ralt', 'which receives them')
+  expect.equal(#seen.keys, 0, 'and consumes them')
+  lovr.keypressed('z', 44, false)
+  expect.falsy(control.session.live, 'another key commits the burst')
+  expect.equal(#f.drops, 1, 'with its drop')
+  expect.equal(table.concat(seen.keys, ','), 'z', 'and reaches the broker')
+  lovr.textinput('a', 97)
+  expect.equal(table.concat(seen.texts, ','), 'a', 'typing after it reaches the broker too')
+  local plain = assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }))
+  lovr.keypressed('q', 16, false)
+  expect.truthy(plain.session.live, 'a holder that does not coalesce keeps every key')
+  expect.equal(table.concat(seen.keys, ','), 'z', 'and consumes it')
+  plain:commit()
   f:close()
 end)
 

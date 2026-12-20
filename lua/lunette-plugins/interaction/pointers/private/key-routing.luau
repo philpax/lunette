@@ -22,6 +22,23 @@ function keyRouting.new(): State
   return { holder = nil, consumed = {} }
 end
 
+-- The modifier keys, whose presses stay with a coalescing session that holds key routing. A press of any other key
+-- commits that session first and then follows the normal routing order.
+local MODIFIERS: { [string]: boolean } = {
+  lshift = true,
+  rshift = true,
+  lctrl = true,
+  rctrl = true,
+  lalt = true,
+  ralt = true,
+  lgui = true,
+  rgui = true,
+}
+
+function keyRouting.modifier(key: KeyCode): boolean
+  return MODIFIERS[key] == true
+end
+
 -- Answers whether the press is consumed: by the holder, or as a repeat of a key that a holder consumed and that has
 -- not been released since.
 function keyRouting.key(state: State, event: frame.HostKeyEvent): boolean

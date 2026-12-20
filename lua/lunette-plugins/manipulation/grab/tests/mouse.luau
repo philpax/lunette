@@ -4,6 +4,7 @@
 -- coalescing session, and a modifier that host input capture holds counts as held.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
+local bindings = require '@lunette-contracts/bindings'
 local fixture = require './support/fixture'
 local expect = testing.expect
 local test = testing.suite()
@@ -155,6 +156,35 @@ test('a lunette modifier that host input capture holds grabs like one the deskto
   f.native.captureKey('lgui', 'release')
   f:update(cursor, { panel }, { buttons = { left = true } })
   expect.equal(cursor.session, nil, 'after its captured release, a press goes through')
+  f:close()
+end)
+
+test('Super+Z during a wheel burst commits the burst and reaches its binding', function()
+  local f = fixture { entries = { 'bindings' } }
+  local observed = f.session:observe(bindings.capability)
+  local ran = 0
+  assert(observed.service):register(assert(observed.context), {
+    name = 'undo-probe',
+    description = 'Stands for the undo binding.',
+    context = 'always',
+    keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette' } } } },
+    run = function(): ()
+      ran += 1
+    end,
+  })
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  f.native.captureKey('lgui', 'press', { super = true })
+  f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
+  local target = assert(f.service:targetFor(panel))
+  local burst = assert(f.service:sessionOf(target), 'the notch starts a burst')
+  expect.truthy(burst.keyRouting, 'which holds key routing')
+  f.native.captureKey('z', 'press', { super = true })
+  expect.falsy(burst.live, 'the chord commits the burst at once')
+  expect.equal(#f.drops, 1, 'with one drop')
+  expect.equal(ran, 1, 'and then reaches the bindings broker')
+  f.native.captureKey('z', 'release', { super = true })
+  f.native.captureKey('lgui', 'release')
   f:close()
 end)
 

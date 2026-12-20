@@ -673,6 +673,12 @@ function sessions.new(host: Host): Sessions
       end
     end,
     key = function(event: frame.HostKeyEvent): boolean
+      -- A burst of wheel notches holds key routing, so a key typed after it, such as a chord that undoes, commits the
+      -- burst and then reaches the bindings broker and the focused route.
+      local holder = routed
+      if holder and holder.coalesce and holder.live and not holder.ending and not keyRouting.modifier(event.key) then
+        commit(holder)
+      end
       return keyRouting.key(routing, event)
     end,
     text = function(event: frame.HostTextEvent): boolean

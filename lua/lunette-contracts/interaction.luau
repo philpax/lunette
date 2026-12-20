@@ -141,7 +141,8 @@ export type SessionRequest = {
   read onText: ((SessionControl, frame.HostTextEvent) -> ())?,
   -- Coalesces steps: the session commits once the coalescing interval passes without a proposal, and a request for
   -- another session on its target, for key routing while it holds key routing, or for an undo or a redo commits it
-  -- first.
+  -- first. While it holds key routing, a press of a key other than a modifier commits it, and the press then follows
+  -- the normal routing order.
   read coalesce: boolean?,
 }
 
