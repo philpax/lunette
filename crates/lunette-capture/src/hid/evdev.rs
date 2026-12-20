@@ -17,7 +17,7 @@
 //! the house rules put on handrolling something. The `evdev` crate 0.13 is not
 //! taken for capture for the same reasons: it pulls `nix` 0.29 and `bitvec`,
 //! neither otherwise in the tree, its device type owns reading and decoding,
-//! and capture needs only the five requests below.
+//! and capture needs only the six requests below.
 //!
 //! Nothing in this file is `unsafe`; it is constants and one arithmetic helper.
 //! The calls that use them are in [`crate::hid::uinput`] and in host input
@@ -173,6 +173,10 @@ pub const EVIOCGID: ReadRequest<libc::input_id> = ior(EVDEV_IOCTL_TYPE, 0x02);
 /// other reader, and zero returns them.
 pub const EVIOCGRAB: IntRequest = iow_int(EVDEV_IOCTL_TYPE, 0x90);
 
+/// `EVIOCSCLOCKID`: the clock the device stamps its events with, read from a
+/// pointer to a clock id.
+pub const EVIOCSCLOCKID: StructRequest<libc::c_int> = iow(EVDEV_IOCTL_TYPE, 0xa0);
+
 /// `EVIOCGNAME(sizeof(T))`: the device's name, written into a byte buffer.
 #[must_use]
 pub const fn eviocgname<T>() -> ReadRequest<T> {
@@ -280,6 +284,8 @@ mod tests {
         // structure is 8 bytes: direction 2 is the read direction.
         assert_eq!(EVIOCGRAB.code(), 0x4004_4590);
         assert_eq!(EVIOCGID.code(), 0x8008_4502);
+        // `_IOW('E', 0xa0, int)`.
+        assert_eq!(EVIOCSCLOCKID.code(), 0x4004_45a0);
         // `EVIOCGNAME(256)`, the buffer size every evdev client uses.
         assert_eq!(eviocgname::<[u8; 256]>().code(), 0x8100_4506);
         // `EVIOCGKEY(96)` and `EVIOCGBIT(EV_KEY, 96)`: `KEY_CNT` bits are 96 bytes.

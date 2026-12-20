@@ -22,10 +22,13 @@ use reis::{
 };
 use tracing::{debug, warn};
 
-use crate::input_capture::linux::portal::{
-    error::EiError,
-    input::{EiInput, EiStream, RawInput},
-    wait,
+use crate::input_capture::linux::{
+    clock::MonotonicTime,
+    portal::{
+        error::EiError,
+        input::{EiInput, EiStream, RawInput},
+        wait,
+    },
 };
 
 /// The name the compositor sees for lunette's EI client.
@@ -135,26 +138,41 @@ impl ReisStream {
             EiEvent::DeviceStopEmulating(stopped) => Some(EiInput::StopEmulating {
                 device: device_id(stopped.device.device()),
             }),
-            EiEvent::KeyboardKey(key) => Some(EiInput::Input(RawInput::Key {
-                key: key.key,
-                pressed: key.state == KeyState::Press,
-            })),
-            EiEvent::Button(button) => Some(EiInput::Input(RawInput::Button {
-                button: button.button,
-                pressed: button.state == ButtonState::Press,
-            })),
-            EiEvent::PointerMotion(motion) => Some(EiInput::Input(RawInput::Motion {
-                dx: motion.dx,
-                dy: motion.dy,
-            })),
-            EiEvent::ScrollDiscrete(scroll) => Some(EiInput::Input(RawInput::ScrollDiscrete {
-                dx: scroll.discrete_dx,
-                dy: scroll.discrete_dy,
-            })),
-            EiEvent::ScrollDelta(scroll) => Some(EiInput::Input(RawInput::ScrollSmooth {
-                dx: scroll.dx,
-                dy: scroll.dy,
-            })),
+            EiEvent::KeyboardKey(key) => Some(input(
+                RawInput::Key {
+                    key: key.key,
+                    pressed: key.state == KeyState::Press,
+                },
+                key.time,
+            )),
+            EiEvent::Button(button) => Some(input(
+                RawInput::Button {
+                    button: button.button,
+                    pressed: button.state == ButtonState::Press,
+                },
+                button.time,
+            )),
+            EiEvent::PointerMotion(motion) => Some(input(
+                RawInput::Motion {
+                    dx: motion.dx,
+                    dy: motion.dy,
+                },
+                motion.time,
+            )),
+            EiEvent::ScrollDiscrete(scroll) => Some(input(
+                RawInput::ScrollDiscrete {
+                    dx: scroll.discrete_dx,
+                    dy: scroll.discrete_dy,
+                },
+                scroll.time,
+            )),
+            EiEvent::ScrollDelta(scroll) => Some(input(
+                RawInput::ScrollSmooth {
+                    dx: scroll.dx,
+                    dy: scroll.dy,
+                },
+                scroll.time,
+            )),
             EiEvent::Disconnected(disconnected) => Some(EiInput::Disconnected {
                 detail: format!(
                     "the compositor disconnected lunette ({:?}{})",
@@ -224,6 +242,15 @@ impl EiStream for ReisStream {
             inputs.push(EiInput::Disconnected { detail });
         }
         inputs
+    }
+}
+
+/// An input event with its frame's stamp, which libei gives in microseconds of
+/// `CLOCK_MONOTONIC`.
+fn input(raw: RawInput, micros: u64) -> EiInput {
+    EiInput::Input {
+        raw,
+        time: MonotonicTime::new(Duration::from_micros(micros)),
     }
 }
 

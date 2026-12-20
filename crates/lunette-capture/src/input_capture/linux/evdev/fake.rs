@@ -19,12 +19,15 @@ use crate::{
         evdev::{EV_KEY, EV_REL, EV_SW, EV_SYN, REL_X, REL_Y, SYN_DROPPED, SYN_REPORT},
         identity::{BUS_USB, DeviceIdentity, Product, VENDOR},
     },
-    input_capture::linux::evdev::{
-        capabilities::{Capabilities, EventBits, KeyBits, RelBits},
-        device::{Device, DeviceError, DeviceInfo, Opened, RawEvent},
-        hotplug::NodeName,
-        reader::{Platform, Ready, Waker},
-        table::DeviceKey,
+    input_capture::linux::{
+        clock::MonotonicTime,
+        evdev::{
+            capabilities::{Capabilities, EventBits, KeyBits, RelBits},
+            device::{Device, DeviceError, DeviceInfo, Opened, RawEvent},
+            hotplug::NodeName,
+            reader::{Platform, Ready, Waker},
+            table::DeviceKey,
+        },
     },
 };
 
@@ -380,6 +383,7 @@ pub(crate) fn press(code: u16, pressed: bool) -> [RawEvent; 2] {
             kind: EV_KEY,
             code,
             value: i32::from(pressed),
+            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -391,6 +395,7 @@ pub(crate) fn motion(dx: i32) -> [RawEvent; 2] {
             kind: EV_REL,
             code: REL_X,
             value: dx,
+            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -401,6 +406,7 @@ pub(crate) fn dropped() -> RawEvent {
         kind: EV_SYN,
         code: SYN_DROPPED,
         value: 0,
+        time: MonotonicTime::default(),
     }
 }
 
@@ -409,5 +415,6 @@ pub(crate) fn report() -> RawEvent {
         kind: EV_SYN,
         code: SYN_REPORT,
         value: 0,
+        time: MonotonicTime::default(),
     }
 }

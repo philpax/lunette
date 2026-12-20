@@ -1,6 +1,6 @@
 //! The input a capture source reports, in the evdev numbering every source shares.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, fmt, time::Instant};
 
 /// An evdev key code, `KEY_*`, which every source reports keys as.
 ///
@@ -116,6 +116,24 @@ pub enum CapturedEvent {
         dx: f64,
         dy: f64,
     },
+}
+
+/// A captured event and when its source received it.
+///
+/// The time is on the clock [`Instant`] reads. A source converts the stamp
+/// that the kernel, the compositor, or the Windows hook gave the event, so a
+/// backlog in the capture worker does not change how long a key was held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedEvent {
+    pub event: CapturedEvent,
+    pub at: Instant,
+}
+
+impl TimedEvent {
+    #[must_use]
+    pub const fn new(event: CapturedEvent, at: Instant) -> Self {
+        Self { event, at }
+    }
 }
 
 impl CapturedEvent {

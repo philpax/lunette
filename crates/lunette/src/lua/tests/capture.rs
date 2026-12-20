@@ -13,7 +13,7 @@ use lunette_capture::{
     input_capture::{
         Activation, Availability, ButtonCode, CaptureChange, CaptureHandle, CapturedEvent,
         Delivery, EndReason, KeyAction, KeyCode, Presence, Refusal, SourceKind, SystemClock,
-        Toggle, Unavailable, WorkerConfig, channel,
+        TimedEvent, Toggle, Unavailable, WorkerConfig, channel,
         fake::{FakeInhibitor, FakeSource},
     },
 };
@@ -541,13 +541,17 @@ fn a_start_through_lua_captures_through_the_worker_and_its_fake_source() {
     assert!(log.lock().grabbed);
 
     // The toggle ends capture from captured input alone, without Lua.
+    let pressed = Instant::now();
     for action in [KeyAction::Press, KeyAction::Release] {
         assert!(
             reporter.source(lunette_capture::input_capture::SourceReport::Captured(
-                CapturedEvent::Key {
-                    key: KeyCode::RIGHT_CTRL,
-                    action,
-                }
+                TimedEvent::new(
+                    CapturedEvent::Key {
+                        key: KeyCode::RIGHT_CTRL,
+                        action,
+                    },
+                    pressed,
+                )
             ))
         );
     }

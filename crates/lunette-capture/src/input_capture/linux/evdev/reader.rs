@@ -24,12 +24,15 @@ use parking_lot::Mutex;
 use tracing::{debug, warn};
 
 use crate::input_capture::{
-    linux::evdev::{
-        device::{Device, Opened},
-        hotplug::{NodeChange, NodeName},
-        selection::{self, Selection},
-        table::{DeviceKey, Read, Table},
-        unavailable::ScanOutcome,
+    linux::{
+        clock::ClockReference,
+        evdev::{
+            device::{Device, Opened},
+            hotplug::{NodeChange, NodeName},
+            selection::{self, Selection},
+            table::{DeviceKey, Read, Table},
+            unavailable::ScanOutcome,
+        },
     },
     source::{Reporter, SourceError, SourceErrorKind, SourceReport},
     state::EndReason,
@@ -199,11 +202,12 @@ impl<P: Platform> Reader<P> {
     }
 
     fn read(&mut self, key: DeviceKey) -> Flow {
+        let clock = ClockReference::now();
         let removed = {
             let mut table = self.shared.table.lock();
-            match table.read(key, &mut self.reports) {
+            match table.read(key, &clock, &mut self.reports) {
                 Read::Done => None,
-                Read::Gone => table.remove(key, &mut self.reports),
+                Read::Gone => table.remove(key, &clock, &mut self.reports),
             }
         };
         if let Some(removed) = removed {
@@ -220,11 +224,11 @@ impl<P: Platform> Reader<P> {
             }
             NodeChange::Removed(node) => {
                 self.ignored.remove(&node);
-                let removed = self
-                    .shared
-                    .table
-                    .lock()
-                    .remove_node(&node, &mut self.reports);
+                let removed = self.shared.table.lock().remove_node(
+                    &node,
+                    &ClockReference::now(),
+                    &mut self.reports,
+                );
                 if let Some((key, removed)) = removed {
                     self.platform.unwatch(key, &removed.device);
                     debug!(%node, "input capture lost a device");
@@ -276,7 +280,7 @@ impl<P: Platform> Reader<P> {
         };
         if let Err(error) = watched {
             warn!(%node, device = %name, "input capture cannot wait on a device, so it leaves it to the host: {error}");
-            table.remove(key, &mut self.reports);
+            table.remove(key, &ClockReference::now(), &mut self.reports);
             return ScanOutcome::Failed(error);
         }
         debug!(%node, device = %name, "input capture reads a device");
@@ -286,7 +290,11 @@ impl<P: Platform> Reader<P> {
     /// Reads the directory again after its change queue overflowed: drops the
     /// devices that went unnoticed, and opens the nodes that appeared.
     fn rescan(&mut self) {
-        let gone = self.shared.table.lock().prune(&mut self.reports);
+        let gone = self
+            .shared
+            .table
+            .lock()
+            .prune(&ClockReference::now(), &mut self.reports);
         for (key, removed) in gone {
             self.platform.unwatch(key, &removed.device);
             debug!(node = %removed.node, "input capture lost a device");

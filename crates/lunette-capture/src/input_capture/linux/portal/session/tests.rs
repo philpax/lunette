@@ -1,15 +1,22 @@
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
 
 use parking_lot::Mutex;
 use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, KeyAction, KeyCode},
-    linux::portal::{
-        bus::{BusErrorKind, Created, Method, Response, Zones},
-        input::RawInput,
-        zones::{BARRIER_ID, Barrier, Zone},
+    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
+    linux::{
+        clock::MonotonicTime,
+        portal::{
+            bus::{BusErrorKind, Created, Method, Response, Zones},
+            input::RawInput,
+            zones::{BARRIER_ID, Barrier, Zone},
+        },
     },
 };
 
@@ -294,12 +301,34 @@ fn deactivated(id: u32) -> PortalSignal {
     }
 }
 
+/// The clocks every test reads, fixed so that the reports compare equal.
+fn clock() -> ClockReference {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    ClockReference::new(
+        *EPOCH.get_or_init(Instant::now),
+        MonotonicTime::new(Duration::from_secs(100)),
+    )
+}
+
+/// Input the compositor stamped with nothing, which converts to the clock's
+/// instant.
+fn input(raw: RawInput) -> EiInput {
+    EiInput::Input {
+        raw,
+        time: MonotonicTime::default(),
+    }
+}
+
 fn key(code: u32, pressed: bool) -> EiInput {
-    EiInput::Input(RawInput::Key { key: code, pressed })
+    input(RawInput::Key { key: code, pressed })
+}
+
+fn captured(event: CapturedEvent) -> SourceReport {
+    SourceReport::Captured(TimedEvent::new(event, clock().instant()))
 }
 
 fn captured_key(code: u16, action: KeyAction) -> SourceReport {
-    SourceReport::Captured(CapturedEvent::Key {
+    captured(CapturedEvent::Key {
         key: KeyCode::new(code),
         action,
     })
@@ -455,19 +484,21 @@ fn an_activation_reports_before_its_input_and_a_deactivation_ends_it() {
     let mut out = Reports::default();
     assert_eq!(session.signal(activated(5), &mut out), Flow::Continue);
     assert_eq!(
-        session.ei(EiInput::StartEmulating { device: 3 }, &mut out),
+        session.ei(EiInput::StartEmulating { device: 3 }, &clock(), &mut out),
         Flow::Continue
     );
-    session.ei(key(30, true), &mut out);
+    session.ei(key(30, true), &clock(), &mut out);
     session.ei(
-        EiInput::Input(RawInput::Button {
+        input(RawInput::Button {
             button: 0x110,
             pressed: true,
         }),
+        &clock(),
         &mut out,
     );
     session.ei(
-        EiInput::Input(RawInput::Motion { dx: 2.0, dy: 1.0 }),
+        input(RawInput::Motion { dx: 2.0, dy: 1.0 }),
+        &clock(),
         &mut out,
     );
     session.signal(deactivated(5), &mut out);
@@ -476,11 +507,11 @@ fn an_activation_reports_before_its_input_and_a_deactivation_ends_it() {
         vec![
             SourceReport::Activated,
             captured_key(30, KeyAction::Press),
-            SourceReport::Captured(CapturedEvent::Button {
+            captured(CapturedEvent::Button {
                 button: ButtonCode::LEFT,
                 pressed: true
             }),
-            SourceReport::Captured(CapturedEvent::Motion { dx: 2.0, dy: 1.0 }),
+            captured(CapturedEvent::Motion { dx: 2.0, dy: 1.0 }),
             ended(EndReason::Deactivated, None),
         ]
     );
@@ -493,10 +524,10 @@ fn input_that_precedes_the_activation_signal_follows_it() {
     let mut session = open(&bus);
     let mut out = Reports::default();
     // Input from a device that is not emulating is not captured input.
-    session.ei(key(1, true), &mut out);
-    session.ei(EiInput::StartEmulating { device: 3 }, &mut out);
-    session.ei(key(30, true), &mut out);
-    session.ei(key(30, false), &mut out);
+    session.ei(key(1, true), &clock(), &mut out);
+    session.ei(EiInput::StartEmulating { device: 3 }, &clock(), &mut out);
+    session.ei(key(30, true), &clock(), &mut out);
+    session.ei(key(30, false), &clock(), &mut out);
     assert_eq!(out.take(), Vec::new());
     session.signal(activated(5), &mut out);
     assert_eq!(
@@ -515,14 +546,14 @@ fn input_after_a_release_is_discarded_when_the_devices_stop() {
     let mut session = open(&bus);
     let mut out = Reports::default();
     session.signal(activated(5), &mut out);
-    session.ei(EiInput::StartEmulating { device: 3 }, &mut out);
-    session.ei(EiInput::StartEmulating { device: 4 }, &mut out);
+    session.ei(EiInput::StartEmulating { device: 3 }, &clock(), &mut out);
+    session.ei(EiInput::StartEmulating { device: 4 }, &clock(), &mut out);
     session.release();
-    session.ei(key(30, true), &mut out);
-    session.ei(EiInput::StopEmulating { device: 3 }, &mut out);
-    session.ei(EiInput::DeviceRemoved { device: 4 }, &mut out);
-    session.ei(EiInput::StartEmulating { device: 3 }, &mut out);
-    session.ei(key(31, true), &mut out);
+    session.ei(key(30, true), &clock(), &mut out);
+    session.ei(EiInput::StopEmulating { device: 3 }, &clock(), &mut out);
+    session.ei(EiInput::DeviceRemoved { device: 4 }, &clock(), &mut out);
+    session.ei(EiInput::StartEmulating { device: 3 }, &clock(), &mut out);
+    session.ei(key(31, true), &clock(), &mut out);
     session.signal(activated(6), &mut out);
     assert_eq!(
         out.take(),
@@ -578,8 +609,8 @@ fn the_end_of_an_earlier_activation_is_ignored() {
     let mut out = Reports::default();
     session.signal(activated(9), &mut out);
     session.signal(deactivated(8), &mut out);
-    session.ei(EiInput::StartEmulating { device: 1 }, &mut out);
-    session.ei(key(30, true), &mut out);
+    session.ei(EiInput::StartEmulating { device: 1 }, &clock(), &mut out);
+    session.ei(key(30, true), &clock(), &mut out);
     session.signal(deactivated(9), &mut out);
     session.signal(deactivated(9), &mut out);
     assert_eq!(
@@ -784,6 +815,7 @@ fn a_lost_eis_connection_ends_capture_and_closes_the_session() {
         EiInput::Disconnected {
             detail: "the compositor closed the connection".to_owned(),
         },
+        &clock(),
         &mut out,
     );
     assert_eq!(flow, Flow::Stop);
@@ -819,7 +851,7 @@ fn a_pump_reports_signals_before_input_and_carries_out_a_release() {
     let mut out = Reports::default();
     bus.send(activated(7));
     assert_eq!(
-        pump(&mut session, &mut ei, &control, &mut out),
+        pump(&mut session, &mut ei, &control, &mut out, clock),
         Flow::Continue
     );
     assert_eq!(
@@ -830,7 +862,7 @@ fn a_pump_reports_signals_before_input_and_carries_out_a_release() {
     control.request_release();
     ei.reads.push_back(vec![key(30, false)]);
     assert_eq!(
-        pump(&mut session, &mut ei, &control, &mut out),
+        pump(&mut session, &mut ei, &control, &mut out, clock),
         Flow::Continue
     );
     assert_eq!(
@@ -854,7 +886,13 @@ fn a_pump_stops_when_asked_after_releasing() {
     control.request_release();
     control.request_stop();
     assert_eq!(
-        pump(&mut session, &mut FakeEi::default(), &control, &mut out),
+        pump(
+            &mut session,
+            &mut FakeEi::default(),
+            &control,
+            &mut out,
+            clock
+        ),
         Flow::Stop
     );
     assert_eq!(
@@ -872,7 +910,13 @@ fn a_pump_stops_when_the_bus_or_the_worker_is_gone() {
     bus.0.lock().disconnected = true;
     let control = Control::default();
     assert_eq!(
-        pump(&mut session, &mut FakeEi::default(), &control, &mut out),
+        pump(
+            &mut session,
+            &mut FakeEi::default(),
+            &control,
+            &mut out,
+            clock
+        ),
         Flow::Stop
     );
     assert_eq!(
@@ -891,7 +935,13 @@ fn a_pump_stops_when_the_bus_or_the_worker_is_gone() {
     };
     bus.send(activated(1));
     assert_eq!(
-        pump(&mut session, &mut FakeEi::default(), &control, &mut out),
+        pump(
+            &mut session,
+            &mut FakeEi::default(),
+            &control,
+            &mut out,
+            clock
+        ),
         Flow::Stop
     );
 }

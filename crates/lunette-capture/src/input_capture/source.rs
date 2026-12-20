@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::input_capture::{
-    event::CapturedEvent,
+    event::TimedEvent,
     state::{Activation, EndReason, HostReport, SourceKind},
     worker::Message,
 };
@@ -145,9 +145,9 @@ impl error::Error for SourceError {
 pub enum SourceReport {
     /// Input the host also receives, which the worker watches for the toggle
     /// and for held keys.
-    Observed(CapturedEvent),
+    Observed(TimedEvent),
     /// Input withheld from the host.
-    Captured(CapturedEvent),
+    Captured(TimedEvent),
     /// The portal activated capture because the host pointer crossed the
     /// barrier.
     Activated,

@@ -4,8 +4,11 @@
 )]
 
 use std::{
-    sync::mpsc::{self, Receiver},
-    time::Duration,
+    sync::{
+        OnceLock,
+        mpsc::{self, Receiver},
+    },
+    time::{Duration, Instant},
 };
 
 use pretty_assertions::assert_eq;
@@ -14,7 +17,7 @@ use super::*;
 use crate::{
     hid::identity::Product,
     input_capture::{
-        event::{CapturedEvent, KeyAction, KeyCode},
+        event::{CapturedEvent, KeyAction, KeyCode, TimedEvent},
         linux::evdev::{
             fake::{
                 FakeHost, FakePlatform, KEY_A, keyboard, lid, lunette, motion, mouse, name, press,
@@ -46,11 +49,28 @@ fn started(host: &FakeHost) -> (Source<FakePlatform>, Receiver<Message>) {
     start(host).expect("the source starts")
 }
 
+/// The next report, with each event's time replaced by [`epoch`]: the reading
+/// thread stamps the fake's unstamped events with the time it read them.
 fn next(receiver: &Receiver<Message>) -> SourceReport {
     match receiver.recv_timeout(PATIENCE).expect("a report") {
+        Message::Source(SourceReport::Observed(timed)) => observed(timed.event),
+        Message::Source(SourceReport::Captured(timed)) => captured(timed.event),
         Message::Source(report) => report,
         other => panic!("not a source report: {other:?}"),
     }
+}
+
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn observed(event: CapturedEvent) -> SourceReport {
+    SourceReport::Observed(TimedEvent::new(event, epoch()))
+}
+
+fn captured(event: CapturedEvent) -> SourceReport {
+    SourceReport::Captured(TimedEvent::new(event, epoch()))
 }
 
 fn key(code: u16, action: KeyAction) -> CapturedEvent {
@@ -126,15 +146,9 @@ fn events_reach_the_worker_tagged_by_the_grab() {
     let (mut source, receiver) = started(&host);
 
     host.input(&keyboard, &press(KEY_A, true));
-    assert_eq!(
-        next(&receiver),
-        SourceReport::Observed(key(KEY_A, KeyAction::Press))
-    );
+    assert_eq!(next(&receiver), observed(key(KEY_A, KeyAction::Press)));
     host.input(&keyboard, &press(KEY_A, false));
-    assert_eq!(
-        next(&receiver),
-        SourceReport::Observed(key(KEY_A, KeyAction::Release))
-    );
+    assert_eq!(next(&receiver), observed(key(KEY_A, KeyAction::Release)));
 
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
@@ -142,10 +156,7 @@ fn events_reach_the_worker_tagged_by_the_grab() {
     );
     assert!(keyboard.grabbed());
     host.input(&keyboard, &press(KEY_A, true));
-    assert_eq!(
-        next(&receiver),
-        SourceReport::Captured(key(KEY_A, KeyAction::Press))
-    );
+    assert_eq!(next(&receiver), captured(key(KEY_A, KeyAction::Press)));
 
     source.release();
     assert!(!keyboard.grabbed());
@@ -167,7 +178,7 @@ fn a_device_plugged_in_during_capture_is_grabbed_and_one_unplugged_is_dropped() 
     host.input(&mouse, &motion(3));
     assert_eq!(
         next(&receiver),
-        SourceReport::Captured(CapturedEvent::Motion { dx: 3.0, dy: 0.0 })
+        captured(CapturedEvent::Motion { dx: 3.0, dy: 0.0 })
     );
 
     // This instance's own relative mouse, created for mirror passthrough.

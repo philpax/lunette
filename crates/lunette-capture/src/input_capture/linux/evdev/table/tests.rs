@@ -1,13 +1,18 @@
+use std::time::{Duration, Instant};
+
 use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, KeyAction, KeyCode},
-    linux::evdev::{
-        device::DeviceInfo,
-        fake::{
-            BTN_LEFT, FakeDevice, KEY_A, KEY_RIGHTCTRL, dropped, keyboard, motion, mouse, name,
-            opened, press,
+    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+    linux::{
+        clock::MonotonicTime,
+        evdev::{
+            device::DeviceInfo,
+            fake::{
+                BTN_LEFT, FakeDevice, KEY_A, KEY_RIGHTCTRL, dropped, keyboard, motion, mouse, name,
+                opened, press,
+            },
         },
     },
 };
@@ -15,6 +20,7 @@ use crate::input_capture::{
 struct Harness {
     table: Table<FakeDevice>,
     reports: Vec<SourceReport>,
+    clock: ClockReference,
 }
 
 impl Harness {
@@ -22,7 +28,29 @@ impl Harness {
         Self {
             table: Table::new(),
             reports: Vec::new(),
+            clock: ClockReference::new(
+                Instant::now(),
+                MonotonicTime::new(Duration::from_secs(100)),
+            ),
         }
+    }
+
+    /// A captured report of an event the fake stamped with nothing, which
+    /// converts to the clock's instant.
+    fn captured(&self, event: CapturedEvent) -> SourceReport {
+        SourceReport::Captured(TimedEvent::new(event, self.clock.instant()))
+    }
+
+    fn observed(&self, event: CapturedEvent) -> SourceReport {
+        SourceReport::Observed(TimedEvent::new(event, self.clock.instant()))
+    }
+
+    fn read(&mut self, key: DeviceKey) -> Read {
+        self.table.read(key, &self.clock, &mut self.reports)
+    }
+
+    fn remove(&mut self, key: DeviceKey) -> Option<Removed<FakeDevice>> {
+        self.table.remove(key, &self.clock, &mut self.reports)
     }
 
     fn plug(&mut self, node: &str, info: &DeviceInfo) -> (DeviceKey, FakeDevice) {
@@ -33,7 +61,7 @@ impl Harness {
 
     fn input(&mut self, key: DeviceKey, device: &FakeDevice, events: &[RawEvent]) -> Read {
         device.emit(events);
-        self.table.read(key, &mut self.reports)
+        self.read(key)
     }
 
     fn reports(&mut self) -> Vec<SourceReport> {
@@ -70,8 +98,8 @@ fn a_grab_takes_every_device_and_tags_their_events_captured() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Captured(key(KEY_A, KeyAction::Press)),
-            SourceReport::Captured(CapturedEvent::Motion { dx: 4.0, dy: 0.0 }),
+            harness.captured(key(KEY_A, KeyAction::Press)),
+            harness.captured(CapturedEvent::Motion { dx: 4.0, dy: 0.0 }),
         ]
     );
 }
@@ -81,7 +109,7 @@ fn input_while_capture_is_inactive_is_observed() {
     let mut harness = Harness::new();
     let (mouse_key, mouse) = harness.plug("event7", &mouse());
     harness.input(mouse_key, &mouse, &press(BTN_LEFT, true));
-    assert_eq!(harness.reports(), [SourceReport::Observed(LEFT)]);
+    assert_eq!(harness.reports(), [harness.observed(LEFT)]);
 }
 
 #[test]
@@ -102,12 +130,9 @@ fn a_device_another_process_grabs_is_left_to_it() {
     harness.input(remapped_key, &remapped, &press(KEY_A, true));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(key(KEY_A, KeyAction::Press))]
+        [harness.captured(key(KEY_A, KeyAction::Press))]
     );
-    assert_eq!(
-        harness.table.read(physical_key, &mut harness.reports),
-        Read::Done
-    );
+    assert_eq!(harness.read(physical_key), Read::Done);
     assert_eq!(harness.reports(), []);
 }
 
@@ -132,8 +157,8 @@ fn a_busy_device_that_starts_delivering_joins_active_capture() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Observed(key(KEY_A, KeyAction::Press)),
-            SourceReport::Observed(key(KEY_A, KeyAction::Release)),
+            harness.observed(key(KEY_A, KeyAction::Press)),
+            harness.observed(key(KEY_A, KeyAction::Release)),
         ]
     );
 }
@@ -219,7 +244,7 @@ fn a_release_returns_every_device_and_repeats_harmlessly() {
     harness.input(keyboard_key, &keyboard, &press(KEY_RIGHTCTRL, true));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Observed(key(KEY_RIGHTCTRL, KeyAction::Press))]
+        [harness.observed(key(KEY_RIGHTCTRL, KeyAction::Press))]
     );
 }
 
@@ -240,10 +265,7 @@ fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
     harness.input(arrived_key, &arrived, &motion(2));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(CapturedEvent::Motion {
-            dx: 2.0,
-            dy: 0.0
-        })]
+        [harness.captured(CapturedEvent::Motion { dx: 2.0, dy: 0.0 })]
     );
 }
 
@@ -267,7 +289,7 @@ fn a_device_arriving_with_a_key_held_joins_capture_after_its_release() {
     assert!(device.grabbed());
     assert_eq!(
         harness.reports(),
-        [SourceReport::Observed(key(KEY_A, KeyAction::Release))]
+        [harness.observed(key(KEY_A, KeyAction::Release))]
     );
 }
 
@@ -283,15 +305,12 @@ fn an_unplugged_device_releases_what_it_held_and_capture_stays_active() {
     harness.reports();
 
     unplugged.state().gone = true;
-    assert_eq!(
-        harness.table.read(unplugged_key, &mut harness.reports),
-        Read::Gone
-    );
-    let removed = harness.table.remove(unplugged_key, &mut harness.reports);
+    assert_eq!(harness.read(unplugged_key), Read::Gone);
+    let removed = harness.remove(unplugged_key);
     assert_eq!(removed.map(|removed| removed.node), Some(name("event3")));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(key(KEY_A, KeyAction::Release))]
+        [harness.captured(key(KEY_A, KeyAction::Release))]
     );
 
     // A replugged keyboard is grabbed on arrival.
@@ -306,13 +325,13 @@ fn a_removed_node_is_found_by_its_name() {
     assert!(harness.table.contains(&name("event3")));
     let removed = harness
         .table
-        .remove_node(&name("event3"), &mut harness.reports);
+        .remove_node(&name("event3"), &harness.clock, &mut harness.reports);
     assert_eq!(removed.map(|(removed, _)| removed), Some(key));
     assert!(!harness.table.contains(&name("event3")));
     assert!(
         harness
             .table
-            .remove_node(&name("event3"), &mut harness.reports)
+            .remove_node(&name("event3"), &harness.clock, &mut harness.reports)
             .is_none()
     );
 }
@@ -325,7 +344,7 @@ fn pruning_removes_only_devices_that_are_gone() {
     gone.state().gone = true;
     let pruned: Vec<DeviceKey> = harness
         .table
-        .prune(&mut harness.reports)
+        .prune(&harness.clock, &mut harness.reports)
         .into_iter()
         .map(|(key, _)| key)
         .collect();
@@ -355,8 +374,8 @@ fn a_dropped_buffer_resynchronises_from_the_device() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Captured(key(KEY_A, KeyAction::Release)),
-            SourceReport::Captured(key(KEY_RIGHTCTRL, KeyAction::Press)),
+            harness.captured(key(KEY_A, KeyAction::Release)),
+            harness.captured(key(KEY_RIGHTCTRL, KeyAction::Press)),
         ]
     );
 }

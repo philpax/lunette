@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    CaptureState, EndReason, Grab, KeyAction, KeyCode, STALL_TIMEOUT, SourceKind,
+    CaptureState, EndReason, Grab, KeyAction, KeyCode, STALL_TIMEOUT, SourceKind, TimedEvent,
     fake::{FakeClock, FakeInhibitor, FakeSource},
     state::Activation,
 };
@@ -110,9 +110,10 @@ fn a_stream_of_input_does_not_hide_a_stall() {
     harness.clock.advance(STALL_TIMEOUT);
     harness
         .worker
-        .handle(Message::Source(SourceReport::Captured(
+        .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
             CapturedEvent::Motion { dx: 1.0, dy: 1.0 },
-        )));
+            Instant::now(),
+        ))));
 
     assert_eq!(
         harness.changes().last().map(CaptureChange::state),
@@ -138,9 +139,10 @@ fn a_full_delivery_queue_releases_capture() {
         harness.worker.handle(Message::Frame(Presence::Visible));
         harness
             .worker
-            .handle(Message::Source(SourceReport::Captured(
+            .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
                 CapturedEvent::Key { key, action },
-            )));
+                Instant::now(),
+            ))));
     }
 
     assert!(!harness.source.log().lock().grabbed);
@@ -169,12 +171,13 @@ fn a_grab_answered_held_retries_after_the_next_release() {
 
     harness
         .worker
-        .handle(Message::Source(SourceReport::Observed(
+        .handle(Message::Source(SourceReport::Observed(TimedEvent::new(
             CapturedEvent::Key {
                 key: KeyCode::new(30),
                 action: KeyAction::Release,
             },
-        )));
+            Instant::now(),
+        ))));
 
     let log = harness.source.log();
     let log = log.lock();
@@ -282,14 +285,20 @@ fn the_worker_thread_captures_through_a_reporter_and_releases_when_dropped() {
     });
 
     let motion = CapturedEvent::Motion { dx: 2.0, dy: 0.0 };
-    assert!(reporter.source(SourceReport::Captured(motion)));
+    assert!(reporter.source(SourceReport::Captured(TimedEvent::new(
+        motion,
+        Instant::now()
+    ))));
     handle.frame(Presence::Simulator);
     let seen = wait_for(&handle, |seen| !seen.is_empty());
     assert_eq!(seen, [Delivery::Input(motion)]);
 
     drop(handle);
     assert!(!log.lock().grabbed);
-    assert!(!reporter.source(SourceReport::Captured(motion)));
+    assert!(!reporter.source(SourceReport::Captured(TimedEvent::new(
+        motion,
+        Instant::now()
+    ))));
 }
 
 /// A source whose drop joins a thread that reports until the inbox closes, as a
@@ -328,8 +337,12 @@ fn a_reading_thread_blocked_on_a_full_inbox_exits_when_the_worker_stops() {
     let motion = CapturedEvent::Motion { dx: 1.0, dy: 0.0 };
     // Once the worker stops reading, the inbox fills and the send blocks until
     // the inbox closes.
-    let flood =
-        std::thread::spawn(move || while reporter.source(SourceReport::Observed(motion)) {});
+    let flood = std::thread::spawn(move || {
+        while reporter.source(SourceReport::Observed(TimedEvent::new(
+            motion,
+            Instant::now(),
+        ))) {}
+    });
     let handle = CaptureHandle::spawn(WorkerConfig {
         inbox,
         source: Some(Box::new(FloodingSource {

@@ -5,7 +5,10 @@
 //! and buttons pass through in the numbering every source shares. EI has no
 //! key repeat, so the portal source reports none.
 
-use crate::input_capture::event::{ButtonCode, CapturedEvent, KeyAction, KeyCode};
+use crate::input_capture::{
+    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+    linux::clock::MonotonicTime,
+};
 
 /// EI's discrete scroll units in one wheel detent.
 const DISCRETE_PER_DETENT: f64 = 120.0;
@@ -31,7 +34,11 @@ pub(crate) enum EiInput {
     DeviceRemoved {
         device: u64,
     },
-    Input(RawInput),
+    /// One input event, with the compositor's stamp.
+    Input {
+        raw: RawInput,
+        time: MonotonicTime,
+    },
     /// The connection ended or broke, with what the compositor or the socket
     /// said about it.
     Disconnected {

@@ -18,12 +18,15 @@ use std::{
 use tracing::{debug, info, warn};
 
 use crate::input_capture::{
-    event::CapturedEvent,
-    linux::portal::{
-        bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
-        error::{PortalUnavailable, UnavailableKind},
-        input::{EiInput, EiStream, translate},
-        zones::{Placement, place},
+    event::TimedEvent,
+    linux::{
+        clock::ClockReference,
+        portal::{
+            bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
+            error::{PortalUnavailable, UnavailableKind},
+            input::{EiInput, EiStream, translate},
+            zones::{Placement, place},
+        },
     },
     source::{Reporter, SourceReport},
     state::EndReason,
@@ -107,7 +110,7 @@ pub(crate) struct Session<B: PortalBus> {
     /// The EI devices that are emulating.
     emulating: BTreeSet<u64>,
     /// Input that arrived before the worker was told about the activation.
-    pending: VecDeque<CapturedEvent>,
+    pending: VecDeque<TimedEvent>,
     /// False once the portal closed the session.
     open: bool,
 }
@@ -196,7 +199,13 @@ impl<B: PortalBus> Session<B> {
         }
     }
 
-    pub(crate) fn ei(&mut self, input: EiInput, out: &mut impl Report) -> Flow {
+    /// Handles what the EIS connection reported, stamping input by `clock`.
+    pub(crate) fn ei(
+        &mut self,
+        input: EiInput,
+        clock: &ClockReference,
+        out: &mut impl Report,
+    ) -> Flow {
         match input {
             EiInput::StartEmulating { device } => {
                 self.emulating.insert(device);
@@ -207,10 +216,11 @@ impl<B: PortalBus> Session<B> {
                     self.pending.clear();
                 }
             }
-            EiInput::Input(raw) => {
+            EiInput::Input { raw, time } => {
                 let Some(event) = translate(raw) else {
                     return Flow::Continue;
                 };
+                let event = TimedEvent::new(event, clock.instant_of(time));
                 match self.capture {
                     Capture::Active { .. } => {
                         if !out.report(SourceReport::Captured(event)) {
@@ -422,11 +432,15 @@ impl<B: PortalBus> Drop for Session<B> {
 ///
 /// The bus is dispatched last before returning, so no signal waits in its
 /// buffer while the caller waits for the descriptors.
+///
+/// `clock` reads the clocks that stamp the input, once per read of the EIS
+/// connection.
 pub(crate) fn pump<B: PortalBus>(
     session: &mut Session<B>,
     ei: &mut impl EiStream,
     control: &Control,
     out: &mut impl Report,
+    clock: impl Fn() -> ClockReference,
 ) -> Flow {
     loop {
         let mut progressed = false;
@@ -447,9 +461,11 @@ pub(crate) fn pump<B: PortalBus>(
                 return Flow::Stop;
             }
         }
-        for input in ei.read() {
+        let inputs = ei.read();
+        let clock = clock();
+        for input in inputs {
             progressed = true;
-            if session.ei(input, out) == Flow::Stop {
+            if session.ei(input, &clock, out) == Flow::Stop {
                 return Flow::Stop;
             }
         }
