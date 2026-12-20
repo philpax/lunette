@@ -43,6 +43,10 @@ bindgen = "=0.72.1"
 calloop = "=0.14.4"
 cc = "=1.4.0"
 cmake = "=0.1.58"
+# The InputCapture portal client in lunette-capture uses the blocking API on
+# a thread of its own. The version is the one wlx-capture resolves, so the
+# tree keeps one copy.
+dbus = "=0.9.12"
 getrandom = "=0.3.4"
 # The vendored compositor keeps WayVR's hit test, which works in glam vectors.
 # The version matches WayVR's lockfile.
@@ -76,6 +80,10 @@ rtrb = "=0.4.0"
 # The plugin graph's model checker generates operation sequences and shrinks
 # a failing one to a minimal reproduction.
 proptest = "=1.11.0"
+# libei's receiver protocol, which carries the InputCapture portal's events.
+# The default features are the synchronous API over a Unix socket, which the
+# portal thread polls itself; the async features would bring an executor.
+reis = "=0.7.1"
 serde = "=1.0.229"
 serde_json = "=1.0.154"
 # The vendored compositor keeps WayVR's window storage, which is a slotmap. The
