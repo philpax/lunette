@@ -26,24 +26,6 @@ export type StyleOverride = {
   read hapticDuration: number?,
 }
 
--- Cutoffs are in hertz. Betas scale cutoff by unit-direction speed and positional speed in metres per second.
-export type Aim = {
-  read enabled: boolean,
-  read minCutoff: number,
-  read derivativeCutoff: number,
-  read angularBeta: number,
-  read positionBeta: number,
-  read resetAfter: number,
-}
-export type AimOverride = {
-  read enabled: boolean?,
-  read minCutoff: number?,
-  read derivativeCutoff: number?,
-  read angularBeta: number?,
-  read positionBeta: number?,
-  read resetAfter: number?,
-}
-
 -- Trigger pressure is a fraction; unlockAngle is in radians, and unlockDistance is in metres.
 export type TriggerLock = {
   read enabled: boolean,
@@ -59,7 +41,6 @@ export type TriggerLockOverride = {
 }
 
 export type Options = {
-  read aim: AimOverride?,
   read triggerLock: TriggerLockOverride?,
   read seat: lunette.Seat?,
   read name: string?,
@@ -90,7 +71,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 4 }
+local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 5 }
 
 laser.capability = capability
 

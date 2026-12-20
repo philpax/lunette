@@ -131,7 +131,7 @@ function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?):
   entries[8] = {
     id = 'laser',
     definition = builtinEntries.laser,
-    config = { aim = { enabled = false }, triggerLock = { enabled = false } },
+    config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
   }
   for _, entry in
     {

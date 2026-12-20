@@ -106,15 +106,6 @@ local function clickNode(env: Environment, titlebar: string, key: string): ()
   env.running:click(fixture.nodeGeometry(node(env, titlebar, key)), 0.5, 0.5)
 end
 
--- Holds the ray on a node until the laser's aim filter, which follows a change of the ray's direction over several
--- frames, has caught up.
-local function settle(env: Environment, geometry: any): ()
-  env.running:aim(geometry, 0.5, 0.5)
-  for _ = 1, 30 do
-    env.running:step()
-  end
-end
-
 local function label(env: Environment, titlebar: string, key: string): string
   return node(env, titlebar, `{key}/face/label`).props.text
 end
@@ -473,9 +464,6 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
       env.host:find(`{entry.titlebar}:header/band/settings/input-lock`),
       'an unlocked panel offers no quick unlock'
     )
-    -- An earlier entry's move leaves the ray turned towards a panel that faced the head, and the laser's aim filter
-    -- takes a few frames to follow a ray whose direction jumps.
-    settle(env, fixture.nodeGeometry(node(env, entry.titlebar, 'settings/gear')))
     clickNode(env, entry.titlebar, 'settings/gear')
     env.running:step()
     env.running:step()
@@ -497,12 +485,13 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
     expect.equal(presses(), 0, 'locked content sends no native press to its source or the panel behind it')
 
     local px, py, pz = entry.panel.pose:getPosition()
+    -- A grab within reach follows the controller at full gain, so the panel moves exactly as the controller does.
     local title = fixture.nodeGeometry(node(env, entry.titlebar, 'title'))
-    env.running:aim(title, title.logicalWidth / 2, title.logicalHeight / 2)
+    env.running:pose('right', lovr.math.newMat4(title.pose):translate(0, 0, 0.5))
     env.running:step()
     env.running:button('right', 'trigger', true)
     env.running:step()
-    local moved = lovr.math.newMat4(title.pose):translate(0.3, 0.1, 0.9)
+    local moved = lovr.math.newMat4(title.pose):translate(0.3, 0.1, 0.4)
     env.running:pose('right', moved)
     env.running:step()
     env.running:button('right', 'trigger', false)
@@ -513,8 +502,6 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
     expect.near(z, pz - 0.1, 1e-5, 'a locked panel moves in z through its titlebar')
     expect.truthy(entry.panel.locked, 'moving retains the lock')
 
-    -- The move turned the panel to face the head, so the button's normal turned too.
-    settle(env, fixture.nodeGeometry(node(env, entry.titlebar, 'settings/input-lock/face')))
     click(env, entry.titlebar, 'settings/input-lock')
     env.running:step()
     env.running:step()

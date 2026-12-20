@@ -84,7 +84,12 @@ vocabulary.POINTER_BUTTONS = table.freeze { 'left', 'right', 'middle', 'back', '
 -- A button absent from `buttons` is up. The pose, origin, and direction are in runtime space, where devices are
 -- tracked, and a mechanism converts them to the workspace frame that targets are posed in.
 export type Input = {
+  -- The interactor's effective pose, after any gain pipeline that the input's producer applies, which the ray follows.
+  -- A grab of a target beyond reach follows it.
   read pose: Mat4?,
+  -- The pose that a grab of a target within reach follows: the interactor's pose at full gain, with the precision
+  -- modifier applied. Nil means `pose`.
+  read directPose: Mat4?,
   read origin: vector,
   read direction: vector,
   -- Analog trigger pressure ranges from 0 to 1; nil means the reader has no analog sample.

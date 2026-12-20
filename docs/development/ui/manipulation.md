@@ -130,15 +130,15 @@ The face action, in a panel's context menu, clears the orientation offset so the
 
 Interactor motion passes through a pipeline of stages before it reaches pointing or a session. Each stage is replaceable, and the default pipeline has three:
 
-1. Filtering removes tremor from the interactor's pose with an adaptive filter that smooths slow motion more than fast motion.
-2. Speed-based gain scales slow motion down and passes fast motion through at full gain. When motion is fast, the effective pose converges back to the interactor's pose, so the offset that slow motion accumulates does not persist.
-3. The precision modifier reduces gain to a fraction of full gain while it is held.
+1. Filtering removes tremor from the interactor's pose with an adaptive filter that smooths slow motion more than fast motion. The filtered pose never trails the interactor's pose by more than a small bound, so a fast re-aim reaches its new target within one frame.
+2. Speed-based gain scales slow motion down and passes fast motion through at full gain. When motion is fast, the effective pose converges back to the interactor's pose, so the offset that slow motion accumulates does not persist. Only the motion beyond the fast speed returns the offset, so the catch-up hides within quick motion, and a jump removes the whole offset.
+3. The precision modifier reduces gain to a fraction of full gain while it is held. The offset does not return while it is held, so a quick correction does not undo a slow placement.
 
-The laser provider owns the pipeline for every ray it produces, including a tracked hand's pinch ray, and the pipeline covers only those rays. The mouse cursor applies its own gains, as [Cursor](#cursor) describes. The pipeline applies to ray pointing and to grabs of targets beyond arm's reach. A grab decides once, at its start, whether its target is within or beyond reach, so the gain does not change during the motion. A grab of a target within reach follows the interactor at full gain, because a held object that slides away from the hand is disorienting. The offset that speed-based gain accumulates during a grab is discarded when the grab ends. The precision modifier still applies within reach. The drawn ray is the effective ray, so the ray the user sees is the ray that picks.
+The laser provider owns the pipeline for every ray it produces, including a tracked hand's pinch ray, and the pipeline covers only those rays. The mouse cursor applies its own gains, as [Cursor](#cursor) describes. The pipeline applies to ray pointing and to grabs of targets beyond arm's reach. A grab decides once, at its start, whether its target is within or beyond reach, so the gain does not change during the motion. A grab of a target within reach follows the interactor at full gain, because a held object that slides away from the hand is disorienting. The offset that the gain stages accumulate during a grab, or during any other session that the ray drives, is discarded when the session ends. The precision modifier still applies within reach. The drawn ray is the effective ray, so the ray the user sees is the ray that picks, and a press samples the ray that was last drawn.
 
 The same pipeline serves fine use and fine manipulation: a user holds the precision modifier to press a small control on a distant panel, and holds it to place a panel accurately. A velocity-scaling technique in the manner of PRISM, which scales motion continuously by hand speed and holds the target still below a threshold, is an alternative gain stage rather than the default. The laser provider's trigger lock remains in the pipeline for presses, as [Ray robustness](input.md#ray-robustness) describes.
 
-The pipeline's constants need headset tuning. The gain stage plugins own them, and a headset trial records the tuned values.
+The pipeline's constants need headset tuning. The laser provider's options own them, and a headset trial records the tuned values with that plugin.
 
 ## Precise tools
 

@@ -133,6 +133,7 @@ lockedFrame = function(frame: contracts.Input, state: State): contracts.Input
     origin = state.origin,
     direction = state.direction,
     pose = frame.pose,
+    directPose = frame.directPose,
     trigger = frame.trigger,
     buttons = frame.buttons,
     grip = frame.grip,

@@ -29,6 +29,9 @@ export type Settings = config.Settings
 -- primary button, or the mouse's secondary button for a rotate drag.
 type Holding = 'grip' | 'primary' | 'secondary'
 
+-- Whether the target was within arm's reach at the start, which chooses the interactor pose that the grab follows.
+type Reach = 'within' | 'beyond'
+
 -- How one interactor holds the target: its latest pose in the workspace frame, and either the hold that the target
 -- follows, the pair that scales it against its partner, or the cursor direction of a rotate drag.
 type Hand = {
@@ -41,12 +44,12 @@ type Hand = {
 }
 
 -- A grab's control, which only this plugin holds, and how each of its interactors holds the target. Reach is decided
--- once, at the start. `homer` is the ratio of a pinched target's distance from the head to the hand's at the start of a
--- pinch beyond reach.
+-- once, at the start, so the gain does not change during the motion. `homer` is the ratio of a pinched target's
+-- distance from the head to the hand's at the start of a pinch beyond reach.
 type Grab = {
   control: Control,
   hands: { [Pointer]: Hand },
-  reach: 'within' | 'beyond',
+  reach: Reach,
   homer: number?,
   rotate: boolean,
 }
@@ -101,8 +104,10 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Targets are posed in the workspace frame, and the head and the interactors are tracked in runtime space, so both
   -- are converted. A frame change cancels every session, so a hold never spans two frames. In the frame, up is +Y.
   local frame = workspaceFrame.follow(context, 'desktop/grab/workspace-frame')
-  local function poseOf(input: interaction.Input): Mat4?
-    local pose = input.pose
+  -- A grab beyond reach follows the effective pose of the input's gain pipeline, and a grab within reach follows the
+  -- interactor at full gain, with the precision modifier applied.
+  local function poseOf(input: interaction.Input, reach: Reach): Mat4?
+    local pose = if reach == 'within' then input.directPose or input.pose else input.pose
     return if pose then frame:toFrame(pose) else nil
   end
   local function head(): vector?
@@ -241,7 +246,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       release(grab, pointer)
       return
     end
-    local pose = poseOf(input)
+    local pose = poseOf(input, grab.reach)
     if not pose then
       return
     end
@@ -279,11 +284,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
+  -- `effective` is the interactor's effective pose, and `direct` its pose at full gain.
   type Start = {
     read target: Target,
     read pointer: Pointer,
     read holding: Holding,
-    read pose: Mat4,
+    read effective: Mat4,
+    read direct: Mat4,
     read distance: number?,
     read mode: hold.Mode,
     read rotate: boolean,
@@ -310,10 +317,11 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     local startPose = begun.session.start.pose
-    local position = facing.position(given.pose)
+    local position = facing.position(given.direct)
     local distance = given.distance
       or (if startPose then vector.magnitude(facing.position(startPose) - position) else math.huge)
-    local reach: 'within' | 'beyond' = if distance <= settings.reachThreshold then 'within' else 'beyond'
+    local reach: Reach = if distance <= settings.reachThreshold then 'within' else 'beyond'
+    local pose = if reach == 'within' then given.direct else given.effective
     local seen = view()
     local homer: number? = nil
     local eyes = seen.head
@@ -332,8 +340,8 @@ local function init(context: plugin.Context, settings: Settings): ()
       hands = {
         [pointer] = {
           holding = given.holding,
-          pose = given.pose,
-          hold = if startPose then hold.start(given.pose, startPose, seen, given.mode) else nil,
+          pose = pose,
+          hold = if startPose then hold.start(pose, startPose, seen, given.mode) else nil,
         },
       },
     }
@@ -364,7 +372,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- scale. Inside the wheel's live session the step matches without the lunette modifier. Answers whether it acted.
   local function wheelStep(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): boolean
     local steps = (input.scrollY or 0) * (input.dt or 0)
-    local pose = poseOf(input)
+    local pose = poseOf(input, 'beyond')
     local surface = if steps ~= 0 and pose then grabbed(pointer, edge.surface, edge) else nil
     local target = if surface then service:targetFor(surface) else nil
     if not target or not pose then
@@ -467,16 +475,17 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       local grip: Holding = holding
       local surface = grabbed(pointer, hit, edge)
-      local pose = if surface then poseOf(input) else nil
-      local target = if surface and pose then service:targetFor(surface) else nil
-      if not pose or not target then
+      local effective = if surface then poseOf(input, 'beyond') else nil
+      local direct = if surface then poseOf(input, 'within') else nil
+      local target = if surface and effective then service:targetFor(surface) else nil
+      if not effective or not direct or not target then
         return
       end
       local existing = service:sessionOf(target)
       local grab = if existing then grabs[existing] else nil
       if grab then
         if not grab.rotate and grip ~= 'secondary' and applies('two-handed-scale', pointer) then
-          join(grab, pointer, grip, pose)
+          join(grab, pointer, grip, if grab.reach == 'within' then direct else effective)
         end
         return
       end
@@ -484,7 +493,8 @@ local function init(context: plugin.Context, settings: Settings): ()
         target = target,
         pointer = pointer,
         holding = grip,
-        pose = pose,
+        effective = effective,
+        direct = direct,
         distance = edge.distance,
         mode = mode,
         rotate = rotate,

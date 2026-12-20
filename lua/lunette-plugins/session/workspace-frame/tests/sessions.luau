@@ -43,7 +43,12 @@ test('a recenter cancels a live grab before pointing, reverts it, and leaves no 
     'focus',
     'interaction',
     'desktop/grab',
-    'laser',
+    -- The grab is beyond reach, so it follows the gain pipeline, which this case leaves out to move the panel exactly.
+    {
+      id = 'laser',
+      definition = require('@lunette-plugins/input/laser').definition,
+      config = { filter = { enabled = false }, gain = { enabled = false } },
+    },
   }, { native = native })
   local panelService = session:observe(panels.capability)
   local start = lovr.math.newMat4():translate(0, 0, -2)

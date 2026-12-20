@@ -107,10 +107,13 @@ function input.validate(frame: contracts.Input): ()
   if frame.dt and frame.dt < 0 then
     error('interaction: input dt is nonnegative', 0)
   end
-  if frame.pose then
-    local components: { number } = { frame.pose:unpack(true) }
-    for index, component in ipairs(components) do
-      finite(component, 'input pose[' .. index .. ']')
+  local poses: { [string]: Mat4? } = { pose = frame.pose, directPose = frame.directPose }
+  for name, pose in poses do
+    if pose then
+      local components: { number } = { pose:unpack(true) }
+      for index, component in ipairs(components) do
+        finite(component, `input {name}[{index}]`)
+      end
     end
   end
   if type(frame.grip) ~= 'boolean' or type(frame.buttons) ~= 'table' then

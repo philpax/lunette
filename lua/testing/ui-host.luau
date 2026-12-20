@@ -57,7 +57,11 @@ function fixture.boot(options: Options?): State
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = options.triggerLock == true } },
+      config = {
+        filter = { enabled = false },
+        gain = { enabled = false },
+        triggerLock = { enabled = options.triggerLock == true },
+      },
     },
     'desktop/pointing',
     { id = 'ui-host', definition = require('@lunette-plugins/ui/host').definition, config = options.config },

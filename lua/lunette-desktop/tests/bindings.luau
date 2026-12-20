@@ -49,6 +49,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/simulator.slower'] = { 'Hold Ctrl', 'None', 'None' },
   ['history.redo'] = { 'Super+Shift+Z', 'None', 'None' },
   ['history.undo'] = { 'Super+Z', 'None', 'None' },
+  ['laser.precision'] = { 'None', "Hold either hand's lower face button", 'None' },
   ['laser.press'] = { 'None', 'Trigger on content', 'None' },
   ['laser.scroll'] = { 'None', 'Thumbstick on content', 'None' },
   ['native/capture.toggle'] = { 'Tap Right Ctrl alone', 'None', 'None' },

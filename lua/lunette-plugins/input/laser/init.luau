@@ -7,7 +7,7 @@ local contracts = require '@lunette-contracts/laser'
 local interaction = require '@lunette-contracts/interaction'
 local input = require '@self/private/input'
 local draw = require '@self/private/draw'
-local aim = require '@self/private/aim'
+local pipeline = require '@self/private/pipeline'
 local triggerLock = require '@self/private/trigger-lock'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local inspection = require '@lunette-contracts/inspection'
@@ -37,11 +37,14 @@ export type Mapping = input.Mapping
 export type Settings = config.Settings
 export type Config = config.Config
 export type Beam = config.Beam
+export type Stages = config.Stages
+export type StagesBase = config.StagesBase
+export type StagesHook = config.StagesHook
 
 local HANDS: { Hand } = { 'left', 'right' }
 
--- The press and scroll bindings, whose controls follow the button mappings. Every mapped button presses its pointer
--- button, and a face button must have a role so that a binding can name it.
+-- The press, scroll, and precision bindings. The press binding's controls follow the button mappings: every mapped
+-- button presses its pointer button, and a face button must have a role so that a binding can name it.
 local function bindingSpecs(settings: Settings): { bindings.Spec }
   local controls: { bindings.ControllerControl } = {}
   for index, mapping in settings.buttons do
@@ -84,6 +87,16 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
   }
   table.insert(specs, scroll)
+  local precision: bindings.Spec = {
+    name = 'precision',
+    description = 'Reduces the gain of the ray, and of a grab, while held.',
+    context = 'always',
+    controllers = {
+      label = "Hold either hand's lower face button",
+      inputs = { { kind = 'controller', controls = { 'lower-face' }, gestures = { 'hold' } } },
+    },
+  }
+  table.insert(specs, precision)
   return specs
 end
 
@@ -116,6 +129,8 @@ type ProviderState = {
   read iconShaders: clientPixels.Shaders,
   read themes: theme.Service,
   read refreshStyle: () -> (),
+  -- Whether the precision modifier is held, which slows every laser's pipeline.
+  read precise: () -> boolean,
 }
 
 -- Pointer release errors are raised after the owned seat is released.
@@ -176,8 +191,9 @@ local function makeLaser(
   local given: Options = options or {}
   local styleOverrides = style.overrides.parse(given.style or {}, 'laser style')
   state.refreshStyle()
-  local aimSettings = aim.resolve(given.aim, settings.aim)
   local lockSettings = triggerLock.resolve(given.triggerLock, settings.triggerLock)
+  -- The hook runs, and its stages are checked, before anything is acquired, so a failure leaves nothing to release.
+  local gains = pipeline.new(settings.stages(hand, config.baseStages(settings)))
   local device = input.devices[hand]
   if not device then
     error("laser: '" .. tostring(hand) .. "' is not a hand a laser is made for", 2)
@@ -209,7 +225,9 @@ local function makeLaser(
       error(pointer, 0)
     end
     local frameInput: Input? = nil
-    local aimState: aim.State? = nil
+    -- Whether the pointer drove a session at the last update, so the update after the session ends discards the
+    -- offset that the session accumulated.
+    local drove = false
     local previousRaw: triggerLock.RawAim? = nil
     local lockState: triggerLock.State = triggerLock.ready()
     local withdrawn = false
@@ -252,7 +270,8 @@ local function makeLaser(
         local sampled = self.readInput(self.hand)
         if not sampled then
           gripBlocked = true
-          aimState = nil
+          pipeline.reset(gains)
+          drove = false
           previousRaw = nil
           lockState = triggerLock.ready()
           target.input = nil
@@ -271,6 +290,7 @@ local function makeLaser(
             origin = sampled.origin,
             direction = sampled.direction,
             pose = sampled.pose,
+            directPose = sampled.directPose,
             trigger = sampled.trigger,
             buttons = sampled.buttons,
             grip = false,
@@ -279,8 +299,13 @@ local function makeLaser(
             dt = sampled.dt,
           }
         end
-        local filtered, nextAim = aim.update(aimState, sampled, aimSettings)
-        aimState = nextAim
+        local driving = self.pointer.session ~= nil
+        local dt = sampled.dt
+        if (drove and not driving) or (type(dt) == 'number' and dt > settings.resetAfter) then
+          pipeline.reset(gains)
+        end
+        drove = driving
+        local filtered = pipeline.update(gains, sampled, state.precise(), driving)
         -- A trigger press on a drag control, such as a slider or a dial, must keep moving the ray, so the press never
         -- locks. The hit is the one the pointer last reported, which is the surface the press starts on. The query
         -- runs only where a lock could begin, so a held drag never repeats the tree walk.
@@ -307,7 +332,7 @@ local function makeLaser(
           hovered = hovered,
           manipulating = self.pointer.session ~= nil,
           surfaces = surfaces,
-          resetAfter = aimSettings.resetAfter,
+          resetAfter = settings.resetAfter,
           dragPress = dragPress,
         }, lockSettings)
         lockState = nextLock
@@ -396,6 +421,21 @@ local function build(context: plugin.Context, settings: Settings): Service
   local themes = context:require(theme.capability)
   -- The theme service resolves a new table on each change, so its identity tells a change apart.
   local applied: theme.Theme? = nil
+  local bound = registrations.connect(context, 'laser/bindings', bindingSpecs(settings))
+  -- Either hand's lower face button holds the precision modifier for both lasers. Tracking is not consulted, so a hold
+  -- that spans a tracking loss stays one hold.
+  local function precise(): boolean
+    local headset = lovr.headset
+    if not headset or not bound:applies('precision', 'controllers') then
+      return false
+    end
+    for _, hand in HANDS do
+      if input.faceButton(headset, hand, settings.faceButtons.lower) then
+        return true
+      end
+    end
+    return false
+  end
   local state: ProviderState
   local function refreshStyle(): ()
     if not state.active or not context:active() then
@@ -419,6 +459,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     end),
     themes = themes,
     refreshStyle = refreshStyle,
+    precise = precise,
   }
   context:effect(function(): () -> ()
     return function(): ()
@@ -506,7 +547,6 @@ local function build(context: plugin.Context, settings: Settings): Service
       )
     end,
   }
-  registrations.connect(context, 'laser/bindings', bindingSpecs(settings))
   refreshStyle()
   return service
 end
@@ -516,5 +556,6 @@ return plugin.provider<<Config, Settings, Service>> {
   capability = contracts.capability,
   requires = { interaction.capability, theme.capability },
   schema = config.schema,
+  migrateSaved = config.migrateSaved,
   build = build,
 }

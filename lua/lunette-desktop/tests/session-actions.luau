@@ -42,7 +42,10 @@ test('wrist menu actions are VR accessible', function(): ()
   desktop.run {
     settings = { ['desktop/workspaces'] = { names = { 'main', 'side' } } },
     patches = {
-      { id = 'laser', config = { aim = { enabled = false }, triggerLock = { enabled = false } } },
+      {
+        id = 'laser',
+        config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
+      },
       { id = 'ui-host', definition = panels.definition },
       { insert = { id = 'session-action-observer', definition = observer } },
     },

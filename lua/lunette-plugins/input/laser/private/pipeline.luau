@@ -1,0 +1,161 @@
+-- Passes a laser's rays through the gain pipeline. The stages act on the ray's pose: its origin, with -Z along its
+-- direction and roll from the input pose's up. The effective ray picks and draws, and the same correction carries the
+-- input pose to the effective pose that a grab beyond reach follows. The direct pose, which a grab within reach
+-- follows, passes the precision stage alone, and starts again at the interactor's pose while the pointer drives no
+-- session. docs/development/ui/manipulation.md#gain-and-filtering specifies the pipeline.
+local schema = require '@lunette-plugin/schema'
+local contracts = require '@lunette-contracts/laser'
+local gain = require '@lunette-plugins/manipulation/gain'
+
+local pipeline = {}
+
+-- The stages for one hand, in order. A stage left out is skipped.
+export type Stages = {
+  read filter: gain.Filter?,
+  read gain: gain.Stage?,
+  read precision: gain.Stage?,
+}
+
+export type State = {
+  read stages: Stages,
+  effective: gain.Follower?,
+  direct: gain.Follower?,
+}
+
+local ray = schema.object { origin = schema.vector(), direction = schema.vector() }
+local UPS = { vector.create(0, 1, 0), vector.create(0, 0, 1) }
+local aimPose: (vector, vector, Mat4?) -> Mat4
+local scaled: (Stages, gain.Step, boolean) -> gain.Scale
+local corrected: (Mat4, Mat4, Mat4) -> Mat4
+
+-- Checks the stages that the stages hook answered.
+function pipeline.new(stages: Stages): State
+  if type(stages) ~= 'table' then
+    error('laser: the stages hook answers a table of stages, not a ' .. type(stages), 0)
+  end
+  local filter = stages.filter
+  if
+    filter ~= nil and (type(filter) ~= 'table' or type(filter.step) ~= 'function' or type(filter.reset) ~= 'function')
+  then
+    error('laser: a filter stage is a table with step and reset methods', 0)
+  end
+  local function checkStage(stage: unknown, name: string): ()
+    if stage ~= nil and type(stage) ~= 'function' then
+      error(`laser: the {name} stage is a function, not a {type(stage)}`, 0)
+    end
+  end
+  checkStage(stages.gain, 'gain')
+  checkStage(stages.precision, 'precision')
+  return { stages = stages, effective = nil, direct = nil }
+end
+
+-- Forgets the motion and every offset, so the next ray passes through at the interactor's pose.
+function pipeline.reset(state: State): ()
+  local filter = state.stages.filter
+  if filter then
+    filter:reset()
+  end
+  state.effective = nil
+  state.direct = nil
+end
+
+-- Answers the effective frame for a frame of input. `precise` is whether the precision modifier is held, and
+-- `driving` is whether the pointer drives a session, during which the direct pose keeps its offset.
+function pipeline.update(state: State, frame: contracts.Input, precise: boolean, driving: boolean): contracts.Input
+  ray.parse({ origin = frame.origin, direction = frame.direction }, 'laser input')
+  local dt = frame.dt
+  if dt ~= nil and (type(dt) ~= 'number' or dt ~= dt or dt < 0 or dt == math.huge) then
+    error('laser: input dt is a finite nonnegative number', 0)
+  end
+  local length = vector.magnitude(frame.direction)
+  if length == 0 then
+    pipeline.reset(state)
+    return frame
+  end
+  local given = frame.pose
+  local aimed = aimPose(frame.origin, frame.direction / length, given)
+  local elapsed = dt or 0
+  local stages = state.stages
+  local filter = stages.filter
+  local filtered = if filter then filter:step(aimed, elapsed) else aimed
+  local step = gain.step(state.effective, filtered, elapsed, precise)
+  local effective, follower = gain.follow(state.effective, filtered, scaled(stages, step, true))
+  state.effective = follower
+  local direct: Mat4? = nil
+  if given then
+    local held = if driving then state.direct else nil
+    local directStep = gain.step(held, aimed, elapsed, precise)
+    local directRay, directFollower = gain.follow(held, aimed, scaled(stages, directStep, false))
+    state.direct = directFollower
+    direct = if directRay:equals(aimed) then given else corrected(directRay, aimed, given)
+  else
+    state.direct = nil
+  end
+  local origin, direction, pose = frame.origin, frame.direction, given
+  if not effective:equals(aimed) then
+    local x, y, z = effective:mul(0, 0, -1, 0)
+    origin = vector.create(effective:getPosition())
+    direction = vector.normalize(vector.create(x, y, z))
+    pose = if given then corrected(effective, aimed, given) else nil
+  end
+  return {
+    origin = origin,
+    direction = direction,
+    pose = pose,
+    directPose = direct,
+    trigger = frame.trigger,
+    buttons = frame.buttons,
+    grip = frame.grip,
+    scrollX = frame.scrollX,
+    scrollY = frame.scrollY,
+    dt = frame.dt,
+  }
+end
+
+-- The ray's pose, with roll from the given pose's up, or from the first fixed up that the ray does not lie along.
+aimPose = function(origin: vector, direction: vector, given: Mat4?): Mat4
+  local candidates = UPS
+  if given then
+    local x, y, z = given:mul(0, 1, 0, 0)
+    candidates = { vector.create(x, y, z), UPS[1], UPS[2] }
+  end
+  for _, up in candidates do
+    local size = vector.magnitude(up)
+    if size > 0 and math.abs(vector.dot(up / size, direction)) < 0.999 then
+      return lovr.math.newMat4():target(origin, origin + direction, up / size)
+    end
+  end
+  return lovr.math.newMat4():target(origin, origin + direction, UPS[2])
+end
+
+-- The scale of the gain stages, or of the precision stage alone, for a frame's motion. A replacement stage answers
+-- gains of at least zero and convergences from zero to one.
+scaled = function(stages: Stages, step: gain.Step, speed: boolean): gain.Scale
+  local scale = gain.FULL
+  local speedStage, precision = stages.gain, stages.precision
+  if speed and speedStage then
+    scale = speedStage(scale, step)
+  end
+  if precision then
+    scale = precision(scale, step)
+  end
+  local function check(value: number, name: string, convergence: boolean): ()
+    if type(value) ~= 'number' or value ~= value or value < 0 or value == math.huge then
+      error(`laser: a gain stage answers a {name} that is not a finite nonnegative number`, 0)
+    elseif convergence and value > 1 then
+      error(`laser: a gain stage answers a {name} above 1`, 0)
+    end
+  end
+  check(scale.positionGain, 'positionGain', false)
+  check(scale.rotationGain, 'rotationGain', false)
+  check(scale.positionConvergence, 'positionConvergence', true)
+  check(scale.rotationConvergence, 'rotationConvergence', true)
+  return scale
+end
+
+-- The input pose moved as the stages moved the ray's pose.
+corrected = function(moved: Mat4, aimed: Mat4, given: Mat4): Mat4
+  return lovr.math.newMat4(moved):mul(lovr.math.newMat4(aimed):invert()):mul(given)
+end
+
+return { new = pipeline.new, reset = pipeline.reset, update = pipeline.update }
