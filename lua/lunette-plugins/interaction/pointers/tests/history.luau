@@ -1,13 +1,15 @@
 -- Covers the interaction service as a history producer: a commit records only the changed components, undo and redo
 -- apply as sessions that commit at once and record nothing, the check refuses a hidden, locked, busy, or changed panel,
--- a closed panel leaves the history, entries wait for the producer through its restart, and an undo commits a
--- coalescing session first.
+-- a closed panel leaves the history, entries wait for the producer through its restart, a toolkit panel is found
+-- through the surfaces service, and an undo commits a coalescing session first.
 local testing = require '@testing'
 local lunette = require '@lunette'
+local plugin = require '@lunette-plugin'
 local panelsContract = require '@lunette-contracts/panels'
 local interaction = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
 local drops = require '@lunette-contracts/drops'
+local surfaces = require '@lunette-contracts/surfaces'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -17,6 +19,8 @@ type Environment = {
   panels: testing.Observed<panelsContract.Service>,
   interaction: testing.Observed<interaction.Service>,
   history: history.Service,
+  -- The toolkit surfaces that the test's offer lists.
+  offered: { interaction.Surface },
   drops: number,
   windows: number,
 }
@@ -27,16 +31,31 @@ local function start(): Environment
   lunette.defaultSeat = function(): lunette.Seat
     return seat
   end
-  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'interaction', 'history' }
+  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'surfaces', 'interaction', 'history' }
   local env: Environment = {
     session = session,
     native = native,
     panels = session:observe(panelsContract.capability),
     interaction = session:observe(interaction.capability),
     history = assert(session:observe(history.capability).service),
+    offered = {},
     drops = 0,
     windows = 40,
   }
+  -- Each activation of the surfaces service receives the offer again.
+  session:use(plugin.consumer<<{}, {}>>({
+    name = 'testing/history-toolkit',
+    requires = { surfaces.capability },
+    init = function(context: plugin.Context, _settings: {}): ()
+      local service: surfaces.Service = context:require(surfaces.capability)
+      service:offer(context, {
+        name = 'history-toolkit',
+        list = function(): { interaction.Surface }
+          return table.clone(env.offered)
+        end,
+      })
+    end,
+  }).definition)
   local observed = session:observe(drops.capability)
   assert(observed.service):onDropped(assert(observed.context), {
     run = function(_drop: drops.Drop): ()
@@ -72,6 +91,42 @@ end
 
 local function reason(outcome: history.Outcome): string?
   return if outcome.kind == 'refused' then outcome.reason else nil
+end
+
+type Toolkit = {
+  dead: boolean,
+  hidden: boolean,
+  placementKey: string?,
+  pose: Mat4,
+  raycast: (Toolkit) -> (number?, number?, number?),
+  setPose: (Toolkit, Mat4) -> (),
+}
+
+-- A movable toolkit surface at the origin of x, remembered by the key.
+local function toolkit(key: string?): Toolkit
+  return {
+    dead = false,
+    hidden = false,
+    placementKey = key,
+    pose = lovr.math.newMat4():translate(0, 0, -2),
+    raycast = function(_self: Toolkit): (number?, number?, number?)
+      return nil, nil, nil
+    end,
+    setPose = function(self: Toolkit, pose: Mat4): ()
+      self.pose:set(pose)
+    end,
+  }
+end
+
+local function restart(env: Environment, entry: string, during: (() -> ())?): ()
+  local instance = env.session.instances[entry]
+  instance:disable()
+  env.session.runtime:drain()
+  if during then
+    during()
+  end
+  instance:enable()
+  env.session.runtime:drain()
 end
 
 test('a commit records its changed components, and undo and redo apply as sessions that commit at once', function()
@@ -161,21 +216,8 @@ end)
 
 test('a toolkit surface is a subject by its placement key, and leaves the history when it closes', function()
   local env = start()
-  local surface = {
-    dead = false,
-    hidden = false,
-    placementKey = 'notes',
-    pose = lovr.math.newMat4():translate(0, 0, -2),
-    raycast = function(): (number?, number?, number?)
-      return nil, nil, nil
-    end,
-    setPose = function(self: { pose: Mat4 }, pose: Mat4): ()
-      self.pose:set(pose)
-    end,
-  }
-  local unkeyed = table.clone(surface)
-  unkeyed.placementKey = nil :: any
-  unkeyed.pose = lovr.math.newMat4():translate(0, 0, -2)
+  local surface = toolkit 'notes'
+  local unkeyed = toolkit(nil)
   move(env, unkeyed :: any, 1)
   expect.equal(#env.history:view().entries, 0, 'a surface without a stable identity records nothing')
 
@@ -188,6 +230,63 @@ test('a toolkit surface is a subject by its placement key, and leaves the histor
   surface.hidden = false
   expect.equal(env.history:undo().kind, 'empty', 'a closed one leaves the history and blocks nothing')
   expect.equal(#env.history:view().entries, 0)
+  env.session:close()
+end)
+
+test('a restarted producer finds a toolkit panel through the surfaces service', function()
+  local env = start()
+  local notes = toolkit 'notes'
+  table.insert(env.offered, notes :: any)
+  move(env, notes :: any, 1)
+  restart(env, 'interaction')
+  expect.equal(env.history:undo().kind, 'applied', 'the offered panel is found by its placement key')
+  expect.near(x(notes :: any), 0, 1e-6, 'undo restores its pose')
+  env.session:close()
+end)
+
+test('a toolkit panel that closes while the interaction service is stopped never blocks undo', function()
+  local env = start()
+  local kept = panel(env)
+  local notes = toolkit 'notes'
+  table.insert(env.offered, notes :: any)
+  move(env, kept :: any, 1)
+  move(env, notes :: any, 1)
+  restart(env, 'interaction', function(): ()
+    notes.dead = true
+    table.clear(env.offered)
+  end)
+  expect.equal(env.history:undo().kind, 'applied', 'the closed panel is answered as closed, and undo goes on')
+  expect.near(x(kept :: any), 0, 1e-6, 'undo reverts the entry before it')
+  local view = env.history:view()
+  expect.equal(#view.entries, 1, "the closed panel's entry leaves the history")
+  expect.equal(view.entries[1].changes[1].subject, 'window/' .. kept.source.id)
+  env.session:close()
+end)
+
+test('a toolkit panel that exists but is not offered is refused rather than closed', function()
+  local env = start()
+  local notes = toolkit 'notes'
+  table.insert(env.offered, notes :: any)
+  move(env, notes :: any, 1)
+  notes.dead, notes.hidden = true, true
+  table.clear(env.offered)
+  expect.equal(reason(env.history:undo()), 'the panel is hidden', 'a seen panel that its owner stops offering')
+
+  restart(env, 'interaction')
+  table.insert(env.offered, notes :: any)
+  expect.equal(reason(env.history:undo()), 'the panel is hidden', 'an offer that lists the panel while hidden')
+  table.clear(env.offered)
+
+  restart(env, 'surfaces', function(): ()
+    restart(env, 'interaction')
+    expect.equal(reason(env.history:undo()), 'the panel is not available', 'nothing lists toolkit panels')
+  end)
+  expect.equal(#env.history:view().entries, 1, 'the entry stays while the panel is hidden or unlisted')
+
+  notes.dead, notes.hidden = false, false
+  table.insert(env.offered, notes :: any)
+  expect.equal(env.history:undo().kind, 'applied', 'the entry applies once the panel is shown again')
+  expect.near(x(notes :: any), 0, 1e-6)
   env.session:close()
 end)
 

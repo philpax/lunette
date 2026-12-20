@@ -1,12 +1,14 @@
 -- Makes the interaction service a producer for the history. It declares the manipulation kind, records the changed
 -- components of each committed session, reports closed panels, and applies an entry as a session that commits at once
--- through the target's limits. A target without a stable identity records nothing.
+-- through the target's limits. A target without a stable identity records nothing. The check finds a window or monitor
+-- subject through the panels service and a toolkit subject through the surfaces service, which it connects to itself.
 
 local plugin = require '@lunette-plugin'
 local schema = require '@lunette-plugin/schema'
 local contracts = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
 local panelsContract = require '@lunette-contracts/panels'
+local surfacesContract = require '@lunette-contracts/surfaces'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 
 local manipulationHistory = {}
@@ -58,6 +60,8 @@ export type Producer = {
 type Connection = {
   read service: history.Service,
   read owner: plugin.Context,
+  -- The surfaces service while one is connected.
+  read surfaces: () -> plugin.Connection<surfacesContract.Service>?,
 }
 
 -- The stable identity of the panel a surface shows, or nil for a surface without one.
@@ -172,35 +176,45 @@ function manipulationHistory.new(host: Host): Producer
     end
   end
 
-  local function resolve(subject: string): Surface?
-    local surface = known[subject]
-    if surface then
-      return surface
+  -- The surfaces that could show the subject: the panels for a window or monitor, and the offered surfaces for a
+  -- toolkit panel. Nil while the service that lists them is not connected, so an absence proves nothing.
+  local function candidates(subject: string): { Surface }?
+    if string.find(subject, '^toolkit/') then
+      local active = current()
+      local surfaces = if active then active.surfaces() else nil
+      return if surfaces then surfaces.service:all() else nil
     end
     local panels = host.panels()
-    if panels then
-      for _, panel in panels:all() do
-        local candidate = (panel :: any) :: Surface
-        if manipulationHistory.subjectOf(candidate) == subject then
-          known[subject] = candidate
-          return candidate
-        end
-      end
-    end
-    return nil
+    return if panels then (panels:all() :: any) :: { Surface } else nil
   end
 
-  -- A window or monitor subject without a panel while the panels service runs has closed. A toolkit subject that this
-  -- activation has not seen cannot be told apart from one that closed, so it is refused until it is seen.
+  -- Answers the subject's surface, or nil and whether a connected service lists no surface for it.
+  local function resolve(subject: string): (Surface?, boolean)
+    local surface = known[subject]
+    if surface then
+      return surface, false
+    end
+    local listed = candidates(subject)
+    if listed == nil then
+      return nil, false
+    end
+    for _, candidate in listed do
+      if not closed(candidate) and manipulationHistory.subjectOf(candidate) == subject then
+        known[subject] = candidate
+        return candidate, false
+      end
+    end
+    return nil, true
+  end
+
+  -- A subject that no connected service lists has closed, such as a panel that closed while this producer was stopped.
+  -- A surface that this activation has seen tells a hidden panel from a closed one, so a toolkit panel that its owner
+  -- hides and stops offering is refused. Without the service that lists the subject, nothing proves it closed.
   local function check(application: history.Application<Values>): history.Readiness
     local subject = application.subject
-    local surface = resolve(subject)
+    local surface, absent = resolve(subject)
     if surface == nil then
-      local window = string.find(subject, '^window/') or string.find(subject, '^monitor/')
-      if window and host.panels() then
-        return history.CLOSED
-      end
-      return history.refused 'the panel is not available'
+      return if absent then history.CLOSED else history.refused 'the panel is not available'
     elseif closed(surface) then
       known[subject] = nil
       return history.CLOSED
@@ -225,7 +239,7 @@ function manipulationHistory.new(host: Host): Producer
 
   local function apply(application: history.Application<Values>): ()
     local active = current()
-    local surface = resolve(application.subject)
+    local surface = (resolve(application.subject))
     local target = if surface then host.targetFor(surface) else nil
     if active == nil or target == nil then
       error('the panel is not available', 0)
@@ -244,9 +258,10 @@ function manipulationHistory.new(host: Host): Producer
     requires = { history.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local service: history.Service = child:require(history.capability)
+      local surfaces = plugin.connectOptional(child, 'interaction/history/surfaces', surfacesContract.capability)
       service:handle(child, KIND, { check = check, apply = apply, settle = host.settle })
       child:effect(function(): () -> ()
-        local connected: Connection = table.freeze { service = service, owner = child }
+        local connected: Connection = table.freeze { service = service, owner = child, surfaces = surfaces }
         connection = connected
         sweep()
         return function(): ()
