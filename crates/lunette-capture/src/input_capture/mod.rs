@@ -28,8 +28,12 @@ mod hook_watch;
 mod source;
 mod state;
 mod tap;
+#[cfg(windows)]
+mod windows;
 mod worker;
 
+#[cfg(windows)]
+pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, WindowsUnavailable};
 pub use crate::input_capture::{
     controller::STALL_TIMEOUT,
     event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
