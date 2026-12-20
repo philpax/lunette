@@ -14,6 +14,7 @@ local frame = require './frame'
 local silhouette = require './silhouette'
 local children = require './children'
 local curved = require '@lunette-plugins/graphics/curved-surface'
+local content = require './content'
 
 local panel = {}
 
@@ -53,28 +54,19 @@ type Override = {
   effect: plugin.Effect?,
 }
 
--- A content size asked of the client, and the width in metres that it takes once the client commits it.
-type Request = { read width: number, read height: number, read metres: number? }
-
 type PanelData = {
   pose: Mat4,
   width: number,
   height: number,
-  -- How the size in metres follows the content. A width or a height keeps that dimension, which the creator or an
-  -- owner gave, and the other follows the content's aspect, so a client that resizes itself keeps the panel's
-  -- footprint. A fixed panel keeps both dimensions. A panel at a density, which a content request puts it at, follows
-  -- the content in both dimensions, so a resize keeps the size of one content unit.
-  sizeAxis: 'width' | 'height' | 'fixed' | 'density',
+  -- content.luau describes the content size, the density, and a window's request.
+  sizeAxis: content.SizeAxis,
   sourceAspect: number,
-  -- Content units per metre across, at a density.
   density: number?,
-  -- The content size that the size in metres was last computed from.
   seenWidth: number?,
   seenHeight: number?,
   contentWidth: number?,
   contentHeight: number?,
-  -- The content size last asked of a window's client, until it commits that size.
-  requested: Request?,
+  requested: content.Request?,
   resizing: boolean,
   priority: number,
   title: string?,
@@ -178,17 +170,17 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       created.pose:set(pose)
     end,
     setSize = function(_self: vocabulary.Surface, width: number?, height: number?)
-      panel.resize(created, width, height)
+      content.resize(created, width, height)
     end,
     -- A monitor mirror's content size is fixed, so it scales and does not resize.
     setContentSize = if source.kind == 'window'
       then function(_self: vocabulary.Surface, width: number, height: number, metres: number?)
-        panel.request(created, width, height, metres)
+        content.request(created, width, height, metres)
       end
       else nil,
     contentLimits = if source.kind == 'window'
       then function(_self: vocabulary.Surface): vocabulary.ContentLimits
-        return panel.limits(created)
+        return content.limits(created)
       end
       else nil,
     raycast = function(
@@ -374,9 +366,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     error('panels: a content size has a width and a height', 4)
   end
   if settings.width or settings.height then
-    panel.resize(created, settings.width, settings.height)
+    content.resize(created, settings.width, settings.height)
   else
-    panel.resize(created, nil, host.settings.height)
+    content.resize(created, nil, host.settings.height)
   end
   if contentWidth and contentHeight then
     if created.kind ~= 'window' then
@@ -385,9 +377,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     -- The density comes from the width, or from the height where only a height is given.
     local height = settings.height
     local metres = settings.width or (if height then height * contentWidth / contentHeight else nil)
-    panel.request(created, contentWidth, contentHeight, metres)
+    content.request(created, contentWidth, contentHeight, metres)
   end
-  panel.follow(created)
+  content.follow(created)
   return created
 end
 
@@ -509,14 +501,6 @@ function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.
   return acquired
 end
 
-function panel.sourceSize(target: State): (number?, number?)
-  local source: lunette.Textured = target.source
-  if source.dead then
-    return nil, nil
-  end
-  return source.width, source.height
-end
-
 -- A layer copy takes the window's texture pixel for pixel, so a claim is sized by the texture, which
 -- is larger than the window when the client scales it down with a viewport or a buffer scale.
 function panel.textureSize(target: State): (number?, number?)
@@ -548,160 +532,6 @@ local function cropViewport(target: State, textureWidth: number, textureHeight: 
   }
 end
 
-local function sourceAspect(target: State): number
-  if target.kind == 'monitor' then
-    local width, height = target.source.logicalWidth, target.source.logicalHeight
-    if width and height and width > 0 and height > 0 then
-      return width / height
-    end
-  end
-  local width, height = panel.sourceSize(target)
-  if width and height and width > 0 and height > 0 then
-    return width / height
-  end
-  return target.host.settings.aspect
-end
-
--- The content size in logical units: a window's committed surface size, which a change of its buffer scale leaves
--- alone, or a monitor's logical size. Nil while the source reports none.
-function panel.contentSize(target: State): (number?, number?)
-  local width, height
-  if target.kind == 'monitor' then
-    width, height = target.source.logicalWidth, target.source.logicalHeight
-    if not (width and height and width > 0 and height > 0) then
-      width, height = panel.sourceSize(target)
-    end
-  else
-    width, height = panel.sourceSize(target)
-  end
-  if width and height and width > 0 and height > 0 and width < math.huge and height < math.huge then
-    return width, height
-  end
-  return nil, nil
-end
-
-local function finite(value: number?): boolean
-  return value ~= nil and value > 0 and value < math.huge
-end
-
--- Sets the size in metres from the creator, an owner, or a scale. Both dimensions fix the panel. One dimension keeps
--- the content size: a panel at a density takes the density that the dimension gives, and another panel keeps that
--- dimension while the other follows the content's aspect. The given dimension is kept exactly.
-function panel.resize(target: State, width: number?, height: number?)
-  if not width and not height then
-    error 'panels: a size needs a width, a height, or both'
-  end
-  if (width ~= nil and not finite(width)) or (height ~= nil and not finite(height)) then
-    error(`panels: a panel is at least as large as nothing, and {width}x{height} is not`, 3)
-  end
-  local aspect = sourceAspect(target)
-  target.sourceAspect = aspect
-  if width and height then
-    target.width, target.height = width, height
-    target.sizeAxis, target.density = 'fixed', nil
-    return
-  end
-  local contentWidth, contentHeight = panel.contentSize(target)
-  if target.sizeAxis == 'density' and contentWidth and contentHeight then
-    local density = if width then contentWidth / width else contentHeight / (height :: number)
-    target.density = density
-    target.seenWidth, target.seenHeight = contentWidth, contentHeight
-    target.width = width or contentWidth / density
-    target.height = height or contentHeight / density
-    return
-  end
-  target.sizeAxis, target.density = if width then 'width' else 'height', nil
-  target.width = width or (height :: number) * aspect
-  target.height = height or (width :: number) / aspect
-end
-
--- The content sizes a window's client accepts: its size hints in whole logical pixels.
-function panel.limits(target: State): vocabulary.ContentLimits
-  local described: drawing.Source = target
-  local minWidth, minHeight, maxWidth, maxHeight = 1, 1, math.huge, math.huge
-  if described.kind == 'window' then
-    local window = described.source
-    maxWidth, maxHeight = window.maxWidth or math.huge, window.maxHeight or math.huge
-    -- The compositor raises a request to the minimum only as far as the maximum it allows.
-    minWidth = math.max(1, math.min(window.minWidth or 1, maxWidth))
-    minHeight = math.max(1, math.min(window.minHeight or 1, maxHeight))
-  end
-  return table.freeze {
-    minWidth = minWidth,
-    minHeight = minHeight,
-    maxWidth = maxWidth,
-    maxHeight = maxHeight,
-    whole = true,
-  }
-end
-
--- Asks a window's client for a content size in whole logical pixels within its size hints and puts the panel at a
--- density, so its size in metres follows the size the client commits. `metres` sets the density from the requested
--- width; otherwise the panel keeps the density of its current width.
-function panel.request(target: State, width: number, height: number, metres: number?): ()
-  if not finite(width) or not finite(height) then
-    error(`panels: a content size is positive and finite, and {width}x{height} is not`, 3)
-  end
-  if metres ~= nil and not finite(metres) then
-    error(`panels: a width in metres is positive and finite, not {metres}`, 3)
-  end
-  local described: drawing.Source = target
-  if described.kind ~= 'window' then
-    error('panels: a monitor mirror has a fixed content size', 3)
-  end
-  if target.dead or described.source.dead then
-    return
-  end
-  local limits = panel.limits(target)
-  local wanted = math.clamp(math.round(width), limits.minWidth, limits.maxWidth)
-  local high = math.clamp(math.round(height), limits.minHeight, limits.maxHeight)
-  if metres then
-    -- The density is the one the caller asked for, even where the client's hints change the size.
-    target.density = width / metres
-  elseif target.sizeAxis ~= 'density' or target.density == nil then
-    target.density = ((panel.contentSize(target)) or wanted) / target.width
-  end
-  target.sizeAxis = 'density'
-  -- The size in metres is computed again from the content at the density, now or once the content has a size.
-  target.seenWidth, target.seenHeight = nil, nil
-  local request: Request =
-    table.freeze { width = wanted, height = high, metres = if metres then metres * wanted / width else nil }
-  target.requested = request
-  target.resizing = true
-  described.source:resize(wanted, high)
-  panel.follow(target)
-end
-
--- Publishes the content size, settles a request once the client commits its size, and keeps a panel at a density in
--- step with its content. A request's width in metres applies exactly when its size arrives, so the state a session
--- restores reads back unchanged.
-function panel.follow(target: State): ()
-  local contentWidth, contentHeight = panel.contentSize(target)
-  target.contentWidth, target.contentHeight = contentWidth, contentHeight
-  local request = target.requested
-  if request and contentWidth == request.width and contentHeight == request.height then
-    target.requested, target.resizing = nil, false
-  end
-  local density = target.density
-  if target.sizeAxis ~= 'density' or density == nil or not contentWidth or not contentHeight then
-    return
-  end
-  if contentWidth == target.seenWidth and contentHeight == target.seenHeight then
-    return
-  end
-  target.seenWidth, target.seenHeight = contentWidth, contentHeight
-  local metres = if request
-      and contentWidth == request.width
-      and contentHeight == request.height
-    then request.metres
-    else nil
-  if metres then
-    target.width, target.height = metres, contentHeight * metres / contentWidth
-  else
-    target.width, target.height = contentWidth / density, contentHeight / density
-  end
-end
-
 -- The flat quad, or the arc a nonzero curve gives.
 function panel.raycast(
   target: State,
@@ -709,7 +539,7 @@ function panel.raycast(
   direction: vector,
   backFace: boolean?
 ): (number?, number?, number?)
-  local pixelWidth, pixelHeight = panel.sourceSize(target)
+  local pixelWidth, pixelHeight = content.sourceSize(target)
   if not pixelWidth or not pixelHeight then
     return nil, nil, nil
   end
@@ -778,16 +608,8 @@ function panel.update(target: State)
     return
   end
   target.host.paint()
-  local aspect = sourceAspect(target)
-  if aspect ~= target.sourceAspect then
-    target.sourceAspect = aspect
-    if target.sizeAxis == 'width' then
-      target.height = target.width / aspect
-    elseif target.sizeAxis == 'height' then
-      target.width = target.height * aspect
-    end
-  end
-  panel.follow(target)
+  content.followAspect(target)
+  content.follow(target)
   if target.hidden then
     if target.claim then
       layer.release(target)
@@ -795,7 +617,7 @@ function panel.update(target: State)
     return
   end
 
-  local pixelWidth, pixelHeight = panel.sourceSize(target)
+  local pixelWidth, pixelHeight = content.sourceSize(target)
   if not pixelWidth or not pixelHeight or pixelWidth <= 0 or pixelHeight <= 0 then
     return
   end
