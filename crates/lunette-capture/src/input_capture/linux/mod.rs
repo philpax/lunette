@@ -1,5 +1,6 @@
 //! Linux-only: the host input capture sources and their host integration.
 
+mod clock;
 mod evdev;
 mod inhibit;
 pub mod portal;

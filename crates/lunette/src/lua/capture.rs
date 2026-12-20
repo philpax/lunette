@@ -31,12 +31,22 @@ use crate::{
 /// The source a captured callback names.
 const SOURCE: &str = "capture";
 
-/// Installs the dispatcher for captured input and applies the toggle that
-/// `conf.luau` set.
+/// Marks a Lua state whose configuration the capture toggle was read from.
+///
+/// A source reload requires the module again in the same state, and Lua can
+/// change LÖVR's resolved configuration table after startup, so the toggle is
+/// read once per state: when the module first loads, after `conf.luau` ran.
+struct ToggleRead;
+
+/// Installs the dispatcher for captured input and, on the state's first load
+/// of the module, applies the toggle that `conf.luau` set.
 pub(crate) fn install<T: LuaTexture>(lua: &Lua, session: &Rc<Session<T>>) -> mlua::Result<()> {
-    match read_toggle(lua) {
-        Ok(setting) => session.capture().configure(setting),
-        Err(error) => error!("{error}; the capture toggle stays on its default key"),
+    if lua.app_data_ref::<ToggleRead>().is_none() {
+        lua.set_app_data(ToggleRead);
+        match read_toggle(lua) {
+            Ok(setting) => session.capture().configure(setting),
+            Err(error) => error!("{error}; the capture toggle stays on its default key"),
+        }
     }
 
     let handlers = handlers_table(lua)?;
@@ -208,14 +218,10 @@ record! {
 pub(crate) fn relative_motion_support<T>(session: &Session<T>) -> RelativeMotionSupport {
     use lunette_capture::hid::RelativeSupport;
 
-    if session.capture().blocks_host_injection() {
+    if let Some(reason) = session.capture().host_refusal() {
         return RelativeMotionSupport {
             available: false,
-            reason: Some(
-                "portal capture is active, and the host compositor sends lunette's injected input \
-                 back to capture rather than to the host desktop"
-                    .to_owned(),
-            ),
+            reason: Some(reason),
         };
     }
     match session.host().relative_support() {
@@ -309,6 +315,7 @@ impl ChangeName {
             CaptureChange::Started { .. } => "started",
             CaptureChange::Ended { .. } => "ended",
             CaptureChange::Refused { .. } => "refused",
+            CaptureChange::Unchanged { .. } => "unchanged",
         })
     }
 }
@@ -321,7 +328,7 @@ impl IntoLua for ChangeName {
 
 impl Typed for ChangeName {
     fn luau() -> Type {
-        Type::literals(&["pending", "started", "ended", "refused"])
+        Type::literals(&["pending", "started", "ended", "refused", "unchanged"])
     }
 }
 
@@ -334,7 +341,9 @@ impl ReasonName {
         match change {
             CaptureChange::Ended { reason, .. } => Some(Self(reason.as_str())),
             CaptureChange::Refused { reason } => Some(Self(reason.as_str())),
-            CaptureChange::Pending { .. } | CaptureChange::Started { .. } => None,
+            CaptureChange::Pending { .. }
+            | CaptureChange::Started { .. }
+            | CaptureChange::Unchanged { .. } => None,
         }
     }
 }
@@ -357,12 +366,18 @@ impl Typed for ReasonName {
     }
 }
 
-/// The source a change names, which a refusal does not.
+/// The source a change names, which a refusal does not, nor an unchanged
+/// answer on a host without a source.
 pub(crate) const fn change_source(change: &CaptureChange) -> Option<CaptureSourceName> {
     match change {
         CaptureChange::Pending { source }
         | CaptureChange::Started { source }
         | CaptureChange::Ended { source, .. } => Some(CaptureSourceName(*source)),
+        CaptureChange::Unchanged {
+            source: Some(source),
+            ..
+        } => Some(CaptureSourceName(*source)),
+        CaptureChange::Unchanged { source: None, .. } => None,
         CaptureChange::Refused { .. } => None,
     }
 }
@@ -373,6 +388,7 @@ pub(crate) fn change_detail(change: &CaptureChange) -> Option<String> {
         CaptureChange::Ended { detail, .. } => detail.clone(),
         CaptureChange::Pending { .. }
         | CaptureChange::Started { .. }
-        | CaptureChange::Refused { .. } => None,
+        | CaptureChange::Refused { .. }
+        | CaptureChange::Unchanged { .. } => None,
     }
 }

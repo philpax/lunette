@@ -9,11 +9,14 @@ use std::{
 };
 
 use lunette_capture::{
-    hid::RelativeMotion,
+    hid::{
+        RelativeMotion,
+        identity::{InjectionGrab, Product},
+    },
     input_capture::{
         Activation, Availability, ButtonCode, CaptureChange, CaptureHandle, CapturedEvent,
         Delivery, EndReason, KeyAction, KeyCode, Presence, Refusal, SourceKind, SystemClock,
-        Toggle, Unavailable, WorkerConfig, channel,
+        TimedEvent, Toggle, Unavailable, WorkerConfig, channel,
         fake::{FakeInhibitor, FakeSource},
     },
 };
@@ -422,6 +425,41 @@ fn the_native_bindings_report_the_configured_toggle_and_safe_mode() {
 }
 
 #[test]
+fn the_toggle_is_read_once_per_state_and_not_again_on_reload() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::configured(
+        Rc::clone(&capture) as Rc<_>,
+        Some("return { lunette = { capture = { toggle = 'scrolllock' } } }"),
+    );
+
+    // Lua changes the resolved configuration, and a source reload requires
+    // the module again in the same state.
+    let changed: Table = harness
+        .lua
+        .load("return { lunette = { capture = { toggle = 'f1' } } }")
+        .eval()
+        .expect("a configuration table");
+    harness
+        .lua
+        .set_named_registry_value("_lovrconf", changed)
+        .expect("the registry entry");
+    run::<()>(
+        &harness.lua,
+        "package.loaded['@lunette'] = nil lunette = require '@lunette'",
+    );
+
+    assert_eq!(
+        *capture.toggles.borrow(),
+        [Some(Toggle::new(KeyCode::new(70)))]
+    );
+    let key: String = run(
+        &harness.lua,
+        "return lunette.nativeBindings()[1].keyboard.key",
+    );
+    assert_eq!(key, "scrolllock");
+}
+
+#[test]
 fn a_disabled_toggle_is_reported_disabled_with_its_input_reserved() {
     let capture = ScriptedCapture::evdev();
     let harness = Harness::configured(
@@ -501,6 +539,53 @@ fn host_sinks_refuse_input_while_portal_capture_is_active() {
 }
 
 #[test]
+fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    *harness.host.grab.borrow_mut() = InjectionGrab::Grabbed(vec![Product::Keyboard]);
+    capture.deliver(Delivery::Changed(CaptureChange::Started {
+        source: SourceKind::Evdev,
+    }));
+    harness.frame(Presence::Visible);
+
+    let (pointed, available, reason): (bool, bool, String) = run(
+        &harness.lua,
+        "local support = lunette.relativeMotion()
+         return lunette.monitors()[1].sink:pointer(1, 1), support.available, support.reason",
+    );
+    assert_eq!((pointed, available), (false, false));
+    assert!(reason.contains("lunette Keyboard"), "{reason}");
+
+    capture.deliver(Delivery::Changed(CaptureChange::Ended {
+        source: SourceKind::Evdev,
+        reason: EndReason::Request,
+        detail: None,
+    }));
+    harness.frame(Presence::Visible);
+    let pointed: bool = run(
+        &harness.lua,
+        "return lunette.monitors()[1].sink:pointer(1, 1)",
+    );
+    assert!(pointed, "the refusal lasts as long as capture");
+}
+
+#[test]
+fn host_sinks_take_input_during_capture_when_nothing_grabs_the_injection_devices() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    capture.deliver(Delivery::Changed(CaptureChange::Started {
+        source: SourceKind::Evdev,
+    }));
+    harness.frame(Presence::Visible);
+
+    let pointed: bool = run(
+        &harness.lua,
+        "return lunette.monitors()[1].sink:pointer(1, 1)",
+    );
+    assert!(pointed);
+}
+
+#[test]
 fn relative_motion_is_unavailable_when_host_input_is_off() {
     let (session, _sink, _registry) = layered_session(Vec::new(), GENEROUS_LAYER_LIMIT);
     let lua = lua(&session);
@@ -541,13 +626,17 @@ fn a_start_through_lua_captures_through_the_worker_and_its_fake_source() {
     assert!(log.lock().grabbed);
 
     // The toggle ends capture from captured input alone, without Lua.
+    let pressed = Instant::now();
     for action in [KeyAction::Press, KeyAction::Release] {
         assert!(
             reporter.source(lunette_capture::input_capture::SourceReport::Captured(
-                CapturedEvent::Key {
-                    key: KeyCode::RIGHT_CTRL,
-                    action,
-                }
+                TimedEvent::new(
+                    CapturedEvent::Key {
+                        key: KeyCode::RIGHT_CTRL,
+                        action,
+                    },
+                    pressed,
+                )
             ))
         );
     }

@@ -11,13 +11,15 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
 
 use crate::{
     hid::scancode::{self, Set1},
     input_capture::{
-        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
+        heartbeat::Heartbeat,
         hook_watch::{Device, HookWatch},
         source::SourceReport,
         state::{EndReason, HostReport},
@@ -195,7 +197,7 @@ impl HookStream {
         let at = match item {
             Item::Key { at, key, swallowed } => {
                 self.watch.hook(Device::Keyboard, at);
-                self.key(key, swallowed, out);
+                self.key(key, at, swallowed, out);
                 Some(at)
             }
             Item::Button {
@@ -209,7 +211,7 @@ impl HookStream {
                     button: button.code(),
                     pressed,
                 };
-                out.push(Output::Report(report(event, swallowed)));
+                out.push(Output::Report(report(event, at, swallowed)));
                 Some(at)
             }
             Item::Wheel {
@@ -226,6 +228,7 @@ impl HookStream {
                 };
                 out.push(Output::Report(report(
                     CapturedEvent::Wheel { dx, dy },
+                    at,
                     swallowed,
                 )));
                 Some(at)
@@ -247,6 +250,7 @@ impl HookStream {
                 if let Some((dx, dy)) = self.motion(motion) {
                     out.push(Output::Report(report(
                         CapturedEvent::Motion { dx, dy },
+                        at,
                         grabbed,
                     )));
                 }
@@ -300,7 +304,7 @@ impl HookStream {
         });
     }
 
-    fn key(&mut self, key: HookKey, swallowed: bool, out: &mut Vec<Output>) {
+    fn key(&mut self, key: HookKey, at: Instant, swallowed: bool, out: &mut Vec<Output>) {
         if key.vk == VK_NONE {
             return;
         }
@@ -317,7 +321,7 @@ impl HookStream {
             KeyAction::Repeat
         };
         let event = CapturedEvent::Key { key: code, action };
-        out.push(Output::Report(report(event, swallowed)));
+        out.push(Output::Report(report(event, at, swallowed)));
     }
 
     fn motion(&mut self, motion: RawMotion) -> Option<(f64, f64)> {
@@ -333,11 +337,13 @@ impl HookStream {
     }
 }
 
-fn report(event: CapturedEvent, swallowed: bool) -> SourceReport {
+/// The report of an event the hook thread received at `at`.
+fn report(event: CapturedEvent, at: Instant, swallowed: bool) -> SourceReport {
+    let timed = TimedEvent::new(event, at);
     if swallowed {
-        SourceReport::Captured(event)
+        SourceReport::Captured(timed)
     } else {
-        SourceReport::Observed(event)
+        SourceReport::Observed(timed)
     }
 }
 
@@ -384,6 +390,65 @@ pub(crate) fn key_code(key: HookKey) -> Option<KeyCode> {
             })
             .map(KeyCode::new)
         }
+    }
+}
+
+/// Whether the hooks swallow input, shared by the worker, which grabs and
+/// releases, the hook procedure, which asks on every event, and the
+/// forwarding thread, which reports a release the hooks made themselves.
+#[derive(Debug)]
+pub(crate) struct HookGrab {
+    grabbed: AtomicBool,
+    /// Set when a hook found the worker stopped responding and stopped
+    /// swallowing, until the forwarding thread reports it.
+    took_back: AtomicBool,
+    worker: Heartbeat,
+}
+
+impl HookGrab {
+    pub(crate) const fn new(worker: Heartbeat) -> Self {
+        Self {
+            grabbed: AtomicBool::new(false),
+            took_back: AtomicBool::new(false),
+            worker,
+        }
+    }
+
+    pub(crate) fn grab(&self) {
+        self.grabbed.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops swallowing. Idempotent.
+    pub(crate) fn release(&self) {
+        self.grabbed.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn grabbed(&self) -> bool {
+        self.grabbed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the hooks swallow input at `now`: capture is grabbed, and the
+    /// worker still responds. A worker that stopped responding gets the input
+    /// back at the next event, and the forwarding thread then reports the end
+    /// of capture. It reads atomics and allocates nothing, which keeps the
+    /// hook procedure quick.
+    pub(crate) fn swallowing(&self, now: Instant) -> bool {
+        if !self.grabbed() {
+            return false;
+        }
+        if self.worker.stale(now) {
+            if self.grabbed.swap(false, Ordering::SeqCst) {
+                self.took_back.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        true
+    }
+
+    /// Whether the hooks released capture for a worker that stopped
+    /// responding since this was last asked.
+    pub(crate) fn take_took_back(&self) -> bool {
+        self.took_back.swap(false, Ordering::SeqCst)
     }
 }
 

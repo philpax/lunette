@@ -9,29 +9,39 @@
 //! which it reports as the end of capture. On every exit, including a panic,
 //! it releases the devices and closes the table to later grabs, so no device
 //! stays withheld with nothing reading it.
+//!
+//! The thread also watches the worker's heartbeat, at least every quarter of a
+//! second and while it waits for room in a full inbox. A worker that stops
+//! responding while capture holds the devices gets them taken back: the
+//! thread releases them and reports the end of capture, which the worker
+//! reads if it recovers.
 
 use std::{
     collections::BTreeSet,
-    io,
+    error, fmt, io,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
 use tracing::{debug, warn};
 
 use crate::input_capture::{
-    linux::evdev::{
-        device::{Device, Opened},
-        hotplug::{NodeChange, NodeName},
-        selection::{self, Selection},
-        table::{DeviceKey, Read, Table},
-        unavailable::ScanOutcome,
+    linux::{
+        clock::ClockReference,
+        evdev::{
+            device::{Device, Opened},
+            hotplug::{NodeChange, NodeName},
+            selection::{self, Selection},
+            table::{DeviceKey, Read, Table},
+            unavailable::ScanOutcome,
+        },
     },
-    source::{Reporter, SourceReport},
+    source::{Reporter, SourceError, SourceErrorKind, SourceReport, Unsent},
     state::EndReason,
 };
 
@@ -55,9 +65,10 @@ pub(crate) trait Platform: Send + 'static {
     /// Removes a device from the wait, before it closes.
     fn unwatch(&mut self, key: DeviceKey, device: &Self::Device);
 
-    /// Blocks until a device, the directory, or a wake is ready, and appends
-    /// what is. Appends nothing when a signal interrupted the wait.
-    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()>;
+    /// Blocks until a device, the directory, or a wake is ready, or until
+    /// `timeout` passes, and appends what is ready. Appends nothing when the
+    /// timeout passed or a signal interrupted the wait.
+    fn wait(&mut self, ready: &mut Vec<Ready>, timeout: Duration) -> io::Result<()>;
 }
 
 /// Wakes the reading thread's wait from another thread.
@@ -108,8 +119,24 @@ pub(crate) struct Reader<P: Platform> {
     /// until it is removed.
     ignored: BTreeSet<NodeName>,
     reports: Vec<SourceReport>,
+    /// Whether the thread took the devices back from a worker that stopped
+    /// responding, and has yet to report it.
+    took_back: bool,
     finished: bool,
 }
+
+/// How often the reading thread checks the worker's heartbeat while nothing
+/// else wakes it.
+const HEARTBEAT_CHECK: Duration = Duration::from_millis(250);
+
+/// How long the reading thread waits for room in a full inbox before it
+/// checks the worker's heartbeat and its stop flag again.
+const SEND_RETRY: Duration = Duration::from_millis(20);
+
+/// What the end of capture reports when the reading thread took the devices
+/// back.
+const TOOK_BACK: &str =
+    "the capture worker stopped responding, so the evdev source returned the devices to the host";
 
 /// Why the reading thread exits.
 enum Exit {
@@ -117,13 +144,51 @@ enum Exit {
     Stopped,
     /// The worker stopped taking reports.
     WorkerGone,
-    Failed(String),
+    Failed(ReaderFailure),
+}
+
+/// How the reading thread failed.
+#[derive(Debug)]
+enum ReaderFailure {
+    Wait(io::Error),
+    Panicked,
+}
+
+impl fmt::Display for ReaderFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wait(error) => write!(f, "could not wait for input devices: {error}"),
+            Self::Panicked => f.write_str("the evdev reading thread panicked"),
+        }
+    }
+}
+
+impl error::Error for ReaderFailure {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Wait(error) => Some(error),
+            Self::Panicked => None,
+        }
+    }
 }
 
 /// Whether the thread goes on after sending reports.
 enum Flow {
     Continue,
     WorkerGone,
+    /// The source stopped the thread while it waited for room in the inbox.
+    Stopped,
+}
+
+impl Flow {
+    /// How the thread exits, if it does.
+    const fn exit(self) -> Option<Exit> {
+        match self {
+            Self::Continue => None,
+            Self::WorkerGone => Some(Exit::WorkerGone),
+            Self::Stopped => Some(Exit::Stopped),
+        }
+    }
 }
 
 impl<P: Platform> Reader<P> {
@@ -134,6 +199,7 @@ impl<P: Platform> Reader<P> {
             reporter,
             ignored: BTreeSet::new(),
             reports: Vec::new(),
+            took_back: false,
             finished: false,
         }
     }
@@ -154,8 +220,8 @@ impl<P: Platform> Reader<P> {
     fn serve(&mut self) -> Exit {
         let mut ready = Vec::new();
         loop {
-            if let Err(error) = self.platform.wait(&mut ready) {
-                return Exit::Failed(format!("could not wait for input devices: {error}"));
+            if let Err(error) = self.platform.wait(&mut ready, HEARTBEAT_CHECK) {
+                return Exit::Failed(ReaderFailure::Wait(error));
             }
             if self.shared.stopping() {
                 return Exit::Stopped;
@@ -166,19 +232,30 @@ impl<P: Platform> Reader<P> {
                     Ready::Device(key) => self.read(key),
                     Ready::Node(change) => self.change(change),
                 };
-                if let Flow::WorkerGone = flow {
-                    return Exit::WorkerGone;
+                if let Some(exit) = flow.exit() {
+                    return exit;
                 }
+            }
+            self.watch_worker();
+            if std::mem::take(&mut self.took_back) {
+                self.reports.push(SourceReport::Ended {
+                    reason: EndReason::Failed,
+                    detail: Some(TOOK_BACK.to_owned()),
+                });
+            }
+            if let Some(exit) = self.reopen().exit() {
+                return exit;
             }
         }
     }
 
     fn read(&mut self, key: DeviceKey) -> Flow {
+        let clock = ClockReference::now();
         let removed = {
             let mut table = self.shared.table.lock();
-            match table.read(key, &mut self.reports) {
+            match table.read(key, &clock, &mut self.reports) {
                 Read::Done => None,
-                Read::Gone => table.remove(key, &mut self.reports),
+                Read::Gone => table.remove(key, &clock, &mut self.reports),
             }
         };
         if let Some(removed) = removed {
@@ -195,11 +272,11 @@ impl<P: Platform> Reader<P> {
             }
             NodeChange::Removed(node) => {
                 self.ignored.remove(&node);
-                let removed = self
-                    .shared
-                    .table
-                    .lock()
-                    .remove_node(&node, &mut self.reports);
+                let removed = self.shared.table.lock().remove_node(
+                    &node,
+                    &ClockReference::now(),
+                    &mut self.reports,
+                );
                 if let Some((key, removed)) = removed {
                     self.platform.unwatch(key, &removed.device);
                     debug!(%node, "input capture lost a device");
@@ -251,17 +328,39 @@ impl<P: Platform> Reader<P> {
         };
         if let Err(error) = watched {
             warn!(%node, device = %name, "input capture cannot wait on a device, so it leaves it to the host: {error}");
-            table.remove(key, &mut self.reports);
+            table.remove(key, &ClockReference::now(), &mut self.reports);
             return ScanOutcome::Failed(error);
         }
         debug!(%node, device = %name, "input capture reads a device");
         ScanOutcome::Captured
     }
 
+    /// Closes each device that refused to release its grab, which drops the
+    /// grab with the descriptor, and opens its node again.
+    fn reopen(&mut self) -> Flow {
+        let stuck = self
+            .shared
+            .table
+            .lock()
+            .take_reopens(&ClockReference::now(), &mut self.reports);
+        for (key, removed) in stuck {
+            self.platform.unwatch(key, &removed.device);
+            let node = removed.node;
+            drop(removed.device);
+            debug!(%node, "input capture opens a device again to drop its grab");
+            self.admit(node);
+        }
+        self.send()
+    }
+
     /// Reads the directory again after its change queue overflowed: drops the
     /// devices that went unnoticed, and opens the nodes that appeared.
     fn rescan(&mut self) {
-        let gone = self.shared.table.lock().prune(&mut self.reports);
+        let gone = self
+            .shared
+            .table
+            .lock()
+            .prune(&ClockReference::now(), &mut self.reports);
         for (key, removed) in gone {
             self.platform.unwatch(key, &removed.device);
             debug!(node = %removed.node, "input capture lost a device");
@@ -278,30 +377,67 @@ impl<P: Platform> Reader<P> {
         }
     }
 
+    /// Sends the queued reports. While the inbox is full, it watches the
+    /// worker's heartbeat and the stop flag between attempts, so a worker that
+    /// stopped responding neither keeps the devices nor keeps the thread.
     fn send(&mut self) -> Flow {
-        for report in self.reports.drain(..) {
-            if !self.reporter.source(report) {
-                return Flow::WorkerGone;
+        let mut reports = std::mem::take(&mut self.reports);
+        for mut report in reports.drain(..) {
+            loop {
+                match self.reporter.try_source(report) {
+                    Ok(()) => break,
+                    Err(Unsent::Stopped) => return Flow::WorkerGone,
+                    Err(Unsent::Full(unsent)) => {
+                        if self.shared.stopping() {
+                            return Flow::Stopped;
+                        }
+                        self.watch_worker();
+                        report = unsent;
+                        thread::sleep(SEND_RETRY);
+                    }
+                }
             }
         }
+        self.reports = reports;
         Flow::Continue
+    }
+
+    /// Takes the devices back from a worker that stopped responding.
+    fn watch_worker(&mut self) {
+        if !self.reporter.worker_stale() {
+            return;
+        }
+        let mut table = self.shared.table.lock();
+        if table.is_active() {
+            table.release();
+            warn!("input capture: {TOOK_BACK}");
+            self.took_back = true;
+        }
     }
 
     /// Releases the devices and closes the table, and reports a failure as the
     /// end of capture.
     fn finish(&mut self, exit: Exit) {
         self.finished = true;
-        let reason = match &exit {
-            Exit::Stopped | Exit::WorkerGone => "the evdev reading thread has stopped".to_owned(),
-            Exit::Failed(detail) => format!("the evdev reading thread failed: {detail}"),
-        };
-        self.shared.table.lock().close(reason);
-        if let Exit::Failed(detail) = exit {
-            warn!("input capture stops reading devices: {detail}");
-            self.reporter.source(SourceReport::Ended {
-                reason: EndReason::Failed,
-                detail: Some(detail),
-            });
+        match exit {
+            Exit::Stopped | Exit::WorkerGone => {
+                self.shared
+                    .table
+                    .lock()
+                    .close(SourceError::new(SourceErrorKind::Stopped));
+            }
+            Exit::Failed(failure) => {
+                let detail = failure.to_string();
+                self.shared.table.lock().close(SourceError::with_source(
+                    SourceErrorKind::ReaderFailed,
+                    Arc::new(failure),
+                ));
+                warn!("input capture stops reading devices: {detail}");
+                self.reporter.source(SourceReport::Ended {
+                    reason: EndReason::Failed,
+                    detail: Some(detail),
+                });
+            }
         }
     }
 }
@@ -309,7 +445,7 @@ impl<P: Platform> Reader<P> {
 impl<P: Platform> Drop for Reader<P> {
     fn drop(&mut self) {
         if thread::panicking() && !self.finished {
-            self.finish(Exit::Failed("the evdev reading thread panicked".to_owned()));
+            self.finish(Exit::Failed(ReaderFailure::Panicked));
         }
     }
 }

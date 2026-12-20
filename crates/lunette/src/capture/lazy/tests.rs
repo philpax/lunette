@@ -8,8 +8,8 @@ use std::{
 };
 
 use lunette_capture::input_capture::{
-    Activation, Availability, CaptureChange, CaptureHandle, Delivery, KeyCode, Presence, Refusal,
-    SourceKind, SystemClock, Toggle, WorkerConfig, channel,
+    Activation, Availability, CaptureChange, CaptureHandle, CaptureState, Delivery, KeyCode,
+    Presence, Refusal, SourceKind, SystemClock, Toggle, WorkerConfig, channel,
     fake::{FakeInhibitor, FakeSource},
 };
 use parking_lot::Mutex;
@@ -64,7 +64,7 @@ fn frames_until(capture: &LazyCapture, mut done: impl FnMut(&LazyCapture, &[Deli
 }
 
 #[test]
-fn a_headless_session_never_opens_capture_and_refuses_a_start() {
+fn a_headless_session_never_opens_capture_and_answers_every_request() {
     let opened = Arc::new(AtomicBool::new(false));
     let capture = Rc::new(LazyCapture::new(
         opener(Arc::clone(&opened), Arc::default()),
@@ -73,11 +73,18 @@ fn a_headless_session_never_opens_capture_and_refuses_a_start() {
     let session = CaptureSession::new(Rc::clone(&capture) as Rc<_>);
 
     capture.request_start();
+    capture.request_stop();
     assert_eq!(
         session.pump(None),
-        [Delivery::Changed(CaptureChange::Refused {
-            reason: Refusal::Unavailable
-        })]
+        [
+            Delivery::Changed(CaptureChange::Refused {
+                reason: Refusal::Unavailable
+            }),
+            Delivery::Changed(CaptureChange::Unchanged {
+                state: CaptureState::Inactive,
+                source: None,
+            }),
+        ]
     );
     for _ in 0..3 {
         assert_eq!(session.pump(None), []);

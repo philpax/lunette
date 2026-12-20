@@ -16,11 +16,14 @@
 //! inconsistently.
 
 use std::{
-    ffi::c_int,
-    fs::{File, OpenOptions},
+    ffi::{OsStr, OsString, c_int},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     mem,
-    os::fd::{AsRawFd, RawFd},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     slice,
 };
@@ -30,12 +33,12 @@ use tracing::{debug, warn};
 use crate::hid::{
     HidProvider,
     evdev::{
-        ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, IntRequest, REL_HWHEEL_HI_RES,
+        ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, EVIOCGRAB, IntRequest, REL_HWHEEL_HI_RES,
         REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
-        UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
-        WHEEL_HI_RES_PER_DETENT,
+        UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_PHYS,
+        UI_SET_RELBIT, WHEEL_HI_RES_PER_DETENT, ui_get_sysname,
     },
-    identity::{BUS_USB, Product, VENDOR},
+    identity::{BUS_VIRTUAL, InjectionGrab, Product, VENDOR},
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     pointer::{
         DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
@@ -45,6 +48,16 @@ use crate::hid::{
 
 /// The device node uinput lives at.
 const DEVICE: &str = "/dev/uinput";
+
+/// Where the kernel lists each input device, by the name `UI_GET_SYSNAME`
+/// reports, with its event node among its entries.
+const SYS_INPUT: &str = "/sys/class/input";
+
+/// Where the event nodes live.
+const DEV_INPUT: &str = "/dev/input";
+
+/// Room for a device's sysfs name, such as `input123`.
+const SYSNAME_BYTES: usize = 64;
 
 /// A keyboard and a mouse, injected below the host's display server.
 pub struct UinputProvider {
@@ -273,6 +286,34 @@ impl HidProvider for UinputProvider {
 
         Ok(())
     }
+
+    /// Tries to grab each device's event node. A device that cannot be
+    /// probed, such as one whose node lunette may not read, counts as free,
+    /// because nothing shows that it loops.
+    fn injection_grab(&mut self) -> InjectionGrab {
+        let devices = [
+            Some(&self.keyboard),
+            Some(&self.mouse),
+            self.relative.as_ref().ok(),
+        ];
+        let mut grabbed = Vec::new();
+        for device in devices.into_iter().flatten() {
+            match device.grabbed_elsewhere() {
+                Ok(true) => grabbed.push(device.product),
+                Ok(false) => {}
+                Err(error) => debug!(
+                    device = device.product.name(),
+                    %error,
+                    "could not check whether another process grabs a uinput device"
+                ),
+            }
+        }
+        if grabbed.is_empty() {
+            InjectionGrab::Free
+        } else {
+            InjectionGrab::Grabbed(grabbed)
+        }
+    }
 }
 
 /// Splits motion plus the residue left by earlier frames into whole device
@@ -326,6 +367,7 @@ const ABS_RESOLUTION: i32 = 10;
 /// misleading second line to the log.
 struct UinputDevice {
     node: OpenNode,
+    product: Product,
 }
 
 impl UinputDevice {
@@ -347,7 +389,7 @@ impl UinputDevice {
 
         let setup = libc::uinput_setup {
             id: libc::input_id {
-                bustype: BUS_USB,
+                bustype: BUS_VIRTUAL,
                 vendor: VENDOR,
                 product: product.id(),
                 version: 1,
@@ -356,6 +398,7 @@ impl UinputDevice {
             ff_effects_max: 0,
         };
         node.ioctl(UI_DEV_SETUP, "name the device", &raw const setup)?;
+        node.set_phys(product.phys())?;
 
         // SAFETY: `UI_DEV_CREATE` takes no argument, and the descriptor is
         // owned by `node` and open for the duration of the call.
@@ -364,7 +407,58 @@ impl UinputDevice {
             return Err(node.last_error("create the device"));
         }
 
-        Ok(Self { node })
+        Ok(Self { node, product })
+    }
+
+    /// Whether another process holds the grab of the device's event node.
+    ///
+    /// Tries the grab itself and lets go at once. The frame thread both probes
+    /// and injects, so no injected event arrives while the probe holds it.
+    fn grabbed_elsewhere(&self) -> io::Result<bool> {
+        let mut sysname = [0_u8; SYSNAME_BYTES];
+        // SAFETY: `UI_GET_SYSNAME(len)` writes at most `len` bytes, the size
+        // of `sysname`, which the request number encodes, and the descriptor
+        // is open for the call.
+        let answer = unsafe {
+            libc::ioctl(
+                self.node.raw_fd(),
+                ui_get_sysname::<[u8; SYSNAME_BYTES]>().code(),
+                sysname.as_mut_ptr(),
+            )
+        };
+        if answer < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sysname = sysname.split(|byte| *byte == 0).next().unwrap_or_default();
+        let directory = Path::new(SYS_INPUT).join(OsStr::from_bytes(sysname));
+        let entries = fs::read_dir(&directory)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name());
+        let Some(event) = event_node(entries) else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} has no event node", directory.display()),
+            ));
+        };
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(Path::new(DEV_INPUT).join(event))?;
+        let grab = |value: c_int| {
+            // SAFETY: `EVIOCGRAB` takes its argument by value, and the
+            // descriptor is open for the call.
+            let answer = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB.code(), value) };
+            if answer < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        match grab(1) {
+            // Closing the descriptor would drop the grab too.
+            Ok(()) => grab(0).map(|()| false),
+            Err(error) if error.raw_os_error() == Some(libc::EBUSY) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// Writes a complete event group ending with `EV_SYN`.
@@ -435,6 +529,21 @@ impl OpenNode {
         })
     }
 
+    /// Sets the physical path the device reports, which tells lunette's
+    /// devices apart from every other program's.
+    fn set_phys(&self, phys: &str) -> Result<(), ProviderError> {
+        let mut text = phys.as_bytes().to_vec();
+        text.push(0);
+        // SAFETY: `UI_SET_PHYS` reads a NUL-terminated string through the
+        // pointer, which `text` ends with, and the kernel copies it before the
+        // call returns. The descriptor is open for the call.
+        let result = unsafe { libc::ioctl(self.raw_fd(), UI_SET_PHYS.code(), text.as_ptr()) };
+        if result < 0 {
+            return Err(self.last_error("set the physical path"));
+        }
+        Ok(())
+    }
+
     fn set_bit(
         &self,
         request: IntRequest,
@@ -480,6 +589,17 @@ impl OpenNode {
             source: io::Error::last_os_error(),
         }
     }
+}
+
+/// The first `event` node among a device's sysfs entries.
+fn event_node(entries: impl Iterator<Item = OsString>) -> Option<OsString> {
+    entries
+        .filter(|name| {
+            name.as_bytes()
+                .strip_prefix(b"event")
+                .is_some_and(|number| !number.is_empty() && number.iter().all(u8::is_ascii_digit))
+        })
+        .min()
 }
 
 /// Builds an event with a zeroed timestamp.
@@ -560,6 +680,28 @@ mod tests {
 
         assert_eq!(rendered(&field).len(), libc::UINPUT_MAX_NAME_SIZE - 1);
         assert_eq!(field[libc::UINPUT_MAX_NAME_SIZE - 1], 0);
+    }
+
+    #[test]
+    fn a_devices_event_node_is_found_among_its_sysfs_entries() {
+        let entries = |names: &[&str]| {
+            names
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(
+            event_node(entries(&[
+                "capabilities",
+                "event12",
+                "mouse3",
+                "name",
+                "power"
+            ])),
+            Some(OsString::from("event12"))
+        );
+        assert_eq!(event_node(entries(&["events", "event", "name"])), None);
     }
 
     #[test]

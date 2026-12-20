@@ -8,7 +8,7 @@ use lunette_capture::{
     FrameTransform,
     hid::{
         KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
-        VirtualKey, WheelDelta, XkbKeymap,
+        VirtualKey, WheelDelta, XkbKeymap, identity::InjectionGrab,
     },
     mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{
@@ -127,6 +127,8 @@ impl MirrorRegistry for FakeMirrors {
 #[derive(Debug, Default)]
 pub(super) struct RecordingHost {
     events: RefCell<Vec<HostEvent>>,
+    /// What [`HostSinks::injection_grab`] answers.
+    pub(super) grab: RefCell<InjectionGrab>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -220,6 +222,10 @@ impl HostSinks for RecordingHost {
 
     fn release_held(&self) {
         self.events.borrow_mut().push(HostEvent::ReleasedHeld);
+    }
+
+    fn injection_grab(&self) -> InjectionGrab {
+        self.grab.borrow().clone()
     }
 }
 

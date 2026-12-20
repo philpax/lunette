@@ -2,8 +2,8 @@
 //! evdev source's grab, hotplug, and reading logic runs without a device.
 //!
 //! A fake device follows the kernel's grab rules: a second grab of a grabbed
-//! device is refused as busy, and releasing a device that is not grabbed is an
-//! error.
+//! device is refused as busy, releasing a device that is not grabbed is an
+//! error, and closing the handle that holds the grab releases it.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -17,14 +17,17 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use crate::{
     hid::{
         evdev::{EV_KEY, EV_REL, EV_SW, EV_SYN, REL_X, REL_Y, SYN_DROPPED, SYN_REPORT},
-        identity::{BUS_USB, DeviceIdentity, Product, VENDOR},
+        identity::{BUS_USB, BUS_VIRTUAL, DeviceIdentity, Product, VENDOR},
     },
-    input_capture::linux::evdev::{
-        capabilities::{Capabilities, EventBits, KeyBits, RelBits},
-        device::{Device, DeviceError, DeviceInfo, Opened, RawEvent},
-        hotplug::NodeName,
-        reader::{Platform, Ready, Waker},
-        table::DeviceKey,
+    input_capture::linux::{
+        clock::MonotonicTime,
+        evdev::{
+            capabilities::{Capabilities, EventBits, KeyBits, RelBits},
+            device::{Device, DeviceError, DeviceInfo, Opened, RawEvent},
+            hotplug::NodeName,
+            reader::{Platform, Ready, Waker},
+            table::DeviceKey,
+        },
     },
 };
 
@@ -39,17 +42,51 @@ pub(crate) struct FakeDeviceState {
     pub(crate) gone: bool,
     /// Whether a grab fails with an error other than busy.
     pub(crate) broken: bool,
+    /// How many grabs succeeded.
+    pub(crate) grabs: usize,
+    /// A key the user presses just as the next grab succeeds.
+    pub(crate) press_on_grab: Option<u16>,
+    /// Whether releasing the grab fails with an error other than unplugged.
+    pub(crate) stuck: bool,
+    /// How many handles closed while they held the grab.
+    pub(crate) closed_grabbed: usize,
     pub(crate) held: KeyBits,
     pub(crate) pending: VecDeque<RawEvent>,
 }
 
 /// A device whose state a test shares.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FakeDevice(Arc<Mutex<FakeDeviceState>>);
+///
+/// The table holds a clone as its open handle. A clone holds no grab, and a
+/// handle that holds the grab releases it when it drops, as closing a
+/// descriptor does.
+#[derive(Debug, Default)]
+pub(crate) struct FakeDevice {
+    state: Arc<Mutex<FakeDeviceState>>,
+    holds_grab: bool,
+}
+
+impl Clone for FakeDevice {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            holds_grab: false,
+        }
+    }
+}
+
+impl Drop for FakeDevice {
+    fn drop(&mut self) {
+        if self.holds_grab {
+            let mut state = self.state();
+            state.grabbed = false;
+            state.closed_grabbed += 1;
+        }
+    }
+}
 
 impl FakeDevice {
     pub(crate) fn state(&self) -> MutexGuard<'_, FakeDeviceState> {
-        self.0.lock()
+        self.state.lock()
     }
 
     pub(crate) fn grabbed(&self) -> bool {
@@ -69,7 +106,7 @@ impl FakeDevice {
     }
 
     fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 }
 
@@ -86,6 +123,12 @@ impl Device for FakeDevice {
             return Err(DeviceError::Busy);
         }
         state.grabbed = true;
+        state.grabs += 1;
+        if let Some(code) = state.press_on_grab.take() {
+            state.held.set(code, true);
+        }
+        drop(state);
+        self.holds_grab = true;
         Ok(())
     }
 
@@ -97,7 +140,12 @@ impl Device for FakeDevice {
         if !state.grabbed {
             return Err(DeviceError::Io(io::Error::from_raw_os_error(libc::EINVAL)));
         }
+        if state.stuck {
+            return Err(DeviceError::Io(io::Error::from_raw_os_error(libc::EIO)));
+        }
         state.grabbed = false;
+        drop(state);
+        self.holds_grab = false;
         Ok(())
     }
 
@@ -278,13 +326,16 @@ impl Platform for FakePlatform {
         self.0.world().watched.remove(&key);
     }
 
-    fn wait(&mut self, ready: &mut Vec<Ready>) -> io::Result<()> {
+    fn wait(&mut self, ready: &mut Vec<Ready>, timeout: Duration) -> io::Result<()> {
         let (world, changed) = &*self.0.0;
         let mut world = world.lock();
         world.idle = true;
         changed.notify_all();
+        let deadline = Instant::now() + timeout;
         while world.ready.is_empty() && !world.fail_wait {
-            changed.wait(&mut world);
+            if changed.wait_until(&mut world, deadline).timed_out() {
+                break;
+            }
         }
         world.idle = false;
         if world.fail_wait {
@@ -327,6 +378,7 @@ pub(crate) fn info(name: &str, events: &[u16], keys: &[u16], relative: &[u16]) -
     DeviceInfo {
         identity: DeviceIdentity {
             name: name.to_owned(),
+            phys: "usb-0000:00:14.0-1/input0".to_owned(),
             bustype: BUS_USB,
             vendor: 0x046d,
             product: 0xc52b,
@@ -366,7 +418,8 @@ pub(crate) fn lunette(product: Product) -> DeviceInfo {
     };
     info.identity = DeviceIdentity {
         name: product.name().to_owned(),
-        bustype: BUS_USB,
+        phys: product.phys().to_owned(),
+        bustype: BUS_VIRTUAL,
         vendor: VENDOR,
         product: product.id(),
     };
@@ -380,6 +433,7 @@ pub(crate) fn press(code: u16, pressed: bool) -> [RawEvent; 2] {
             kind: EV_KEY,
             code,
             value: i32::from(pressed),
+            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -391,6 +445,7 @@ pub(crate) fn motion(dx: i32) -> [RawEvent; 2] {
             kind: EV_REL,
             code: REL_X,
             value: dx,
+            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -401,6 +456,7 @@ pub(crate) fn dropped() -> RawEvent {
         kind: EV_SYN,
         code: SYN_DROPPED,
         value: 0,
+        time: MonotonicTime::default(),
     }
 }
 
@@ -409,5 +465,6 @@ pub(crate) fn report() -> RawEvent {
         kind: EV_SYN,
         code: SYN_REPORT,
         value: 0,
+        time: MonotonicTime::default(),
     }
 }

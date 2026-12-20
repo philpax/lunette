@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tracing::{info, warn};
 
 use super::*;
+use crate::hid::identity::InjectionGrab;
 
 /// The interface to the host's keyboard and pointer.
 ///
@@ -70,6 +71,12 @@ pub trait HidProvider {
     /// [`ProviderError::is_fatal`] is true for a failure that would repeat
     /// every frame.
     fn commit(&mut self) -> Result<(), ProviderError>;
+
+    /// Whether another process grabs a device the provider injects through.
+    /// Only a provider that creates event devices has any to grab.
+    fn injection_grab(&mut self) -> InjectionGrab {
+        InjectionGrab::Free
+    }
 }
 
 /// Everything the chain needs to try each mechanism.
@@ -155,6 +162,12 @@ impl HostInput {
             )),
             _ => self.provider.relative_support(),
         }
+    }
+
+    /// Whether another process grabs a device the provider injects through,
+    /// which [`InjectionGrab`] explains.
+    pub fn injection_grab(&mut self) -> InjectionGrab {
+        self.provider.injection_grab()
     }
 
     /// The provider, for the calls that only accumulate.

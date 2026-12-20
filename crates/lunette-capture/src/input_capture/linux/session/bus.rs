@@ -16,13 +16,14 @@ use tracing::{debug, warn};
 
 use crate::input_capture::linux::session::{
     signal::{
-        LOGIND, LOGIND_MANAGER, LOGIND_PATH, Subscription, session_bus_subscriptions,
-        system_subscriptions,
+        BUS, FOLLOWED, LOGIND, LOGIND_MANAGER, LOGIND_PATH, Owners, Subscription,
+        session_bus_subscriptions, system_subscriptions,
     },
     watcher::{SessionConfig, SignalBus, Watched, describe},
 };
 
-/// How long a call to logind may take while the watcher starts.
+/// How long a call to logind or the bus driver may take while the watcher
+/// starts.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The session id with which logind answers the caller's session or, when the
@@ -72,6 +73,7 @@ pub(crate) fn system(config: &SessionConfig) -> Option<System> {
     Some(System {
         watched: Watched {
             bus: Box::new(DbusSignals { connection }),
+            owners: Owners::default(),
             covers: "logind's sleep, lock, and session activity",
         },
         session,
@@ -94,17 +96,42 @@ pub(crate) fn session_bus() -> Option<Watched> {
     if subscribe(&connection, session_bus_subscriptions()) == 0 {
         return None;
     }
+    // After subscribing, so an owner change after this lookup arrives as a
+    // signal, which the watcher reads after the lookup's answer.
+    let mut owners = Owners::default();
+    for name in FOLLOWED {
+        owners.set(name, name_owner(&connection, name));
+    }
     Some(Watched {
         bus: Box::new(DbusSignals { connection }),
+        owners,
         covers: "the screen savers' activation",
     })
+}
+
+/// The unique name that owns `name` now, or `None` when nothing does.
+fn name_owner(connection: &Connection, name: &str) -> Option<String> {
+    let answer: Result<(String,), dbus::Error> = connection
+        .with_proxy(BUS, "/org/freedesktop/DBus", CALL_TIMEOUT)
+        .method_call(BUS, "GetNameOwner", (name,));
+    match answer {
+        Ok((owner,)) => Some(owner),
+        Err(error) => {
+            debug!(
+                name,
+                "host session watcher: the name has no owner yet ({})",
+                describe(&error)
+            );
+            None
+        }
+    }
 }
 
 /// Adds each subscription's match rule and answers how many the bus accepted.
 fn subscribe(connection: &Connection, subscriptions: Vec<Subscription>) -> usize {
     let mut accepted = 0;
     for subscription in subscriptions {
-        match connection.add_match_no_cb(&subscription.rule.match_str()) {
+        match connection.add_match_no_cb(&subscription.match_str()) {
             Ok(()) => accepted += 1,
             Err(error) => warn!(
                 "host session watcher: the bus refused the subscription ({}), so {} is not watched",

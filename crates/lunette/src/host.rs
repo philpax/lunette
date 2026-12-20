@@ -9,7 +9,7 @@ use std::fmt;
 use lunette_capture::{
     hid::{
         KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
-        VirtualKey, WheelDelta, XkbKeymap,
+        VirtualKey, WheelDelta, XkbKeymap, identity::InjectionGrab,
     },
     monitor::MonitorKey,
 };
@@ -77,6 +77,10 @@ pub trait HostSinks: fmt::Debug {
     /// Releases every key and button that host injection holds, so the host
     /// desktop keeps no stuck key when host input capture ends.
     fn release_held(&self);
+
+    /// Whether another process grabs a device host injection goes through,
+    /// checked now. Asked when host input capture starts.
+    fn injection_grab(&self) -> InjectionGrab;
 }
 
 /// The host desktop of the machine lunette is running on.
@@ -247,6 +251,10 @@ impl HostSinks for HostPointer {
             );
         }
     }
+
+    fn injection_grab(&self) -> InjectionGrab {
+        self.input.borrow_mut().injection_grab()
+    }
 }
 
 /// Runs a provider call, reporting a failure without propagating it.
@@ -303,6 +311,10 @@ impl HostSinks for NoHostSinks {
     }
 
     fn release_held(&self) {}
+
+    fn injection_grab(&self) -> InjectionGrab {
+        InjectionGrab::Free
+    }
 }
 
 /// The host's name for a button the Lua surface named.

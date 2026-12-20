@@ -355,6 +355,11 @@ impl<T> Session<T> {
                 }
                 lunette_capture::input_capture::Delivery::Changed(change) => {
                     ended |= self.capture.apply(&change);
+                    if let lunette_capture::input_capture::CaptureChange::Started { .. } = change {
+                        // Checked as capture starts, because a remapper grabs
+                        // injection's devices some time after they appear.
+                        self.capture.note_injection_grab(self.host.injection_grab());
+                    }
                     self.push_event(LuaEvent::InputCaptureChanged(change));
                 }
             }
@@ -782,13 +787,13 @@ module! {
     /// Host input capture's state, its source, and why each source that could not open is unavailable. The state is the one the last delivered `lunette.onInputCaptureChanged` event reported.
     fn inputCapture(_lua, session) -> InputCaptureStatus { Ok(input_capture_status(session)) }
 
-    /// Asks host input capture to start. A start takes effect once no key or button is held, and the native layer refuses it while the XR session is not visible, while no source is available, and with the portal source, which only the host pointer crossing its barrier starts. `lunette.onInputCaptureChanged` reports the outcome.
+    /// Asks host input capture to start. A start takes effect once no key or button is held, and the native layer refuses it while the XR session is not visible, while no source is available, and with the portal source, which only the host pointer crossing its barrier starts. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while a start waits or capture is active.
     fn startInputCapture(_lua, session) -> () {
         session.capture().request_start();
         Ok(())
     }
 
-    /// Asks host input capture to end. `lunette.onInputCaptureChanged` reports the outcome.
+    /// Asks host input capture to end. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while capture is inactive.
     fn stopInputCapture(_lua, session) -> () {
         session.capture().request_stop();
         Ok(())

@@ -17,7 +17,7 @@
 //! the house rules put on handrolling something. The `evdev` crate 0.13 is not
 //! taken for capture for the same reasons: it pulls `nix` 0.29 and `bitvec`,
 //! neither otherwise in the tree, its device type owns reading and decoding,
-//! and capture needs only the five requests below.
+//! and capture needs only the requests below.
 //!
 //! Nothing in this file is `unsafe`; it is constants and one arithmetic helper.
 //! The calls that use them are in [`crate::hid::uinput`] and in host input
@@ -150,6 +150,21 @@ impl IntRequest {
     }
 }
 
+/// A request whose argument is a pointer to a NUL-terminated string, which
+/// the kernel copies: `UI_SET_PHYS`.
+///
+/// A type of its own, because the kernel reads the string the pointer names,
+/// not a structure of the size the request encodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StringRequest(c_ulong);
+
+impl StringRequest {
+    #[must_use]
+    pub const fn code(self) -> c_ulong {
+        self.0
+    }
+}
+
 /// `UI_DEV_CREATE`: creates the configured device.
 pub const UI_DEV_CREATE: c_ulong = io(UINPUT_IOCTL_TYPE, 1);
 /// `UI_DEV_DESTROY`: removes it again.
@@ -166,6 +181,20 @@ pub const UI_SET_KEYBIT: IntRequest = iow_int(UINPUT_IOCTL_TYPE, 101);
 pub const UI_SET_RELBIT: IntRequest = iow_int(UINPUT_IOCTL_TYPE, 102);
 /// `UI_SET_ABSBIT`: declares one absolute axis.
 pub const UI_SET_ABSBIT: IntRequest = iow_int(UINPUT_IOCTL_TYPE, 103);
+/// `UI_SET_PHYS`: the device's physical path, which `EVIOCGPHYS` reports.
+pub const UI_SET_PHYS: StringRequest = StringRequest(ioc(
+    IOC_DIR_WRITE,
+    UINPUT_IOCTL_TYPE,
+    108,
+    size_of::<*const libc::c_char>(),
+));
+
+/// `UI_GET_SYSNAME(sizeof(T))`: the created device's name under
+/// `/sys/class/input`, such as `input42`.
+#[must_use]
+pub const fn ui_get_sysname<T>() -> ReadRequest<T> {
+    ior(UINPUT_IOCTL_TYPE, 44)
+}
 
 /// `EVIOCGID`: the device's bus, vendor, product, and version.
 pub const EVIOCGID: ReadRequest<libc::input_id> = ior(EVDEV_IOCTL_TYPE, 0x02);
@@ -173,10 +202,21 @@ pub const EVIOCGID: ReadRequest<libc::input_id> = ior(EVDEV_IOCTL_TYPE, 0x02);
 /// other reader, and zero returns them.
 pub const EVIOCGRAB: IntRequest = iow_int(EVDEV_IOCTL_TYPE, 0x90);
 
+/// `EVIOCSCLOCKID`: the clock the device stamps its events with, read from a
+/// pointer to a clock id.
+pub const EVIOCSCLOCKID: StructRequest<libc::c_int> = iow(EVDEV_IOCTL_TYPE, 0xa0);
+
 /// `EVIOCGNAME(sizeof(T))`: the device's name, written into a byte buffer.
 #[must_use]
 pub const fn eviocgname<T>() -> ReadRequest<T> {
     ior(EVDEV_IOCTL_TYPE, 0x06)
+}
+
+/// `EVIOCGPHYS(sizeof(T))`: the device's physical path, written into a byte
+/// buffer.
+#[must_use]
+pub const fn eviocgphys<T>() -> ReadRequest<T> {
+    ior(EVDEV_IOCTL_TYPE, 0x07)
 }
 
 /// `EVIOCGKEY(sizeof(T))`: the bitmap of the keys and buttons held now.
@@ -266,6 +306,17 @@ mod tests {
     }
 
     #[test]
+    fn the_uinput_name_requests_match_the_kernel_headers() {
+        // `UI_GET_SYSNAME(64)` is `_IOC(_IOC_READ, 'U', 44, 64)`.
+        assert_eq!(ui_get_sysname::<[u8; 64]>().code(), 0x8040_552c);
+        // `UI_SET_PHYS` is `_IOW('U', 108, char *)`, whose size is a pointer's.
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(UI_SET_PHYS.code(), 0x4008_556c);
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(UI_SET_PHYS.code(), 0x4004_556c);
+    }
+
+    #[test]
     fn the_structure_requests_match_the_kernel_headers() {
         // `_IOW('U', 3, struct uinput_setup)` and
         // `_IOW('U', 4, struct uinput_abs_setup)`, whose structures are 92
@@ -280,8 +331,12 @@ mod tests {
         // structure is 8 bytes: direction 2 is the read direction.
         assert_eq!(EVIOCGRAB.code(), 0x4004_4590);
         assert_eq!(EVIOCGID.code(), 0x8008_4502);
-        // `EVIOCGNAME(256)`, the buffer size every evdev client uses.
+        // `_IOW('E', 0xa0, int)`.
+        assert_eq!(EVIOCSCLOCKID.code(), 0x4004_45a0);
+        // `EVIOCGNAME(256)`, the buffer size every evdev client uses, and
+        // `EVIOCGPHYS(256)`.
         assert_eq!(eviocgname::<[u8; 256]>().code(), 0x8100_4506);
+        assert_eq!(eviocgphys::<[u8; 256]>().code(), 0x8100_4507);
         // `EVIOCGKEY(96)` and `EVIOCGBIT(EV_KEY, 96)`: `KEY_CNT` bits are 96 bytes.
         assert_eq!(eviocgkey::<[u8; 96]>().code(), 0x8060_4518);
         assert_eq!(eviocgbit::<[u8; 96]>(EV_KEY).code(), 0x8060_4521);

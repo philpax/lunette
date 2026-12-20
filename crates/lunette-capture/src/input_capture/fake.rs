@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use crate::input_capture::{
     source::{CaptureSource, Grab, IdleInhibitor, InhibitError, SourceError},
@@ -107,25 +107,55 @@ impl Clock for FakeClock {
 }
 
 /// An inhibitor that records whether it is inhibiting.
+///
+/// The worker calls it from a thread of its own, so a test waits for the
+/// state it expects.
 #[derive(Debug, Clone, Default)]
 pub struct FakeInhibitor {
-    inhibiting: Arc<Mutex<bool>>,
+    inhibiting: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl FakeInhibitor {
+    /// How long [`FakeInhibitor::wait_until`] waits before it fails.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
     #[must_use]
     pub fn inhibiting(&self) -> bool {
-        *self.inhibiting.lock()
+        *self.inhibiting.0.lock()
+    }
+
+    /// Waits until the inhibitor is or is not inhibiting.
+    ///
+    /// # Panics
+    ///
+    /// When it does not get there within ten seconds, which fails the test.
+    pub fn wait_until(&self, inhibiting: bool) {
+        let (state, changed) = &*self.inhibiting;
+        let deadline = Instant::now() + Self::PATIENCE;
+        let mut state = state.lock();
+        while *state != inhibiting {
+            assert!(
+                !changed.wait_until(&mut state, deadline).timed_out(),
+                "the inhibitor never became {}",
+                if inhibiting { "inhibiting" } else { "allowing" }
+            );
+        }
+    }
+
+    fn set(&self, inhibiting: bool) {
+        let (state, changed) = &*self.inhibiting;
+        *state.lock() = inhibiting;
+        changed.notify_all();
     }
 }
 
 impl IdleInhibitor for FakeInhibitor {
     fn inhibit(&mut self) -> Result<(), InhibitError> {
-        *self.inhibiting.lock() = true;
+        self.set(true);
         Ok(())
     }
 
     fn allow(&mut self) {
-        *self.inhibiting.lock() = false;
+        self.set(false);
     }
 }

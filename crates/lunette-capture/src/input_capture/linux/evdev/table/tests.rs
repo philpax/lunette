@@ -1,13 +1,18 @@
+use std::time::{Duration, Instant};
+
 use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, KeyAction, KeyCode},
-    linux::evdev::{
-        device::DeviceInfo,
-        fake::{
-            BTN_LEFT, FakeDevice, KEY_A, KEY_RIGHTCTRL, dropped, keyboard, motion, mouse, name,
-            opened, press,
+    event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
+    linux::{
+        clock::MonotonicTime,
+        evdev::{
+            device::DeviceInfo,
+            fake::{
+                BTN_LEFT, FakeDevice, KEY_A, KEY_RIGHTCTRL, dropped, keyboard, motion, mouse, name,
+                opened, press,
+            },
         },
     },
 };
@@ -15,6 +20,7 @@ use crate::input_capture::{
 struct Harness {
     table: Table<FakeDevice>,
     reports: Vec<SourceReport>,
+    clock: ClockReference,
 }
 
 impl Harness {
@@ -22,7 +28,29 @@ impl Harness {
         Self {
             table: Table::new(),
             reports: Vec::new(),
+            clock: ClockReference::new(
+                Instant::now(),
+                MonotonicTime::new(Duration::from_secs(100)),
+            ),
         }
+    }
+
+    /// A captured report of an event the fake stamped with nothing, which
+    /// converts to the clock's instant.
+    fn captured(&self, event: CapturedEvent) -> SourceReport {
+        SourceReport::Captured(TimedEvent::new(event, self.clock.instant()))
+    }
+
+    fn observed(&self, event: CapturedEvent) -> SourceReport {
+        SourceReport::Observed(TimedEvent::new(event, self.clock.instant()))
+    }
+
+    fn read(&mut self, key: DeviceKey) -> Read {
+        self.table.read(key, &self.clock, &mut self.reports)
+    }
+
+    fn remove(&mut self, key: DeviceKey) -> Option<Removed<FakeDevice>> {
+        self.table.remove(key, &self.clock, &mut self.reports)
     }
 
     fn plug(&mut self, node: &str, info: &DeviceInfo) -> (DeviceKey, FakeDevice) {
@@ -33,7 +61,7 @@ impl Harness {
 
     fn input(&mut self, key: DeviceKey, device: &FakeDevice, events: &[RawEvent]) -> Read {
         device.emit(events);
-        self.table.read(key, &mut self.reports)
+        self.read(key)
     }
 
     fn reports(&mut self) -> Vec<SourceReport> {
@@ -59,7 +87,10 @@ fn a_grab_takes_every_device_and_tags_their_events_captured() {
     let (keyboard_key, keyboard) = harness.plug("event3", &keyboard());
     let (mouse_key, mouse) = harness.plug("event7", &mouse());
 
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(keyboard.grabbed() && mouse.grabbed());
 
     harness.input(keyboard_key, &keyboard, &press(KEY_A, true));
@@ -67,8 +98,8 @@ fn a_grab_takes_every_device_and_tags_their_events_captured() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Captured(key(KEY_A, KeyAction::Press)),
-            SourceReport::Captured(CapturedEvent::Motion { dx: 4.0, dy: 0.0 }),
+            harness.captured(key(KEY_A, KeyAction::Press)),
+            harness.captured(CapturedEvent::Motion { dx: 4.0, dy: 0.0 }),
         ]
     );
 }
@@ -78,7 +109,7 @@ fn input_while_capture_is_inactive_is_observed() {
     let mut harness = Harness::new();
     let (mouse_key, mouse) = harness.plug("event7", &mouse());
     harness.input(mouse_key, &mouse, &press(BTN_LEFT, true));
-    assert_eq!(harness.reports(), [SourceReport::Observed(LEFT)]);
+    assert_eq!(harness.reports(), [harness.observed(LEFT)]);
 }
 
 #[test]
@@ -88,7 +119,10 @@ fn a_device_another_process_grabs_is_left_to_it() {
     physical.state().busy = true;
     let (remapped_key, remapped) = harness.plug("event20", &keyboard());
 
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(remapped.grabbed());
     assert!(!physical.grabbed());
 
@@ -96,12 +130,9 @@ fn a_device_another_process_grabs_is_left_to_it() {
     harness.input(remapped_key, &remapped, &press(KEY_A, true));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(key(KEY_A, KeyAction::Press))]
+        [harness.captured(key(KEY_A, KeyAction::Press))]
     );
-    assert_eq!(
-        harness.table.read(physical_key, &mut harness.reports),
-        Read::Done
-    );
+    assert_eq!(harness.read(physical_key), Read::Done);
     assert_eq!(harness.reports(), []);
 }
 
@@ -111,7 +142,10 @@ fn a_busy_device_that_starts_delivering_joins_active_capture() {
     let (_, keyboard_device) = harness.plug("event3", &keyboard());
     let (physical_key, physical) = harness.plug("event4", &keyboard());
     physical.state().busy = true;
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(keyboard_device.grabbed());
 
     // The other process let go, so its events reach every reader again.
@@ -123,8 +157,8 @@ fn a_busy_device_that_starts_delivering_joins_active_capture() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Observed(key(KEY_A, KeyAction::Press)),
-            SourceReport::Observed(key(KEY_A, KeyAction::Release)),
+            harness.observed(key(KEY_A, KeyAction::Press)),
+            harness.observed(key(KEY_A, KeyAction::Release)),
         ]
     );
 }
@@ -133,17 +167,15 @@ fn a_busy_device_that_starts_delivering_joins_active_capture() {
 fn a_grab_fails_when_every_device_is_busy_or_none_is_connected() {
     let mut harness = Harness::new();
     assert_eq!(
-        harness.table.grab(),
-        Err(SourceError::new("no keyboard or mouse is connected"))
+        harness.table.grab().err().map(|error| error.kind().clone()),
+        Some(SourceErrorKind::NoDevice)
     );
 
     let (_, keyboard) = harness.plug("event3", &keyboard());
     keyboard.state().busy = true;
     assert_eq!(
-        harness.table.grab(),
-        Err(SourceError::new(
-            "another process grabs every keyboard and mouse"
-        ))
+        harness.table.grab().err().map(|error| error.kind().clone()),
+        Some(SourceErrorKind::Busy)
     );
     assert!(!keyboard.grabbed());
 }
@@ -155,40 +187,90 @@ fn a_device_that_fails_to_grab_leaves_the_others_grabbed() {
     broken.state().broken = true;
     let (_, mouse) = harness.plug("event4", &mouse());
 
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(mouse.grabbed());
 
     harness.table.release();
     mouse.state().broken = true;
-    let error = harness.table.grab().err().map(|error| error.message);
+    let error = harness.table.grab().err();
+    assert_eq!(
+        error.as_ref().map(|error| error.kind().clone()),
+        Some(SourceErrorKind::Device {
+            device: "keyboard".to_owned()
+        })
+    );
     assert!(
-        error
-            .as_deref()
-            .is_some_and(|message| message.starts_with("no keyboard or mouse could be grabbed: ")),
-        "{error:?}"
+        error.as_ref().and_then(std::error::Error::source).is_some(),
+        "the device's failure is the error's source"
     );
 }
 
 #[test]
-fn a_held_key_releases_every_device_and_answers_held() {
+fn a_held_key_grabs_nothing_and_answers_what_is_held() {
     let mut harness = Harness::new();
     let (_, keyboard) = harness.plug("event3", &keyboard());
     let (_, mouse) = harness.plug("event4", &mouse());
     keyboard.state().held.set(KEY_A, true);
+    mouse.state().held.set(BTN_LEFT, true);
 
-    assert_eq!(harness.table.grab(), Ok(Grab::Held));
-    assert!(!keyboard.grabbed() && !mouse.grabbed());
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Held(vec![
+            Held::Key(KeyCode::new(KEY_A)),
+            Held::Button(ButtonCode::LEFT),
+        ]))
+    );
+    assert_eq!(keyboard.state().grabs, 0, "a retry withholds nothing");
+    assert_eq!(mouse.state().grabs, 0);
+    mouse.state().held.set(BTN_LEFT, false);
 
     keyboard.state().held.set(KEY_A, false);
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(keyboard.grabbed() && mouse.grabbed());
+}
+
+#[test]
+fn a_resting_finger_on_a_touch_mouse_does_not_hold_up_the_grab() {
+    let mut harness = Harness::new();
+    let (_, mouse) = harness.plug("event4", &mouse());
+    // `BTN_TOOL_FINGER` and `BTN_TOUCH`.
+    mouse.state().held = KeyBits::from_codes([0x145, 0x14a]);
+
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    assert!(mouse.grabbed());
+}
+
+#[test]
+fn a_press_that_races_the_grab_releases_every_device_and_names_it() {
+    let mut harness = Harness::new();
+    let (_, keyboard) = harness.plug("event3", &keyboard());
+    let (_, mouse) = harness.plug("event4", &mouse());
+    keyboard.state().press_on_grab = Some(KEY_RIGHTCTRL);
+
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Held(vec![Held::Key(KeyCode::RIGHT_CTRL)]))
+    );
+    assert!(!keyboard.grabbed() && !mouse.grabbed());
 }
 
 #[test]
 fn a_release_returns_every_device_and_repeats_harmlessly() {
     let mut harness = Harness::new();
     let (keyboard_key, keyboard) = harness.plug("event3", &keyboard());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     harness.table.release();
     harness.table.release();
@@ -196,8 +278,38 @@ fn a_release_returns_every_device_and_repeats_harmlessly() {
     harness.input(keyboard_key, &keyboard, &press(KEY_RIGHTCTRL, true));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Observed(key(KEY_RIGHTCTRL, KeyAction::Press))]
+        [harness.observed(key(KEY_RIGHTCTRL, KeyAction::Press))]
     );
+}
+
+#[test]
+fn a_device_that_will_not_let_go_is_taken_out_to_be_opened_again() {
+    let mut harness = Harness::new();
+    let (keyboard_key, keyboard) = harness.plug("event3", &keyboard());
+    let (_, mouse) = harness.plug("event4", &mouse());
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    keyboard.state().stuck = true;
+
+    harness.table.release();
+    assert!(!mouse.grabbed());
+    assert!(keyboard.grabbed(), "the release failed");
+    assert!(harness.table.needs_reopen());
+
+    let reopened = harness
+        .table
+        .take_reopens(&harness.clock, &mut harness.reports);
+    assert_eq!(
+        reopened.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        [keyboard_key]
+    );
+    drop(reopened);
+    assert!(!keyboard.grabbed(), "closing the device dropped its grab");
+    assert_eq!(keyboard.state().closed_grabbed, 1);
+    assert!(!harness.table.needs_reopen());
+    assert!(!harness.table.contains(&name("event3")));
 }
 
 #[test]
@@ -206,7 +318,10 @@ fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
     let (_, before) = harness.plug("event3", &keyboard());
     let (_, inactive) = harness.plug("event5", &mouse());
     assert!(!inactive.grabbed());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(before.grabbed());
 
     let (arrived_key, arrived) = harness.plug("event9", &mouse());
@@ -214,10 +329,7 @@ fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
     harness.input(arrived_key, &arrived, &motion(2));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(CapturedEvent::Motion {
-            dx: 2.0,
-            dy: 0.0
-        })]
+        [harness.captured(CapturedEvent::Motion { dx: 2.0, dy: 0.0 })]
     );
 }
 
@@ -225,7 +337,10 @@ fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
 fn a_device_arriving_with_a_key_held_joins_capture_after_its_release() {
     let mut harness = Harness::new();
     harness.plug("event3", &keyboard());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     let device = FakeDevice::default();
     device.state().held.set(KEY_A, true);
@@ -238,7 +353,7 @@ fn a_device_arriving_with_a_key_held_joins_capture_after_its_release() {
     assert!(device.grabbed());
     assert_eq!(
         harness.reports(),
-        [SourceReport::Observed(key(KEY_A, KeyAction::Release))]
+        [harness.observed(key(KEY_A, KeyAction::Release))]
     );
 }
 
@@ -246,20 +361,20 @@ fn a_device_arriving_with_a_key_held_joins_capture_after_its_release() {
 fn an_unplugged_device_releases_what_it_held_and_capture_stays_active() {
     let mut harness = Harness::new();
     let (unplugged_key, unplugged) = harness.plug("event3", &keyboard());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     harness.input(unplugged_key, &unplugged, &press(KEY_A, true));
     harness.reports();
 
     unplugged.state().gone = true;
-    assert_eq!(
-        harness.table.read(unplugged_key, &mut harness.reports),
-        Read::Gone
-    );
-    let removed = harness.table.remove(unplugged_key, &mut harness.reports);
+    assert_eq!(harness.read(unplugged_key), Read::Gone);
+    let removed = harness.remove(unplugged_key);
     assert_eq!(removed.map(|removed| removed.node), Some(name("event3")));
     assert_eq!(
         harness.reports(),
-        [SourceReport::Captured(key(KEY_A, KeyAction::Release))]
+        [harness.captured(key(KEY_A, KeyAction::Release))]
     );
 
     // A replugged keyboard is grabbed on arrival.
@@ -274,13 +389,13 @@ fn a_removed_node_is_found_by_its_name() {
     assert!(harness.table.contains(&name("event3")));
     let removed = harness
         .table
-        .remove_node(&name("event3"), &mut harness.reports);
+        .remove_node(&name("event3"), &harness.clock, &mut harness.reports);
     assert_eq!(removed.map(|(removed, _)| removed), Some(key));
     assert!(!harness.table.contains(&name("event3")));
     assert!(
         harness
             .table
-            .remove_node(&name("event3"), &mut harness.reports)
+            .remove_node(&name("event3"), &harness.clock, &mut harness.reports)
             .is_none()
     );
 }
@@ -293,7 +408,7 @@ fn pruning_removes_only_devices_that_are_gone() {
     gone.state().gone = true;
     let pruned: Vec<DeviceKey> = harness
         .table
-        .prune(&mut harness.reports)
+        .prune(&harness.clock, &mut harness.reports)
         .into_iter()
         .map(|(key, _)| key)
         .collect();
@@ -306,7 +421,10 @@ fn pruning_removes_only_devices_that_are_gone() {
 fn a_dropped_buffer_resynchronises_from_the_device() {
     let mut harness = Harness::new();
     let (keyboard_key, keyboard) = harness.plug("event3", &keyboard());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     harness.input(keyboard_key, &keyboard, &press(KEY_A, true));
     harness.reports();
 
@@ -320,8 +438,8 @@ fn a_dropped_buffer_resynchronises_from_the_device() {
     assert_eq!(
         harness.reports(),
         [
-            SourceReport::Captured(key(KEY_A, KeyAction::Release)),
-            SourceReport::Captured(key(KEY_RIGHTCTRL, KeyAction::Press)),
+            harness.captured(key(KEY_A, KeyAction::Release)),
+            harness.captured(key(KEY_RIGHTCTRL, KeyAction::Press)),
         ]
     );
 }
@@ -330,14 +448,17 @@ fn a_dropped_buffer_resynchronises_from_the_device() {
 fn a_closed_table_refuses_to_grab() {
     let mut harness = Harness::new();
     let (_, keyboard) = harness.plug("event3", &keyboard());
-    assert_eq!(harness.table.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     harness
         .table
-        .close("the evdev reading thread has stopped".to_owned());
+        .close(SourceError::new(SourceErrorKind::Stopped));
     assert!(!keyboard.grabbed());
     assert_eq!(
-        harness.table.grab(),
-        Err(SourceError::new("the evdev reading thread has stopped"))
+        harness.table.grab().err().map(|error| error.kind().clone()),
+        Some(SourceErrorKind::Stopped)
     );
 }

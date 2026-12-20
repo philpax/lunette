@@ -13,6 +13,7 @@ use crate::input_capture::{
     linux::evdev::{
         reader::{Platform, Reader, Shared, Waker},
         system::System,
+        table::Table,
         unavailable::{self, EvdevUnavailable, ScanOutcome},
     },
     source::{CaptureSource, Grab, Reporter, SourceError},
@@ -31,10 +32,8 @@ pub struct EvdevConfig {
 /// The evdev capture source: reads every keyboard and mouse under the device
 /// directory, and grabs each exclusively while capture is active.
 ///
-/// Dropping it releases the devices and stops and joins its reading thread.
-/// That thread waits while the worker's inbox is full, so the source is dropped
-/// by the worker, which closes its inbox first, or after the
-/// [`Inbox`](crate::input_capture::Inbox) is dropped.
+/// Dropping it releases the devices and stops and joins its reading thread,
+/// which notices the stop between attempts to send into a full inbox too.
 pub struct EvdevSource {
     inner: Source<System>,
 }
@@ -134,11 +133,26 @@ impl<P: Platform> CaptureSource for Source<P> {
     }
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
-        self.shared.table.lock().grab()
+        let mut table = self.shared.table.lock();
+        let outcome = table.grab();
+        self.reopen_if_needed(&table);
+        outcome
     }
 
     fn release(&mut self) {
-        self.shared.table.lock().release();
+        let mut table = self.shared.table.lock();
+        table.release();
+        self.reopen_if_needed(&table);
+    }
+}
+
+impl<P: Platform> Source<P> {
+    /// Wakes the reading thread to close and open again a device that
+    /// refused to release its grab.
+    fn reopen_if_needed(&self, table: &Table<P::Device>) {
+        if table.needs_reopen() {
+            self.waker.wake();
+        }
     }
 }
 

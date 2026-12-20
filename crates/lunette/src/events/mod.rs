@@ -292,15 +292,15 @@ events! {
         text: String = lua.create_string(bytes)?,
     }
 
-    /// Host input capture changes state or refuses a start, whether Lua asked, the native toggle acted, or the native layer released capture on its own.
+    /// Host input capture changes state, refuses a start, or answers a request that changes nothing, whether Lua asked, the native toggle acted, or the native layer released capture on its own.
     INPUT_CAPTURE_CHANGED = luninputcapturechanged(_lua, _session) as InputCaptureChangedEvent via onInputCaptureChanged
         from LuaEvent::InputCaptureChanged(change) =>
     {
-        /// What happened: `pending` when a start waits until no key or button is held, `started`, `ended`, or `refused`.
+        /// What happened: `pending` when a start waits until no key or button is held, `started`, `ended`, `refused`, or `unchanged` when a start finds capture pending or active, or a stop finds it inactive.
         change: ChangeName = ChangeName::of(change),
         /// The state capture is in now.
         state: CaptureStateName = CaptureStateName(change.state()),
-        /// The source, which a refusal does not name.
+        /// The source, which a refusal does not name, nor an unchanged answer on a host without a source.
         source: Option<CaptureSourceName> = change_source(change),
         /// Why capture ended or a start was refused. Every reason but `toggle` and `request` is an automatic release or a refusal.
         reason: Option<ReasonName> = ReasonName::of(change),

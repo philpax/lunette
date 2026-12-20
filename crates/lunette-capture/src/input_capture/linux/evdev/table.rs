@@ -8,19 +8,25 @@
 //! device that arrives while capture is active is grabbed on arrival, and each
 //! event is tagged with the grab its device had when the event was read.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use tracing::{info, warn};
 
 use crate::input_capture::{
-    event::CapturedEvent,
-    linux::evdev::{
-        capabilities::KeyBits,
-        device::{Device, DeviceError, Opened, RawEvent},
-        hotplug::NodeName,
-        translate::{Step, Translator},
+    event::{Held, TimedEvent},
+    linux::{
+        clock::ClockReference,
+        evdev::{
+            capabilities::KeyBits,
+            device::{Device, DeviceError, Opened, RawEvent},
+            hotplug::NodeName,
+            translate::{Stamped, Step, Translator},
+        },
     },
-    source::{Grab, SourceError, SourceReport},
+    source::{Grab, SourceError, SourceErrorKind, SourceReport},
 };
 
 /// Names one open device for as long as it is open. A node name returns
@@ -65,11 +71,11 @@ pub(crate) struct Table<D> {
     /// followed.
     active: bool,
     /// Why the reading thread stopped. Nothing reads a grabbed device after
-    /// that, so a grab is refused.
-    closed: Option<String>,
+    /// that, so a grab is refused with this error.
+    closed: Option<SourceError>,
     /// Buffers reused across reads.
     events: Vec<RawEvent>,
-    translated: Vec<CapturedEvent>,
+    translated: Vec<Stamped>,
 }
 
 impl<D: Device> Table<D> {
@@ -103,6 +109,7 @@ impl<D: Device> Table<D> {
             device: opened.device,
             grab: GrabState::Free,
             busy_logged: false,
+            reopen: false,
         };
         if self.active {
             entry.join_capture();
@@ -112,19 +119,25 @@ impl<D: Device> Table<D> {
     }
 
     /// Removes a device, and reports the releases of whatever its stream shows
-    /// held, because an unplugged device's final events cannot be read.
+    /// held, stamped `clock`'s time, because an unplugged device's final
+    /// events cannot be read.
     pub(crate) fn remove(
         &mut self,
         key: DeviceKey,
+        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Option<Removed<D>> {
         let mut entry = self.entries.remove(&key)?;
         self.translated.clear();
         entry
             .translator
-            .resync(&KeyBits::EMPTY, &mut self.translated);
+            .resync(&KeyBits::EMPTY, clock.monotonic(), &mut self.translated);
         let captured = entry.grab == GrabState::Grabbed;
-        reports.extend(self.translated.drain(..).map(|event| tag(event, captured)));
+        reports.extend(
+            self.translated
+                .drain(..)
+                .map(|stamped| tag(stamped, clock, captured)),
+        );
         Some(Removed {
             node: entry.node,
             device: entry.device,
@@ -134,19 +147,22 @@ impl<D: Device> Table<D> {
     pub(crate) fn remove_node(
         &mut self,
         node: &NodeName,
+        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Option<(DeviceKey, Removed<D>)> {
         let key = self
             .entries
             .iter()
             .find_map(|(key, entry)| (entry.node == *node).then_some(*key))?;
-        self.remove(key, reports).map(|removed| (key, removed))
+        self.remove(key, clock, reports)
+            .map(|removed| (key, removed))
     }
 
     /// Removes every device that has gone without the reading thread noticing,
     /// which happens when the directory's change queue overflows.
     pub(crate) fn prune(
         &mut self,
+        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Vec<(DeviceKey, Removed<D>)> {
         let gone: Vec<DeviceKey> = self
@@ -157,19 +173,29 @@ impl<D: Device> Table<D> {
             })
             .collect();
         gone.into_iter()
-            .filter_map(|key| self.remove(key, reports).map(|removed| (key, removed)))
+            .filter_map(|key| {
+                self.remove(key, clock, reports)
+                    .map(|removed| (key, removed))
+            })
             .collect()
     }
 
-    /// Grabs every device. A device another process holds is left to it. If a
-    /// grabbed device shows a key or button held, every device is released
-    /// again and the answer is [`Grab::Held`].
+    /// Grabs every device. A device another process holds is left to it.
+    ///
+    /// While any device shows a key or button held, nothing is grabbed and
+    /// the answer is [`Grab::Held`], so a press the user makes while a start
+    /// waits reaches the host. If a press races the grab, every device is
+    /// released again with the same answer.
     pub(crate) fn grab(&mut self) -> Result<Grab, SourceError> {
-        if let Some(reason) = &self.closed {
-            return Err(SourceError::new(reason.clone()));
+        if let Some(error) = &self.closed {
+            return Err(error.clone());
         }
         if self.active {
             return Ok(Grab::Grabbed);
+        }
+        let held = self.held(|_| true);
+        if !held.is_empty() {
+            return Ok(Grab::Held(held));
         }
         let mut failure = None;
         for entry in self.entries.values_mut() {
@@ -181,30 +207,35 @@ impl<D: Device> Table<D> {
                 Err(error) => {
                     warn!(device = %entry.name, node = %entry.node, "input capture could not grab a device: {error}");
                     entry.grab = GrabState::Failed;
-                    failure.get_or_insert(error.to_string());
+                    if failure.is_none() {
+                        failure = Some((entry.name.clone(), error));
+                    }
                 }
             }
         }
-        let mut held = false;
+        let mut raced = false;
         for entry in self.entries.values_mut() {
             if entry.grab != GrabState::Grabbed {
                 continue;
             }
             match entry.device.held() {
-                Ok(keys) => held |= !keys.is_empty(),
+                Ok(keys) => raced |= !keys.capturable().is_empty(),
                 // Closing the descriptor drops the grab.
                 Err(DeviceError::Gone) => entry.grab = GrabState::Free,
                 Err(error) => {
                     warn!(device = %entry.name, node = %entry.node, "input capture could not read the held keys, so it leaves the device to the host: {error}");
                     entry.release();
                     entry.grab = GrabState::Failed;
-                    failure.get_or_insert(error.to_string());
+                    if failure.is_none() {
+                        failure = Some((entry.name.clone(), error));
+                    }
                 }
             }
         }
-        if held {
+        if raced {
+            let held = self.held(|entry| entry.grab == GrabState::Grabbed);
             self.release();
-            return Ok(Grab::Held);
+            return Ok(Grab::Held(held));
         }
         if !self
             .entries
@@ -219,7 +250,23 @@ impl<D: Device> Table<D> {
         Ok(Grab::Grabbed)
     }
 
+    /// The keys and buttons that the chosen devices show held now, in order.
+    /// A device that cannot answer is left to the grab, which reports it.
+    fn held(&mut self, chosen: impl Fn(&Entry<D>) -> bool) -> Vec<Held> {
+        let mut held = BTreeSet::new();
+        for entry in self.entries.values_mut().filter(|entry| chosen(entry)) {
+            if let Ok(keys) = entry.device.held() {
+                held.extend(keys.codes().filter_map(Held::from_code));
+            }
+        }
+        held.into_iter().collect()
+    }
+
     /// Returns every device to the host. Idempotent.
+    ///
+    /// A device that refuses to let go is marked for the reading thread to
+    /// close and open again, because closing its descriptor drops the grab;
+    /// [`Table::needs_reopen`] tells the caller to wake that thread.
     pub(crate) fn release(&mut self) {
         self.active = false;
         for entry in self.entries.values_mut() {
@@ -227,18 +274,56 @@ impl<D: Device> Table<D> {
         }
     }
 
-    /// Releases every device and refuses later grabs, because the reading
-    /// thread has stopped.
-    pub(crate) fn close(&mut self, reason: String) {
+    /// Whether capture holds the devices.
+    pub(crate) const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether a device that refused to let go waits to be opened again.
+    pub(crate) fn needs_reopen(&self) -> bool {
+        self.entries.values().any(|entry| entry.reopen)
+    }
+
+    /// Removes each device that refused to let go, reporting the releases of
+    /// what its stream shows held, so the reading thread can close it, which
+    /// drops its grab, and open its node again.
+    pub(crate) fn take_reopens(
+        &mut self,
+        clock: &ClockReference,
+        reports: &mut Vec<SourceReport>,
+    ) -> Vec<(DeviceKey, Removed<D>)> {
+        let stuck: Vec<DeviceKey> = self
+            .entries
+            .iter()
+            .filter_map(|(key, entry)| entry.reopen.then_some(*key))
+            .collect();
+        stuck
+            .into_iter()
+            .filter_map(|key| {
+                self.remove(key, clock, reports)
+                    .map(|removed| (key, removed))
+            })
+            .collect()
+    }
+
+    /// Releases every device and refuses later grabs with `error`, because
+    /// the reading thread has stopped.
+    pub(crate) fn close(&mut self, error: SourceError) {
         self.release();
-        self.closed.get_or_insert(reason);
+        self.closed.get_or_insert(error);
     }
 
     /// Reads a device's available events and reports them, captured when the
-    /// device is grabbed and observed otherwise. While capture is active, a
-    /// device left to the host because another process held it or because a
-    /// key was held joins capture once its stream shows nothing held.
-    pub(crate) fn read(&mut self, key: DeviceKey, reports: &mut Vec<SourceReport>) -> Read {
+    /// device is grabbed and observed otherwise, each at its stamp's instant
+    /// by `clock`. While capture is active, a device left to the host because
+    /// another process held it or because a key was held joins capture once
+    /// its stream shows nothing held.
+    pub(crate) fn read(
+        &mut self,
+        key: DeviceKey,
+        clock: &ClockReference,
+        reports: &mut Vec<SourceReport>,
+    ) -> Read {
         let Self {
             entries,
             active,
@@ -262,7 +347,7 @@ impl<D: Device> Table<D> {
         for event in events.iter() {
             if entry.translator.push(*event, translated) == Step::Resync {
                 match entry.device.held() {
-                    Ok(held) => entry.translator.resync(&held, translated),
+                    Ok(held) => entry.translator.resync(&held, event.time, translated),
                     Err(DeviceError::Gone) => outcome = Read::Gone,
                     Err(error) => {
                         warn!(device = %entry.name, node = %entry.node, "input capture lost events and could not read the held keys: {error}");
@@ -271,7 +356,11 @@ impl<D: Device> Table<D> {
             }
         }
         let captured = entry.grab == GrabState::Grabbed;
-        reports.extend(translated.drain(..).map(|event| tag(event, captured)));
+        reports.extend(
+            translated
+                .drain(..)
+                .map(|stamped| tag(stamped, clock, captured)),
+        );
         if outcome == Read::Done
             && *active
             && matches!(entry.grab, GrabState::Busy | GrabState::Waiting)
@@ -282,9 +371,10 @@ impl<D: Device> Table<D> {
         outcome
     }
 
-    fn nothing_grabbed(&self, failure: Option<String>) -> SourceError {
-        if let Some(failure) = failure {
-            return SourceError::new(format!("no keyboard or mouse could be grabbed: {failure}"));
+    /// Why no device was grabbed, given the first device that failed.
+    fn nothing_grabbed(&self, failure: Option<(String, DeviceError)>) -> SourceError {
+        if let Some((device, error)) = failure {
+            return SourceError::with_source(SourceErrorKind::Device { device }, Arc::new(error));
         }
         if !self.entries.is_empty()
             && self
@@ -292,17 +382,18 @@ impl<D: Device> Table<D> {
                 .values()
                 .all(|entry| entry.grab == GrabState::Busy)
         {
-            return SourceError::new("another process grabs every keyboard and mouse");
+            return SourceError::new(SourceErrorKind::Busy);
         }
-        SourceError::new("no keyboard or mouse is connected")
+        SourceError::new(SourceErrorKind::NoDevice)
     }
 }
 
-fn tag(event: CapturedEvent, captured: bool) -> SourceReport {
+fn tag(stamped: Stamped, clock: &ClockReference, captured: bool) -> SourceReport {
+    let timed = TimedEvent::new(stamped.event, clock.instant_of(stamped.time));
     if captured {
-        SourceReport::Captured(event)
+        SourceReport::Captured(timed)
     } else {
-        SourceReport::Observed(event)
+        SourceReport::Observed(timed)
     }
 }
 
@@ -332,6 +423,9 @@ struct Entry<D> {
     grab: GrabState,
     /// Whether the refusal of this device's grab was logged.
     busy_logged: bool,
+    /// Whether the device refused to release its grab, so it waits to be
+    /// closed and opened again.
+    reopen: bool,
 }
 
 impl<D: Device> Entry<D> {
@@ -340,7 +434,7 @@ impl<D: Device> Entry<D> {
     fn join_capture(&mut self) {
         match self.device.grab() {
             Ok(()) => match self.device.held() {
-                Ok(held) if held.is_empty() => self.grab = GrabState::Grabbed,
+                Ok(held) if held.capturable().is_empty() => self.grab = GrabState::Grabbed,
                 Ok(_) => {
                     self.ungrab();
                     self.grab = GrabState::Waiting;
@@ -384,7 +478,8 @@ impl<D: Device> Entry<D> {
         match self.device.ungrab() {
             Ok(()) | Err(DeviceError::Gone) => {}
             Err(error) => {
-                warn!(device = %self.name, node = %self.node, "input capture could not release a device: {error}");
+                warn!(device = %self.name, node = %self.node, "input capture could not release a device, so it closes the device and opens it again: {error}");
+                self.reopen = true;
             }
         }
     }

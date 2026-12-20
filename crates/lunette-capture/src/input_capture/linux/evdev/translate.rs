@@ -16,10 +16,13 @@ use crate::{
         REL_Y, SYN_DROPPED, SYN_REPORT, WHEEL_HI_RES_PER_DETENT,
     },
     input_capture::{
-        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
-        linux::evdev::{
-            capabilities::{Capabilities, KeyBits},
-            device::RawEvent,
+        event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
+        linux::{
+            clock::MonotonicTime,
+            evdev::{
+                capabilities::{Capabilities, KeyBits},
+                device::RawEvent,
+            },
         },
     },
 };
@@ -31,6 +34,13 @@ pub(crate) enum Step {
     /// Events were lost: read the held keys from the device and pass them to
     /// [`Translator::resync`].
     Resync,
+}
+
+/// A translated event and the stamp of the frame it ended in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stamped {
+    pub(crate) event: CapturedEvent,
+    pub(crate) time: MonotonicTime,
 }
 
 /// The translation state of one device's stream.
@@ -56,7 +66,7 @@ impl Translator {
         Self {
             hi_res_wheel: capabilities.relative.contains(REL_WHEEL_HI_RES),
             hi_res_hwheel: capabilities.relative.contains(REL_HWHEEL_HI_RES),
-            held,
+            held: held.capturable(),
             frame: Vec::new(),
             motion: None,
             wheel: None,
@@ -69,11 +79,13 @@ impl Translator {
         self.held.is_empty()
     }
 
-    /// Takes one event, and appends to `out` the events of a frame it ends.
+    /// Takes one event, and appends to `out` the events of a frame it ends,
+    /// each stamped with the time of the report that ends the frame, which
+    /// the kernel gives every event of a frame.
     ///
     /// Event types and axes that captured input has no form for, such as scan
     /// codes, LEDs, and dials, are skipped.
-    pub(crate) fn push(&mut self, event: RawEvent, out: &mut Vec<CapturedEvent>) -> Step {
+    pub(crate) fn push(&mut self, event: RawEvent, out: &mut Vec<Stamped>) -> Step {
         match (event.kind, event.code) {
             (EV_SYN, SYN_DROPPED) => {
                 self.discard();
@@ -85,9 +97,12 @@ impl Translator {
                     return Step::Resync;
                 }
                 self.flush_pointer();
-                for event in self.frame.drain(..) {
-                    record(&mut self.held, &event);
-                    out.push(event);
+                for translated in self.frame.drain(..) {
+                    record(&mut self.held, &translated);
+                    out.push(Stamped {
+                        event: translated,
+                        time: event.time,
+                    });
                 }
             }
             _ if self.dropping => {}
@@ -116,13 +131,20 @@ impl Translator {
 
     /// Brings the stream's held keys and buttons in line with the device's:
     /// releases first, then presses, each in code order, so the stream never
-    /// shows a key released and pressed at once.
-    pub(crate) fn resync(&mut self, device: &KeyBits, out: &mut Vec<CapturedEvent>) {
+    /// shows a key released and pressed at once. Each is stamped `time`,
+    /// because the stream lost the events' own stamps.
+    pub(crate) fn resync(&mut self, device: &KeyBits, time: MonotonicTime, out: &mut Vec<Stamped>) {
+        let device = device.capturable();
+        let stamp = |event| Stamped { event, time };
         let released = self.held.codes().filter(|code| !device.contains(*code));
-        out.extend(released.map(|code| transition(code, false)));
+        out.extend(
+            released
+                .filter_map(|code| transition(code, false))
+                .map(stamp),
+        );
         let pressed = device.codes().filter(|code| !self.held.contains(*code));
-        out.extend(pressed.map(|code| transition(code, true)));
-        self.held = *device;
+        out.extend(pressed.filter_map(|code| transition(code, true)).map(stamp));
+        self.held = device;
     }
 
     /// Emits a pending motion and wheel turn into the frame.
@@ -154,7 +176,9 @@ fn detents(value: i32) -> f64 {
 
 /// A key or button event. A button does not repeat, so its autorepeat, which
 /// the kernel generates for a combined keyboard and pointer, is skipped, as is
-/// a value the kernel never sends.
+/// a value the kernel never sends. A code that is neither a key nor a mouse
+/// button, such as a resting finger's `BTN_TOUCH`, is skipped too, so it
+/// neither reaches Lua nor counts as held.
 fn key_event(code: u16, value: i32) -> Option<CapturedEvent> {
     if let Some(button) = ButtonCode::new(code) {
         return match value {
@@ -165,30 +189,28 @@ fn key_event(code: u16, value: i32) -> Option<CapturedEvent> {
             _ => None,
         };
     }
+    let key = KeyCode::key(code)?;
     let action = match value {
         0 => KeyAction::Release,
         1 => KeyAction::Press,
         2 => KeyAction::Repeat,
         _ => return None,
     };
-    Some(CapturedEvent::Key {
-        key: KeyCode::new(code),
-        action,
-    })
+    Some(CapturedEvent::Key { key, action })
 }
 
-fn transition(code: u16, pressed: bool) -> CapturedEvent {
-    match ButtonCode::new(code) {
-        Some(button) => CapturedEvent::Button { button, pressed },
-        None => CapturedEvent::Key {
-            key: KeyCode::new(code),
+fn transition(code: u16, pressed: bool) -> Option<CapturedEvent> {
+    Some(match Held::from_code(code)? {
+        Held::Button(button) => CapturedEvent::Button { button, pressed },
+        Held::Key(key) => CapturedEvent::Key {
+            key,
             action: if pressed {
                 KeyAction::Press
             } else {
                 KeyAction::Release
             },
         },
-    }
+    })
 }
 
 /// Moves the held set by one emitted event.
@@ -219,7 +241,12 @@ mod tests {
     const MSC_SCAN: u16 = 0x04;
 
     fn event(kind: u16, code: u16, value: i32) -> RawEvent {
-        RawEvent { kind, code, value }
+        RawEvent {
+            kind,
+            code,
+            value,
+            time: MonotonicTime::default(),
+        }
     }
 
     fn report() -> RawEvent {
@@ -234,14 +261,60 @@ mod tests {
         Translator::new(&capabilities, KeyBits::EMPTY)
     }
 
-    /// Pushes every event and answers the output and the resyncs requested.
+    /// Pushes every event and answers the output, without its stamps, and
+    /// the resyncs requested.
     fn translate(translator: &mut Translator, events: &[RawEvent]) -> (Vec<CapturedEvent>, usize) {
         let mut out = Vec::new();
         let resyncs = events
             .iter()
             .filter(|event| translator.push(**event, &mut out) == Step::Resync)
             .count();
-        (out, resyncs)
+        (unstamped(out), resyncs)
+    }
+
+    fn unstamped(out: Vec<Stamped>) -> Vec<CapturedEvent> {
+        out.into_iter().map(|stamped| stamped.event).collect()
+    }
+
+    #[test]
+    fn a_frames_events_carry_the_stamp_of_its_report() {
+        let mut translator = translator(&[REL_X, REL_Y]);
+        let at = |millis| MonotonicTime::new(std::time::Duration::from_millis(millis));
+        let mut out = Vec::new();
+        for raw in [
+            RawEvent {
+                time: at(5),
+                ..event(EV_REL, REL_X, 2)
+            },
+            RawEvent {
+                time: at(5),
+                ..event(EV_KEY, KEY_A, 1)
+            },
+            RawEvent {
+                time: at(5),
+                ..report()
+            },
+        ] {
+            translator.push(raw, &mut out);
+        }
+        translator.resync(&KeyBits::EMPTY, at(9), &mut out);
+        assert_eq!(
+            out,
+            [
+                Stamped {
+                    event: CapturedEvent::Motion { dx: 2.0, dy: 0.0 },
+                    time: at(5),
+                },
+                Stamped {
+                    event: key(KEY_A, KeyAction::Press),
+                    time: at(5),
+                },
+                Stamped {
+                    event: key(KEY_A, KeyAction::Release),
+                    time: at(9),
+                },
+            ]
+        );
     }
 
     fn key(code: u16, action: KeyAction) -> CapturedEvent {
@@ -299,6 +372,36 @@ mod tests {
             ],
         );
         assert_eq!(out, [button(BTN_RIGHT, true), button(BTN_RIGHT, false)]);
+    }
+
+    #[test]
+    fn codes_that_are_neither_keys_nor_mouse_buttons_are_skipped() {
+        const BTN_TOUCH: u16 = 0x14a;
+        const BTN_TOOL_FINGER: u16 = 0x145;
+        const MMO_BUTTON: u16 = 0x118;
+        let mut translator = translator(&[]);
+        let (out, _) = translate(
+            &mut translator,
+            &[
+                event(EV_KEY, BTN_TOUCH, 1),
+                event(EV_KEY, BTN_TOOL_FINGER, 1),
+                event(EV_KEY, MMO_BUTTON, 1),
+                report(),
+            ],
+        );
+        assert_eq!(out, []);
+        assert!(translator.idle(), "a resting finger holds nothing");
+    }
+
+    #[test]
+    fn a_resting_finger_at_open_and_at_a_resync_holds_nothing() {
+        let finger = KeyBits::from_codes([0x14a, 0x145]);
+        let mut translator = Translator::new(&Capabilities::default(), finger);
+        assert!(translator.idle());
+        let mut out = Vec::new();
+        translator.resync(&finger, MonotonicTime::default(), &mut out);
+        assert_eq!(out, []);
+        assert!(translator.idle());
     }
 
     #[test]
@@ -442,9 +545,13 @@ mod tests {
         );
 
         let mut out = Vec::new();
-        translator.resync(&KeyBits::from_codes([KEY_A, KEY_B, BTN_RIGHT]), &mut out);
+        translator.resync(
+            &KeyBits::from_codes([KEY_A, KEY_B, BTN_RIGHT]),
+            MonotonicTime::default(),
+            &mut out,
+        );
         assert_eq!(
-            out,
+            unstamped(std::mem::take(&mut out)),
             [
                 button(BTN_LEFT, false),
                 key(KEY_B, KeyAction::Press),
@@ -452,10 +559,9 @@ mod tests {
             ]
         );
 
-        out.clear();
-        translator.resync(&KeyBits::EMPTY, &mut out);
+        translator.resync(&KeyBits::EMPTY, MonotonicTime::default(), &mut out);
         assert_eq!(
-            out,
+            unstamped(out),
             [
                 key(KEY_A, KeyAction::Release),
                 key(KEY_B, KeyAction::Release),

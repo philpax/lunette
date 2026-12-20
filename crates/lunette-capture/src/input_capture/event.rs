@@ -1,6 +1,8 @@
 //! The input a capture source reports, in the evdev numbering every source shares.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, fmt, ops::RangeInclusive, time::Instant};
+
+use crate::hid::{PointerButton, VirtualKey};
 
 /// An evdev key code, `KEY_*`, which every source reports keys as.
 ///
@@ -36,11 +38,26 @@ impl KeyCode {
         Self(code)
     }
 
+    /// The key an evdev code names, or `None` for `KEY_RESERVED` and for a
+    /// code in one of the button ranges, such as a touch or tool report, a
+    /// joystick or gamepad button, or a mouse button past `BTN_TASK`.
+    #[must_use]
+    pub fn key(code: u16) -> Option<Self> {
+        KEYS.iter()
+            .any(|keys| keys.contains(&code))
+            .then_some(Self(code))
+    }
+
     #[must_use]
     pub const fn get(self) -> u16 {
         self.0
     }
 }
+
+/// The evdev codes that name keys: `KEY_ESC` up to the button ranges, and
+/// `KEY_OK` up to `KEY_MAX` without the gamepad's directional pad,
+/// `BTN_DPAD_UP` through `BTN_DPAD_RIGHT`, and the `BTN_TRIGGER_HAPPY` buttons.
+const KEYS: [RangeInclusive<u16>; 4] = [0x001..=0x0ff, 0x160..=0x21f, 0x224..=0x2bf, 0x2e8..=0x2ff];
 
 impl fmt::Display for KeyCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -65,7 +82,7 @@ impl ButtonCode {
     pub const EXTRA: Self = Self(0x114);
 
     /// The range of evdev codes that name mouse buttons.
-    const MOUSE: std::ops::RangeInclusive<u16> = 0x110..=0x117;
+    const MOUSE: RangeInclusive<u16> = 0x110..=0x117;
 
     /// The button an evdev code names, or `None` for a code outside the mouse
     /// button range.
@@ -118,6 +135,24 @@ pub enum CapturedEvent {
     },
 }
 
+/// A captured event and when its source received it.
+///
+/// The time is on the clock [`Instant`] reads. A source converts the stamp
+/// that the kernel, the compositor, or the Windows hook gave the event, so a
+/// backlog in the capture worker does not change how long a key was held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedEvent {
+    pub event: CapturedEvent,
+    pub at: Instant,
+}
+
+impl TimedEvent {
+    #[must_use]
+    pub const fn new(event: CapturedEvent, at: Instant) -> Self {
+        Self { event, at }
+    }
+}
+
 impl CapturedEvent {
     /// Whether the event releases a key or a button.
     #[must_use]
@@ -134,9 +169,41 @@ impl CapturedEvent {
 
 /// One held key or button, ordered so that releases synthesise in a stable order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Held {
+pub enum Held {
     Key(KeyCode),
     Button(ButtonCode),
+}
+
+impl Held {
+    /// The key or mouse button an evdev key code names, or `None` for a code
+    /// capture neither delivers nor counts as held, which
+    /// [`KeyCode::key`] lists.
+    #[must_use]
+    pub fn from_code(code: u16) -> Option<Self> {
+        ButtonCode::new(code)
+            .map(Self::Button)
+            .or_else(|| KeyCode::key(code).map(Self::Key))
+    }
+}
+
+/// Names the key or button as the host-injection key names do, so a person
+/// can find it on the keyboard.
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Key(key) => match VirtualKey::from_evdev(key.get()) {
+                Some(named) => write!(f, "{named}"),
+                None => write!(f, "{key}"),
+            },
+            Self::Button(button) => match PointerButton::ALL
+                .iter()
+                .find(|named| named.evdev_code() == button.get())
+            {
+                Some(named) => write!(f, "the {named} button"),
+                None => write!(f, "{button}"),
+            },
+        }
+    }
 }
 
 /// The keys and buttons one stream shows held.
@@ -192,5 +259,50 @@ impl HeldInputs {
 
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+
+    /// Adds everything `other` holds.
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    /// Adds each of `held`.
+    pub(crate) fn extend(&mut self, held: impl IntoIterator<Item = Held>) {
+        self.0.extend(held);
+    }
+
+    /// Everything held, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Held> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_and_mouse_buttons_count_and_the_other_button_ranges_do_not() {
+        for code in [1, 30, 97, 0xff, 0x160, 0x21f, 0x224, 0x2bf, 0x2e8, 0x2ff] {
+            assert_eq!(
+                Held::from_code(code),
+                Some(Held::Key(KeyCode::new(code))),
+                "{code:#x}"
+            );
+        }
+        for code in 0x110..=0x117 {
+            assert!(
+                matches!(Held::from_code(code), Some(Held::Button(_))),
+                "{code:#x}"
+            );
+        }
+        // `KEY_RESERVED`, `BTN_0`, an MMO mouse's buttons past `BTN_TASK`, a
+        // joystick trigger, `BTN_TOOL_FINGER`, `BTN_TOUCH`, `BTN_GEAR_UP`,
+        // `BTN_DPAD_UP`, and `BTN_TRIGGER_HAPPY1`.
+        for code in [
+            0, 0x100, 0x118, 0x11f, 0x120, 0x145, 0x14a, 0x151, 0x220, 0x2c0,
+        ] {
+            assert_eq!(Held::from_code(code), None, "{code:#x}");
+        }
     }
 }

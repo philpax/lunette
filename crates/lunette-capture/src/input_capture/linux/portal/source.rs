@@ -26,14 +26,17 @@ use std::{
 use tracing::{info, warn};
 
 use crate::input_capture::{
-    linux::portal::{
-        dbus::DbusPortal,
-        ei::{self, Handshaken, ReisStream},
-        error::{PortalUnavailable, UnavailableKind},
-        session::{Control, Flow, Session, pump},
-        wait,
+    linux::{
+        clock::ClockReference,
+        portal::{
+            dbus::DbusPortal,
+            ei::{self, Handshaken, ReisStream},
+            error::{PortalUnavailable, UnavailableKind},
+            session::{Control, Flow, Session, pump},
+            wait,
+        },
     },
-    source::{CaptureSource, Grab, Reporter, SourceError},
+    source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind},
     state::{Activation, SourceKind},
 };
 
@@ -134,9 +137,7 @@ impl CaptureSource for PortalSource {
     }
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
-        Err(SourceError::new(
-            "the portal source starts capture only when the host pointer crosses its barrier",
-        ))
+        Err(SourceError::new(SourceErrorKind::Barrier))
     }
 
     /// Asks the portal thread to release the active capture, with the cursor
@@ -180,7 +181,14 @@ fn run(
     mut reporter: Reporter,
 ) {
     let mut ei = ReisStream::new(handshaken);
-    while pump(&mut session, &mut ei, control, &mut reporter) == Flow::Continue {
+    while pump(
+        &mut session,
+        &mut ei,
+        control,
+        &mut reporter,
+        ClockReference::now,
+    ) == Flow::Continue
+    {
         let fds = [session.bus().fd(), ei.fd(), woken.as_raw_fd()];
         if let Err(error) = wait::readable(fds, WAKE_INTERVAL) {
             warn!(
@@ -239,7 +247,7 @@ mod tests {
         let Err(error) = source.grab() else {
             panic!("the portal source cannot grab");
         };
-        assert!(error.message.contains("barrier"), "{error}");
+        assert_eq!(error.kind(), &SourceErrorKind::Barrier);
     }
 
     #[test]

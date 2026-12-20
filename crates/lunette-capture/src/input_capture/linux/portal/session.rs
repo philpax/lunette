@@ -7,23 +7,33 @@
 //! usually arrive first. The session holds what a device sends while it
 //! emulates, and reports it after `Activated`, so the worker sees the
 //! activation before its input. What a device sent after a release and before
-//! it stopped emulating is discarded when it stops.
+//! it stopped emulating is discarded.
+//!
+//! A release is not done until the compositor shows it: the devices stop
+//! emulating, or capture deactivates. A release call that fails, or input that
+//! still arrives well after a release succeeded, shows that the compositor
+//! still captures, so the session asks again, then disables and enables
+//! capture, and closes the session as the last resort, so the host never
+//! keeps input that lunette no longer reads.
 
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::input_capture::{
-    event::CapturedEvent,
-    linux::portal::{
-        bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
-        error::{PortalUnavailable, UnavailableKind},
-        input::{EiInput, EiStream, translate},
-        zones::{Placement, place},
+    event::TimedEvent,
+    linux::{
+        clock::ClockReference,
+        portal::{
+            bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
+            error::{PortalUnavailable, UnavailableKind},
+            input::{EiInput, EiStream, translate},
+            zones::{Placement, place},
+        },
     },
     source::{Reporter, SourceReport},
     state::EndReason,
@@ -45,6 +55,11 @@ pub(crate) const RUNTIME_TIMEOUT: Duration = Duration::from_secs(5);
 /// motion events at a 1000 Hz mouse is a second, far longer than the portal
 /// takes to relay the signal.
 const PENDING_CAPACITY: usize = 1024;
+
+/// How long after a successful release step input may still arrive without
+/// showing that the compositor still captures. Input the compositor sent
+/// before it let go arrives within milliseconds; input past this is sent after.
+const RELEASE_GRACE: Duration = Duration::from_millis(500);
 
 /// Where the session sends its reports.
 pub(crate) trait Report {
@@ -93,8 +108,41 @@ impl Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Capture {
     Idle,
-    Active { activation_id: Option<u32> },
+    Active {
+        activation_id: Option<u32>,
+    },
+    /// The worker released capture, and the compositor has yet to show that
+    /// it let go. `since` is when the last step succeeded.
+    Releasing {
+        activation_id: Option<u32>,
+        step: Step,
+        since: Instant,
+    },
 }
+
+/// How firmly the session has asked the compositor to let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Release,
+    ReleaseAgain,
+    /// Disable capture, which ends any activation, and enable it again.
+    Disable,
+    /// Close the session, which ends capture for good.
+    Close,
+}
+
+impl Step {
+    const fn next(self) -> Self {
+        match self {
+            Self::Release => Self::ReleaseAgain,
+            Self::ReleaseAgain => Self::Disable,
+            Self::Disable | Self::Close => Self::Close,
+        }
+    }
+}
+
+/// What the end of capture reports when the session had to close.
+const KEPT_CAPTURING: &str = "the host compositor kept capturing after lunette released it, so the portal source closed its session";
 
 /// An open portal session. Dropping it disables and closes the session.
 pub(crate) struct Session<B: PortalBus> {
@@ -107,7 +155,7 @@ pub(crate) struct Session<B: PortalBus> {
     /// The EI devices that are emulating.
     emulating: BTreeSet<u64>,
     /// Input that arrived before the worker was told about the activation.
-    pending: VecDeque<CapturedEvent>,
+    pending: VecDeque<TimedEvent>,
     /// False once the portal closed the session.
     open: bool,
 }
@@ -196,25 +244,51 @@ impl<B: PortalBus> Session<B> {
         }
     }
 
-    pub(crate) fn ei(&mut self, input: EiInput, out: &mut impl Report) -> Flow {
+    /// Handles what the EIS connection reported, stamping input by `clock`.
+    pub(crate) fn ei(
+        &mut self,
+        input: EiInput,
+        clock: &ClockReference,
+        out: &mut impl Report,
+    ) -> Flow {
         match input {
             EiInput::StartEmulating { device } => {
                 self.emulating.insert(device);
             }
             EiInput::StopEmulating { device } | EiInput::DeviceRemoved { device } => {
                 self.emulating.remove(&device);
-                if self.emulating.is_empty() && self.capture == Capture::Idle {
-                    self.pending.clear();
+                if self.emulating.is_empty() {
+                    match self.capture {
+                        Capture::Idle => self.pending.clear(),
+                        // The compositor let go.
+                        Capture::Releasing { .. } => self.capture = Capture::Idle,
+                        Capture::Active { .. } => {}
+                    }
                 }
             }
-            EiInput::Input(raw) => {
+            EiInput::Input { raw, time } => {
                 let Some(event) = translate(raw) else {
                     return Flow::Continue;
                 };
+                let event = TimedEvent::new(event, clock.instant_of(time));
                 match self.capture {
                     Capture::Active { .. } => {
                         if !out.report(SourceReport::Captured(event)) {
                             return Flow::Stop;
+                        }
+                    }
+                    // Nothing reads it, and it must not reach the next
+                    // activation.
+                    Capture::Releasing {
+                        activation_id,
+                        step,
+                        since,
+                    } => {
+                        if clock.instant().saturating_duration_since(since) >= RELEASE_GRACE {
+                            warn!(
+                                "input capture: the host compositor still sends input after lunette released capture, so lunette asks more firmly"
+                            );
+                            return self.let_go(activation_id, step.next(), clock.instant(), out);
                         }
                     }
                     Capture::Idle if !self.emulating.is_empty() => {
@@ -246,17 +320,70 @@ impl<B: PortalBus> Session<B> {
     }
 
     /// Releases the active capture, with the cursor at the centre of the zone
-    /// that carries the barrier. Does nothing while capture is idle.
-    pub(crate) fn release(&mut self) {
+    /// that carries the barrier. Does nothing while capture is idle or
+    /// already releasing.
+    pub(crate) fn release(&mut self, now: Instant, out: &mut impl Report) -> Flow {
         let Capture::Active { activation_id } = self.capture else {
-            return;
+            return Flow::Continue;
         };
-        self.capture = Capture::Idle;
         self.pending.clear();
-        let cursor = self.placement.map(|placement| placement.zone.centre());
-        if let Err(error) = self.bus.release(&self.handle, activation_id, cursor) {
-            warn!("input capture: {error}; the host compositor may keep the input");
+        self.let_go(activation_id, Step::Release, now, out)
+    }
+
+    /// Asks the compositor to let go, starting at `step` and moving on to the
+    /// next while a step fails.
+    fn let_go(
+        &mut self,
+        activation_id: Option<u32>,
+        mut step: Step,
+        now: Instant,
+        out: &mut impl Report,
+    ) -> Flow {
+        loop {
+            let outcome = match step {
+                Step::Release | Step::ReleaseAgain => {
+                    let cursor = self.placement.map(|placement| placement.zone.centre());
+                    self.bus.release(&self.handle, activation_id, cursor)
+                }
+                Step::Disable => self.bus.disable(&self.handle).map(|()| {
+                    if let Err(error) = self.bus.enable(&self.handle) {
+                        warn!("input capture: {error}; the barrier stays inactive");
+                    }
+                }),
+                Step::Close => return self.close(out),
+            };
+            match outcome {
+                Ok(()) => {
+                    self.capture = Capture::Releasing {
+                        activation_id,
+                        step,
+                        since: now,
+                    };
+                    return Flow::Continue;
+                }
+                Err(error) => {
+                    warn!(
+                        "input capture: {error}; the host compositor may keep the input, so lunette asks more firmly"
+                    );
+                    step = step.next();
+                }
+            }
         }
+    }
+
+    /// Closes the session because the compositor would not let go.
+    fn close(&mut self, out: &mut impl Report) -> Flow {
+        error!("input capture: {KEPT_CAPTURING}");
+        if let Err(error) = self.bus.close(&self.handle) {
+            warn!("input capture: {error}");
+        }
+        self.open = false;
+        self.pending.clear();
+        self.capture = Capture::Idle;
+        // The worker already ended capture; this tells it why the source
+        // stops, should it read the end.
+        self.report_ended(EndReason::Failed, Some(KEPT_CAPTURING.to_owned()), out);
+        Flow::Stop
     }
 
     /// Ends capture because the session bus failed.
@@ -267,6 +394,10 @@ impl<B: PortalBus> Session<B> {
     }
 
     fn activated(&mut self, activation_id: Option<u32>, out: &mut impl Report) -> Flow {
+        if matches!(self.capture, Capture::Releasing { .. }) {
+            // The previous activation's input is not this one's.
+            self.pending.clear();
+        }
         self.capture = Capture::Active { activation_id };
         if !out.report(SourceReport::Activated) {
             return Flow::Stop;
@@ -319,15 +450,27 @@ impl<B: PortalBus> Session<B> {
         }
         // Setting barriers suspends the session, so an active capture ends
         // first and the host takes the input back.
-        let flow = if self.capture == Capture::Idle {
-            Flow::Continue
-        } else {
-            self.release();
-            self.report_ended(
-                EndReason::Deactivated,
-                Some("the host's screens changed".to_owned()),
-                out,
-            )
+        let flow = match self.capture {
+            Capture::Idle => Flow::Continue,
+            Capture::Releasing { .. } => {
+                self.capture = Capture::Idle;
+                Flow::Continue
+            }
+            Capture::Active { activation_id } => {
+                self.capture = Capture::Idle;
+                self.pending.clear();
+                let cursor = self.placement.map(|placement| placement.zone.centre());
+                if let Err(error) = self.bus.release(&self.handle, activation_id, cursor) {
+                    warn!(
+                        "input capture: {error}; setting the barriers again suspends capture anyway"
+                    );
+                }
+                self.report_ended(
+                    EndReason::Deactivated,
+                    Some("the host's screens changed".to_owned()),
+                    out,
+                )
+            }
         };
         self.arm();
         flow
@@ -377,14 +520,15 @@ impl<B: PortalBus> Session<B> {
         }
     }
 
-    /// Ends an active capture and reports why. Held input goes with it.
+    /// Ends an active capture and reports why. Held input goes with it. A
+    /// release in progress ends quietly, because the worker ended capture
+    /// itself.
     fn end(&mut self, reason: EndReason, detail: Option<String>, out: &mut impl Report) -> Flow {
         self.pending.clear();
-        if self.capture == Capture::Idle {
-            return Flow::Continue;
+        match std::mem::replace(&mut self.capture, Capture::Idle) {
+            Capture::Idle | Capture::Releasing { .. } => Flow::Continue,
+            Capture::Active { .. } => self.report_ended(reason, detail, out),
         }
-        self.capture = Capture::Idle;
-        self.report_ended(reason, detail, out)
     }
 
     fn report_ended(
@@ -422,16 +566,22 @@ impl<B: PortalBus> Drop for Session<B> {
 ///
 /// The bus is dispatched last before returning, so no signal waits in its
 /// buffer while the caller waits for the descriptors.
+///
+/// `clock` reads the clocks that stamp the input, once per read of the EIS
+/// connection.
 pub(crate) fn pump<B: PortalBus>(
     session: &mut Session<B>,
     ei: &mut impl EiStream,
     control: &Control,
     out: &mut impl Report,
+    clock: impl Fn() -> ClockReference,
 ) -> Flow {
     loop {
         let mut progressed = false;
         if control.take_release() {
-            session.release();
+            if session.release(clock().instant(), out) == Flow::Stop {
+                return Flow::Stop;
+            }
             progressed = true;
         }
         if control.stopping() {
@@ -447,9 +597,11 @@ pub(crate) fn pump<B: PortalBus>(
                 return Flow::Stop;
             }
         }
-        for input in ei.read() {
+        let inputs = ei.read();
+        let clock = clock();
+        for input in inputs {
             progressed = true;
-            if session.ei(input, out) == Flow::Stop {
+            if session.ei(input, &clock, out) == Flow::Stop {
                 return Flow::Stop;
             }
         }

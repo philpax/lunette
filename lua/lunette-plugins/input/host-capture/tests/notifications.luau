@@ -114,6 +114,36 @@ test('a start that waits for held keys says so after a moment, until it takes ef
   env.running:close()
 end)
 
+test('a request that changes nothing keeps the wait and posts nothing', function()
+  local env = environment.boot()
+  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.running:step(0.5)
+  env.native.changeCapture { change = 'unchanged', state = 'pending', source = 'evdev' }
+  expect.equal(#environment.history(env), 0, 'the answer posts nothing')
+  env.running:step(0.6)
+  expect.equal(environment.latest(env).title, 'Capture is waiting', 'the wait still notifies')
+  env.native.changeCapture { change = 'unchanged', state = 'inactive' }
+  expect.equal(#environment.history(env), 1, 'an unchanged stop posts nothing either')
+  env.running:close()
+end)
+
+test('a start that gives up names what stayed held and does not claim a release', function()
+  local env = environment.boot()
+  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.native.changeCapture {
+    change = 'ended',
+    state = 'inactive',
+    source = 'evdev',
+    reason = 'held',
+    detail = 'A (evdev 30) stayed held for 10 s',
+  }
+  local gaveUp = environment.latest(env)
+  expect.equal(gaveUp.title, 'Capture did not start')
+  expect.equal(gaveUp.body, 'A (evdev 30) stayed held for 10 s. Release it and start capture again.')
+  expect.equal(gaveUp.level, 'warning')
+  env.running:close()
+end)
+
 test('without the capture toggle, the start names only the wrist menu', function()
   local env = environment.boot {
     setup = function(native: testing.Native)

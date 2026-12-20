@@ -18,11 +18,15 @@ mod open;
 
 use std::{cell::RefCell, collections::VecDeque, fmt, ptr, rc::Rc};
 
-use lunette_capture::input_capture::{
-    Activation, Availability, CaptureChange, CaptureHandle, CaptureState, Delivery, Presence,
-    SourceKind, Toggle, Unavailable,
+use lunette_capture::{
+    hid::identity::InjectionGrab,
+    input_capture::{
+        Activation, Availability, CaptureChange, CaptureHandle, CaptureState, Delivery, Presence,
+        SourceKind, Toggle, Unavailable,
+    },
 };
 use lunette_lovr::raw;
+use tracing::warn;
 
 use crate::capture::translate::{CaptureKeyboard, CapturedInput};
 pub use crate::capture::{
@@ -70,12 +74,12 @@ impl CaptureControl for CaptureHandle {
 }
 
 /// Capture with no worker, for tests that do not exercise capture. Every start
-/// is refused as unavailable.
+/// is refused as unavailable, and every stop answered unchanged.
 #[cfg(test)]
 #[derive(Debug)]
 pub struct NoCapture {
     availability: Availability,
-    refused: RefCell<Vec<Delivery>>,
+    answers: RefCell<Vec<Delivery>>,
 }
 
 #[cfg(test)]
@@ -87,7 +91,7 @@ impl NoCapture {
                 source: None,
                 unavailable,
             },
-            refused: RefCell::default(),
+            answers: RefCell::default(),
         }
     }
 }
@@ -99,21 +103,28 @@ impl CaptureControl for NoCapture {
     }
 
     fn request_start(&self) {
-        self.refused
+        self.answers
             .borrow_mut()
             .push(Delivery::Changed(CaptureChange::Refused {
                 reason: lunette_capture::input_capture::Refusal::Unavailable,
             }));
     }
 
-    fn request_stop(&self) {}
+    fn request_stop(&self) {
+        self.answers
+            .borrow_mut()
+            .push(Delivery::Changed(CaptureChange::Unchanged {
+                state: CaptureState::Inactive,
+                source: None,
+            }));
+    }
 
     fn set_toggle(&self, _toggle: Option<Toggle>) {}
 
     fn frame(&self, _presence: Presence) {}
 
     fn drain(&self) -> Vec<Delivery> {
-        std::mem::take(&mut self.refused.borrow_mut())
+        std::mem::take(&mut self.answers.borrow_mut())
     }
 }
 
@@ -131,6 +142,9 @@ struct View {
     /// The source the last change named, which the availability supplies
     /// until one does.
     source: Option<SourceKind>,
+    /// Whether another process grabbed host injection's devices when capture
+    /// last started.
+    injection: InjectionGrab,
     toggle: ToggleSetting,
     keyboard: CaptureKeyboard,
     inputs: VecDeque<CapturedInput>,
@@ -152,6 +166,7 @@ impl CaptureSession {
             view: RefCell::new(View {
                 state: CaptureState::Inactive,
                 source: None,
+                injection: InjectionGrab::Free,
                 toggle: ToggleSetting::DEFAULT,
                 keyboard: CaptureKeyboard::default(),
                 inputs: VecDeque::new(),
@@ -175,12 +190,55 @@ impl CaptureSession {
         }
     }
 
-    /// Whether host injection is refused: while portal capture is active, the
-    /// host compositor sends every device's input to lunette, lunette's own
-    /// injection included, so injected input would return to capture.
+    /// Whether host injection is refused, because injected input would return
+    /// to capture rather than reach the host desktop.
     pub(crate) fn blocks_host_injection(&self) -> bool {
+        self.host_refusal().is_some()
+    }
+
+    /// Why host injection is refused now, if it is. While portal capture is
+    /// active, the host compositor sends every device's input to lunette,
+    /// lunette's own injection included. While another process, such as a key
+    /// remapper, grabs injection's devices, it types their input again on a
+    /// device of its own, which capture takes.
+    pub(crate) fn host_refusal(&self) -> Option<String> {
         let view = self.view.borrow();
-        view.state == CaptureState::Active && view.source == Some(SourceKind::Portal)
+        if view.state != CaptureState::Active {
+            return None;
+        }
+        if view.source == Some(SourceKind::Portal) {
+            return Some(
+                "portal capture is active, and the host compositor sends lunette's injected input \
+                 back to capture rather than to the host desktop"
+                    .to_owned(),
+            );
+        }
+        match &view.injection {
+            InjectionGrab::Free => None,
+            InjectionGrab::Grabbed(products) => Some(format!(
+                "another process, such as a key remapper, grabs {}, so lunette's injected input \
+                 would return to capture rather than reach the host desktop",
+                products
+                    .iter()
+                    .map(|product| product.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
+    /// Records whether another process grabs host injection's devices, which
+    /// the frame thread checks as capture starts.
+    pub(crate) fn note_injection_grab(&self, grab: InjectionGrab) {
+        if let InjectionGrab::Grabbed(products) = &grab {
+            warn!(
+                devices = ?products.iter().map(|product| product.name()).collect::<Vec<_>>(),
+                "host input capture: another process, such as a key remapper, grabs lunette's injection \
+                 devices, so host sinks refuse input while capture is active; configure it to leave \
+                 lunette's devices alone"
+            );
+        }
+        self.view.borrow_mut().injection = grab;
     }
 
     pub(crate) fn request_start(&self) {
@@ -252,9 +310,16 @@ impl CaptureSession {
             }
             CaptureChange::Ended { source, .. } => {
                 view.source = Some(*source);
+                view.injection = InjectionGrab::Free;
                 true
             }
             CaptureChange::Refused { .. } => false,
+            CaptureChange::Unchanged { source, .. } => {
+                if let Some(source) = source {
+                    view.source = Some(*source);
+                }
+                false
+            }
         }
     }
 }
