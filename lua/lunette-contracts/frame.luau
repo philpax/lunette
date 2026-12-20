@@ -125,6 +125,10 @@ export type Service = {
   -- whether one consumed it. A broker forwards a withheld modifier this way, after the keys that show it begins no
   -- binding. An event forwards once, and an event that no binding handler consumed forwards nothing and answers false.
   read forwardKey: (Service, HostKeyEvent) -> boolean,
+  -- Whether a key is held in the desktop window or through host input capture. The frame dispatches key presses only,
+  -- and LÖVR's key state reports only the window's keys, so a handler that reads releases from the key state reads them
+  -- here.
+  read isKeyDown: (Service, KeyCode) -> boolean,
   -- Registration reports the current batch immediately if one exists.
   read onBatch: (Service, Owner, BatchHandler) -> plugin.Effect,
   read onUpdate: (Service, Owner, UpdateHandler) -> plugin.Effect,

@@ -1,5 +1,5 @@
 -- Covers when the broker withholds a pressed modifier and when it forwards it: bound and unbound chords, modifier
--- taps, key repeats, AltGr, mouse gestures, contexts, and the text typed with a withheld modifier.
+-- taps, key repeats, AltGr, mouse gestures, contexts, the text typed with a withheld modifier, and captured keys.
 local testing = require '@testing'
 local expect = testing.expect
 local fixture = require './support/fixture'
@@ -150,5 +150,27 @@ test('a withheld modifier reaches delivery when the bindings provider stops', fu
   expect.equal(fixture.joined(env), 'lgui g', 'and chords reach delivery during the outage')
   env.session:close()
 end)
+
+test(
+  'a captured modifier stays withheld while capture holds it, and a captured tap forwards after its release',
+  function()
+    local env = fixture.start()
+    env.native.captureKey('lgui', 'press')
+    fixture.update(env)
+    expect.equal(fixture.joined(env), '', 'the desktop window does not hold the key, but capture does')
+    env.native.captureKey('g', 'press', { super = true })
+    expect.equal(table.concat(env.ran, ' '), 'g', 'the captured chord ran')
+    env.native.captureKey('g', 'release', { super = true })
+    env.native.captureKey('lgui', 'release')
+    fixture.update(env)
+    expect.equal(fixture.joined(env), '', 'no part of the captured chord reaches delivery')
+    env.native.captureKey('lgui', 'press')
+    env.native.captureKey('lgui', 'release')
+    expect.equal(fixture.joined(env), '', 'until the release is seen')
+    fixture.update(env)
+    expect.equal(fixture.joined(env), 'lgui', 'a captured tap forwards once capture reports its release')
+    env.session:close()
+  end
+)
 
 return test

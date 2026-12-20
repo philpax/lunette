@@ -5,6 +5,7 @@
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local bindings = require '@lunette-contracts/bindings'
+local frameContract = require '@lunette-contracts/frame'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local facing = require '@lunette-plugins/manipulation/facing'
@@ -92,6 +93,7 @@ end
 
 local function init(context: plugin.Context, settings: Settings): ()
   local service: interaction.Service = context:require(interaction.capability)
+  local frames: frameContract.Service = context:require(frameContract.capability)
   local bound = registrations.connect(context, 'desktop/grab/bindings', specs)
   local function applies(binding: string, pointer: Pointer): boolean
     return bound:applies(binding, METHODS[pointer.kind] or 'controllers')
@@ -114,8 +116,11 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function view(): hold.View
     return { head = head(), up = UP }
   end
+  -- The frame's key state covers host input capture, which holds the modifiers of a captured mouse gesture.
   local function held(): mouse.Held
-    return mouse.held(lovr.system.isKeyDown)
+    return mouse.held(function(key: KeyCode): boolean
+      return frames:isKeyDown(key)
+    end)
   end
 
   -- Keyed by the session's read-only view, which `sessionOf` and a pointer's `session` answer.
@@ -492,7 +497,7 @@ end
 
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/grab',
-  requires = { interaction.capability },
+  requires = { interaction.capability, frameContract.capability },
   schema = config.schema,
   init = init,
 }

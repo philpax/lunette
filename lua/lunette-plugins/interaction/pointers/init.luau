@@ -144,9 +144,6 @@ local function build(context: plugin.Context, settings: Settings): Service
     ): ()
       producer.committed(target, ending)
     end,
-    isDown = function(key: KeyCode): boolean
-      return lovr.system.isKeyDown(key)
-    end,
     grace = settings.trackingGrace,
     coalescing = settings.coalescingInterval,
   }
@@ -499,7 +496,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         phase = 'input',
         run = function(dt: number): ()
           if active then
-            manipulation.tick(dt)
+            manipulation.tick(dt, function(key: KeyCode): boolean
+              return frames:isKeyDown(key)
+            end)
           end
         end,
       })

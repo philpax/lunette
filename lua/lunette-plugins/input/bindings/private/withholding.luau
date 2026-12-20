@@ -3,8 +3,8 @@
 -- released alone. A bound chord or gesture consumes its modifiers whole. The passthrough binding arms a state in which
 -- the next chord or mouse gesture passes unchanged and no modifier is held back.
 --
--- Releases are read from the key state at the next update, a key press, or a mouse gesture, because the frame
--- dispatches presses only. AltGr never takes part in a chord, so it is held back only behind a withheld modifier, to
+-- Releases are read from the frame's key state, which covers the desktop window and host input capture, at the next
+-- update, a key press, or a mouse gesture, because the frame dispatches presses only. AltGr never takes part in a chord, so it is held back only behind a withheld modifier, to
 -- keep the order, and goes with the chord that it was held through.
 
 local lunette = require '@lunette'

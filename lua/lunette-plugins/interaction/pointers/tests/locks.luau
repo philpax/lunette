@@ -19,7 +19,7 @@ local function start(kind: panelsContract.Kind): (
   require('@lunette').defaultSeat = function(): lunette.Seat
     return seat
   end
-  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'interaction', 'desktop/grab' }
+  local session = testing.start { 'frame', 'theme', 'panels', 'drops', 'focus', 'interaction', 'desktop/grab' }
   local panels = session:observe(panelsContract.capability)
   local pointers = session:observe(interaction.capability)
   local source = if kind == 'monitor' then native.newMonitor 'display' else native.newWindow(51)

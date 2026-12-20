@@ -395,6 +395,9 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       )
       return consumedRank ~= nil
     end,
+    isKeyDown = function(_self: contract.Service, key: KeyCode): boolean
+      return captured[key] == true or lovr.system.isKeyDown(key)
+    end,
     onBatch = function(_self: contract.Service, owner: contract.Owner, handler: contract.BatchHandler): plugin.Effect
       local rank, order = validate('onBatch', handler, UNPHASED)
       local effect, entry = register(batches, owner, rank, order, handler.run)

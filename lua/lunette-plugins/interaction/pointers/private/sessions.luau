@@ -36,7 +36,6 @@ export type Host = {
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
   -- the commit.
   read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
-  read isDown: (KeyCode) -> boolean,
   -- How long, in seconds, a lost interactor stays attached, and how long a coalescing session waits for a step.
   read grace: number,
   read coalescing: number,
@@ -53,8 +52,9 @@ export type Sessions = {
   -- session where it is, and another detaches. An interactor that drives the session again within the grace period
   -- stays attached.
   read lose: (Session, Pointer, boolean) -> (),
-  -- Advances the clock by seconds, and cancels the sessions of hidden targets.
-  read tick: (number) -> (),
+  -- Advances the clock by seconds, cancels the sessions of hidden targets, and forgets the consumed keys that the key
+  -- state shows released.
+  read tick: (number, (KeyCode) -> boolean) -> (),
   -- Answer whether the session that holds key routing, or an earlier one, consumes the event.
   read key: (frame.HostKeyEvent) -> boolean,
   read text: (frame.HostTextEvent) -> boolean,
@@ -626,8 +626,8 @@ function sessions.new(host: Host): Sessions
         lose(record, pointer, immediate)
       end
     end,
-    tick = function(dt: number): ()
-      keyRouting.released(routing, host.isDown)
+    tick = function(dt: number, isDown: (KeyCode) -> boolean): ()
+      keyRouting.released(routing, isDown)
       for _, record in table.clone(records) do
         advance(record, dt)
       end

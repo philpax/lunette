@@ -216,7 +216,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       frameService:forwardKey(event)
     end,
     isDown = function(key: KeyCode): boolean
-      return lovr.system.isKeyDown(key)
+      return frameService:isKeyDown(key)
     end,
   }
 

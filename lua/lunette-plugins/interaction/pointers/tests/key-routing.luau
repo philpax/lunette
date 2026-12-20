@@ -1,6 +1,6 @@
 -- Covers key routing: the holding session receives keys and text before the bindings broker and consumes them, at most
 -- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request, and a consumed
--- key stays consumed until it is released.
+-- key, captured or not, stays consumed until it is released.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
@@ -105,6 +105,22 @@ test('a key the session consumed stays consumed until it is released', function(
   f.session:update(0.01)
   lovr.keypressed('x', 27, false)
   expect.equal(table.concat(seen.keys, ','), 'x', 'a new press after the release reaches the broker')
+  f:close()
+end)
+
+test('a captured key the session consumed stays consumed while capture holds it', function()
+  local f = fixture()
+  local seen = broker(f)
+  local control = assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }))
+  f.native.captureKey('x', 'press')
+  control:commit()
+  f.session:update(0.01)
+  f.native.captureKey('x', 'repeat')
+  expect.equal(#seen.keys, 0, 'the desktop window does not hold the key, but capture does')
+  f.native.captureKey('x', 'release')
+  f.session:update(0.01)
+  f.native.captureKey('x', 'repeat')
+  expect.equal(table.concat(seen.keys, ','), 'x+', 'after the captured release, the key is no longer consumed')
   f:close()
 end)
 

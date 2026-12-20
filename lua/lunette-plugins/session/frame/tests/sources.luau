@@ -82,4 +82,53 @@ test('captured modifiers come from the keys capture holds, not from the desktop 
   env.session:close()
 end)
 
+test('the key state answers a key held in the desktop window or through capture, until its release', function()
+  local env = environment.start()
+  local service: frameContract.Service? = nil
+  environment.consumer(env, 'frame-key-state', function(_context: plugin.Context, given: frameContract.Service)
+    service = given
+  end)
+  local frame = assert(service)
+  env.native.events.held.lctrl = true
+  env.native.captureKey('lgui', 'press')
+  expect.truthy(frame:isKeyDown 'lctrl', 'a key the desktop window holds')
+  expect.truthy(frame:isKeyDown 'lgui', 'a key capture holds')
+  expect.falsy(frame:isKeyDown 'a', 'a key nothing holds')
+  env.native.captureKey('lgui', 'release')
+  env.native.events.held.lctrl = nil
+  expect.falsy(frame:isKeyDown 'lgui', 'a captured release ends the hold')
+  expect.falsy(frame:isKeyDown 'lctrl', 'the window reports its own release')
+  env.session:close()
+end)
+
+test('a forwarded key keeps the source of the event that a binding handler consumed', function()
+  local env = environment.start()
+  local delivered: { string } = {}
+  local withheld: { frameContract.HostKeyEvent } = {}
+  local service: frameContract.Service? = nil
+  environment.consumer(env, 'frame-forward-source', function(context: plugin.Context, given: frameContract.Service)
+    service = given
+    given:onKey(context, {
+      phase = 'binding',
+      run = function(event: frameContract.HostKeyEvent): boolean?
+        withheld[#withheld + 1] = event
+        return true
+      end,
+    })
+    given:onKey(context, {
+      phase = 'delivery',
+      run = function(event: frameContract.HostKeyEvent)
+        delivered[#delivered + 1] = `{event.key}:{event.source}`
+      end,
+    })
+  end)
+  env.native.captureKey('lshift', 'press')
+  lovr.keypressed('rshift', 0, false)
+  local frame = assert(service)
+  frame:forwardKey(withheld[1])
+  frame:forwardKey(withheld[2])
+  expect.equal(table.concat(delivered, ' '), 'lshift:capture rshift:window', 'each keeps its source')
+  env.session:close()
+end)
+
 return test

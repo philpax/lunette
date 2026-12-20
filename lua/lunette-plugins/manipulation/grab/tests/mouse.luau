@@ -1,7 +1,7 @@
 -- Covers the mouse's coarse gestures: a titlebar drag and a lunette-modifier drag anywhere grab and hold key routing,
 -- the wheel is the depth axis inside the grab whatever modifiers are held, a lunette-modifier secondary drag rotates,
--- and the lunette modifier with the wheel changes the depth or the scale of the panel under the cursor through one
--- coalescing session.
+-- the lunette modifier with the wheel changes the depth or the scale of the panel under the cursor through one
+-- coalescing session, and a modifier that host input capture holds counts as held.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local fixture = require './support/fixture'
@@ -104,6 +104,20 @@ test('the lunette modifier with the wheel changes depth or scale through one coa
   f:keys {}
   f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
   expect.equal(#f:matching('scroll', cursor, panel), 1, 'after the session the plain wheel scrolls the content')
+  f:close()
+end)
+
+test('a lunette modifier that host input capture holds grabs like one the desktop window holds', function()
+  local f = fixture()
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  f.native.captureKey('lgui', 'press')
+  f:update(cursor, { panel }, { buttons = { left = true } })
+  expect.truthy(cursor.session, 'the captured modifier drag grabs')
+  f:update(cursor, { panel }, {})
+  f.native.captureKey('lgui', 'release')
+  f:update(cursor, { panel }, { buttons = { left = true } })
+  expect.equal(cursor.session, nil, 'after its captured release, a press goes through')
   f:close()
 end)
 
