@@ -51,7 +51,6 @@ impl ClockReference {
     }
 
     /// The `Instant` the reference was read at.
-    #[cfg(test)]
     pub(crate) const fn instant(&self) -> Instant {
         self.instant
     }
