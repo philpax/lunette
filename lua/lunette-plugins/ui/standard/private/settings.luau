@@ -1,12 +1,14 @@
 -- The Settings control a titled panel shows in its header: quick lock icons, a gear, and a popup with the panel's
--- bend, axis, and both locks, beside the sections that other plugins contribute. The control reads and writes one
--- Controller, so a native titlebar's Settings target the native panel and a toolkit panel's Settings target the panel
--- that holds the header. Each control registers with the openers, so another plugin can open its popup.
+-- bend, axis, and both locks, beside the sections that other plugins contribute. The control reads one Controller, so
+-- a native titlebar's Settings target the native panel and a toolkit panel's Settings target the panel that holds the
+-- header. The bend and axis change through manipulation sessions on the panel's target, which the bending edits run.
+-- Each control registers with the openers, so another plugin can open its popup.
 
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local schema = require '@lunette-plugin/schema'
+local bending = require './bending'
 local curvature = require './curvature'
 local icons = require './icons'
 local subject = require './subject'
@@ -28,9 +30,6 @@ export type Lock = {
 
 export type Controller = {
   read bend: () -> uiHost.Bend,
-  -- The stored curve and axis, before any clamp, so an untouched popup restores exactly what it found.
-  read raw: (() -> { curve: number, axis: number })?,
-  read setCurve: (number, number?, boolean?) -> (),
   -- Whether the axis is offered, whether a bend away from the viewer is offered, and why the axis is not.
   read axis: boolean,
   read negative: boolean,
@@ -44,11 +43,8 @@ local function checked(value: unknown): Controller
   if type(controller) ~= 'table' then
     error('ui standard: a properties controller is a table, not a ' .. type(controller))
   end
-  if type(controller.bend) ~= 'function' or type(controller.setCurve) ~= 'function' then
-    error 'ui standard: a properties controller has bend and setCurve functions'
-  end
-  if controller.raw ~= nil and type(controller.raw) ~= 'function' then
-    error 'ui standard: a properties controller raw is a function when present'
+  if type(controller.bend) ~= 'function' then
+    error 'ui standard: a properties controller has a bend function'
   end
   for _, name in { 'axis', 'negative' } do
     if type(controller[name]) ~= 'boolean' then
@@ -115,10 +111,6 @@ end
 local function ownPanel(act: uiHost.Actions): Controller
   return {
     bend = act.bend,
-    raw = function(): { curve: number, axis: number }
-      return { curve = act.curve(), axis = act.curveAxis() }
-    end,
-    setCurve = act.setCurve,
     axis = true,
     negative = true,
     axisReason = nil,
@@ -151,7 +143,8 @@ function settings.control(
   state: { read [string]: any },
   act: uiHost.Actions,
   given: Controller?,
-  openers: Openers?
+  openers: Openers?,
+  bender: bending.Bending
 ): uiHost.Child
   if props.propertiesControl == false then
     return nil
@@ -183,23 +176,34 @@ function settings.control(
   local bendText = if type(state.bendText) == 'string' then state.bendText else curvature.format(bendValue)
   local axisText = if type(state.axisText) == 'string' then state.axisText else curvature.format(axisValue)
 
-  local function curveFor(degrees: number, axis: number): number
-    return curvature.curve(degrees, axis, bend.width, bend.height)
+  -- Why the bend and axis cannot change now: the panel cannot bend, or the transform lock is on.
+  local refusal = bender:refusal(edited)
+
+  local function curveFor(degrees: number, axis: number): vocabulary.Curvature
+    return { curve = curvature.curve(degrees, axis, bend.width, bend.height), axis = axis }
+  end
+
+  -- An edit that something other than the popup cancels has restored the panel, so the readings follow it again.
+  local function restored(): ()
+    act.setState { bendText = false, axisText = false, bendInvalid = false, axisInvalid = false }
   end
 
   local function preview(degrees: number, axis: number): ()
-    controller.setCurve(curveFor(degrees, axis), axis, false)
+    if edited then
+      bender:preview(edited, curveFor(degrees, axis), restored)
+    end
   end
 
-  local function commit(degrees: number, axis: number): ()
-    controller.setCurve(curveFor(degrees, axis), axis, true)
+  -- A dial's release commits its drag as motion, and an entry commits its typed value as an exact state.
+  local function commit(degrees: number, axis: number, kind: 'motion' | 'exact'): ()
+    if edited then
+      bender:commit(edited, curveFor(degrees, axis), kind)
+    end
     act.setState {
       bendText = curvature.format(degrees),
       axisText = curvature.format(curvature.wrapAxis(math.deg(axis))),
       bendInvalid = false,
       axisInvalid = false,
-      committedCurve = curveFor(degrees, axis),
-      committedAxis = axis,
     }
   end
 
@@ -208,10 +212,7 @@ function settings.control(
     if current.settingsOpen then
       return {}
     end
-    local bent = controller.bend()
-    local values = curvature.read(bent)
-    local read = controller.raw
-    local committed = if read then read() else { curve = bent.curve, axis = bent.axis }
+    local values = curvature.read(controller.bend())
     return {
       settingsOpen = true,
       seeded = true,
@@ -221,8 +222,6 @@ function settings.control(
       axisText = curvature.format(values.axis),
       bendInvalid = false,
       axisInvalid = false,
-      committedCurve = committed.curve,
-      committedAxis = committed.axis,
     }
   end
 
@@ -247,11 +246,10 @@ function settings.control(
     })
   end
 
+  -- Closing cancels a live dial drag, which restores the curvature at its start.
   local function close(): ()
     act.setState { settingsOpen = false }
-    local curve = if type(state.committedCurve) == 'number' then state.committedCurve else bend.curve
-    local axis = if type(state.committedAxis) == 'number' then state.committedAxis else bend.axis
-    controller.setCurve(curve, axis, false)
+    bender:cancel(edited)
   end
 
   local function toggle(): ()
@@ -364,7 +362,7 @@ function settings.control(
       return
     end
     local clamped = math.clamp(value, minimum, bendLimit)
-    commit(clamped, axisRadians)
+    commit(clamped, axisRadians, 'exact')
     act.setState { bendText = curvature.format(clamped) }
   end
 
@@ -379,7 +377,7 @@ function settings.control(
       return
     end
     local axis = math.rad(curvature.wrapAxis(value))
-    commit(bendValue, axis)
+    commit(bendValue, axis, 'exact')
   end
 
   local popup = if state.settingsOpen
@@ -406,8 +404,8 @@ function settings.control(
               bendValue,
               bendText,
               state.bendInvalid == true,
-              false,
-              nil,
+              refusal ~= nil,
+              refusal,
               0,
               bendLimit,
               controller.negative,
@@ -416,7 +414,7 @@ function settings.control(
                 preview(value, axisRadians)
               end,
               function(value: number)
-                commit(value, axisRadians)
+                commit(value, axisRadians, 'motion')
               end,
               bendEntry,
               bendSubmit
@@ -427,8 +425,8 @@ function settings.control(
               axisValue,
               axisText,
               state.axisInvalid == true,
-              not controller.axis,
-              controller.axisReason,
+              refusal ~= nil or not controller.axis,
+              refusal or controller.axisReason,
               0,
               curvature.MAX_AXIS,
               controller.axis,
@@ -437,14 +435,20 @@ function settings.control(
                 preview(bendValue, math.rad(value))
               end,
               function(value: number)
-                commit(bendValue, math.rad(curvature.wrapAxis(value)))
+                commit(bendValue, math.rad(curvature.wrapAxis(value)), 'motion')
               end,
               axisEntry,
               axisSubmit
             ),
-            -- A disabled axis states its reason in place, not only in the hover tooltip.
-            if not controller.axis
-              then text(controller.axisReason or 'The axis is unavailable.', 'caption', 'axis-reason', 'muted')
+            -- A disabled control states its reason in place, not only in the hover tooltip.
+            if refusal
+              then text(refusal, 'caption', 'curvature-reason', 'muted')
+              elseif not controller.axis then text(
+                controller.axisReason or 'The axis is unavailable.',
+                'caption',
+                'axis-reason',
+                'muted'
+              )
               else nil,
             element('lunette/separator', {}),
             element('lunette/toggle', {

@@ -6,6 +6,7 @@ local schema = require '@lunette-plugin/schema'
 local tokens = require './tokens'
 local shapes = require './props'
 local settings = require './settings'
+local bending = require './bending'
 local contextMenu = require './context-menu'
 
 local optional = schema.optional
@@ -25,7 +26,8 @@ function structure.register(
   service: uiHost.Service,
   owner: any,
   menus: contextMenu.Menus,
-  openers: settings.Openers
+  openers: settings.Openers,
+  bender: bending.Bending
 ): { [string]: uiHost.Constructor }
   local constructors: { [string]: uiHost.Constructor } = {}
 
@@ -107,7 +109,7 @@ function structure.register(
       if menuControl then
         actions[#actions + 1] = menuControl :: uiHost.Element
       end
-      local control = settings.control(props, state, act, props.properties, openers)
+      local control = settings.control(props, state, act, props.properties, openers, bender)
       if control then
         actions[#actions + 1] = control :: uiHost.Element
       end

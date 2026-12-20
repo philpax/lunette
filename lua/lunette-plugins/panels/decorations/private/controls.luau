@@ -24,9 +24,6 @@ export type Bend = {
 
 export type Properties = {
   read bend: () -> Bend,
-  -- The stored curve and axis, before any clamp, so an untouched Settings popup restores exactly what it found.
-  read raw: (() -> { curve: number, axis: number })?,
-  read setCurve: (number, number?, boolean?) -> (),
   read axis: boolean,
   read negative: boolean,
   read axisReason: string?,
@@ -92,14 +89,6 @@ function controls.options(context: plugin.Context, panel: panels.Panel, refusal:
         width = width,
         height = height,
       }
-    end,
-    raw = function(): { curve: number, axis: number }
-      return { curve = panel.curve, axis = panel.curveAxis }
-    end,
-    setCurve = function(curve: number, axis: number?, commit: boolean?): ()
-      if context:active() and not panel.dead and not panel.source.dead then
-        panel:setCurve(curve, axis, commit == true)
-      end
     end,
     axis = true,
     negative = true,

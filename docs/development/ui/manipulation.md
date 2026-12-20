@@ -163,7 +163,7 @@ The inspector is a Transform section in the panel Settings popup, contributed th
 - Scale as a size in metres and a scale factor.
 - Content size in logical pixels or layout units, and the pixel density per logical pixel, where the target has content.
 
-Curvature is edited through the Settings popup's existing curvature controls, which sit beside the Transform section. The Transform section does not duplicate them.
+Curvature is edited through the Settings popup's existing curvature controls, which sit beside the Transform section. The Transform section does not duplicate them. The curvature controls edit through sessions as the inspector does: a dial drag proposes motion and its release commits it, a typed value is an exact proposal, and the controls are disabled under the transform lock.
 
 Coordinates in the workspace frame stay meaningful when the user reclines, because the frame reclines with them. Yaw, pitch, and roll lose a degree of freedom at a pitch of 90 degrees, which a panel lying flat like a table reaches. The inspector accepts that limitation because the alternatives, such as quaternion fields, are not editable by hand. An inspector with other coordinates, such as spherical coordinates around the user or coordinates relative to a layout, is a separate plugin or section.
 

@@ -6,9 +6,11 @@ local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
+local interaction = require '@lunette-contracts/interaction'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local structure = require '@self/private/structure'
 local settings = require '@self/private/settings'
+local bending = require '@self/private/bending'
 local display = require '@self/private/display'
 local actions = require '@self/private/actions'
 local choices = require '@self/private/choices'
@@ -40,6 +42,8 @@ local function build(context: plugin.Context): uiComponents.Service
     return if current then current.service else nil
   end
   local openers = settings.openers()
+  -- The Settings popup bends a panel through the interaction service's sessions while one runs.
+  local bender = bending.new(plugin.connectOptional(context, 'ui-standard/interaction', interaction.capability))
   local published: { [string]: any } = {}
   local function add(registered: { [string]: uiHost.Constructor }): ()
     for name, constructor in registered do
@@ -48,7 +52,7 @@ local function build(context: plugin.Context): uiComponents.Service
     end
   end
   add(display.register(host, context))
-  add(structure.register(host, context, menus, openers))
+  add(structure.register(host, context, menus, openers, bender))
   for _, family in { actions, choices, values, collections, overlays, fields, markdown, scrollView } do
     add(family.register(host, context))
   end
