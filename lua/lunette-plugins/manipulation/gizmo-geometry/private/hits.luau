@@ -7,8 +7,8 @@ type Handle = layout.Handle
 type Placement = layout.Placement
 type Shape = layout.Shape
 
--- A ray within this of parallel to a track meets it too far away to follow.
-hits.PARALLEL = 1e-3
+-- A ray within this of parallel to a plane meets it too far away to hit.
+local PARALLEL = 1e-3
 
 -- The distance along a ray with a unit direction to its point nearest the segment from `a` to `b`, never behind the
 -- origin, and the distance between the ray and the segment there.
@@ -38,7 +38,7 @@ end
 -- or nil for a ray parallel to it or pointing away.
 function hits.onPlane(origin: vector, direction: vector, point: vector, normal: vector): number?
   local facingNormal = vector.dot(direction, normal)
-  if math.abs(facingNormal) < hits.PARALLEL then
+  if math.abs(facingNormal) < PARALLEL then
     return nil
   end
   local distance = vector.dot(point - origin, normal) / facingNormal
@@ -135,12 +135,14 @@ end
 
 -- The handle that a ray with a unit direction meets nearest its origin, and the distance to it, or nil. A ring is met
 -- only where the ray meets no other handle, because the rings are the largest handles and cross in front of the
--- arrow that points at the viewer.
+-- arrow that points at the viewer. A muted handle takes no hit.
 function hits.hit(placement: Placement, origin: vector, direction: vector): (Handle?, number?)
   local found: Handle?, nearest: number? = nil, nil
   local ring: Handle?, ringNearest: number? = nil, nil
   for _, which in layout.HANDLES do
-    local distance = rayHit(layout.shape(placement, which), origin, direction)
+    local distance = if layout.muted(placement, which)
+      then nil
+      else rayHit(layout.shape(placement, which), origin, direction)
     if distance == nil then
       continue
     elseif which.kind == 'turn' then
@@ -180,10 +182,10 @@ function hits.apartFrom(shape: Shape, point: vector): number
   return math.max(vector.magnitude(point - shape.centre) - shape.reach, 0)
 end
 
--- The first handle whose shape holds a point, such as a fingertip, or nil.
+-- The first handle whose shape holds a point, such as a fingertip, or nil. A muted handle takes no touch.
 function hits.touch(placement: Placement, point: vector): Handle?
   for _, which in layout.HANDLES do
-    if hits.apartFrom(layout.shape(placement, which), point) == 0 then
+    if not layout.muted(placement, which) and hits.apartFrom(layout.shape(placement, which), point) == 0 then
       return which
     end
   end

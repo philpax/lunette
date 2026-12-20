@@ -1,5 +1,6 @@
 -- Covers the gizmo's placement at a constant angular size in front of a flat panel and on the chord of a curved one,
--- the target's and the frame's axes, and the handle that a ray or a point meets.
+-- the target's and the frame's axes, the handle that a ray or a point meets, and the plane handles that the head sees
+-- edge on, which are muted.
 local testing = require '@testing'
 local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local expect = testing.expect
@@ -120,6 +121,23 @@ test('a point inside a handle touches it, and its distance from the track ends a
   local off = centreOf(arrow) + vector.create(0, 0.05, 0.02)
   expect.near(gizmo.offTrack(placement, handle('move', 1), off), math.sqrt(0.0029), 1e-6, 'off the arrow by its offset')
   expect.near(gizmo.offTrack(placement, handle('plane', 3), off), 0.02, 1e-6, 'off a plane by its height')
+end)
+
+test('a plane handle the head sees edge on is muted and takes no hit or touch', function()
+  local placement = place(flat(lovr.math.newMat4():translate(0, 0, -1)))
+  expect.truthy(gizmo.muted(placement, handle('plane', 1)), 'the upright plane handle through the head is muted')
+  expect.truthy(gizmo.muted(placement, handle('plane', 2)), 'and so is the level one')
+  expect.falsy(gizmo.muted(placement, handle('plane', 3)), 'but not the one that faces the head')
+  for _, which in gizmo.HANDLES do
+    if which.kind ~= 'plane' then
+      expect.falsy(gizmo.muted(placement, which), `nor the {which.kind} handle about {which.axis}`)
+    end
+  end
+  local square = gizmo.shape(placement, handle('plane', 1))
+  expect.truthy(aimed(placement, centreOf(square)) ~= handle('plane', 1), 'a ray at the muted handle does not meet it')
+  expect.truthy(gizmo.touch(placement, centreOf(square)) ~= handle('plane', 1), 'nor does a fingertip in it')
+  local unseen = gizmo.place(flat(lovr.math.newMat4():translate(0, 0, -1)), { angle = ANGLE, frameAxes = false })
+  expect.falsy(gizmo.muted(unseen, handle('plane', 1)), 'without a tracked head nothing is muted')
 end)
 
 return test

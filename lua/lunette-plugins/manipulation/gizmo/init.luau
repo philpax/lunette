@@ -130,17 +130,18 @@ local function init(context: plugin.Context, settings: Settings): ()
       control:commit()
       return
     end
-    local drag = entry.drag
     local origin, direction = toFrame(input.origin, input.direction)
-    local point = geometry.rayOn(drag.placement, drag.handle, origin, direction)
-    if point then
-      control:propose(geometry.propose(drag, point, pointer.tuning.resizeMinimum))
-    end
+    control:propose(geometry.follow(entry.drag, origin, direction, pointer.tuning.resizeMinimum))
   end
 
-  -- Presses a handle at a point on its track: the done handle clears the selection, and another handle starts a drag
-  -- whose session the pointer, or else the caller, drives.
-  local function press(gizmo: Gizmo, which: geometry.Handle, point: vector, pointer: Pointer?): Drag?
+  -- Presses a handle: the done handle clears the selection, and another handle starts the drag that `start` makes from
+  -- the placement and the target's state, whose session the pointer, or else the caller, drives.
+  local function press(
+    gizmo: Gizmo,
+    which: geometry.Handle,
+    pointer: Pointer?,
+    start: (geometry.Placement, interaction.TargetState) -> geometry.Drag?
+  ): Drag?
     local placement = gizmo.placement
     if which.kind == 'done' then
       selection:clear()
@@ -148,7 +149,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     elseif placement == nil then
       return nil
     end
-    local drag = geometry.begin(placement, which, gizmo.target:state(), point)
+    local drag = start(placement, gizmo.target:state())
     if drag == nil then
       return nil
     end
@@ -211,7 +212,14 @@ local function init(context: plugin.Context, settings: Settings): ()
       placement = nil :: geometry.Placement?,
       hovered = {},
       press = function(which: geometry.Handle, point: vector): touch.Drag?
-        return press(gizmo, which, point, nil)
+        return press(
+          gizmo,
+          which,
+          nil,
+          function(placement: geometry.Placement, state: interaction.TargetState): geometry.Drag?
+            return geometry.begin(placement, which, state, point)
+          end
+        )
       end,
     }
     return gizmo
@@ -284,10 +292,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       edge.consume()
-      local point = geometry.rayOn(placement, which, origin, direction)
-      if point or which.kind == 'done' then
-        press(gizmo, which, point or origin, pointer)
-      end
+      press(gizmo, which, pointer, function(placed: geometry.Placement, state: interaction.TargetState): geometry.Drag?
+        return geometry.aim(placed, which, state, origin, direction)
+      end)
     end,
   })
 

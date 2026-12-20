@@ -1,7 +1,7 @@
 -- Draws a gizmo's handles: each translation arrow, plane handle, and rotation ring in the colour of its axis, the scale
 -- handle in the theme's ink, and the done handle in the theme's success colour with a check mark. A handle that a
--- pointer hovers or that a drag holds is drawn lighter. Each ring is one torus. The caller has set the pass to the
--- workspace frame and saves and restores its state.
+-- pointer hovers or that a drag holds is drawn lighter, and a muted handle in the theme's muted colour. Each ring is
+-- one torus. The caller has set the pass to the workspace frame and saves and restores its state.
 local theme = require '@lunette-contracts/theme'
 local geometry = require '@lunette-plugins/manipulation/gizmo-geometry'
 
@@ -20,9 +20,15 @@ local CUBE = 0.8
 -- The segments around a ring and around its tube.
 local RING_SEGMENTS, TUBE_SEGMENTS = 48, 6
 
-local function colorOf(which: geometry.Handle, colors: theme.Colors, lit: boolean): (number, number, number, number)
-  local color: { read [number]: number } = if which.kind == 'scale'
-    then colors.ink
+local function colorOf(
+  which: geometry.Handle,
+  colors: theme.Colors,
+  lit: boolean,
+  muted: boolean
+): (number, number, number, number)
+  local color: { read [number]: number } = if muted
+    then colors.muted
+    elseif which.kind == 'scale' then colors.ink
     elseif which.kind == 'done' then colors.success
     else AXES[which.axis]
   local r, g, b, a = color[1], color[2], color[3], color[4] or 1
@@ -92,14 +98,14 @@ function drawing.draw(
   pass:setDepthWrite(false)
   for _, which in geometry.HANDLES do
     if which.kind == 'turn' then
-      pass:setColor(colorOf(which, colors, lit[which] == true))
+      pass:setColor(colorOf(which, colors, lit[which] == true, geometry.muted(placement, which)))
       drawShape(pass, placement, which, colors)
     end
   end
   pass:setDepthWrite(true)
   for _, which in geometry.HANDLES do
     if which.kind ~= 'turn' then
-      pass:setColor(colorOf(which, colors, lit[which] == true))
+      pass:setColor(colorOf(which, colors, lit[which] == true, geometry.muted(placement, which)))
       drawShape(pass, placement, which, colors)
     end
   end

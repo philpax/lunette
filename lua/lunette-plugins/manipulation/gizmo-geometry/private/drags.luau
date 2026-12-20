@@ -1,5 +1,7 @@
 -- A drag of a gizmo's handle: where a ray or a point falls on the handle's track, the proposal that the drag makes, and
--- the constraint that keeps its session on the handle's degree of freedom.
+-- the constraint that keeps its session on the handle's degree of freedom. A point, such as a fingertip, drags on the
+-- track itself. A ray drags on the track as its origin sees it, through the tracks of the facing library, so a track
+-- that points at a ray from the head maps the ray's travel instead of a degenerate intersection.
 local interaction = require '@lunette-contracts/interaction'
 local facing = require '@lunette-plugins/manipulation/facing'
 local layout = require './layout'
@@ -11,21 +13,27 @@ type Handle = layout.Handle
 type Placement = layout.Placement
 
 -- A drag of one handle, measured against the placement at its start, so the target's motion does not feed back into
--- it. `from` is where the drag started on the handle's track. A turn counts the angle it has turned through, so it
--- turns past half a turn.
+-- it. `from` is where the drag started on the handle's track. A drag that a ray drives has the `view` from the ray's
+-- origin at its start through the handles' centre, on whose plane a ring's drag measures the ray. A ring seen near
+-- edge on turns by the ray's travel along `tangent` on that plane instead. `reference` is a scale drag's distance from
+-- the centre along its line at the start. A turn counts the angle it has turned through about its axis, so it turns
+-- past half a turn.
 export type Drag = {
   read handle: Handle,
   read placement: Placement,
   read start: interaction.TargetState,
   read from: vector,
+  read view: facing.View?,
+  read tangent: vector?,
+  read reference: number,
   angle: number,
   turned: number,
 }
 
--- A ring seen more edge-on than this sine follows the point of the ray nearest the centre instead of the ring's plane.
-local EDGE_ON = 0.1
 -- A turn's point within this fraction of the size from the centre has no defined angle.
 local CENTRE = 0.05
+-- A ring's tangent that the eye sees shorter than this has no direction on the view plane.
+local SEEN = 0.1
 
 -- The unit direction of a handle's line: an arrow's axis, or the scale handle's diagonal.
 local function lineOf(placement: Placement, which: Handle): vector
@@ -33,19 +41,6 @@ local function lineOf(placement: Placement, which: Handle): vector
     return placement.axes[which.axis]
   end
   return vector.normalize(placement.axes[1] - placement.axes[2])
-end
-
--- The point of a line through `point` along the unit `along` nearest a ray with a unit direction, or nil for a ray
--- nearly parallel to the line.
-local function nearLine(origin: vector, direction: vector, point: vector, along: vector): vector?
-  local b = vector.dot(direction, along)
-  local denominator = 1 - b * b
-  if denominator < hits.PARALLEL then
-    return nil
-  end
-  local offset = origin - point
-  local t = (vector.dot(along, offset) - b * vector.dot(direction, offset)) / denominator
-  return point + along * t
 end
 
 -- The point of a turn's plane that a point stands for: the point projected into the plane.
@@ -71,28 +66,16 @@ function drags.pointOn(placement: Placement, which: Handle, point: vector): vect
   return nil
 end
 
--- Where a ray with a unit direction falls on a handle's track, as `pointOn` answers for a point, or nil where the ray
--- runs too nearly along the track to follow.
-function drags.rayOn(placement: Placement, which: Handle, origin: vector, direction: vector): vector?
-  local kind, centre = which.kind, placement.centre
+-- Where a ray with a unit direction falls on a handle's track as the view sees it: on an arrow's or the scale handle's
+-- line, in a plane handle's plane, or on the view plane for a ring.
+local function rayOn(placement: Placement, which: Handle, view: facing.View, origin: vector, direction: vector): vector
+  local kind = which.kind
   if kind == 'move' or kind == 'scale' then
-    return nearLine(origin, direction, centre, lineOf(placement, which))
+    return facing.rayOnLine(view, lineOf(placement, which), origin, direction)
   elseif kind == 'plane' then
-    local normal = placement.axes[which.axis]
-    local distance = hits.onPlane(origin, direction, centre, normal)
-    return if distance then origin + direction * distance else nil
-  elseif kind == 'turn' then
-    local axis = placement.axes[which.axis]
-    local distance = if math.abs(vector.dot(direction, axis)) >= EDGE_ON
-      then hits.onPlane(origin, direction, centre, axis)
-      else nil
-    -- A ring seen edge-on follows the point of the ray nearest the centre.
-    local point = if distance
-      then origin + direction * distance
-      else origin + direction * math.max(vector.dot(centre - origin, direction), 0)
-    return drags.pointOn(placement, which, point)
+    return facing.rayOnPlane(view, placement.axes[which.axis], origin, direction)
   end
-  return nil
+  return facing.rayOnView(view, origin, direction)
 end
 
 -- How far a point lies off a handle's track: from an arrow's or the scale handle's line, from a plane handle's plane,
@@ -119,19 +102,83 @@ local function angleOf(placement: Placement, which: Handle, point: vector): numb
   return math.atan2(vector.dot(offset, v), vector.dot(offset, u))
 end
 
+-- Whether a handle can drag a target with the state: the done handle does not drag, and a handle drags only a target
+-- whose state has what it changes.
+local function movable(which: Handle, start: interaction.TargetState): boolean
+  local kind = which.kind
+  return kind ~= 'done' and (kind ~= 'scale' or start.scale ~= nil) and (kind == 'scale' or start.pose ~= nil)
+end
+
 -- Starts a drag of a handle from a point on its track, with the target's state at the start. Answers nil for the done
 -- handle, which does not drag, and for a target whose state lacks what the handle changes.
 function drags.begin(placement: Placement, which: Handle, start: interaction.TargetState, from: vector): Drag?
-  local kind = which.kind
-  if kind == 'done' or (kind == 'scale' and start.scale == nil) or (kind ~= 'scale' and start.pose == nil) then
+  if not movable(which, start) then
     return nil
+  end
+  local kind = which.kind
+  return {
+    handle = which,
+    placement = placement,
+    start = start,
+    from = from,
+    reference = if kind == 'scale' then vector.dot(from - placement.centre, lineOf(placement, which)) else 0,
+    angle = if kind == 'turn' then angleOf(placement, which, from) else 0,
+    turned = 0,
+  }
+end
+
+-- The direction on the view plane in which a ray's travel turns a ring seen near edge on, which the eye sees as a
+-- segment across the centre. Of the two points of the ring behind the press, the one nearer the eye is the one the ray
+-- met, and its tangent in the sense of a positive turn, as the eye sees it, is the direction. Where that tangent
+-- points at the eye, the segment's direction, in the sense that the ring's nearest point moves, stands for it.
+local function edgeTangent(placement: Placement, which: Handle, view: facing.View, pressed: vector): vector
+  local axis = placement.axes[which.axis]
+  local radius = layout.RING_RADIUS * placement.size
+  local lateral = vector.normalize(vector.cross(axis, view.normal))
+  local nearest = vector.normalize(view.normal - axis * vector.dot(view.normal, axis))
+  local x = math.clamp(vector.dot(pressed - placement.centre, lateral), -radius, radius)
+  local met = lateral * x + nearest * math.sqrt(radius * radius - x * x)
+  local tangent = vector.cross(axis, met) / radius
+  local seen = tangent - view.normal * vector.dot(tangent, view.normal)
+  return if vector.magnitude(seen) < SEEN then lateral else vector.normalize(seen)
+end
+
+-- Starts a drag of a handle from a ray with a unit direction that pressed it, with the target's state at the start.
+-- The ray's origin is the eye whose view the drag measures later rays against. Answers nil as `begin` does, and for a
+-- ray whose origin lies at the handles' centre.
+function drags.aim(
+  placement: Placement,
+  which: Handle,
+  start: interaction.TargetState,
+  origin: vector,
+  direction: vector
+): Drag?
+  local view = facing.view(placement.centre, origin)
+  if view == nil or not movable(which, start) then
+    return nil
+  end
+  local kind = which.kind
+  local from = rayOn(placement, which, view, origin, direction)
+  local tangent: vector? = nil
+  local angle = 0
+  if kind == 'turn' then
+    if math.abs(vector.dot(placement.axes[which.axis], view.normal)) < math.sin(facing.ALIGNED) then
+      tangent = edgeTangent(placement, which, view, from)
+    else
+      angle = facing.viewAngle(view, from) or 0
+    end
   end
   return {
     handle = which,
     placement = placement,
     start = start,
     from = from,
-    angle = if kind == 'turn' then angleOf(placement, which, from) else 0,
+    view = view,
+    tangent = tangent,
+    -- A ray's point on a line seen end on is a depth, not a position, so the scale handle's travel counts from where
+    -- the handle stands.
+    reference = if kind == 'scale' then layout.BALL_DISTANCE * placement.size else 0,
+    angle = angle,
     turned = 0,
   }
 end
@@ -141,25 +188,21 @@ local function wrap(angle: number): number
   return (angle + math.pi) % (2 * math.pi) - math.pi
 end
 
--- The proposal that a drag makes at a point on its track, from the target's state at the start: an arrow moves the
--- target along its axis and a plane handle within its plane by the point's travel, a ring turns it about its axis
--- through its pivot by the angle the point turned, and the scale handle scales its width by the ratio of the point's
--- distance from the centre along its line, to no less than `least` metres.
-function drags.propose(drag: Drag, point: vector, least: number): interaction.TargetState
+-- The proposal that a drag makes from the target's state at the start, once its turn is counted: an arrow moves the
+-- target along its axis and a plane handle within its plane by the travel from where the drag started on the track, a
+-- ring turns it about its axis through its pivot by the angle the drag turned, and the scale handle scales its width
+-- by the ratio of its distance from the centre along its line, to no less than `least` metres.
+local function proposal(drag: Drag, point: vector, least: number): interaction.TargetState
   local which, placement, start = drag.handle, drag.placement, drag.start
   local kind = which.kind
   if kind == 'scale' then
-    local along = lineOf(placement, which)
-    local reference = vector.dot(drag.from - placement.centre, along)
-    local reached = vector.dot(point - placement.centre, along)
+    local reference = drag.reference
+    local reached = reference + vector.dot(point - drag.from, lineOf(placement, which))
     local width = start.scale :: number
     return { scale = if math.abs(reference) > 1e-9 then math.max(width * reached / reference, least) else width }
   end
   local pose = start.pose :: Mat4
   if kind == 'turn' then
-    local angle = angleOf(placement, which, point)
-    drag.turned += wrap(angle - drag.angle)
-    drag.angle = angle
     return { pose = facing.turn(pose, placement.axes[which.axis], drag.turned) }
   end
   local travel = point - drag.from
@@ -171,6 +214,38 @@ function drags.propose(drag: Drag, point: vector, least: number): interaction.Ta
     travel -= normal * vector.dot(travel, normal)
   end
   return { pose = facing.place(facing.position(pose) + travel, facing.orientation(pose), facing.scale(pose)) }
+end
+
+-- The proposal that a drag that a point drives makes at a point on its track. A ring turns by the angle the point
+-- turned about its axis in the ring's plane.
+function drags.propose(drag: Drag, point: vector, least: number): interaction.TargetState
+  if drag.handle.kind == 'turn' then
+    local angle = angleOf(drag.placement, drag.handle, point)
+    drag.turned += wrap(angle - drag.angle)
+    drag.angle = angle
+  end
+  return proposal(drag, point, least)
+end
+
+-- The proposal that a drag that a ray drives makes at a ray with a unit direction. A ring that faces the eye turns by
+-- the angle that the ray swept about the centre as the eye sees it, signed by whether the ring's axis points towards
+-- the eye, as in Blender, and a ring seen near edge on by the ray's travel along its tangent over its radius.
+function drags.follow(drag: Drag, origin: vector, direction: vector, least: number): interaction.TargetState
+  local view = assert(drag.view, 'gizmo: a ray follows only a drag that a ray started')
+  local placement, which = drag.placement, drag.handle
+  local point = rayOn(placement, which, view, origin, direction)
+  if which.kind == 'turn' then
+    local tangent = drag.tangent
+    if tangent then
+      local radius = layout.RING_RADIUS * placement.size
+      drag.turned = vector.dot(point - drag.from, tangent) / radius
+    elseif vector.magnitude(point - placement.centre) >= CENTRE * placement.size then
+      local angle = facing.viewAngle(view, point) or drag.angle
+      drag.turned += wrap(angle - drag.angle) * facing.sweep(view, placement.axes[which.axis])
+      drag.angle = angle
+    end
+  end
+  return proposal(drag, point, least)
 end
 
 -- The constraint that keeps a drag's session on its handle's degree of freedom, and declares what it leaves free, so

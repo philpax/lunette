@@ -28,15 +28,16 @@ type Control = interaction.SessionControl
 export type Config = config.Config
 export type Settings = config.Settings
 
--- The live keyboard manipulation: its control, its modal state, and the geometry that its operation and constraint
--- give. `first` is the cursor's ray at the first mouse update, which a constraint's track measures the mouse's travel
--- from, and `ray` the latest one. `drag` is the drag along the current track, begun at the first update after the
--- constraint changed. `buttons` holds the mouse buttons that the last update held, so a press is seen once. `amount`
--- is the amount of the latest proposal, which the readout shows.
+-- The live keyboard manipulation: its control, its modal state, the view from the head through the target at the
+-- start, and the geometry that its operation and constraint give. `first` is the cursor's ray at the first mouse
+-- update, which a constraint's track measures the mouse's travel from, and `ray` the latest one. `drag` is the drag
+-- along the current track, begun at the first update after the constraint changed. `buttons` holds the mouse buttons
+-- that the last update held, so a press is seen once. `amount` is the amount of the latest proposal, which the readout
+-- shows.
 type Modal = {
   control: Control,
   state: modal.State,
-  view: vector,
+  view: facing.View,
   geometry: motion.Geometry,
   first: motion.Ray?,
   ray: motion.Ray?,
@@ -155,18 +156,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     -- A constraint's track measures the travel from the cursor's ray at the start, as Blender does, so pressing an
     -- axis key keeps the part of the travel along that axis.
-    local from = if entry.drag
-      then nil
-      else motion.onTrack(entry.geometry, first) or motion.onTrack(entry.geometry, ray)
-    if from then
-      entry.drag = motion.begin(entry.geometry, from)
-    end
-    local drag = entry.drag
-    local point = motion.onTrack(entry.geometry, ray)
-    if drag and point then
-      local proposal, amount = motion.propose(entry.geometry, drag, point, entry.least)
-      propose(entry, proposal, 'motion', amount)
-    end
+    local drag = entry.drag or motion.begin(entry.geometry, motion.onTrack(entry.geometry, first))
+    entry.drag = drag
+    local proposal, amount = motion.propose(entry.geometry, drag, motion.onTrack(entry.geometry, ray), entry.least)
+    propose(entry, proposal, 'motion', amount)
   end
 
   local function reconstrain(entry: Modal): ()
@@ -277,11 +270,16 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local state = modal.new(mode)
     local pose = target:state().pose
+    if pose == nil then
+      return
+    end
+    -- Without a tracked head, or with the head at the target, the target's front stands for the direction to the head.
+    local pivot = facing.position(pose)
     local eyes = head()
-    local view = if eyes and pose then eyes - facing.position(pose) else nil
-    if pose and (view == nil or vector.magnitude(view) < 1e-6) then
+    local view = if eyes then facing.view(pivot, eyes) else nil
+    if view == nil then
       local x, y, z = facing.orientation(pose):mul(0, 0, 1, 0)
-      view = vector.pack(x, y, z)
+      view = facing.view(pivot, pivot + vector.pack(x, y, z))
     end
     if view == nil then
       return
@@ -295,7 +293,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if control == nil then
       return
     end
-    local geometry = motion.geometry(mode, state.constraint, control.session.start, vector.normalize(view))
+    local geometry = motion.geometry(mode, state.constraint, control.session.start, view)
     if geometry == nil then
       control:cancel 'user'
       return
@@ -304,7 +302,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     current = {
       control = control,
       state = state,
-      view = vector.normalize(view),
+      view = view,
       geometry = geometry,
       least = if mouse then mouse.tuning.resizeMinimum else LEAST,
       amount = 0,

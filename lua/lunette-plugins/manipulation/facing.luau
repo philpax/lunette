@@ -1,9 +1,9 @@
 -- Facing and constraint geometry for manipulation mechanisms: the facing orientation, projections onto the axis, plane,
--- or rotation axis that a constraint keeps, yaw, pitch, and roll, and moves within a free subspace. Every function
--- takes poses, positions, and directions in one frame, which a mechanism chooses to be the workspace frame, and answers
--- new values that the caller owns. A direction such as `up` or an axis is a unit vector. The library reads no device,
--- caches nothing, and acquires no resources. docs/development/ui/manipulation.md#direct-grab specifies the facing
--- policy.
+-- or rotation axis that a constraint keeps, yaw, pitch, and roll, moves within a free subspace, and where a ray falls
+-- on the line, plane, or turn that a drag follows. Every function takes poses, positions, and directions in one frame,
+-- which a mechanism chooses to be the workspace frame, and answers new values that the caller owns. A direction such as
+-- `up` or an axis is a unit vector. The library reads no device, caches nothing, and acquires no resources.
+-- docs/development/ui/manipulation.md#direct-grab specifies the facing policy.
 local facing = {}
 
 -- The half-angle, in radians, of the cone around the up and down axes as seen from the head, within which facing has
@@ -179,6 +179,139 @@ function facing.without(basis: { read [number]: vector }, normal: vector): { vec
     end
   end
   return result
+end
+
+-- Tracks: where a ray falls on the line, plane, or turn that a drag follows, as the ray's origin, the eye, sees it.
+-- The mouse cursor's ray starts at the head, so the eye lies on every track that points at the viewer, such as the
+-- normal of a panel straight ahead or the horizontal plane through it, where an intersection degenerates. A track
+-- measures each ray against the view at the drag's start instead, and maps the ray's travel across the view where the
+-- eye sees the track end on or edge on.
+
+-- A line within this angle of the view direction is seen end on, and a plane within it of edge on is seen as a line.
+facing.ALIGNED = math.rad(15)
+
+-- A ray's point on a track lies no farther from the pivot than this many times the eye's distance from it, so a ray
+-- that runs nearly along a track does not throw the target kilometres away.
+local FAR = 4
+-- Travel across the view plane moves a track seen end on or edge on in depth at this gain. Travel on the view plane
+-- grows with the eye's distance for the same turn of the ray, so the depth gain is proportional to the distance.
+local DEPTH = 2
+local UP = vector.pack(0, 1, 0)
+
+-- The view of a drag from its eye at the start. The view plane passes through `pivot` and faces the eye along the
+-- unit `normal`, `up` is the workspace frame's up as the eye sees it, `right` completes them, and `distance` is the
+-- eye's distance from the pivot.
+export type View = {
+  read pivot: vector,
+  read normal: vector,
+  read up: vector,
+  read right: vector,
+  read distance: number,
+}
+
+-- The view of the pivot from the eye, or nil for an eye at the pivot.
+function facing.view(pivot: vector, eye: vector): View?
+  local toward = eye - pivot
+  local distance = vector.magnitude(toward)
+  if distance < NEAR then
+    return nil
+  end
+  local normal = toward / distance
+  local up = UP - normal * vector.dot(UP, normal)
+  if vector.magnitude(up) < 1e-3 then
+    -- An eye straight above or below the pivot sees the frame's up end on, so the frame's x gives the view a roll.
+    up = vector.cross(normal, vector.pack(1, 0, 0))
+  end
+  up = vector.normalize(up)
+  return table.freeze {
+    pivot = pivot,
+    normal = normal,
+    up = up,
+    right = vector.cross(up, normal),
+    distance = distance,
+  }
+end
+
+-- Where a ray meets the plane through `through` with the unit normal, or the plane's point that the ray heads towards
+-- far off where it runs along the plane or away from it, in either case no farther from `through` than `reach`.
+local function meet(origin: vector, direction: vector, through: vector, normal: vector, reach: number): vector
+  local height = vector.dot(origin - through, normal)
+  local rate = vector.dot(direction, normal)
+  local along = 2 * (reach + vector.magnitude(origin - through))
+  if height == 0 then
+    along = 0
+  elseif height * rate < 0 then
+    along = math.min(-height / rate, along)
+  end
+  local offset = origin + direction * along - through
+  offset -= normal * vector.dot(offset, normal)
+  local length = vector.magnitude(offset)
+  if length > reach then
+    offset *= reach / length
+  end
+  return through + offset
+end
+
+-- The point of the view plane that a ray falls on.
+function facing.rayOnView(view: View, origin: vector, direction: vector): vector
+  return meet(origin, direction, view.pivot, view.normal, FAR * view.distance)
+end
+
+-- The angle about the pivot of a point of the view plane, anticlockwise as the eye sees it, or nil at the pivot.
+function facing.viewAngle(view: View, point: vector): number?
+  local offset = point - view.pivot
+  local x, y = vector.dot(offset, view.right), vector.dot(offset, view.up)
+  if math.abs(x) < 1e-9 and math.abs(y) < 1e-9 then
+    return nil
+  end
+  return math.atan2(y, x)
+end
+
+-- The sign that turns an angle swept anticlockwise as the eye sees it into a turn about the unit axis, as in Blender:
+-- positive for an axis that points towards the eye or lies across the view, and negative for one that points away.
+function facing.sweep(view: View, axis: vector): number
+  return if vector.dot(axis, view.normal) >= 0 then 1 else -1
+end
+
+-- The point of the line through the pivot along the unit `along` that a ray falls on: the line's point nearest the
+-- ray. A line seen end on instead moves away from the eye by the ray's upward travel on the view plane.
+function facing.rayOnLine(view: View, along: vector, origin: vector, direction: vector): vector
+  local pivot = view.pivot
+  local reach = FAR * view.distance
+  local towards = vector.dot(along, view.normal)
+  if math.abs(towards) > math.cos(facing.ALIGNED) then
+    local rise = vector.dot(facing.rayOnView(view, origin, direction) - pivot, view.up)
+    return pivot + (if towards > 0 then -along else along) * (rise * DEPTH)
+  end
+  local b = vector.dot(direction, along)
+  local denominator = 1 - b * b
+  local offset = origin - pivot
+  local t = if denominator < 1e-9
+    then (if b > 0 then reach else -reach)
+    else (vector.dot(along, offset) - b * vector.dot(direction, offset)) / denominator
+  return pivot + along * math.clamp(t, -reach, reach)
+end
+
+-- The point of the plane through the pivot with the unit `normal` that a ray falls on: where the ray meets it. A
+-- plane seen edge on instead follows the ray's travel along the line it makes on the view plane, and moves away from
+-- the eye by the ray's upward travel across that line, or by its rightward travel where the line stands upright.
+function facing.rayOnPlane(view: View, normal: vector, origin: vector, direction: vector): vector
+  local pivot = view.pivot
+  if math.abs(vector.dot(normal, view.normal)) < math.sin(facing.ALIGNED) then
+    local offset = facing.rayOnView(view, origin, direction) - pivot
+    local lateral = vector.normalize(vector.cross(normal, view.normal))
+    local across = vector.cross(view.normal, lateral)
+    local rising = vector.dot(across, view.up)
+    if rising < -1e-6 or (rising <= 1e-6 and vector.dot(across, view.right) < 0) then
+      across = -across
+    end
+    local away = vector.cross(lateral, normal)
+    if vector.dot(away, view.normal) > 0 then
+      away = -away
+    end
+    return pivot + lateral * vector.dot(offset, lateral) + away * (vector.dot(offset, across) * DEPTH)
+  end
+  return meet(origin, direction, pivot, normal, FAR * view.distance)
 end
 
 return table.freeze(facing)

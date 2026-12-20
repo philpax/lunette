@@ -30,13 +30,15 @@ export type Options = {
 }
 
 -- `pivot` is the target's centre, which a turn and a scale keep. `centre` is where the handles stand, in front of the
--- target's surface. `axes` are the three unit axes of the handles, right-handed. `shapes` holds each handle's shape in
--- the order of `HANDLES`, so hit tests and drawing on one placement share them.
+-- target's surface. `axes` are the three unit axes of the handles, right-handed. `view` is the unit direction from the
+-- centre to the head, or nil without a tracked head. `shapes` holds each handle's shape in the order of `HANDLES`, so
+-- hit tests and drawing on one placement share them.
 export type Placement = {
   read pivot: vector,
   read centre: vector,
   read axes: { read [number]: vector },
   read size: number,
+  read view: vector?,
   read shapes: { read [number]: Shape },
 }
 
@@ -100,8 +102,11 @@ local SHAFT, HEAD, ARROW_REACH = 0.025, 0.07, 0.09
 local PLANE_OFFSET, PLANE_HALF = 0.34, 0.09
 -- A ring's radius, its drawn thickness, and how far from its circle a hit lands.
 local RING_RADIUS, RING_THICKNESS, RING_REACH = 1.25, 0.02, 0.07
+-- A drag reads a ring's radius, and below the scale handle's distance from the centre.
+layout.RING_RADIUS = RING_RADIUS
 -- The scale and done handles' distance from the centre along their diagonals, and their radius.
 local BALL_DISTANCE, BALL_RADIUS = 1.55, 0.1
+layout.BALL_DISTANCE = BALL_DISTANCE
 -- The nearest the head is measured from, so a gizmo at the head keeps a size.
 local NEAREST = 0.1
 
@@ -199,6 +204,7 @@ function layout.place(target: Target, options: Options): Placement
       else { column(pose, 1, 0, 0), column(pose, 0, 1, 0), normal }
   )
   local centre = base + normal * (size * LIFT)
+  local toward = if head then head - centre else nil
   local shapes: { Shape } = {}
   for index, which in layout.HANDLES do
     shapes[index] = table.freeze(shapeAt(centre, axes, size, which))
@@ -208,6 +214,7 @@ function layout.place(target: Target, options: Options): Placement
     centre = centre,
     axes = axes,
     size = size,
+    view = if toward and vector.magnitude(toward) > 1e-9 then vector.normalize(toward) else nil,
     shapes = table.freeze(shapes),
   }
 end
@@ -217,6 +224,16 @@ function layout.shape(placement: Placement, which: Handle): Shape
   local index = INDEX[which]
   assert(index, 'gizmo: a handle is one of the listed handles')
   return placement.shapes[index]
+end
+
+-- Whether the head sees a handle too nearly edge on to follow a ray on it: a plane handle whose plane lies within
+-- `facing.ALIGNED` of the direction to the head, which the head sees as a line. Such a handle draws muted and takes
+-- no hit or touch. An arrow seen end on and a ring seen edge on still follow a ray, as the drags state.
+function layout.muted(placement: Placement, which: Handle): boolean
+  local view = placement.view
+  return which.kind == 'plane'
+    and view ~= nil
+    and math.abs(vector.dot(placement.axes[which.axis], view)) < math.sin(facing.ALIGNED)
 end
 
 return table.freeze(layout)

@@ -63,18 +63,24 @@ test('a ring turns the panel about its axis through its centre, and the mouse dr
   local placement = env:placement(panel)
   local before = lovr.math.newMat4(panel.pose)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
-  local shape = geometry.shape(placement, handle('turn', 3)) :: any
-  local function on(angle: number): vector
-    return shape.centre + (shape.u * math.cos(angle) + shape.v * math.sin(angle)) * shape.radius
-  end
-  env:point(pointer, on(math.pi / 4), false)
-  env:point(pointer, on(math.pi / 4), true)
+  local shape = geometry.shape(placement, handle('turn', 3))
+  assert(shape.kind == 'ring', 'a ring')
+  local pressed = shape.centre + (shape.u + shape.v) * (shape.radius / math.sqrt(2))
+  -- The head sees the turned ring as an ellipse, and the mouse's drag measures the angle it sweeps about the centre on
+  -- the view plane, so the release lies a quarter turn on from the press there.
+  local view = assert(facing.view(placement.centre, vector.zero))
+  local seen = facing.rayOnView(view, vector.zero, vector.normalize(pressed))
+  local angle = assert(facing.viewAngle(view, seen)) + math.pi / 2
+  local released = view.pivot
+    + (view.right * math.cos(angle) + view.up * math.sin(angle)) * vector.magnitude(seen - view.pivot)
+  env:point(pointer, pressed, false)
+  env:point(pointer, pressed, true)
   local session = assert(pointer.session, 'the press on the ring starts a session')
   expect.truthy(session.keyRouting, 'a mouse drag holds key routing')
   expect.equal(#session.subspace.rotation, 1, 'its subspace turns about one axis')
   expect.equal(#session.subspace.translation, 0, 'and moves nowhere')
-  env:point(pointer, on(3 * math.pi / 4), true)
-  env:point(pointer, on(3 * math.pi / 4), false)
+  env:point(pointer, released, true)
+  env:point(pointer, released, false)
   near(facing.position(panel.pose), facing.position(before), 'the centre stays')
   expect.near(facing.twist(before, panel.pose, placement.axes[3]), math.pi / 2, 1e-4, 'the panel turns a quarter')
   local normal = vector.normalize(vector.pack(panel.pose:mul(0, 0, 1, 0)))
