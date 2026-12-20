@@ -147,9 +147,17 @@ impl Controller {
     }
 
     fn captured_event(&mut self, event: CapturedEvent, now: Instant, effects: &mut Vec<Effect>) {
-        // A source can report input it read just before a release; the
-        // releases capture synthesised already account for it.
+        // A source can report input it read just before a release. The
+        // releases capture synthesised already account for it in Lua, but the
+        // user let go of the key, which the stream the host receives never
+        // shows, so a later start would wait for that release forever.
         if self.state != CaptureState::Active {
+            if event.is_release() {
+                self.observed.apply(&event);
+                if self.state == CaptureState::Pending {
+                    self.try_grab(effects);
+                }
+            }
             return;
         }
         let tapped = self.tap(&event, Stream::Captured, now);
@@ -271,8 +279,9 @@ impl Controller {
                         .map(|event| Effect::Deliver(Delivery::Input(event))),
                 );
                 // The user still holds what capture took, and the host sees
-                // only its release, so a later start waits for it.
-                self.observed = std::mem::take(&mut self.captured);
+                // only its release, so a later start waits for it beside what
+                // a device that stayed with the host shows held.
+                self.observed.merge(std::mem::take(&mut self.captured));
                 effects.push(Effect::Inhibit(false));
             }
         }

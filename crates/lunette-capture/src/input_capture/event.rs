@@ -193,4 +193,9 @@ impl HeldInputs {
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
+
+    /// Adds everything `other` holds.
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
 }

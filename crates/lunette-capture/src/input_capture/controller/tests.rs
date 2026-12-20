@@ -393,6 +393,101 @@ fn captured_input_after_a_release_is_not_delivered() {
 }
 
 #[test]
+fn a_release_read_before_an_automatic_release_lets_capture_start_again() {
+    for report in [
+        HostReport::Locked,
+        HostReport::SessionInactive,
+        HostReport::Sleeping,
+    ] {
+        let mut harness = Harness::started(EVDEV);
+        harness.step(Input::Source(SourceReport::Captured(key(
+            A,
+            KeyAction::Press,
+        ))));
+        harness.step(Input::Host(report));
+
+        // The source read the release while the device was still grabbed, and
+        // the worker handled it after the release.
+        assert_eq!(
+            harness.step(Input::Source(SourceReport::Captured(key(
+                A,
+                KeyAction::Release
+            )))),
+            [],
+            "{report:?}"
+        );
+        assert_eq!(
+            harness.step(Input::Start),
+            [
+                changed(CaptureChange::Pending {
+                    source: SourceKind::Evdev
+                }),
+                Effect::Grab,
+            ],
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_late_captured_release_lets_a_pending_start_grab() {
+    let mut harness = Harness::started(EVDEV);
+    harness.step(Input::Source(SourceReport::Captured(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.advance(STALL_TIMEOUT);
+    harness.step(Input::Tick);
+    harness.step(Input::Frame(Presence::Visible));
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Pending {
+            source: SourceKind::Evdev
+        })]
+    );
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(key(
+            A,
+            KeyAction::Release
+        )))),
+        [Effect::Grab]
+    );
+}
+
+#[test]
+fn a_key_held_on_a_device_left_to_the_host_still_delays_the_next_start() {
+    const B: u16 = 48;
+    let mut harness = Harness::started(EVDEV);
+    // A device another process grabs keeps reporting observed input.
+    harness.step(Input::Source(SourceReport::Observed(key(
+        B,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Source(SourceReport::Captured(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Stop);
+    harness.step(Input::Start);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(key(
+            A,
+            KeyAction::Release
+        )))),
+        []
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(key(
+            B,
+            KeyAction::Release
+        )))),
+        [Effect::Grab]
+    );
+}
+
+#[test]
 fn a_stalled_frame_releases_capture_after_the_timeout() {
     let mut harness = Harness::started(EVDEV);
 
