@@ -92,7 +92,7 @@ This boundary precedes the next headset sync and is not guaranteed idle time. He
 |---|---|
 | `make check-format` | Nightly rustfmt and StyLua |
 | `make check-lua` | StyLua, the Lua tests, `make check-luau`, and `make check-bindings` |
-| `make check-bindings` | The generated [bindings reference](#bindings-reference); runs lunette headless |
+| `make check-bindings` | The generated [bindings reference](#bindings-reference); runs lunette headless; Python |
 | `make check-rust` | Clippy over the test and shipped feature sets, and the workspace tests, which include the two checks below |
 | `make check-definitions` | Generated artifacts |
 | `make check-luau` | Strict source checks, import boundaries, annotation syntax, and the checker tests |
@@ -125,7 +125,9 @@ make check-bindings
 
 `make bindings` runs lunette headless, with no audio, graphics, headset, or window, on the shipped desktop and the shipped `conf.luau` plus the development plugin `dev/plugins/bindings-reference`. The shipped `conf.luau` sets the capture toggle, so the reference lists the shipped toggle. The plugin reads the registered bindings through the bindings service's inspection and writes one Markdown file per plugin entry and an index into its save directory. It writes the index's list of contexts from the context descriptions that inspection reports, so the list follows the bindings contract. The native bindings, the capture toggle and the safe mode bindings, reach the same inspection through the native API under the pseudo-entry ids `native/capture` and `native/safe-mode`, so the reference lists them beside the plugin bindings, each in its own file. The run includes no other development plugin, so the reference lists only shipped bindings. The run has no input devices, so it sees a binding only because every plugin registers its bindings at activation, independent of runtime state such as the first mouse movement, as [Bindings](../../lua/lunette-contracts/docs/manipulation.md#bindings) requires.
 
-The Make target points `XDG_DATA_HOME` at a temporary directory, so the run writes nothing to the user's save directory, and it copies the output to `docs/users/bindings/`. `make check-bindings` regenerates into a temporary directory and fails on any difference from the checked-in reference; `make check-lua` and `make check` include it. A reference file written by hand uses the generator's exact format, because any difference fails the check.
+The Make target points `XDG_DATA_HOME` at a temporary directory, so the run writes nothing to the user's save directory, and it copies the output to `docs/users/bindings/`. `make check-bindings` regenerates into a temporary directory and fails on any difference from the checked-in reference, naming the first differing file and line; `make check-lua` and `make check` include it. A reference file written by hand uses the generator's exact format, because any difference fails the check. [`dev/tools/bindings_reference.py`](../../dev/tools/bindings_reference.py) assembles the run's configuration and compares the output, so both targets need Python, and the [plugin's README](../../dev/plugins/bindings-reference/README.md) describes the configuration and the format.
+
+The run fails, naming each plugin instance and its diagnostic, when any plugin instance other than the generator has not activated, so the reference never silently omits a plugin's bindings. A shipped plugin therefore activates without the audio, graphics, and headset modules: it reads a module that a headless session lacks only when it draws or updates, or treats the missing module as absent.
 
 ### Desktop benchmarks
 
