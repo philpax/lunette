@@ -7,7 +7,7 @@
 
 use std::{
     collections::VecDeque,
-    fmt,
+    fmt, io,
     sync::{
         Arc,
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
@@ -22,6 +22,7 @@ use tracing::{debug, info, warn};
 use crate::input_capture::{
     controller::{Controller, Effect, Input, SourceInfo},
     event::CapturedEvent,
+    inhibition::InhibitionThread,
     source::{CaptureSource, IdleInhibitor, Reporter, SourceError, SourceErrorKind, SourceReport},
     state::{Availability, CaptureChange, Delivery, HostReport, Presence, Toggle},
 };
@@ -123,7 +124,7 @@ impl CaptureHandle {
     pub fn spawn(config: WorkerConfig) -> std::io::Result<Self> {
         let sender = config.inbox.sender.clone();
         let availability = config.availability.clone();
-        let (worker, receiver, deliveries) = Worker::new(config);
+        let (worker, receiver, deliveries) = Worker::new(config)?;
         let thread = thread::Builder::new()
             .name("lunette-input-capture".to_owned())
             .spawn(move || worker.run(receiver))?;
@@ -202,30 +203,38 @@ impl fmt::Debug for CaptureHandle {
 pub(crate) struct Worker {
     controller: Controller,
     source: Option<Box<dyn CaptureSource>>,
-    inhibitor: Box<dyn IdleInhibitor>,
+    inhibition: InhibitionThread,
     clock: Box<dyn Clock>,
     deliveries: Arc<DeliveryQueue>,
 }
 
 impl Worker {
-    pub(crate) fn new(config: WorkerConfig) -> (Self, Receiver<Message>, Arc<DeliveryQueue>) {
+    /// The worker over `config`, with the idle inhibitor's thread started.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's error when the inhibitor's thread cannot be
+    /// created.
+    pub(crate) fn new(
+        config: WorkerConfig,
+    ) -> io::Result<(Self, Receiver<Message>, Arc<DeliveryQueue>)> {
         let info = config.source.as_ref().map(|source| SourceInfo {
             kind: source.kind(),
             activation: source.activation(),
         });
         let deliveries = Arc::new(DeliveryQueue::new(DELIVERY_CAPACITY));
         let now = config.clock.now();
-        (
+        Ok((
             Self {
                 controller: Controller::new(info, config.toggle, now),
                 source: config.source,
-                inhibitor: config.inhibitor,
+                inhibition: InhibitionThread::spawn(config.inhibitor)?,
                 clock: config.clock,
                 deliveries: Arc::clone(&deliveries),
             },
             config.inbox.receiver,
             deliveries,
-        )
+        ))
     }
 
     fn run(mut self, receiver: Receiver<Message>) {
@@ -274,14 +283,7 @@ impl Worker {
                             source.release();
                         }
                     }
-                    Effect::Inhibit(true) => {
-                        if let Err(error) = self.inhibitor.inhibit() {
-                            warn!(
-                                "{error}; the host may lock or blank its screens while capture is active"
-                            );
-                        }
-                    }
-                    Effect::Inhibit(false) => self.inhibitor.allow(),
+                    Effect::Inhibit(inhibit) => self.inhibition.set(inhibit),
                     Effect::Deliver(delivery) => {
                         if let Delivery::Changed(change) = &delivery {
                             log_change(change);
@@ -301,7 +303,7 @@ impl Worker {
         if let Some(source) = &mut self.source {
             source.release();
         }
-        self.inhibitor.allow();
+        self.inhibition.set(false);
     }
 }
 

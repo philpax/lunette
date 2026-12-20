@@ -74,7 +74,7 @@ The toggle is a tap of a single key. A tap counts only when that key is pressed 
 
 While capture is active, the native layer withholds the toggle key's press until the press can no longer become a tap. A tap therefore reaches neither Lua nor, through mirror passthrough, the host desktop. A press that becomes part of a chord, or that outlasts the tap duration, reaches Lua before the event that shows it, so the order of the user's input is kept. A held toggle key reaches Lua only with its first event after the press; the portal source reports no key repeat, so there the next other input or the key's release delivers it.
 
-The native layer refuses to start capture while the XR session is not visible, and it reports the refusal. While capture is active, the native layer inhibits the host's idle handling. The host sees no input from the captured devices, so it would otherwise treat the user as idle and lock or blank its screens, which would also darken the monitor mirrors.
+The native layer refuses to start capture while the XR session is not visible, and it reports the refusal. While capture is active, the native layer inhibits the host's idle handling. The host sees no input from the captured devices, so it would otherwise treat the user as idle and lock or blank its screens, which would also darken the monitor mirrors. The inhibition runs on a thread of its own, because a host service can take many seconds to answer, so the toggle, the watchdog, and every release keep working while it waits.
 
 The native layer also releases capture without a request from Lua:
 

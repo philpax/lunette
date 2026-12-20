@@ -27,6 +27,7 @@ mod hook_stream;
     expect(dead_code, reason = "only the Windows source watches its hooks")
 )]
 mod hook_watch;
+mod inhibition;
 mod source;
 mod state;
 mod tap;

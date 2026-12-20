@@ -191,8 +191,9 @@ impl Reporter {
 /// Keeps the host from treating the user as idle while capture withholds every
 /// input it would otherwise see.
 ///
-/// The worker thread calls both methods, so a Windows implementation's
-/// per-thread execution state stays on one thread.
+/// The worker runs the inhibitor on a thread of its own, which makes every
+/// call, so a call may wait on a host service without holding up capture, and
+/// a Windows implementation's per-thread execution state stays on one thread.
 pub trait IdleInhibitor: Send {
     /// # Errors
     ///

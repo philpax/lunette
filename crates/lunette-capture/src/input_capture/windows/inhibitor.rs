@@ -11,7 +11,8 @@ use crate::input_capture::source::{IdleInhibitor, InhibitError, InhibitErrorKind
 /// execution state.
 ///
 /// The state belongs to the thread that sets it, so both methods must run on
-/// one thread, which the capture worker guarantees.
+/// one thread, which the inhibitor thread the capture worker runs it on
+/// guarantees.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WindowsInhibitor;
 

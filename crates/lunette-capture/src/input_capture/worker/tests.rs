@@ -24,18 +24,25 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        let inhibitor = FakeInhibitor::default();
+        Self::with_inhibitor(inhibitor.clone(), Box::new(inhibitor))
+    }
+
+    /// A worker whose idle inhibitor is `inhibiting`, and `inhibitor` the
+    /// fake that records what it was asked, where the two differ.
+    fn with_inhibitor(inhibitor: FakeInhibitor, inhibiting: Box<dyn IdleInhibitor>) -> Self {
         let (_reporter, inbox) = channel();
         let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
         let clock = FakeClock::new();
-        let inhibitor = FakeInhibitor::default();
         let (worker, _receiver, deliveries) = Worker::new(WorkerConfig {
             inbox,
             source: Some(Box::new(source.clone())),
             availability: Availability::default(),
-            inhibitor: Box::new(inhibitor.clone()),
+            inhibitor: inhibiting,
             clock: Box::new(clock.clone()),
             toggle: Some(Toggle::new(KeyCode::RIGHT_CTRL)),
-        });
+        })
+        .expect("the worker");
         Self {
             worker,
             clock,
@@ -64,7 +71,7 @@ fn a_start_grabs_inhibits_idle_and_reports_the_change() {
     harness.worker.handle(Message::Start);
 
     assert!(harness.source.log().lock().grabbed);
-    assert!(harness.inhibitor.inhibiting());
+    harness.inhibitor.wait_until(true);
     assert_eq!(
         harness.changes(),
         [
@@ -89,7 +96,7 @@ fn a_stalled_frame_releases_under_paused_time() {
     harness.worker.step(Input::Tick);
 
     assert!(!harness.source.log().lock().grabbed);
-    assert!(!harness.inhibitor.inhibiting());
+    harness.inhibitor.wait_until(false);
     assert_eq!(
         harness.changes(),
         [CaptureChange::Ended {
@@ -194,7 +201,62 @@ fn shutdown_releases_the_devices() {
     harness.worker.handle(Message::Shutdown);
 
     assert!(!harness.source.log().lock().grabbed);
-    assert!(!harness.inhibitor.inhibiting());
+    harness.inhibitor.wait_until(false);
+}
+
+/// An inhibitor whose inhibit does not answer until the test lets it, as a
+/// host service that does not answer.
+struct Unanswered {
+    answer: mpsc::Receiver<()>,
+}
+
+impl IdleInhibitor for Unanswered {
+    fn inhibit(&mut self) -> Result<(), crate::input_capture::InhibitError> {
+        let _ = self.answer.recv();
+        Ok(())
+    }
+
+    fn allow(&mut self) {}
+}
+
+#[test]
+fn an_inhibitor_that_does_not_answer_holds_up_neither_a_start_nor_the_toggle() {
+    let (answer, waiting) = mpsc::channel();
+    let mut harness = Harness::with_inhibitor(
+        FakeInhibitor::default(),
+        Box::new(Unanswered { answer: waiting }),
+    );
+    harness.worker.handle(Message::Frame(Presence::Visible));
+    harness.worker.handle(Message::Start);
+    assert_eq!(
+        harness.changes().last(),
+        Some(&CaptureChange::Started {
+            source: SourceKind::Evdev
+        })
+    );
+
+    let now = harness.clock.now();
+    for action in [KeyAction::Press, KeyAction::Release] {
+        harness
+            .worker
+            .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
+                CapturedEvent::Key {
+                    key: KeyCode::RIGHT_CTRL,
+                    action,
+                },
+                now,
+            ))));
+    }
+    assert!(!harness.source.log().lock().grabbed);
+    assert_eq!(
+        harness.changes(),
+        [CaptureChange::Ended {
+            source: SourceKind::Evdev,
+            reason: EndReason::Toggle,
+            detail: None,
+        }]
+    );
+    drop(answer);
 }
 
 #[test]

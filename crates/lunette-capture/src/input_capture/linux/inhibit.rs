@@ -39,8 +39,9 @@ const APPLICATION: &str = "lunette";
 /// inhibitions.
 const REASON: &str = "Host input capture is active";
 
-/// How long one call may take. The capture worker makes the calls, so this
-/// bounds how long a service that does not answer holds up the worker.
+/// How long one call may take. The inhibitor's own thread makes the calls, so
+/// this bounds how long a service that does not answer delays the next
+/// inhibition or release, never capture itself.
 const CALL_TIMEOUT: Duration = Duration::from_secs(1);
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -69,7 +70,7 @@ const GNOME_NO_WINDOW: u32 = 0;
 /// saver, and the GNOME session manager.
 ///
 /// Constructing it opens no connection; the first [`IdleInhibitor::inhibit`]
-/// does, on the capture worker's thread.
+/// does, on the thread the capture worker runs the inhibitor on.
 pub struct DbusInhibitor {
     inhibitions: Inhibitions<DbusBuses>,
 }
