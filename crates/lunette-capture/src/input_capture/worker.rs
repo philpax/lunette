@@ -329,6 +329,12 @@ fn log_change(change: &CaptureChange) {
         CaptureChange::Refused { reason } => {
             info!(reason = reason.as_str(), "input capture refused to start");
         }
+        CaptureChange::Unchanged { state, .. } => {
+            debug!(
+                state = state.as_str(),
+                "input capture was already in the state a request asked for"
+            );
+        }
     }
 }
 

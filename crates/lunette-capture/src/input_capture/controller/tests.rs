@@ -184,6 +184,51 @@ fn the_portal_source_refuses_a_request_because_only_its_barrier_starts_capture()
 }
 
 #[test]
+fn a_start_while_pending_or_active_is_answered_unchanged() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.observed(key(A, KeyAction::Press));
+    harness.step(Input::Start);
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Unchanged {
+            state: CaptureState::Pending,
+            source: Some(SourceKind::Evdev),
+        })]
+    );
+
+    let mut harness = Harness::started(EVDEV);
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Unchanged {
+            state: CaptureState::Active,
+            source: Some(SourceKind::Evdev),
+        })]
+    );
+    assert_eq!(harness.controller.state(), CaptureState::Active);
+}
+
+#[test]
+fn a_stop_while_inactive_is_answered_unchanged() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    assert_eq!(
+        harness.step(Input::Stop),
+        [changed(CaptureChange::Unchanged {
+            state: CaptureState::Inactive,
+            source: Some(SourceKind::Evdev),
+        })]
+    );
+
+    let mut harness = Harness::presenting(None, Presence::Visible);
+    assert_eq!(
+        harness.step(Input::Stop),
+        [changed(CaptureChange::Unchanged {
+            state: CaptureState::Inactive,
+            source: None,
+        })]
+    );
+}
+
+#[test]
 fn a_start_waits_until_no_key_or_button_is_held() {
     let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
     harness.observed(key(A, KeyAction::Press));

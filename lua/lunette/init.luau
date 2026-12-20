@@ -758,15 +758,18 @@ export type ProcessOutputEvent = {
   text: string,
 }
 
--- Host input capture changes state or refuses a start, whether Lua asked, the
--- native toggle acted, or the native layer released capture on its own.
+-- Host input capture changes state, refuses a start, or answers a request that
+-- changes nothing, whether Lua asked, the native toggle acted, or the native
+-- layer released capture on its own.
 export type InputCaptureChangedEvent = {
   -- What happened: `pending` when a start waits until no key or button is held,
-  -- `started`, `ended`, or `refused`.
-  change: 'pending' | 'started' | 'ended' | 'refused',
+  -- `started`, `ended`, `refused`, or `unchanged` when a start finds capture
+  -- pending or active, or a stop finds it inactive.
+  change: 'pending' | 'started' | 'ended' | 'refused' | 'unchanged',
   -- The state capture is in now.
   state: 'inactive' | 'pending' | 'active',
-  -- The source, which a refusal does not name.
+  -- The source, which a refusal does not name, nor an unchanged answer on a
+  -- host without a source.
   source: ('evdev' | 'portal' | 'windows')?,
   -- Why capture ended or a start was refused. Every reason but `toggle` and
   -- `request` is an automatic release or a refusal.
@@ -1038,10 +1041,11 @@ export type Lunette = {
   -- button is held, and the native layer refuses it while the XR session is not
   -- visible, while no source is available, and with the portal source, which
   -- only the host pointer crossing its barrier starts.
-  -- `lunette.onInputCaptureChanged` reports the outcome.
+  -- `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged`
+  -- while a start waits or capture is active.
   read startInputCapture: () -> (),
   -- Asks host input capture to end. `lunette.onInputCaptureChanged` reports the
-  -- outcome.
+  -- outcome, which is `unchanged` while capture is inactive.
   read stopInputCapture: () -> (),
   -- The native bindings, the capture toggle that `conf.luau` sets and the safe
   -- mode bindings, for binding inspection under the pseudo-entry ids

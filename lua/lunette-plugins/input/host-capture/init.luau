@@ -125,6 +125,10 @@ local notices = plugin.consumer<<Empty, Empty>>({
         if not context:active() then
           return
         end
+        -- A request that changed nothing leaves the wait and the notifications as they are.
+        if event.change == 'unchanged' then
+          return
+        end
         if event.change == 'pending' then
           waiting = 0
           return

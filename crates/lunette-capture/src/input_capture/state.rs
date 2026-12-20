@@ -138,6 +138,14 @@ pub enum CaptureChange {
     Refused {
         reason: Refusal,
     },
+    /// A request found capture already in the state it asks for: a start
+    /// while a start waits or capture is active, or a stop while capture is
+    /// inactive.
+    Unchanged {
+        state: CaptureState,
+        /// The source, which a host without one cannot name.
+        source: Option<SourceKind>,
+    },
 }
 
 impl CaptureChange {
@@ -148,6 +156,7 @@ impl CaptureChange {
             Self::Pending { .. } => CaptureState::Pending,
             Self::Started { .. } => CaptureState::Active,
             Self::Ended { .. } | Self::Refused { .. } => CaptureState::Inactive,
+            Self::Unchanged { state, .. } => *state,
         }
     }
 }

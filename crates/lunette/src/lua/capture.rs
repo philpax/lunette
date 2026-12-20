@@ -309,6 +309,7 @@ impl ChangeName {
             CaptureChange::Started { .. } => "started",
             CaptureChange::Ended { .. } => "ended",
             CaptureChange::Refused { .. } => "refused",
+            CaptureChange::Unchanged { .. } => "unchanged",
         })
     }
 }
@@ -321,7 +322,7 @@ impl IntoLua for ChangeName {
 
 impl Typed for ChangeName {
     fn luau() -> Type {
-        Type::literals(&["pending", "started", "ended", "refused"])
+        Type::literals(&["pending", "started", "ended", "refused", "unchanged"])
     }
 }
 
@@ -334,7 +335,9 @@ impl ReasonName {
         match change {
             CaptureChange::Ended { reason, .. } => Some(Self(reason.as_str())),
             CaptureChange::Refused { reason } => Some(Self(reason.as_str())),
-            CaptureChange::Pending { .. } | CaptureChange::Started { .. } => None,
+            CaptureChange::Pending { .. }
+            | CaptureChange::Started { .. }
+            | CaptureChange::Unchanged { .. } => None,
         }
     }
 }
@@ -357,12 +360,18 @@ impl Typed for ReasonName {
     }
 }
 
-/// The source a change names, which a refusal does not.
+/// The source a change names, which a refusal does not, nor an unchanged
+/// answer on a host without a source.
 pub(crate) const fn change_source(change: &CaptureChange) -> Option<CaptureSourceName> {
     match change {
         CaptureChange::Pending { source }
         | CaptureChange::Started { source }
         | CaptureChange::Ended { source, .. } => Some(CaptureSourceName(*source)),
+        CaptureChange::Unchanged {
+            source: Some(source),
+            ..
+        } => Some(CaptureSourceName(*source)),
+        CaptureChange::Unchanged { source: None, .. } => None,
         CaptureChange::Refused { .. } => None,
     }
 }
@@ -373,6 +382,7 @@ pub(crate) fn change_detail(change: &CaptureChange) -> Option<String> {
         CaptureChange::Ended { detail, .. } => detail.clone(),
         CaptureChange::Pending { .. }
         | CaptureChange::Started { .. }
-        | CaptureChange::Refused { .. } => None,
+        | CaptureChange::Refused { .. }
+        | CaptureChange::Unchanged { .. } => None,
     }
 }

@@ -70,12 +70,12 @@ impl CaptureControl for CaptureHandle {
 }
 
 /// Capture with no worker, for tests that do not exercise capture. Every start
-/// is refused as unavailable.
+/// is refused as unavailable, and every stop answered unchanged.
 #[cfg(test)]
 #[derive(Debug)]
 pub struct NoCapture {
     availability: Availability,
-    refused: RefCell<Vec<Delivery>>,
+    answers: RefCell<Vec<Delivery>>,
 }
 
 #[cfg(test)]
@@ -87,7 +87,7 @@ impl NoCapture {
                 source: None,
                 unavailable,
             },
-            refused: RefCell::default(),
+            answers: RefCell::default(),
         }
     }
 }
@@ -99,21 +99,28 @@ impl CaptureControl for NoCapture {
     }
 
     fn request_start(&self) {
-        self.refused
+        self.answers
             .borrow_mut()
             .push(Delivery::Changed(CaptureChange::Refused {
                 reason: lunette_capture::input_capture::Refusal::Unavailable,
             }));
     }
 
-    fn request_stop(&self) {}
+    fn request_stop(&self) {
+        self.answers
+            .borrow_mut()
+            .push(Delivery::Changed(CaptureChange::Unchanged {
+                state: CaptureState::Inactive,
+                source: None,
+            }));
+    }
 
     fn set_toggle(&self, _toggle: Option<Toggle>) {}
 
     fn frame(&self, _presence: Presence) {}
 
     fn drain(&self) -> Vec<Delivery> {
-        std::mem::take(&mut self.refused.borrow_mut())
+        std::mem::take(&mut self.answers.borrow_mut())
     }
 }
 
@@ -255,6 +262,12 @@ impl CaptureSession {
                 true
             }
             CaptureChange::Refused { .. } => false,
+            CaptureChange::Unchanged { source, .. } => {
+                if let Some(source) = source {
+                    view.source = Some(*source);
+                }
+                false
+            }
         }
     }
 }

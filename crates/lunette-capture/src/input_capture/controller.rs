@@ -105,7 +105,7 @@ impl Controller {
             Input::Source(report) => self.source_report(report, &mut effects),
             Input::Host(report) => self.end(report.reason(), None, &mut effects),
             Input::Start => self.start(&mut effects),
-            Input::Stop => self.end(EndReason::Request, None, &mut effects),
+            Input::Stop => self.stop(&mut effects),
             Input::Frame(presence) => {
                 self.last_frame = now;
                 let previous = std::mem::replace(&mut self.presence, presence);
@@ -221,9 +221,11 @@ impl Controller {
         }
     }
 
+    /// Starts capture, or answers why it does not. Every answer is a
+    /// delivered change, because Lua waits for one.
     fn start(&mut self, effects: &mut Vec<Effect>) {
         if self.state != CaptureState::Inactive {
-            return;
+            return self.unchanged(effects);
         }
         let Some(source) = self.source else {
             return refuse(Refusal::Unavailable, effects);
@@ -239,6 +241,23 @@ impl Controller {
             source: source.kind,
         })));
         self.try_grab(effects);
+    }
+
+    /// Ends capture on a request, or answers that it is not running.
+    fn stop(&mut self, effects: &mut Vec<Effect>) {
+        if self.state == CaptureState::Inactive {
+            return self.unchanged(effects);
+        }
+        self.end(EndReason::Request, None, effects);
+    }
+
+    fn unchanged(&self, effects: &mut Vec<Effect>) {
+        effects.push(Effect::Deliver(Delivery::Changed(
+            CaptureChange::Unchanged {
+                state: self.state,
+                source: self.source.map(|source| source.kind),
+            },
+        )));
     }
 
     fn try_grab(&self, effects: &mut Vec<Effect>) {

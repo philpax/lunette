@@ -15,7 +15,7 @@ use std::{
 };
 
 use lunette_capture::input_capture::{
-    Availability, CaptureChange, CaptureHandle, Delivery, Presence, Refusal, Toggle,
+    Availability, CaptureChange, CaptureHandle, CaptureState, Delivery, Presence, Refusal, Toggle,
 };
 use tracing::warn;
 
@@ -36,8 +36,8 @@ pub type CaptureOpener = Box<dyn FnOnce(Option<Toggle>) -> io::Result<OpenedCapt
 /// Capture that opens on the first frame with a presence.
 pub struct LazyCapture {
     state: RefCell<State>,
-    /// Requests refused while nothing is open.
-    refused: RefCell<Vec<Delivery>>,
+    /// The answers to requests made while nothing is open.
+    answers: RefCell<Vec<Delivery>>,
 }
 
 enum State {
@@ -61,7 +61,7 @@ impl LazyCapture {
     pub fn new(opener: CaptureOpener, toggle: Option<Toggle>) -> Self {
         Self {
             state: RefCell::new(State::Closed { opener, toggle }),
-            refused: RefCell::default(),
+            answers: RefCell::default(),
         }
     }
 
@@ -107,7 +107,7 @@ impl LazyCapture {
     }
 
     fn refuse(&self) {
-        self.refused
+        self.answers
             .borrow_mut()
             .push(Delivery::Changed(CaptureChange::Refused {
                 reason: Refusal::Unavailable,
@@ -144,9 +144,19 @@ impl CaptureControl for LazyCapture {
         }
     }
 
+    /// Asks the worker to stop, or answers that nothing is capturing while
+    /// no worker runs.
     fn request_stop(&self) {
-        if let State::Open(opened) = &*self.state.borrow() {
-            opened.handle.request_stop();
+        match &*self.state.borrow() {
+            State::Open(opened) => opened.handle.request_stop(),
+            State::Closed { .. } | State::Opening { .. } | State::Failed => {
+                self.answers
+                    .borrow_mut()
+                    .push(Delivery::Changed(CaptureChange::Unchanged {
+                        state: CaptureState::Inactive,
+                        source: None,
+                    }));
+            }
         }
     }
 
@@ -171,7 +181,7 @@ impl CaptureControl for LazyCapture {
     }
 
     fn drain(&self) -> Vec<Delivery> {
-        let mut deliveries = std::mem::take(&mut *self.refused.borrow_mut());
+        let mut deliveries = std::mem::take(&mut *self.answers.borrow_mut());
         if let State::Open(opened) = &*self.state.borrow() {
             deliveries.extend(opened.handle.drain());
         }
