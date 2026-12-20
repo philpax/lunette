@@ -13,6 +13,18 @@ mod controller;
 mod event;
 #[cfg(any(test, feature = "test-fakes"))]
 pub mod fake;
+// The Windows source's pure core compiles everywhere, so its tests run on
+// every platform.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows source reads hook reports")
+)]
+mod hook_stream;
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows source watches its hooks")
+)]
+mod hook_watch;
 mod source;
 mod state;
 mod tap;
