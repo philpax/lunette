@@ -20,8 +20,8 @@ use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
     protocol::{
         Command, ContentType, ModifierState, OutputMode, OutputScale, OutputSnapshot, PixelBuffer,
-        PixelSize, RefreshRate, ResizeRequest, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop,
-        SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
+        PixelSize, RefreshRate, ResizeRequest, SeatCursor, SeatId, SeatSnapshot, SinkId, Snapshot,
+        SourceCrop, SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
     },
 };
 use lunette_lovr::raw::{lovrGraphicsIsInitialized, lovrGraphicsWait};
@@ -153,6 +153,9 @@ impl FrameDriver {
                     modifiers: ModifierState::default(),
                     clipboard_bridge: false,
                     drag: None,
+                    // Windows draws its one cursor on the host desktop, and
+                    // capture leaves it out, so lunette draws its own.
+                    cursor: SeatCursor::Default,
                 }],
                 outputs: vec![OutputSnapshot {
                     output: DEFAULT_OUTPUT,
@@ -415,6 +418,7 @@ impl FrameDriver {
                         modifiers: ModifierState::default(),
                         clipboard_bridge: false,
                         drag: None,
+                        cursor: SeatCursor::Default,
                     });
                     snapshot.generation = snapshot.generation.next();
                 }

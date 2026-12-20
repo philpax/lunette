@@ -278,6 +278,7 @@ impl Application {
     /// first content.
     pub(crate) fn remember_committed_size(&mut self, surface: &WlSurface, id: SurfaceId) {
         self.remember_drag_icon(surface);
+        self.remember_cursor_image(surface);
         let Some((size, source_crop)) = with_states(surface, committed_view) else {
             return;
         };
@@ -332,6 +333,7 @@ impl Application {
     /// Releases the state retained for a destroyed surface. Releasing its
     /// retained `wl_buffer` lets the client's dmabuf be collected.
     pub(crate) fn forget_surface(&mut self, surface: &WlSurface) {
+        self.forget_cursor_image(surface);
         let Some(id) = self.surfaces.forget(surface) else {
             return;
         };

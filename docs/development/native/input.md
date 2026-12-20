@@ -8,6 +8,8 @@ Lua owns scene geometry and converts XR poses to pixel-space hits. Rust receives
 
 Each Wayland seat has independent pointer, keyboard focus, and key state. Pointer motion does not take keyboard focus. The default seat lives with the compositor and cannot be destroyed. Other seats withdraw their globals and send leaves when destroyed. Multiple seats are native mechanism; Lua can choose to use one. Simulating several pointers over one seat cannot provide independent state.
 
+Each seat reports the cursor that the client under its pointer set: hidden, the compositor's own cursor, or a surface image with its hotspot. A seat returns to the compositor's cursor when its pointer enters another surface or leaves every surface, because a cursor belongs to the client that set it. Commits that offset the cursor surface move its hotspot, so the image moves while the pointer stays. A cursor surface without content, including a destroyed one, reports hidden, as a desktop shows nothing for it. The image's texture follows [texture lifetime](rendering.md#texture-import-and-lifetime), so Lua reads it each frame. Drawing the cursor is Lua policy.
+
 ### Seat lifetime
 
 Source reload holds plugin-created seats while the replacement loads. A named seat can be reclaimed once, preserving its identifier and bound Wayland objects. Handover cancels its drag, releases keys and buttons on their original clients, clears modifiers and focus, and installs the replacement layout. Unclaimed seats are destroyed even if loading fails.
@@ -36,7 +38,7 @@ A release goes to the sink that received its press, even after hover moves. This
 
 ## Windows
 
-The controller lasers retain separate Lunette seats for hovering and focus. A native click selects which seat can type into the foreground app. Windows supplies one physical pointer and keyboard, so whichever seat presses a mouse button first owns the drag until release. Captured mouse and keyboard input that reaches a native window goes through the same desktop injection and follows the same rules. While a window of an elevated application is in the foreground, Windows refuses that injection from a lunette process that is not elevated and withholds the physical input from its capture, as [host desktop](host-desktop.md#sources) describes. Native applications use the Windows clipboard through their ordinary shortcuts.
+The controller lasers retain separate Lunette seats for hovering and focus. A native click selects which seat can type into the foreground app. Windows draws its one cursor on the host desktop, and capture leaves it out, so a seat there always reports the compositor's own cursor. Windows supplies one physical pointer and keyboard, so whichever seat presses a mouse button first owns the drag until release. Captured mouse and keyboard input that reaches a native window goes through the same desktop injection and follows the same rules. While a window of an elevated application is in the foreground, Windows refuses that injection from a lunette process that is not elevated and withholds the physical input from its capture, as [host desktop](host-desktop.md#sources) describes. Native applications use the Windows clipboard through their ordinary shortcuts.
 
 ## XR backend
 

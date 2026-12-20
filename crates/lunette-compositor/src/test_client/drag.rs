@@ -124,20 +124,6 @@ impl TestClient {
         DragSource { source, icon }
     }
 
-    /// Moves a drag icon relative to the pointer with `wl_surface.offset` and
-    /// commits the move.
-    pub fn offset_icon(
-        &mut self,
-        compositor: &mut TestCompositor,
-        icon: &WlSurface,
-        x: i32,
-        y: i32,
-    ) {
-        icon.offset(x, y);
-        icon.commit();
-        self.settle_quiet(compositor);
-    }
-
     /// Accepts `mime` from the current drag offer and chooses to copy it, which
     /// lets a drop over this client complete.
     ///

@@ -90,7 +90,7 @@ use crate::{
         ContentType, Event, ImportedBuffer, OutputId, PixelSize, ProcessId, SurfaceId,
     },
     satellite::Satellite,
-    seat::{self, SeatRegistry},
+    seat::SeatRegistry,
     selection::{HostOffer, SelectionBridge, SelectionKind},
     spawn::{AdoptedIds, DisplayEnvironment, ProcessInspector, ProcessSpawner},
     surface::{
@@ -506,7 +506,7 @@ impl SeatHandler for Application {
     }
 
     fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
-        seat::set_cursor_image(seat, image);
+        self.set_cursor_image(seat, image);
     }
 }
 

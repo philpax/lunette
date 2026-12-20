@@ -8,6 +8,8 @@ The crate hard-vendors WayVR's backend because that backend is coupled to WayVR'
 
 `Application::new` in `src/wayvr/mod.rs` owns the advertised globals. Viewports and fractional scale affect surface geometry; content-type hints reach Lua without native policy. Explicit synchronization is [unsupported](rendering.md#synchronisation).
 
+The compositor does not advertise `wp_cursor_shape_manager_v1`. Lunette has no cursor theme to draw a named shape from, and a client without the protocol draws each shape from its own theme into a cursor surface, which Lua draws. A seat therefore reports a client's cursor as hidden, as the compositor's own cursor, or as a surface image, as [Seats](input.md#seats) describes.
+
 ## Outputs
 
 Outputs are virtual monitors assigned per process before clients dispatch their first registry requests. Filtering gives a panel its own scale and refresh without exposing unrelated outputs. Live reassignment is unsupported because it requires withdrawing and recreating globals.

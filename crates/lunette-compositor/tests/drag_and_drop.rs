@@ -323,10 +323,10 @@ fn the_snapshot_reports_a_drag_and_its_icon_on_the_seat_that_carries_it() {
     let surface = drag.icon.clone().expect("the drag has an icon");
     fixture
         .source
-        .offset_icon(&mut fixture.compositor, &surface, -4, -6);
+        .offset_surface(&mut fixture.compositor, &surface, -4, -6);
     fixture
         .source
-        .offset_icon(&mut fixture.compositor, &surface, 1, 1);
+        .offset_surface(&mut fixture.compositor, &surface, 1, 1);
     let offset = |seats: &[SeatSnapshot]| {
         seat_of(seats, DEFAULT_SEAT)
             .drag

@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use lunette_compositor::{
     config::DEFAULT_SEAT,
-    protocol::{Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatSnapshot},
+    protocol::{
+        Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatCursor, SeatSnapshot,
+    },
 };
 use pretty_assertions::assert_eq;
 #[cfg(target_os = "linux")]
@@ -56,6 +58,7 @@ pub(super) fn seat(raw: u64, name: &str, _layout: &str) -> SeatSnapshot {
         // starts with; a test that needs another constructs it with `seat`.
         clipboard_bridge: raw == 1,
         drag: None,
+        cursor: SeatCursor::Default,
     }
 }
 

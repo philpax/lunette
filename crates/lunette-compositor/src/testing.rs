@@ -30,7 +30,6 @@ use std::{
 use slotmap::DenseSlotMap;
 use smithay::{
     backend::allocator::{Buffer, Fourcc, Modifier, dmabuf::Dmabuf},
-    input::pointer::CursorImageStatus,
     reexports::{calloop, wayland_server::Client},
 };
 
@@ -39,8 +38,7 @@ use crate::{
     config::CompositorConfig,
     protocol::{
         Command, Event, ImageHandle, ImportedImage, OutputId, Pid, PixelSize, ProcessInstance,
-        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, SeatId, Snapshot,
-        Stream,
+        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, Snapshot, Stream,
     },
     spawn::{
         AUTH_VARIABLE, AdoptedIds, ChildProcess, Liveness, ProcessInspector, ProcessSpawner,
@@ -301,22 +299,6 @@ impl TestCompositor {
         self.proc.clone()
     }
 
-    /// Returns cursor state from the compositor because a client cannot observe
-    /// another seat's cursor state.
-    #[must_use]
-    pub fn cursor_image(&self, seat: SeatId) -> Option<CursorImage> {
-        self.data
-            .state
-            .seats
-            .get(seat)
-            .map(|entry| crate::seat::cursor_image(entry.seat()))
-            .map(|status| match status {
-                CursorImageStatus::Hidden => CursorImage::Hidden,
-                CursorImageStatus::Named(_) => CursorImage::Named,
-                CursorImageStatus::Surface(_) => CursorImage::Surface,
-            })
-    }
-
     /// Makes the next client this process connects attributable to the spawn at
     /// `index`. A socket-pair peer reports the test process's pid, which the
     /// fake child does not have, so attribution falls back to the spawn's
@@ -351,13 +333,6 @@ impl Default for TestCompositor {
     fn default() -> Self {
         Self::new()
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CursorImage {
-    Hidden,
-    Named,
-    Surface,
 }
 
 /// Records importer requests and injected failures.

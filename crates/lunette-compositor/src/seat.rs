@@ -1,9 +1,9 @@
 //! A `wl_seat` exposes one pointer and one keyboard. Each simultaneous cursor
 //! needs its own seat, and [`SeatRegistry`] keys per-seat state by [`SeatId`].
 //!
-//! `SeatHandler` callbacks receive a [`Seat`] but no [`SeatId`]. State used by
-//! those callbacks is stored in `Seat::user_data`; state addressed by
-//! [`SeatId`] is stored in [`SeatEntry`].
+//! `SeatHandler` callbacks receive a [`Seat`] but no [`SeatId`], so they map
+//! the seat back with [`SeatRegistry::id_of`]. Per-seat state is stored in
+//! [`SeatEntry`].
 //!
 //! Pointer hover and keyboard focus are independent. Callers choose focus,
 //! while this module stores hover state for each seat.
@@ -14,18 +14,19 @@
 //! The construction of each seat follows `WvrServerState::new` in WayVR's
 //! `backend/wayvr/mod.rs`; `PROVENANCE.md` records it.
 
-use std::{cell::RefCell, error::Error, fmt, sync::Arc};
+use std::{error::Error, fmt, sync::Arc};
 
 use smithay::{
     input::{
         Seat, SeatState,
         keyboard::{KeyboardHandle, ModifiersState, SerializedMods, XkbConfig},
-        pointer::{CursorImageStatus, PointerHandle},
+        pointer::PointerHandle,
     },
     reexports::wayland_server::DisplayHandle,
 };
 
 use crate::{
+    cursor::CursorRequest,
     drag::ActiveDrag,
     keymap::{self, Keymap, KeymapError},
     protocol::{
@@ -110,7 +111,6 @@ impl SeatRegistry {
                     message: error.to_string(),
                 },
             })?;
-        seat.user_data().insert_if_missing(CursorImage::default);
 
         self.seats.push(SeatEntry {
             id,
@@ -123,6 +123,7 @@ impl SeatRegistry {
             mouse: None,
             pressed: Vec::new(),
             drag: None,
+            cursor: CursorRequest::default(),
         });
         self.seats
             .last()
@@ -143,6 +144,7 @@ impl SeatRegistry {
                 modifiers: held(entry.seat_keyboard.modifier_state()),
                 clipboard_bridge: bridge == Some(entry.id),
                 drag: entry.drag.as_ref().map(ActiveDrag::snapshot),
+                cursor: entry.cursor.snapshot(),
             })
             .collect()
     }
@@ -241,6 +243,8 @@ pub(crate) struct SeatEntry {
     pressed: Vec<(PointerButton, WindowId)>,
     /// The drag this seat's pointer carries.
     drag: Option<ActiveDrag>,
+    /// The cursor the client under this seat's pointer requested.
+    cursor: CursorRequest,
 }
 
 impl SeatEntry {
@@ -330,6 +334,18 @@ impl SeatEntry {
     pub(crate) const fn set_drag(&mut self, drag: Option<ActiveDrag>) -> Option<ActiveDrag> {
         std::mem::replace(&mut self.drag, drag)
     }
+
+    pub(crate) const fn cursor(&self) -> &CursorRequest {
+        &self.cursor
+    }
+
+    pub(crate) const fn cursor_mut(&mut self) -> &mut CursorRequest {
+        &mut self.cursor
+    }
+
+    pub(crate) fn set_cursor(&mut self, cursor: CursorRequest) {
+        self.cursor = cursor;
+    }
 }
 
 impl fmt::Debug for SeatEntry {
@@ -341,6 +357,7 @@ impl fmt::Debug for SeatEntry {
             .field("mouse", &self.mouse)
             .field("pressed", &self.pressed)
             .field("drag", &self.drag)
+            .field("cursor", &self.cursor)
             .finish()
     }
 }
@@ -350,47 +367,6 @@ impl fmt::Debug for SeatEntry {
 pub(crate) struct MouseState {
     pub(crate) hovered: WindowId,
     pub(crate) position: PixelPoint,
-}
-
-/// Stores the cursor image requested by a seat's focused client.
-///
-/// The handler receives no [`SeatId`], so the state is stored in that seat's
-/// user-data map.
-pub(crate) fn set_cursor_image(seat: &Seat<Application>, image: CursorImageStatus) {
-    seat.user_data().insert_if_missing(CursorImage::default);
-    if let Some(cursor) = seat.user_data().get::<CursorImage>() {
-        *cursor.status.borrow_mut() = image;
-    }
-}
-
-/// Returns the cursor image recorded for a seat.
-///
-/// This test-only seam checks the per-seat `SeatHandler::cursor_image` state;
-/// the compositor does not render the cursor itself.
-#[cfg(any(test, feature = "test-fakes"))]
-pub(crate) fn cursor_image(seat: &Seat<Application>) -> CursorImageStatus {
-    seat.user_data()
-        .get::<CursorImage>()
-        .map_or_else(CursorImageStatus::default_named, |cursor| {
-            cursor.status.borrow().clone()
-        })
-}
-
-/// Cursor state stored in a seat's thread-affine user-data map.
-///
-/// The compositor thread is the sole accessor. `RefCell` permits the handler to
-/// update the value through the shared reference returned by `UserDataMap::get`;
-/// `CursorImageStatus` contains a thread-affine `WlSurface`.
-struct CursorImage {
-    status: RefCell<CursorImageStatus>,
-}
-
-impl Default for CursorImage {
-    fn default() -> Self {
-        Self {
-            status: RefCell::new(CursorImageStatus::default_named()),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
