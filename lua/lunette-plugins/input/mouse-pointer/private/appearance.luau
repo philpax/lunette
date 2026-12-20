@@ -1,12 +1,12 @@
 -- Which cursor shows over a target: the lunette cursor that the plugin draws, the image that the client under the
 -- cursor requested, or none, because the client hides its cursor or a monitor mirror's image carries the host cursor.
--- Each kind of target has its own policy. The requested policy shows what the target requests. Over a window panel
--- that is the cursor the client set for the mouse's seat: its image, nothing for a hidden cursor, and the lunette
--- cursor where the client leaves the cursor to the compositor. Over a monitor mirror it is the host cursor where the
--- mirror's image carries it, and the lunette cursor where capture leaves it out. A toolkit panel requests no cursor,
--- so it shows the lunette cursor. An input-locked target takes no pointer input, so neither its client's cursor nor
--- the host cursor follows the mouse there, and it shows the lunette cursor. The lunette cursor is a disc with an
--- outline.
+-- Window panels and monitor mirrors each have a policy, and the requested policy shows what the target requests. Over
+-- a window panel that is the cursor the client set for the mouse's seat: its image, nothing for a hidden cursor, and
+-- the lunette cursor where the client leaves the cursor to the compositor. Over a monitor mirror it is the host cursor
+-- where the mirror's image carries it, and the lunette cursor where capture leaves it out. A toolkit panel requests no
+-- cursor, so it shows the lunette cursor. An input-locked target takes no pointer input, so neither its client's
+-- cursor nor the host cursor follows the mouse there, and it shows the lunette cursor. The lunette cursor is a disc
+-- with an outline.
 local lunette = require '@lunette'
 local theme = require '@lunette-contracts/theme'
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -15,12 +15,10 @@ local passState = require '@lunette-plugins/graphics/pass-state'
 local appearance = {}
 
 export type Policy = 'requested' | 'lunette'
-export type MirrorPolicy = Policy | 'host'
 
 export type Policies = {
   read windowCursor: Policy,
-  read mirrorCursor: MirrorPolicy,
-  read toolkitCursor: Policy,
+  read mirrorCursor: Policy,
 }
 
 -- A client's cursor image: its size in surface coordinates, the hotspot that sits at the pointer from its top-left

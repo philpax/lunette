@@ -95,7 +95,6 @@ end
 
 test('by default a mirror shows the host cursor in its image and lunette draws none', function()
   expect.equal(#spheres(over { kind = 'monitor' }), 0, 'no lunette cursor over a mirror')
-  expect.equal(#spheres(over { kind = 'monitor', config = { mirrorCursor = 'host' } }), 0, 'nor with the host policy')
   expect.equal(
     #spheres(over { kind = 'monitor', config = { mirrorCursor = 'lunette' } }),
     2,
@@ -104,7 +103,7 @@ test('by default a mirror shows the host cursor in its image and lunette draws n
 end)
 
 test('a mirror whose capture leaves the host cursor out shows the lunette cursor under every policy', function()
-  for _, policy in { 'requested', 'host', 'lunette' } do
+  for _, policy in { 'requested', 'lunette' } do
     local calls = over { kind = 'monitor', config = { mirrorCursor = policy }, hostCursor = 'absent' }
     expect.equal(#spheres(calls), 2, `the lunette cursor under the {policy} policy`)
   end
@@ -165,8 +164,7 @@ test('the lunette policy ignores the client, and toolkit panels show the lunette
   local calls = over { kind = 'window', config = { windowCursor = 'lunette' }, cursor = image() }
   expect.equal(#images(calls), 0, 'no client image')
   expect.equal(#spheres(calls), 2, 'the lunette cursor')
-  expect.equal(#spheres(over { config = {} }), 2, 'over a toolkit panel, requested')
-  expect.equal(#spheres(over { config = { toolkitCursor = 'lunette' } }), 2, 'over a toolkit panel, lunette')
+  expect.equal(#spheres(over { config = {} }), 2, 'a toolkit panel requests no cursor, so it shows the lunette cursor')
 end)
 
 test('a manipulation shows the lunette cursor over a window whose client hides its cursor', function()
@@ -209,7 +207,7 @@ test('the cursor keeps its angular size, takes its colours, and draws its outlin
 end)
 
 test('off panels the lunette cursor shows under every policy', function()
-  local state = scene.boot { config = { headset = true, mirrorCursor = 'host' } }
+  local state = scene.boot { config = { headset = true, windowCursor = 'lunette', mirrorCursor = 'lunette' } }
   scene.capture(state)
   scene.move(state, 0, 0, 'capture')
   scene.frame(state)

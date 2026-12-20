@@ -27,11 +27,10 @@ local descriptor = schema.object {
   cursorAngle = schema.default(positive)(0.004),
   -- The angular width in radians of the outline around the cursor. Zero draws no outline.
   outlineAngle = schema.default(nonnegative)(0.0015),
-  -- Which cursor shows over a window panel, a monitor mirror, and a toolkit panel: the cursor that the target
-  -- requests, the lunette cursor, or, over a monitor mirror, the host cursor wherever the mirror's image carries it.
+  -- Which cursor shows over a window panel and over a monitor mirror: the cursor that the target requests, or the
+  -- lunette cursor. A toolkit panel requests no cursor, so it always shows the lunette cursor.
   windowCursor = schema.default(policy) 'requested',
-  mirrorCursor = schema.default(schema.enum<<'requested' | 'lunette' | 'host'>> { 'requested', 'lunette', 'host' }) 'requested',
-  toolkitCursor = schema.default(policy) 'requested',
+  mirrorCursor = schema.default(policy) 'requested',
   -- Seconds without mouse input after which a headset session withdraws the cursor, so it does not hover whatever
   -- lies under it; the next mouse input brings it back where it was. The desktop simulator keeps it, and so do a
   -- manipulation that the mouse drives, a held button, and a carried drag payload, however long the mouse is still.
