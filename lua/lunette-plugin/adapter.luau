@@ -76,11 +76,18 @@ export type Definition<C> = {
   read init: (never, C, never) -> (),
   read schema: schema.Metadata?,
   read resolve: ((unknown) -> unknown)?,
+  read migrateSaved: SavedMigration?,
 }
+
+-- Rewrites an entry's saved fields from an earlier version, such as an id a later version renamed, and answers the
+-- rewritten fields, or nil when nothing changes. It receives a copy and sees only saved fields, never the entry's
+-- configuration.
+export type SavedMigration = ({ [string]: unknown }) -> { [string]: unknown }?
 
 export type Configuration = {
   read schema: schema.Metadata?,
   read resolve: (unknown) -> unknown,
+  read migrateSaved: SavedMigration?,
 }
 
 type DefinitionRecord<C> = Definition<C> & {
@@ -587,6 +594,7 @@ function adapter.define<C>(spec: Spec<C>, configuration: Configuration?): Defini
     init = init,
     schema = if configuration then configuration.schema else nil,
     resolve = if configuration then configuration.resolve else nil,
+    migrateSaved = if configuration then configuration.migrateSaved else nil,
     nativeDefinition = nativeDefinition,
   } :: Definition<C>
   definitions[definition] = true

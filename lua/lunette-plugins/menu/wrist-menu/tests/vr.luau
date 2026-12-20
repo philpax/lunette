@@ -189,21 +189,26 @@ test('disabled reasons render in the list and shortcuts, then clear when availab
   env.running:close()
 end)
 
-test('a shortcut to the recenter action under its earlier id shows the action and saves its current id', function()
-  local saves: { { [string]: unknown } } = {}
-  local env = boot({ shortcuts = { 'desktop/playspace/recenter', 'other' } }, nil, saves)
-  register(env, 'workspace-frame/recenter', { label = 'Recenter' })
-  env.running:step()
-  local key = 'shortcuts/' .. uiHost.keyOf 'workspace-frame/recenter'
-  expect.truthy(env.panels:node(PANEL, key), 'the shortcut shows the action')
-  local saved = nil :: { string }?
-  for _, changes in saves do
-    saved = (changes.shortcuts :: { string }?) or saved
+test(
+  'a shortcut to the recenter action under its earlier id shows the action, and only saved ids are rewritten',
+  function()
+    local saves: { { [string]: unknown } } = {}
+    local env = boot({ shortcuts = { 'desktop/playspace/recenter', 'other' } }, nil, saves)
+    register(env, 'workspace-frame/recenter', { label = 'Recenter' })
+    env.running:step()
+    local key = 'shortcuts/' .. uiHost.keyOf 'workspace-frame/recenter'
+    expect.truthy(env.panels:node(PANEL, key), 'the configured shortcut shows the action')
+    for _, changes in saves do
+      expect.equal(changes.shortcuts, nil, 'a configured earlier id is mapped when read, not saved')
+    end
+    env.running:close()
+    local migrate = assert(require('../').definition.migrateSaved)
+    local rewritten = assert(migrate { shortcuts = { 'desktop/playspace/recenter', 'other' }, open = true })
+    expect.equal(table.concat(rewritten.shortcuts :: { string }, ' '), 'workspace-frame/recenter other', 'in order')
+    expect.equal(rewritten.open, true, 'other saved fields stay')
+    expect.equal(migrate { shortcuts = { 'other' } }, nil, 'saved shortcuts without the earlier id are left alone')
   end
-  local ids = assert(saved, 'the menu saves the shortcuts')
-  expect.equal(table.concat(ids, ' '), 'workspace-frame/recenter other', 'under the current id, in order')
-  env.running:close()
-end)
+)
 
 test('a list longer than the menu scrolls to reach its last action', function()
   local env = boot()

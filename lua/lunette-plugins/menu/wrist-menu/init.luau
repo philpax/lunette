@@ -15,6 +15,7 @@ local view = require '@self/private/view'
 local facing = require '@self/private/facing'
 local battery = require '@self/private/battery'
 local kinds = require '@self/private/kinds'
+local renamed = require '@self/private/shortcuts'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -71,26 +72,10 @@ end
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
 local LIST_GAP = 0.01
 
--- Action ids that a later version renamed, so a shortcut configured or saved under the earlier id keeps its button.
-local RENAMED: { [string]: string } = {
-  ['desktop/playspace/recenter'] = 'workspace-frame/recenter',
-}
-
--- The shortcuts under their current ids, and whether any was renamed.
-local function currentShortcuts(ids: { read [number]: string }): ({ string }, boolean)
-  local result: { string } = {}
-  local renamed = false
-  for index, id in ids do
-    local current = RENAMED[id]
-    renamed = renamed or current ~= nil
-    result[index] = current or id
-  end
-  return result, renamed
-end
-
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/menu',
   schema = config.schema,
+  migrateSaved = renamed.migrateSaved,
   requires = { uiHost.capability, uiComponents.capability, frame.capability, menu.capability },
   init = function(context: plugin.Context, settings: Settings): ()
     local host = context:require(uiHost.capability)
@@ -98,10 +83,7 @@ return plugin.consumer<<Config, Settings>> {
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
     local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
-    local shortcuts, renamed = currentShortcuts(settings.shortcuts)
-    if renamed then
-      context:save { shortcuts = shortcuts }
-    end
+    local shortcuts = renamed.current(settings.shortcuts) :: { string }
     local expanded = settings.expanded
     -- Both panels hold the control that brings hidden panels back, so they stay when panels are hidden.
     local gauntlet = host:newPanel(context, {

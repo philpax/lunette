@@ -143,12 +143,28 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
   -- Entries that failed to start with their saved fields, which start with their base configuration instead.
   local suspended: { [string]: boolean } = {}
   local bases: { [string]: unknown } = {}
-  -- Applies an entry's saved fields one at a time, so one invalid field leaves the others applied.
+  -- Whether a saved override was migrated at start, so the file is written once all are.
+  local migrated = false
+  -- Applies an entry's saved fields one at a time, so one invalid field leaves the others applied. An entry's
+  -- migration rewrites its saved fields first; it never sees the configuration, so only saved fields are rewritten.
   local function withSaved(entry: compose.Entry, base: Prepared): Prepared
     local store = saved
     local override = store and store.overrides[entry.id]
     if not store or not override or not base.definition.schema then
       return base
+    end
+    local migrate = base.definition.migrateSaved
+    if migrate then
+      local ok, rewritten = pcall(migrate, table.clone(override))
+      if not ok then
+        store.report(`the saved {entry.id} settings could not be migrated: {tostring(rewritten)}`)
+      elseif type(rewritten) == 'table' then
+        store.overrides[entry.id] = rewritten
+        override = rewritten
+        migrated = true
+      elseif rewritten ~= nil then
+        store.report(`the saved {entry.id} settings migration answered a {type(rewritten)}, not the saved fields`)
+      end
     end
     local valid: { [string]: unknown } = {}
     local applied = false
@@ -181,6 +197,9 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
     local base = prepared(entry)
     bases[entry.id] = base.config
     initial[#initial + 1] = withSaved(entry, base)
+  end
+  if migrated and saved then
+    saved.write()
   end
   local saveChanges: adapter.Saver
   local records: { [string]: Record } = {}
