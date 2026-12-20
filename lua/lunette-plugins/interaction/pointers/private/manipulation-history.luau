@@ -1,0 +1,298 @@
+-- Makes the interaction service a producer for the history. It declares the manipulation kind, records the changed
+-- components of each committed session, reports closed panels, and applies an entry as a session that commits at once
+-- through the target's limits. A target without a stable identity records nothing.
+
+local plugin = require '@lunette-plugin'
+local schema = require '@lunette-plugin/schema'
+local contracts = require '@lunette-contracts/interaction'
+local history = require '@lunette-contracts/history'
+local panelsContract = require '@lunette-contracts/panels'
+local protected = require '@lunette-plugins/diagnostics/protected-call'
+
+local manipulationHistory = {}
+
+type Surface = contracts.Surface
+type Target = contracts.Target
+type TargetState = contracts.TargetState
+type Component = contracts.Component
+
+local POSE_ELEMENTS = 16
+local VALUES = schema.object {
+  -- The pose's sixteen elements in the order `Mat4:unpack(true)` answers them.
+  pose = schema.optional(schema.array(schema.number(), { minLength = POSE_ELEMENTS, maxLength = POSE_ELEMENTS })),
+  scale = schema.optional(schema.number { positive = true }),
+  contentSize = schema.optional(schema.object {
+    width = schema.number { minimum = 0 },
+    height = schema.number { minimum = 0 },
+  }),
+  curvature = schema.optional(schema.number()),
+}
+export type Values = schema.Output<typeof(VALUES)>
+
+local KIND = history.kind<<Values>> { name = 'lunette/manipulation', version = 1, schema = VALUES }
+manipulationHistory.KIND = KIND
+
+local VERBS: { [Component]: string } = { pose = 'move', scale = 'scale', contentSize = 'resize', curvature = 'bend' }
+local ORDER: { Component } = { 'pose', 'scale', 'contentSize', 'curvature' }
+
+-- What the producer needs from the interaction service of the same activation.
+export type Host = {
+  read context: plugin.Context,
+  read targetFor: (Surface) -> Target?,
+  read sessionOf: (Target) -> contracts.Session?,
+  read begin: (plugin.Owner, Target) -> contracts.SessionControl?,
+  -- The panels service while one is connected.
+  read panels: () -> panelsContract.Service?,
+}
+
+export type Producer = {
+  -- The history child activation, which registers the kind's handler and connects the producer while it runs.
+  read definition: plugin.Definition<{}>,
+  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  read seen: (Surface) -> (),
+  read removed: (Surface) -> (),
+}
+
+type Connection = {
+  read service: history.Service,
+  read owner: plugin.Context,
+}
+
+-- The stable identity of the panel a surface shows, or nil for a surface without one.
+function manipulationHistory.subjectOf(surface: Surface): string?
+  if surface.kind == 'window' then
+    return 'window/' .. tostring(surface.source.id)
+  elseif surface.kind == 'monitor' then
+    return 'monitor/' .. surface.source.id
+  end
+  local key = surface.placementKey
+  return if key then 'toolkit/' .. key else nil
+end
+
+local function valuesOf(state: TargetState): Values
+  local pose = state.pose
+  local size = state.contentSize
+  return {
+    pose = if pose then { pose:unpack(true) } else nil,
+    scale = state.scale,
+    contentSize = if size then { width = size.width, height = size.height } else nil,
+    curvature = state.curvature,
+  }
+end
+
+local function stateOf(values: Values): TargetState
+  local pose = values.pose
+  local size = values.contentSize
+  return table.freeze {
+    pose = if pose then lovr.math.newMat4():set(table.unpack(pose :: { number })) else nil,
+    scale = values.scale,
+    contentSize = if size then table.freeze { width = size.width, height = size.height } else nil,
+    curvature = values.curvature,
+  }
+end
+
+-- Whether the target holds every component that the values name, exactly.
+local function holds(values: Values, current: TargetState): boolean
+  local pose = values.pose
+  if pose then
+    local held = current.pose
+    if held == nil then
+      return false
+    end
+    local elements = { held:unpack(true) }
+    for index = 1, POSE_ELEMENTS do
+      if elements[index] ~= pose[index] then
+        return false
+      end
+    end
+  end
+  local size = values.contentSize
+  if size then
+    local held = current.contentSize
+    if held == nil or held.width ~= size.width or held.height ~= size.height then
+      return false
+    end
+  end
+  if values.scale ~= nil and values.scale ~= current.scale then
+    return false
+  end
+  return values.curvature == nil or values.curvature == current.curvature
+end
+
+local function labelOf(surface: Surface, values: Values): string
+  local verbs: { string } = {}
+  for _, component in ORDER do
+    if (values :: { [string]: unknown })[component] ~= nil then
+      table.insert(verbs, VERBS[component])
+    end
+  end
+  local name = 'panel'
+  if surface.kind == 'window' then
+    name = surface.source.title or surface.source.appId or 'window'
+  elseif surface.kind == 'monitor' then
+    name = surface.source.name
+  end
+  local action = if #verbs > 1
+    then table.concat(verbs, ', ', 1, #verbs - 1) .. ' and ' .. verbs[#verbs]
+    else verbs[1] or 'change'
+  return action .. ' ' .. name
+end
+
+-- A surface that is dead without being hidden has closed for good.
+local function closed(surface: Surface): boolean
+  return surface.dead and not surface.hidden
+end
+
+function manipulationHistory.new(host: Host): Producer
+  local connection: Connection? = nil
+  -- The surface of each subject seen in this activation. A closed surface leaves when its closure is reported.
+  local known: { [string]: Surface } = {}
+
+  local function current(): Connection?
+    local active = connection
+    return if active and active.owner:active() then active else nil
+  end
+
+  local function close(subject: string): ()
+    known[subject] = nil
+    local active = current()
+    if active then
+      active.service:close(active.owner, subject)
+    end
+  end
+
+  -- Reports every known surface that has closed since it was seen. A toolkit panel reports no closure of its own.
+  local function sweep(): ()
+    for subject, surface in table.clone(known) do
+      if closed(surface) then
+        close(subject)
+      end
+    end
+  end
+
+  local function resolve(subject: string): Surface?
+    local surface = known[subject]
+    if surface then
+      return surface
+    end
+    local panels = host.panels()
+    if panels then
+      for _, panel in panels:all() do
+        local candidate = (panel :: any) :: Surface
+        if manipulationHistory.subjectOf(candidate) == subject then
+          known[subject] = candidate
+          return candidate
+        end
+      end
+    end
+    return nil
+  end
+
+  -- A window or monitor subject without a panel while the panels service runs has closed. A toolkit subject that this
+  -- activation has not seen cannot be told apart from one that closed, so it is refused until it is seen.
+  local function check(application: history.Application<Values>): history.Readiness
+    local subject = application.subject
+    local surface = resolve(subject)
+    if surface == nil then
+      local window = string.find(subject, '^window/') or string.find(subject, '^monitor/')
+      if window and host.panels() then
+        return history.CLOSED
+      end
+      return history.refused 'the panel is not available'
+    elseif closed(surface) then
+      known[subject] = nil
+      return history.CLOSED
+    elseif surface.hidden then
+      return history.refused 'the panel is hidden'
+    elseif surface.transformLocked then
+      return history.refused 'the panel is locked'
+    end
+    local target = host.targetFor(surface)
+    if target == nil then
+      return history.refused 'the panel cannot be moved'
+    end
+    -- A live session holds the target, so the entry waits until it ends.
+    if host.sessionOf(target) then
+      return history.refused 'the panel is being moved'
+    end
+    if not holds(application.from, target:state()) then
+      return history.refused 'the panel has changed since'
+    end
+    return history.READY
+  end
+
+  local function apply(application: history.Application<Values>): ()
+    local active = current()
+    local surface = resolve(application.subject)
+    local target = if surface then host.targetFor(surface) else nil
+    if active == nil or target == nil then
+      error('the panel is not available', 0)
+    end
+    -- The provider's own context owns the session, because the history child does not depend on the provider.
+    local control = host.begin(host.context, target)
+    if control == nil then
+      error('the panel refused the change', 0)
+    end
+    control:propose(stateOf(application.to), 'restore')
+    control:commit()
+  end
+
+  local definition = plugin.consumer<<{}, {}>>({
+    name = 'interaction/history',
+    requires = { history.capability },
+    init = function(child: plugin.Context, _settings: {}): ()
+      local service: history.Service = child:require(history.capability)
+      service:handle(child, KIND, { check = check, apply = apply })
+      child:effect(function(): () -> ()
+        local connected: Connection = table.freeze { service = service, owner = child }
+        connection = connected
+        sweep()
+        return function(): ()
+          if connection == connected then
+            connection = nil
+          end
+        end
+      end)
+    end,
+  }).definition
+
+  return table.freeze {
+    definition = definition,
+    -- An entry is recorded at the commit, with the state the target took.
+    committed = function(target: Target, ending: { read before: TargetState, read after: TargetState }): ()
+      local surface = target.surface
+      local subject = if surface then manipulationHistory.subjectOf(surface) else nil
+      local active = current()
+      if surface == nil or subject == nil or active == nil then
+        return
+      end
+      protected.call('interaction: history record', function(): ()
+        known[subject] = surface
+        sweep()
+        local before, after = valuesOf(ending.before), valuesOf(ending.after)
+        active.service:record(active.owner, {
+          label = labelOf(surface, after),
+          changes = {
+            history.change(KIND, { subject = subject, before = before, after = after }),
+          },
+        })
+      end)
+    end,
+    seen = function(surface: Surface): ()
+      local subject = manipulationHistory.subjectOf(surface)
+      if subject and not closed(surface) then
+        known[subject] = surface
+      end
+    end,
+    removed = function(surface: Surface): ()
+      local subject = manipulationHistory.subjectOf(surface)
+      if subject then
+        protected.call('interaction: history closure', function(): ()
+          close(subject)
+        end)
+      end
+    end,
+  }
+end
+
+return manipulationHistory

@@ -73,13 +73,13 @@ Sessions, constraint stages, undo, and the selection act on a target only throug
 
 The interaction service is a producer for the [history service](history.md), which owns the history: its order, its bound, refusal, the removal of a closed subject's entries, and its [lifetime](history.md#lifetime) across a plugin restart and a source reload. The interaction service declares a manipulation kind, registers that kind's handler, and records an entry after each committed session.
 
-A manipulation entry's subject is the target's stable identity, such as its placement key or its window identity, and never a handle. Its values are the before and after values of only the components of the target's state that the session changed. A resize entry is recorded once the client commits a size, or once a deadline passes, and holds the size that the client committed. Consecutive nudges or wheel notches on one target extend one live session, so they record one entry, as [Coalescing](#coalescing) states.
+A manipulation entry's subject is the target's stable identity, such as its placement key or its window identity, and never a handle. A target without a stable identity, such as a toolkit panel without a placement key, records no entry. Its values are the before and after values of only the components of the target's state that the session changed. A resize entry is recorded once the client commits a size, or once a deadline passes, and holds the size that the client committed. Consecutive nudges or wheel notches on one target extend one live session, so they record one entry, as [Coalescing](#coalescing) states.
 
 The handler's check refuses an entry, with a reason:
 
 - While the target is hidden.
 - While the transform lock holds the target.
-- While another session is live.
+- While another session on the target is live.
 - When the current value of the entry's components differs from the value that the entry expects, because a layout, a rule, a restore, or the client changed them after the commit.
 
 The handler applies an entry as a session that commits at once. The session passes through the target's limits, skips the registered stages, and publishes a drop phase, so an undone resize issues a client resize request and follows the size the client commits, and a layout observes an undone move. The interaction service records no entry for that session.

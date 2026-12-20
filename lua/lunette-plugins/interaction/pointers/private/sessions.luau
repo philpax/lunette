@@ -29,6 +29,9 @@ export type Host = {
   read bind: (Pointer, Session) -> boolean,
   read unbind: (Pointer) -> (),
   read dropped: (contracts.Surface) -> (),
+  -- Runs after a session that changed its target commits, with the changed components' values at its start and at
+  -- the commit.
+  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
 }
 
 export type Sessions = {
@@ -175,15 +178,16 @@ function sessions.new(host: Host): Sessions
         host.dropped(surface)
       end
       finish(record)
-      notify(
-        record,
-        table.freeze {
-          kind = 'commit' :: 'commit',
-          before = targetState.pick(record.start, names),
-          after = targetState.pick(after, names),
-          changed = table.freeze(changed),
-        }
-      )
+      local ending = table.freeze {
+        kind = 'commit' :: 'commit',
+        before = targetState.pick(record.start, names),
+        after = targetState.pick(after, names),
+        changed = table.freeze(changed),
+      }
+      if #changed > 0 then
+        host.committed(target, ending)
+      end
+      notify(record, ending)
     end)
     if record.live then
       finish(record)
@@ -365,7 +369,10 @@ function sessions.new(host: Host): Sessions
   end
 
   local function begin(owner: Owner, given: contracts.SessionRequest): Control?
-    context:checkOwner(owner)
+    -- The provider's own context begins the sessions that apply history entries.
+    if owner ~= context then
+      context:checkOwner(owner)
+    end
     local request = requests.request(given)
     local target = requests.target(request.target)
     local constraints = if request.constraints == nil then {} else requests.constraints(request.constraints, 'begin')

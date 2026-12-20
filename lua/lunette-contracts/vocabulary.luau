@@ -255,6 +255,9 @@ type SurfaceFields = {
   -- A name that identifies the surface across reloads and sessions, so placement memory can return it to where the
   -- user left it. Surfaces without one are placed by their owners alone.
   read placementKey: string?,
+  -- Whether the panel is hidden, such as by a workspace switch or the hide panels action, rather than closed. A hidden
+  -- panel takes no input until its owner shows it again. A toolkit surface is also dead while it is hidden.
+  read hidden: boolean?,
   -- Input lock: the content takes no input. It is independent of `transformLocked`.
   read locked: boolean?,
   -- Transform lock: the pointer grab path refuses to move or resize the surface. Its owner still poses and sizes it.
@@ -284,6 +287,7 @@ type MovableFields = {
   read grabTarget: ((Surface) -> Surface?)?,
   read pickPriority: number?,
   read placementKey: string?,
+  read hidden: boolean?,
   read locked: boolean?,
   read transformLocked: boolean?,
   read pose: Mat4?,

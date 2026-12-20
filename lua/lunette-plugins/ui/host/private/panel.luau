@@ -315,6 +315,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     -- remain usable. A transform lock is a surface property the shared grab path reads.
     fields.transformLocked = record.transformLocked
     fields.dead = record.dead or record.closing or not motion.shown(record)
+    fields.hidden = not record.dead and not record.closing and not motion.shown(record)
   end
   return surface
 end

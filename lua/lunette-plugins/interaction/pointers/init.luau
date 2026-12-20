@@ -13,6 +13,7 @@ local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local nativeFocus = require '@self/private/native-focus'
 local sessions = require '@self/private/sessions'
 local surfaceTarget = require '@self/private/surface-target'
+local manipulationHistory = require '@self/private/manipulation-history'
 local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
@@ -98,6 +99,7 @@ local function build(context: plugin.Context, settings: Settings): Service
 
   -- The state of each pointer bound to a session, kept after its destruction so that the session's end can unbind it.
   local bound: { [Pointer]: State } = setmetatable({}, { __mode = 'k' }) :: any
+  local producer: manipulationHistory.Producer
 
   local manipulation = sessions.new {
     context = context,
@@ -133,10 +135,44 @@ local function build(context: plugin.Context, settings: Settings): Service
         dropService:emit(context, { surface = surface })
       end
     end,
+    committed = function(
+      target: contracts.Target,
+      ending: { read before: contracts.TargetState, read after: contracts.TargetState }
+    ): ()
+      producer.committed(target, ending)
+    end,
   }
   -- A target holds its surface, and a weak-keyed table marks its values strongly, so a cache weak only in its keys
   -- would keep every surface it ever saw. A target that nothing else holds is rebuilt on the next request.
   local targets: { [Surface]: contracts.Target } = setmetatable({}, { __mode = 'kv' }) :: any
+
+  local function targetFor(surface: Surface): contracts.Target?
+    if surface.dead then
+      return nil
+    end
+    local target = targets[surface]
+    if target == nil then
+      target = surfaceTarget.new(surface)
+      targets[surface] = target
+      if target then
+        producer.seen(surface)
+      end
+    end
+    return target
+  end
+
+  producer = manipulationHistory.new {
+    context = context,
+    targetFor = targetFor,
+    sessionOf = manipulation.sessionOf,
+    begin = function(owner: contracts.Owner, target: contracts.Target): contracts.SessionControl?
+      return if active then manipulation.begin(owner, { target = target }) else nil
+    end,
+    panels = function(): panelsContract.Service?
+      return panelService
+    end,
+  }
+  context:child(producer.definition)
   local edges = plugin.ordered<<contracts.EdgeObserver>>(context)
 
   -- Press observers, oldest first; each ends with its owner.
@@ -380,6 +416,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         panels:onRemoved(child, {
           run = function(removed: panelsContract.Panel): ()
             manipulation.surfaceRemoved(removed :: any)
+            producer.removed(removed :: any)
           end,
         })
         panels:onTransformLockChanged(child, {
@@ -705,15 +742,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       if type(surface) ~= 'table' then
         error('interaction: targetFor takes a surface, not a ' .. type(surface), 2)
       end
-      if surface.dead then
-        return nil
-      end
-      local target = targets[surface]
-      if target == nil then
-        target = surfaceTarget.new(surface)
-        targets[surface] = target
-      end
-      return target
+      return targetFor(surface)
     end,
     sessionOf = function(_self: Service, target: contracts.Target): contracts.Session?
       return manipulation.sessionOf(target)

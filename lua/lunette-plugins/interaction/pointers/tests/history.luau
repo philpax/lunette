@@ -1,0 +1,193 @@
+-- Covers the interaction service as a history producer: a commit records only the changed components, undo and redo
+-- apply as sessions that commit at once and record nothing, the check refuses a hidden, locked, busy, or changed panel,
+-- a closed panel leaves the history, and entries wait for the producer through its restart.
+local testing = require '@testing'
+local lunette = require '@lunette'
+local panelsContract = require '@lunette-contracts/panels'
+local interaction = require '@lunette-contracts/interaction'
+local history = require '@lunette-contracts/history'
+local drops = require '@lunette-contracts/drops'
+local expect = testing.expect
+local test = testing.suite()
+
+type Environment = {
+  session: testing.Session,
+  native: testing.Native,
+  panels: testing.Observed<panelsContract.Service>,
+  interaction: testing.Observed<interaction.Service>,
+  history: history.Service,
+  drops: number,
+  windows: number,
+}
+
+local function start(): Environment
+  local native = testing.native()
+  local seat = lunette.newSeat { name = 'history-producer' }
+  lunette.defaultSeat = function(): lunette.Seat
+    return seat
+  end
+  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'interaction', 'history' }
+  local env: Environment = {
+    session = session,
+    native = native,
+    panels = session:observe(panelsContract.capability),
+    interaction = session:observe(interaction.capability),
+    history = assert(session:observe(history.capability).service),
+    drops = 0,
+    windows = 40,
+  }
+  local observed = session:observe(drops.capability)
+  assert(observed.service):onDropped(assert(observed.context), {
+    run = function(_drop: drops.Drop): ()
+      env.drops += 1
+    end,
+  })
+  return env
+end
+
+local function panel(env: Environment): panelsContract.Panel
+  env.windows += 1
+  return assert(env.panels.service):fromWindow(assert(env.panels.context), env.native.newWindow(env.windows), {
+    pose = lovr.math.newMat4():translate(0, 0, -2),
+    height = 1,
+  })
+end
+
+local function begin(env: Environment, surface: interaction.Surface): interaction.SessionControl
+  local service = assert(env.interaction.service)
+  return assert(service:begin(assert(env.interaction.context), { target = assert(service:targetFor(surface)) }))
+end
+
+-- Moves the surface to x in one committed session.
+local function move(env: Environment, surface: interaction.Surface, x: number): ()
+  local control = begin(env, surface)
+  control:propose { pose = lovr.math.newMat4():translate(x, 0, -2) }
+  control:commit()
+end
+
+local function x(surface: interaction.Surface): number
+  return (assert(surface.pose):getPosition())
+end
+
+local function reason(outcome: history.Outcome): string?
+  return if outcome.kind == 'refused' then outcome.reason else nil
+end
+
+test('a commit records its changed components, and undo and redo apply as sessions that commit at once', function()
+  local env = start()
+  local moved = panel(env)
+  move(env, moved :: any, 1)
+  local view = env.history:view()
+  expect.equal(#view.entries, 1, 'the commit records one entry')
+  local entry = view.entries[1]
+  expect.equal(entry.label, 'move Fixture window', 'named for the change and the panel')
+  local change = entry.changes[1]
+  expect.equal(change.kind, 'lunette/manipulation')
+  expect.equal(change.subject, 'window/' .. moved.source.id, 'the subject is the window identity')
+  local before = change.before :: { [string]: unknown }
+  expect.equal(#(before.pose :: { number }), 16, 'the pose is plain data')
+  expect.equal(before.scale, nil, 'an unchanged component is not recorded')
+
+  local drops = env.drops
+  expect.equal(env.history:undo().kind, 'applied')
+  expect.near(x(moved :: any), 0, 1e-6, 'undo restores the pose')
+  expect.equal(env.drops, drops + 1, 'the applying session publishes a drop')
+  expect.falsy(assert(env.interaction.service):sessionOf(assert(env.interaction.service):targetFor(moved :: any)))
+  expect.equal(#env.history:view().entries, 1, 'the applying session records nothing')
+  expect.equal(env.history:redo().kind, 'applied')
+  expect.near(x(moved :: any), 1, 1e-6, 'redo applies the pose again')
+
+  local scaled = panel(env)
+  local control = begin(env, scaled :: any)
+  control:propose { scale = 3 }
+  control:commit()
+  local values = env.history:view().entries[2].changes[1].after :: { [string]: unknown }
+  expect.equal(values.scale, 3, 'a scale records the scale')
+  expect.equal(values.pose, nil, 'and not the pose')
+  expect.equal(entry.label, 'move Fixture window')
+  expect.equal(env.history:view().entries[2].label, 'scale Fixture window')
+  env.session:close()
+end)
+
+test('the check refuses a hidden, locked, or busy panel, or one that another writer changed', function()
+  local env = start()
+  local owner = assert(env.panels.context)
+  local moved = panel(env)
+  move(env, moved :: any, 1)
+  local hidden = moved:setHidden(owner, true)
+  expect.equal(reason(env.history:undo()), 'the panel is hidden')
+  hidden:dispose()
+  moved:setTransformLocked(owner, true)
+  expect.equal(reason(env.history:undo()), 'the panel is locked')
+  moved:setTransformLocked(owner, false)
+  local control = begin(env, moved :: any)
+  expect.equal(reason(env.history:undo()), 'the panel is being moved')
+  control:cancel 'user'
+  moved:setPose(lovr.math.newMat4():translate(3, 0, -2))
+  expect.equal(reason(env.history:undo()), 'the panel has changed since', 'another writer moved it')
+  expect.near(x(moved :: any), 3, 1e-6, "undo leaves the other writer's change")
+  moved:setPose(lovr.math.newMat4():translate(1, 0, -2))
+  expect.equal(env.history:undo().kind, 'applied', 'undo applies once the panel holds the expected pose')
+  expect.near(x(moved :: any), 0, 1e-6)
+  env.session:close()
+end)
+
+test("a closed panel's entries leave the history, so undo reaches the entry before them", function()
+  local env = start()
+  local kept, closing = panel(env), panel(env)
+  move(env, kept :: any, 1)
+  move(env, closing :: any, 2)
+  closing:destroy(assert(env.panels.context))
+  expect.equal(#env.history:view().entries, 1, 'the closed panel drops its entry')
+  expect.equal(env.history:undo().kind, 'applied')
+  expect.near(x(kept :: any), 0, 1e-6, 'undo reverts the remaining entry')
+  env.session:close()
+end)
+
+test('entries are refused while the interaction service is stopped and apply once it starts again', function()
+  local env = start()
+  local moved = panel(env)
+  move(env, moved :: any, 1)
+  env.session.instances.interaction:disable()
+  env.session.runtime:drain()
+  expect.equal(reason(env.history:undo()), 'nothing applies lunette/manipulation changes now')
+  env.session.instances.interaction:enable()
+  env.session.runtime:drain()
+  expect.equal(env.history:undo().kind, 'applied', 'the restarted producer finds the panel by its identity')
+  expect.near(x(moved :: any), 0, 1e-6)
+  env.session:close()
+end)
+
+test('a toolkit surface is a subject by its placement key, and leaves the history when it closes', function()
+  local env = start()
+  local surface = {
+    dead = false,
+    hidden = false,
+    placementKey = 'notes',
+    pose = lovr.math.newMat4():translate(0, 0, -2),
+    raycast = function(): (number?, number?, number?)
+      return nil, nil, nil
+    end,
+    setPose = function(self: { pose: Mat4 }, pose: Mat4): ()
+      self.pose:set(pose)
+    end,
+  }
+  local unkeyed = table.clone(surface)
+  unkeyed.placementKey = nil :: any
+  unkeyed.pose = lovr.math.newMat4():translate(0, 0, -2)
+  move(env, unkeyed :: any, 1)
+  expect.equal(#env.history:view().entries, 0, 'a surface without a stable identity records nothing')
+
+  move(env, surface :: any, 1)
+  move(env, surface :: any, 2)
+  expect.equal(env.history:view().entries[1].changes[1].subject, 'toolkit/notes')
+  expect.equal(env.history:view().entries[1].label, 'move panel')
+  surface.dead, surface.hidden = true, true
+  expect.equal(reason(env.history:undo()), 'the panel is hidden', 'a hidden toolkit panel is refused')
+  surface.hidden = false
+  expect.equal(env.history:undo().kind, 'empty', 'a closed one leaves the history and blocks nothing')
+  expect.equal(#env.history:view().entries, 0)
+  env.session:close()
+end)
+
+return test

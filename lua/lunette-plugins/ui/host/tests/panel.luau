@@ -84,6 +84,19 @@ test('internal fade destruction publishes surface liveness without a public hand
   expect.equal(releases, 1, 'internal cleanup is idempotent')
 end)
 
+test('a hidden panel publishes a hidden surface, and a destroyed one a closed surface', function()
+  local provider, record, handle, surface = made()
+  expect.falsy(surface.hidden, 'a shown panel is not hidden')
+  handle:setVisible(false)
+  expect.truthy(surface.dead and surface.hidden, 'a hidden panel is dead to picking and hidden')
+  handle:setVisible(true)
+  expect.falsy(surface.dead or surface.hidden, 'showing it again revives the surface')
+  handle:setVisible(false)
+  panels.destroy(provider, record)
+  expect.truthy(surface.dead, 'a destroyed panel is dead')
+  expect.falsy(surface.hidden, 'and closed rather than hidden')
+end)
+
 local function hits(surface: any): boolean
   return surface:raycast(vector.pack(0, 0, 1), vector.pack(0, 0, -1)) ~= nil
 end
