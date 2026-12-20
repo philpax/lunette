@@ -1,7 +1,7 @@
 -- Keyboard manipulation in the manner of Blender's modal transforms. The transform move, rotate, and scale chords start
 -- a session that holds key routing on the selected target, or on the panel under the mouse cursor when nothing is
 -- selected, with the mouse attached so that its motion drives the session and the cursor's precision modifier and
--- increment snapping apply. Inside the session, the axis and plane keys constrain it, typed digits set an exact value,
+-- increment snapping apply. Inside the session, the axis and plane keys constrain it, typed text sets an exact value,
 -- and Enter or the primary button commits it while Escape or the secondary button cancels it. A readout below the
 -- target shows the session's state. With a selection, the nudge chords move each selected target by one increment
 -- through a coalescing session. See README.md.
@@ -33,7 +33,7 @@ export type Settings = config.Settings
 -- update, which a constraint's track measures the mouse's travel from, and `ray` the latest one. `drag` is the drag
 -- along the current track, begun at the first update after the constraint changed. `buttons` holds the mouse buttons
 -- that the last update held, so a press is seen once. `amount` is the amount of the latest proposal, which the readout
--- shows.
+-- shows. `repeating` is whether the latest key press was a repeat, which the text it types follows.
 type Modal = {
   control: Control,
   state: modal.State,
@@ -45,6 +45,7 @@ type Modal = {
   buttons: { left: boolean, right: boolean }?,
   least: number,
   amount: number,
+  repeating: boolean,
 }
 
 -- A coalescing nudge session and the offset its nudges have moved its target from the start.
@@ -60,7 +61,8 @@ local UP = vector.pack(0, 1, 0)
 -- for a pointer.
 local LEAST = 0.15
 
--- The keys whose repeats act again. A held axis, commit, or cancel key acts once.
+-- The keys whose repeats act again. A held axis, commit, or cancel key acts once, and the text of a held key types as
+-- `onText` states.
 local REPEATS: { [KeyCode]: boolean } = { backspace = true }
 
 -- Each nudge's direction in the target's own axes. A target's front, its +Z axis, faces the viewer.
@@ -81,11 +83,12 @@ local function panelOf(surface: Surface): Surface
   return owner or surface
 end
 
--- Whether a key's modifiers are the plane modifier, and whether they include another that the key's binding does not
--- name. The lunette modifier still held from the chord that started the session, and the lock modifiers, take no part.
-local function modifiersOf(event: frameContract.HostKeyEvent, lunetteModifier: string): (boolean, boolean)
+-- Whether an event's modifiers are the plane modifier, and whether they include another that the event's binding does
+-- not name. The lunette modifier still held from the chord that started the session, and the lock modifiers and AltGr,
+-- take no part.
+local function modifiersOf(modifiers: { read [number]: string }, lunetteModifier: string): (boolean, boolean)
   local shift, other = false, false
-  for _, name in event.modifiers do
+  for _, name in modifiers do
     if name == 'shift' then
       shift = true
     elseif name ~= lunetteModifier and (name == 'control' or name == 'alt' or name == 'logo') then
@@ -178,26 +181,22 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     local key = event.key
-    if event.isRepeat and not REPEATS[key] and modal.character(key) == nil then
+    entry.repeating = event.isRepeat
+    if event.isRepeat and not REPEATS[key] then
       return
     end
-    local shift, other = modifiersOf(event, bound:modifier())
+    local shift, other = modifiersOf(event.modifiers, bound:modifier())
     if other then
       return
     end
     local state = entry.state
     local axis = modal.axisOf(key)
-    local character = modal.character(key)
     if axis then
       if applies(if shift then 'plane' else 'axis') and modal.constrain(state, axis, shift) then
         reconstrain(entry)
       end
     elseif shift then
       return
-    elseif character then
-      if applies 'value' and modal.type(state, character) then
-        drive(entry)
-      end
     elseif key == 'backspace' then
       if applies 'erase' and modal.erase(state) then
         drive(entry)
@@ -210,6 +209,29 @@ local function init(context: plugin.Context, settings: Settings): ()
       if applies 'cancel' then
         control:cancel 'user'
       end
+    end
+  end
+
+  -- Types a value from the text that the keys type, so the user's layout decides the characters. The text of a held
+  -- key's repeat types again, except a minus or a period, so a held minus does not switch the sign back and forth.
+  local function onText(control: Control, event: frameContract.HostTextEvent): ()
+    local entry = current
+    if entry == nil or entry.control ~= control or not context:active() then
+      return
+    end
+    local _, other = modifiersOf(event.modifiers, bound:modifier())
+    if other or not applies 'value' then
+      return
+    end
+    local changed = false
+    for _, code in utf8.codes(event.text) do
+      local character = modal.character(utf8.char(code))
+      if character and not (entry.repeating and (character == '-' or character == '.')) then
+        changed = modal.type(entry.state, character) or changed
+      end
+    end
+    if changed then
+      drive(entry)
     end
   end
 
@@ -253,6 +275,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       keyRouting = true,
       onInput = onInput,
       onKey = onKey,
+      onText = onText,
       onEnded = function(ended: Control, _ending: interaction.Ending): ()
         local entry = current
         if entry and entry.control == ended then
@@ -306,6 +329,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       geometry = geometry,
       least = if mouse then mouse.tuning.resizeMinimum else LEAST,
       amount = 0,
+      repeating = false,
     }
   end
 

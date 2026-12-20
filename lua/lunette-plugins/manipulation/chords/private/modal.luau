@@ -1,5 +1,5 @@
 -- The state of a keyboard manipulation in the manner of Blender's modal transforms: its operation, the constraint that
--- the axis and plane keys set, and the value that the digit, period, minus, and Backspace keys type.
+-- the axis and plane keys set, and the value that typed digits, a period, a minus, and Backspace set.
 -- docs/development/ui/manipulation.md#precise-manipulation specifies the modal mapping.
 local modal = {}
 
@@ -23,22 +23,21 @@ export type State = {
   digits: string,
 }
 
--- The keys that type a character, and the character each types.
-local CHARACTERS: { [KeyCode]: string } = {
-  ['.'] = '.',
-  ['kp.'] = '.',
-  ['-'] = '-',
-  ['kp-'] = '-',
-}
+-- The keys that type a value's characters on a common layout, which the value binding registers for inspection and
+-- conflict checking. The session types the text that a key produces, so the user's layout decides the character.
 local CHARACTER_KEYS: { KeyCode } = { '.', 'kp.', '-', 'kp-' }
 for digit = 0, 9 do
-  local key = tostring(digit) :: KeyCode
-  local pad = `kp{digit}` :: KeyCode
-  CHARACTERS[key], CHARACTERS[pad] = key, key
-  table.insert(CHARACTER_KEYS, key)
-  table.insert(CHARACTER_KEYS, pad)
+  table.insert(CHARACTER_KEYS, tostring(digit) :: KeyCode)
+  table.insert(CHARACTER_KEYS, `kp{digit}` :: KeyCode)
 end
 modal.CHARACTER_KEYS = table.freeze(CHARACTER_KEYS)
+
+-- The value character that each typed character stands for. A comma is the decimal mark of many layouts, whose keypad
+-- types it, so it stands for the period.
+local CHARACTERS: { [string]: string } = { ['.'] = '.', [','] = '.', ['-'] = '-' }
+for digit = 0, 9 do
+  CHARACTERS[tostring(digit)] = tostring(digit)
+end
 
 -- The axis that each axis key names.
 local AXES: { [KeyCode]: number } = { x = 1, y = 2, z = 3 }
@@ -50,9 +49,9 @@ function modal.new(mode: Mode): State
   return { mode = mode, constraint = { kind = 'free' }, negative = false, digits = '' }
 end
 
--- The character that a key types, or nil for a key that types none.
-function modal.character(key: KeyCode): string?
-  return CHARACTERS[key]
+-- The value character that a typed character stands for, or nil for one that types no part of a value.
+function modal.character(text: string): string?
+  return CHARACTERS[text]
 end
 
 -- The axis that a key names, or nil for a key that names none.

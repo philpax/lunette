@@ -1,7 +1,9 @@
 -- Covers typed values inside a keyboard manipulation: digits, a period, and a minus set a negative or decimal distance
 -- along the constrained axis, an angle in degrees, or a scale factor; Backspace edits the value and, once it is empty,
--- returns the manipulation to the mouse; a typed value is an exact proposal, which alignment snapping leaves alone,
--- while the mouse's motion snaps, and the increment modifier rounds the mouse's motion.
+-- returns the manipulation to the mouse; the text that a key types on the user's layout decides the character, a
+-- comma types a decimal point, and a held minus switches the sign once; a typed value is an exact proposal, which
+-- alignment snapping leaves alone, while the mouse's motion snaps, and the increment modifier rounds the mouse's
+-- motion.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local fixture = require './support/fixture'
@@ -28,7 +30,7 @@ test('typed digits, a period, and a minus set a negative or decimal value, which
   near(position(panel.pose), vector.pack(0.255, 0, -1), 'a later minus switches the sign')
   env:press { 'backspace' }
   near(position(panel.pose), vector.pack(0.25, 0, -1), 'Backspace erases the last digit')
-  env:press { 'kp7' }
+  env:key('kp7', '7')
   near(position(panel.pose), vector.pack(0.257, 0, -1), 'a keypad digit types too')
   for _ = 1, 5 do
     env:press { 'backspace' }
@@ -39,6 +41,33 @@ test('typed digits, a period, and a minus set a negative or decimal value, which
   near(position(panel.pose), vector.pack(0, 1, -1), 'a typed value follows a new axis')
   env:press { 'return' }
   near(position(panel.pose), vector.pack(0, 1, -1), 'Enter commits the typed value')
+  env:close()
+end)
+
+test('the text a key types decides the character, a comma is a decimal point, and a held minus acts once', function()
+  local env = fixture.new()
+  local panel = env:window(1)
+  env:select(panel)
+  env:chord 'g'
+  env:press { 'x' }
+  -- On a layout whose digit row types symbols unless Shift is held.
+  env:key('1', '&')
+  near(position(panel.pose), vector.pack(0, 0, -1), 'a digit key that types a symbol types nothing')
+  env:key('1', '1', { 'lshift' })
+  env:key(',', ',')
+  env:key('5', '5')
+  near(position(panel.pose), vector.pack(1.5, 0, -1), 'Shift with it types its digit, and a comma a decimal point')
+  env:key('-', '-')
+  for _ = 1, 3 do
+    env:key('-', '-', nil, true)
+  end
+  env.native.events.held['-'] = nil
+  env.session:update(0.016)
+  near(position(panel.pose), vector.pack(-1.5, 0, -1), 'a held minus switches the sign once, whatever its repeats')
+  env:key('.', '.', nil, true)
+  env:key('2', '2')
+  near(position(panel.pose), vector.pack(-1.52, 0, -1), 'and a repeated period types nothing')
+  env:press { 'escape' }
   env:close()
 end)
 

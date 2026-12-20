@@ -42,8 +42,11 @@ export type Fixture = {
   press: (Fixture, { KeyCode }) -> (),
   -- Presses a chord with the lunette modifier, Super.
   chord: (Fixture, KeyCode) -> (),
-  -- Types each character of the text as a key press.
+  -- Types each character of the text as the press of the key of that name, which types the character.
   type: (Fixture, string) -> (),
+  -- Presses a key, which types the text on the user's layout, while the keys held are held, and lets a frame pass. A
+  -- repeat marks the press and the text as a held key's repeat.
+  key: (Fixture, KeyCode, string?, { KeyCode }?, boolean?) -> (),
   close: (Fixture) -> (),
 }
 
@@ -159,8 +162,26 @@ function fixture.new(options: Options?): Fixture
   end
   self.type = function(env: Fixture, text: string): ()
     for index = 1, #text do
-      env:press { string.sub(text, index, index) :: KeyCode }
+      local character = string.sub(text, index, index)
+      env:key(character :: KeyCode, character)
     end
+  end
+  self.key = function(env: Fixture, key: KeyCode, text: string?, held: { KeyCode }?, isRepeat: boolean?): ()
+    for _, name in held or {} do
+      env.native.events.held[name] = true
+    end
+    env.native.events.held[key] = true
+    lovr.keypressed(key, 0, isRepeat == true)
+    if text then
+      lovr.textinput(text, utf8.codepoint(text, 1))
+    end
+    if not isRepeat then
+      env.native.events.held[key] = nil
+      for _, name in held or {} do
+        env.native.events.held[name] = nil
+      end
+    end
+    env.session:update(0.016)
   end
   self.close = function(env: Fixture): ()
     seat:destroy()

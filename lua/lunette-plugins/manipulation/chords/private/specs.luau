@@ -90,7 +90,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'value',
-      description = 'Types an exact value.',
+      description = 'Types an exact value from the digits, decimal mark, and minus that the keyboard layout types.',
       context = 'key-routing',
       keyboardMouse = {
         label = 'Digits, period, and minus',

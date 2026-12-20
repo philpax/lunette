@@ -1,7 +1,7 @@
 -- Covers the modal state of a keyboard manipulation: an axis key constrains to its axis, the same key again switches
 -- from the target's axes to the workspace frame's, and a third press clears the constraint; a plane key constrains to
 -- the plane that excludes its axis; a scale takes no constraint; and the typed value takes digits, one period, a minus
--- that switches its sign, and Backspace, including negative and decimal values.
+-- that switches its sign, and Backspace, including negative and decimal values, from the text that keys type.
 local testing = require '@testing'
 local modal = require '../private/modal'
 local expect = testing.expect
@@ -107,13 +107,15 @@ test('Backspace erases the last digit or period, then the sign, until nothing is
   expect.falsy(modal.erase(state), 'Backspace with nothing typed erases nothing')
 end)
 
-test('a value stops at twelve characters, and the keys that type map to their characters', function()
+test('a value stops at twelve characters, and typed text maps to the characters of a value', function()
   local text = typed '12345678901234'
   expect.equal(text, '123456789012', 'further digits are ignored')
-  expect.equal(modal.character 'kp7', '7', 'a keypad digit types its digit')
-  expect.equal(modal.character 'kp.', '.', 'the keypad period types a period')
-  expect.equal(modal.character 'kp-', '-', 'the keypad minus types a minus')
+  expect.equal(modal.character '7', '7', 'a digit types its digit')
+  expect.equal(modal.character '.', '.', 'a period types a period')
+  expect.equal(modal.character ',', '.', 'and so does a comma, the decimal mark of many layouts')
+  expect.equal(modal.character '-', '-', 'a minus types a minus')
   expect.equal(modal.character 'x', nil, 'a letter types nothing')
+  expect.equal(modal.character '&', nil, 'nor does a symbol')
   expect.equal(modal.axisOf 'y', 2, 'Y names the y axis')
 end)
 
