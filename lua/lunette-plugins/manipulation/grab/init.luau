@@ -48,10 +48,14 @@ type Hand = {
 
 -- A grab's control, which only this plugin holds, and how each of its interactors holds the target. Reach is decided
 -- once, at the start, so the gain does not change during the motion. `homer` is the ratio of a pinched target's
--- distance from the head to the hand's at the start of a pinch beyond reach.
+-- distance from the head to the hand's at the start of a pinch beyond reach. `pose` and `width` are what the grab last
+-- proposed, or the target's state at the start, before any assist moved it: a rebase or a second hand starts from them,
+-- never from the target's state, so a snap does not hold the target.
 type Grab = {
   control: Control,
   kind: interaction.InteractorKind,
+  pose: Mat4?,
+  width: number?,
   hands: { [Pointer]: Hand },
   reach: Reach,
   homer: number?,
@@ -153,7 +157,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Rebases a hand on the target's current pose, as held by the interactor at `at`, so a change of how it holds the
   -- target does not move the target.
   local function rebase(grab: Grab, hand: Hand, mode: hold.Mode, at: Mat4): ()
-    local pose = grab.control.session.target:state().pose
+    local pose = grab.pose
     local current = hand.hold
     if not pose then
       hand.hold = nil
@@ -195,6 +199,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local width = pair.scale(start, first, second, pointer.tuning)
     if width then
+      grab.width = width
       grab.control:propose { scale = width }
     end
   end
@@ -206,7 +211,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     local pose = hand.turned or grab.control.session.start.pose
     if before and pose then
       local turned = mouse.rotate(pose, before, direction, UP, settings.rotateGain)
-      hand.turned = turned
+      hand.turned, grab.pose = turned, turned
       grab.control:propose { pose = turned }
     end
   end
@@ -242,6 +247,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     current, moved = hold.follow(current, hand.pose, seen, pointer.tuning, grab.homer)
     hand.hold = current
     if moved then
+      grab.pose = moved
       grab.control:propose { pose = moved }
     end
   end
@@ -292,7 +298,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     local hand: Hand = { holding = holding, pose = pose }
     local partner = session.interactors[1]
     local partnerHand = if partner and partner ~= pointer then grab.hands[partner] else nil
-    local width = session.target:state().scale
+    local width = grab.width
     local started = if partnerHand and width
       then pair.start(facing.position(partnerHand.pose), facing.position(pose), width, UP, pointer.kind == 'hand')
       else nil
@@ -354,6 +360,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     grabs[begun.session] = {
       control = begun,
       kind = pointer.kind,
+      pose = startPose,
+      width = begun.session.start.scale,
       reach = reach,
       homer = homer,
       rotate = given.rotate,

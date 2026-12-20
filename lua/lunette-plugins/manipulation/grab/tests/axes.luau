@@ -83,4 +83,46 @@ test("the yaw axis turns the panel about the workspace frame's up", function()
   f:close()
 end)
 
+test(
+  'a change of mode rebases on what the grab proposed, so an assist that snapped the panel does not hold it',
+  function()
+    local f = fixture()
+    -- An assist that snaps the panel's x to zero within a tenth of a metre, as alignment snapping does to an edge.
+    f.service:addStage(f.owner, {
+      kind = 'assist',
+      run = function(_session: any, state: any): any
+        local pose = state.pose
+        if not pose then
+          return state
+        end
+        local x = pose:getPosition()
+        if math.abs(x) >= 0.1 then
+          return state
+        end
+        local snapped = table.clone(state)
+        snapped.pose = lovr.math.newMat4():translate(-x, 0, 0):mul(pose)
+        return snapped
+      end,
+    })
+    local pointer = f:pointer()
+    local plate = f:surface 'plate'
+    f:update(pointer, { plate }, { grip = true })
+    f:update(pointer, { plate }, { grip = true, pose = lovr.math.newMat4():translate(0.06, 0, 0) })
+    expect.near((plate.pose:getPosition()), 0, 1e-6, 'the assist snaps the carried panel')
+    f:update(
+      pointer,
+      { plate },
+      { grip = true, buttons = { left = true }, pose = lovr.math.newMat4():translate(0.06, 0, 0) }
+    )
+    f:update(
+      pointer,
+      { plate },
+      { grip = true, buttons = { left = true }, pose = lovr.math.newMat4():translate(0.12, 0, 0) }
+    )
+    expect.near((plate.pose:getPosition()), 0.12, 1e-5, 'rigid follow continues from the proposal, past the snap')
+    f:update(pointer, { plate }, {})
+    f:close()
+  end
+)
+
 return test
