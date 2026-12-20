@@ -1,0 +1,202 @@
+-- Registers alignment snapping and increment snapping as assist stages with the interaction service, and draws a guide
+-- for each active alignment. Increment snapping applies while its modifier is held and replaces alignment snapping, and
+-- the suspension modifier turns alignment snapping off during a mouse drag. See README.md.
+local plugin = require '@lunette-plugin'
+local interaction = require '@lunette-contracts/interaction'
+local frameContract = require '@lunette-contracts/frame'
+local surfaces = require '@lunette-contracts/surfaces'
+local theme = require '@lunette-contracts/theme'
+local laser = require '@lunette-contracts/laser'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local registrations = require '@lunette-plugins/input/binding-registrations'
+local passState = require '@lunette-plugins/graphics/pass-state'
+local facing = require '@lunette-plugins/manipulation/facing'
+local alignment = require '@lunette-plugins/manipulation/alignment'
+local config = require '@self/config'
+local specs = require '@self/private/specs'
+local increment = require '@self/private/increment'
+
+type Session = interaction.Session
+type Surface = interaction.Surface
+type TargetState = interaction.TargetState
+
+export type Config = config.Config
+export type Settings = config.Settings
+
+local CONTROL: { KeyCode } = { 'lctrl', 'rctrl' }
+local ALT: { KeyCode } = { 'lalt', 'ralt' }
+
+-- The panels that a target aligns with: every other live, visible surface that is posed on its own. A surface that
+-- directs its grab elsewhere is attached to another panel and moves with it, so it is not a reference.
+local function references(all: { Surface }, own: Surface): { alignment.Panel }
+  local panels: { alignment.Panel } = {}
+  for _, surface in all do
+    local pose, width, height = surface.pose, surface.width, surface.height
+    if
+      surface ~= own
+      and not surface.dead
+      and surface.hidden ~= true
+      and surface.setPose ~= nil
+      and surface.grabTarget == nil
+      and pose
+      and width
+      and height
+      and width > 0
+      and height > 0
+    then
+      panels[#panels + 1] = {
+        pose = pose,
+        width = width,
+        height = height,
+        curve = surface.curve or 0,
+        curveAxis = surface.curveAxis or 0,
+      }
+    end
+  end
+  return panels
+end
+
+local function init(context: plugin.Context, settings: Settings): ()
+  local service: interaction.Service = context:require(interaction.capability)
+  local frames: frameContract.Service = context:require(frameContract.capability)
+  local offered: surfaces.Service = context:require(surfaces.capability)
+  local themes: theme.Service = context:require(theme.capability)
+  local lasers = plugin.connectOptional(context, 'desktop/snapping/laser', laser.capability)
+  local bound = registrations.connect(context, 'desktop/snapping/bindings', specs)
+  local frame = workspaceFrame.follow(context, 'desktop/snapping/workspace-frame')
+  local steps: increment.Steps = {
+    distance = settings.increment.distance,
+    angle = math.rad(settings.increment.angle),
+    scale = settings.increment.scale,
+  }
+  -- The guides of each session's latest proposal with a pose. A session that ends drops its guides at the next draw.
+  local active: { [Session]: { alignment.Guide } } = setmetatable({}, { __mode = 'k' }) :: any
+
+  local function down(keys: { KeyCode }): boolean
+    for _, key in keys do
+      if frames:isKeyDown(key) then
+        return true
+      end
+    end
+    return false
+  end
+  local function upperFace(): boolean
+    local connection = lasers()
+    return connection ~= nil
+      and (connection.service:faceButton('left', 'upper') or connection.service:faceButton('right', 'upper'))
+  end
+  -- The mouse modifiers apply during a mouse drag, and the controller modifier during a controller grab.
+  local function incrementing(session: Session): boolean
+    if session.kind == 'mouse' then
+      return bound:applies('increment', 'keyboardMouse') and down(CONTROL)
+    elseif session.kind == 'controller' then
+      return bound:applies('increment', 'controllers') and upperFace()
+    end
+    return false
+  end
+  local function suspended(session: Session): boolean
+    return session.kind == 'mouse' and bound:applies('suspend', 'keyboardMouse') and down(ALT)
+  end
+  local function head(): vector?
+    local headset = lovr.headset
+    if not headset or not headset.isTracked 'head' then
+      return nil
+    end
+    local x, y, z, angle, ax, ay, az = headset.getPose 'head'
+    return facing.position(frame:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
+  end
+
+  -- The proposal snapped to the other panels and the workspace frame, or nil when alignment does not apply to it.
+  local function align(session: Session, state: TargetState): TargetState?
+    local pose = state.pose
+    local surface = session.target.surface
+    local width, height = if surface then surface.width else nil, if surface then surface.height else nil
+    if not pose or not surface or not width or not height or width <= 0 or height <= 0 then
+      return nil
+    end
+    local scale = state.scale or width
+    local eyes = head()
+    local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
+    local snapped = alignment.snap(
+      {
+        pose = pose,
+        width = scale,
+        height = height * scale / width,
+        curve = surface.curve or 0,
+        curveAxis = surface.curveAxis or 0,
+      },
+      references(offered:all(), surface),
+      { head = eyes },
+      session.subspace,
+      {
+        distance = math.tan(math.rad(settings.alignment.gap)) * distance,
+        angle = math.rad(settings.alignment.turn),
+      }
+    )
+    active[session] = if #snapped.guides > 0 then snapped.guides else nil
+    return { pose = snapped.pose, scale = state.scale, contentSize = state.contentSize, curvature = state.curvature }
+  end
+
+  -- Alignment registers before increment, and each stands aside while the other applies.
+  service:addStage(context, {
+    kind = 'assist',
+    run = function(session: Session, state: TargetState): TargetState
+      if not settings.alignment.enabled or incrementing(session) or suspended(session) then
+        active[session] = nil
+        return state
+      end
+      -- A proposal without a pose, such as a two-handed grab's scale, keeps the guides of the last pose.
+      return align(session, state) or state
+    end,
+  })
+  service:addStage(context, {
+    kind = 'assist',
+    run = function(session: Session, state: TargetState): TargetState
+      if not incrementing(session) then
+        return state
+      end
+      return increment.apply(session.start, state, session.subspace, steps)
+    end,
+  })
+
+  frames:onDraw(context, {
+    phase = 'feedback',
+    run = function(pass: Pass): ()
+      for session in table.clone(active) do
+        if not session.live then
+          active[session] = nil
+        end
+      end
+      if next(active) == nil then
+        return
+      end
+      local color = settings.guideColor or themes:current().colors.accent
+      local eyes = head()
+      -- The distance from the head, or one metre without a tracked head.
+      local function reach(point: vector): number
+        return if eyes == nil then 1 else vector.magnitude(point - eyes)
+      end
+      local thickness = math.rad(settings.guideWidth)
+      passState.withRestore(pass, function(): ()
+        pass:setShader()
+        pass:setMaterial(nil)
+        pass:setColor(color[1], color[2], color[3], color[4])
+        pass:setDepthTest()
+        pass:setDepthWrite(false)
+        pass:transform(frame:current())
+        for _, guides in active do
+          for _, guide in guides do
+            pass:capsule(guide.from, guide.to, thickness * reach((guide.from + guide.to) / 2) / 2)
+          end
+        end
+      end)
+    end,
+  })
+end
+
+return plugin.consumer<<Config, Settings>> {
+  name = 'desktop/snapping',
+  requires = { interaction.capability, frameContract.capability, surfaces.capability, theme.capability },
+  schema = config.schema,
+  init = init,
+}

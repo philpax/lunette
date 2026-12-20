@@ -48,6 +48,12 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/simulator.rise'] = { 'Q, with no modifier held other than Shift or Ctrl', 'None', 'None' },
   ['desktop/simulator.slower'] = { 'Hold Ctrl', 'None', 'None' },
+  ['desktop/snapping.increment'] = {
+    'Hold Ctrl during a mouse drag',
+    "Hold either hand's upper face button during a controller grab",
+    'None',
+  },
+  ['desktop/snapping.suspend'] = { 'Hold Alt during a mouse drag', 'None', 'None' },
   ['history.redo'] = { 'Super+Shift+Z', 'None', 'None' },
   ['history.undo'] = { 'Super+Z', 'None', 'None' },
   ['laser.precision'] = { 'None', "Hold either hand's lower face button", 'None' },

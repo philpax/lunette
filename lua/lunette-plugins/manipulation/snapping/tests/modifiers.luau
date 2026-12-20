@@ -1,0 +1,102 @@
+-- Covers the modifiers: increment snapping rounds movement, rotation, and scale from the start in place of alignment
+-- while its modifier is held, within the session's subspace, and the suspension modifier turns alignment off during a
+-- mouse drag. Each input method reads only its own modifiers.
+local testing = require '@testing'
+local interaction = require '@lunette-contracts/interaction'
+local facing = require '@lunette-plugins/manipulation/facing'
+local fixture = require './support/fixture'
+local expect = testing.expect
+local test = testing.suite()
+
+local X, Y = vector.pack(1, 0, 0), vector.pack(0, 1, 0)
+
+local function at(x: number, y: number, z: number, yaw: number?): Mat4
+  return lovr.math.newMat4():translate(x, y, z):rotate(yaw or 0, 0, 1, 0)
+end
+
+local function position(panel: fixture.Panel): vector
+  return facing.position(panel.pose)
+end
+
+local function yaw(panel: fixture.Panel): number
+  return (facing.angles(facing.orientation(panel.pose)))
+end
+
+test('Ctrl during a mouse drag rounds from the start in place of alignment, and Alt suspends alignment', function()
+  local f = fixture()
+  f:panel('other', 0, 0, -2)
+  local moved = f:panel('moved', 2, 0, -2)
+  local control = f:begin(moved, f:pointer 'mouse')
+  f:keys { 'lctrl' }
+  control:propose { pose = at(2.04, 0.012, -2, 0.2), scale = 1.07 }
+  local now = position(moved)
+  expect.near(now.x, 2.05, 1e-5, 'the movement rounds to a step')
+  expect.near(now.y, 0, 1e-5, 'along each free direction')
+  expect.near(yaw(moved), math.rad(15), 1e-5, 'the turn rounds to a step')
+  expect.near(moved.width, 1.05, 1e-5, 'the scale rounds to a step')
+  expect.equal(#f:guides(), 0, 'rounding draws no alignment guide')
+
+  f:keys {}
+  control:propose { pose = at(2.04, 0.012, -2, 0.2), scale = 1 }
+  expect.near(position(moved).y, 0, 1e-5, 'released, alignment snaps the height')
+  expect.near(position(moved).x, 2.04, 1e-6, 'and leaves the movement unrounded')
+  expect.truthy(#f:guides() > 0, 'with its guides')
+
+  f:keys { 'ralt' }
+  control:propose { pose = at(2.04, 0.012, -2, 0.2) }
+  expect.near(position(moved).y, 0.012, 1e-6, 'Alt suspends alignment')
+  expect.equal(#f:guides(), 0, 'and its guides')
+  f:keys {}
+  control:propose { pose = at(2.04, 0.012, -2, 0.2) }
+  expect.near(position(moved).y, 0, 1e-5, 'until it is released')
+  control:commit()
+  f:close()
+end)
+
+test("increment snapping rounds only within the session's subspace", function()
+  local f = fixture()
+  local moved = f:panel('moved', 2, 0, -2)
+  -- The constraint leaves every proposal as it is, so only its declaration limits the rounding.
+  local declared: interaction.Constraint = {
+    run = function(_session: interaction.Session, state: interaction.TargetState): interaction.TargetState
+      return state
+    end,
+    free = { translation = { X }, rotation = { Y }, scale = false },
+  }
+  local control = f:begin(moved, f:pointer 'mouse', { declared })
+  f:keys { 'rctrl' }
+  control:propose { pose = at(2.07, 0.012, -2, 0.2), scale = 1.07 }
+  local now = position(moved)
+  expect.near(now.x, 2.05, 1e-5, 'the free axis rounds')
+  expect.near(now.y, 0.012, 1e-6, 'the height off the axis stays')
+  expect.near(yaw(moved), math.rad(15), 1e-5, 'the turn about the free axis rounds')
+  expect.near(moved.width, 1.07, 1e-5, 'a fixed scale is not rounded')
+  control:commit()
+  f:close()
+end)
+
+test("a controller grab rounds while either upper face button is held, and ignores the mouse's modifiers", function()
+  local f = fixture { entries = { 'laser' } }
+  f:panel('other', 0, 0, -2)
+  local moved = f:panel('moved', 2, 0, -2)
+  local control = f:begin(moved, f:pointer 'controller')
+  f:upper(true)
+  control:propose { pose = at(2.04, 0.012, -2) }
+  expect.near(position(moved).x, 2.05, 1e-5, 'the upper face button rounds')
+  expect.near(position(moved).y, 0, 1e-5, 'from the start')
+  f:upper(false)
+  f:keys { 'lctrl', 'lalt' }
+  control:propose { pose = at(2.04, 0.012, -2) }
+  expect.near(position(moved).x, 2.04, 1e-6, 'Ctrl does not round a controller grab')
+  expect.near(position(moved).y, 0, 1e-5, 'and Alt does not suspend its alignment')
+  control:commit()
+
+  local hand = f:begin(moved, f:pointer 'hand')
+  f:upper(true)
+  hand:propose { pose = at(2.04, 0.3, -2) }
+  expect.near(position(moved).x, 2.04, 1e-6, 'a hand has no increment modifier')
+  hand:commit()
+  f:close()
+end)
+
+return test
