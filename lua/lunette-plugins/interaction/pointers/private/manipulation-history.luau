@@ -47,6 +47,9 @@ export type Host = {
   read panels: () -> panelsContract.Service?,
   -- Commits the coalescing sessions, so an undo or a redo sees their changes in the history first.
   read settle: () -> (),
+  -- Whether a committed resize of the target waits for its client, or, without a target, whether one waits that the
+  -- history has not recorded yet.
+  read waiting: (Target?) -> boolean,
 }
 
 export type Producer = {
@@ -97,7 +100,11 @@ local function stateOf(values: Values): TargetState
   }
 end
 
--- Whether the target holds every component that the values name, exactly.
+-- A width in metres computed from a content size and a density can differ from the width that set the density in its
+-- last place, so a scale compares within a relative tolerance far below any change a user makes.
+local SCALE_TOLERANCE = 1e-9
+
+-- Whether the target holds every component that the values name: exactly, apart from the scale's tolerance.
 local function holds(values: Values, current: TargetState): boolean
   local pose = values.pose
   if pose then
@@ -119,7 +126,8 @@ local function holds(values: Values, current: TargetState): boolean
       return false
     end
   end
-  if values.scale ~= nil and values.scale ~= current.scale then
+  local scale, held = values.scale, current.scale
+  if scale ~= nil and (held == nil or math.abs(scale - held) > SCALE_TOLERANCE * math.max(scale, held)) then
     return false
   end
   return values.curvature == nil or values.curvature == current.curvature
@@ -218,6 +226,9 @@ function manipulationHistory.new(host: Host): Producer
     elseif closed(surface) then
       known[subject] = nil
       return history.CLOSED
+    elseif host.waiting(nil) then
+      -- A committed resize is the newest change until the history records it, so no older entry applies first.
+      return history.refused 'a resize is waiting for its application'
     elseif surface.hidden then
       return history.refused 'the panel is hidden'
     elseif surface.transformLocked then
@@ -230,6 +241,10 @@ function manipulationHistory.new(host: Host): Producer
     -- A live session holds the target, so the entry waits until it ends.
     if host.sessionOf(target) then
       return history.refused 'the panel is being moved'
+    end
+    -- An undone or redone resize waits for its client, and its size is not settled until then.
+    if host.waiting(target) then
+      return history.refused 'the panel is resizing'
     end
     if not holds(application.from, target:state()) then
       return history.refused 'the panel has changed since'

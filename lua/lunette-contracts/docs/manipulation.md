@@ -57,6 +57,8 @@ A mechanism can request key routing when it starts a session. Every session that
 
 A session publishes a hover phase while it moves its target and a drop phase when it commits. The drop phase is the drop that [Drops](input.md#drops) describes. A layout reads these phases to offer slots and to decide membership; a mechanism does not decide layout membership. [#71](https://github.com/philpax/lunette/issues/71) owns the layout policy.
 
+A session that changed its target's content size while the client has not committed the requested size publishes its drop once the client commits that size or the deadline passes, as its history entry is recorded, so a listener that saves the arrangement saves the size the client committed. The mechanism that started the session hears the commit at once. A new session on the target publishes the waiting drop and records the waiting entry first.
+
 ### Coalescing
 
 Consecutive nudges or wheel notches on one target extend one live session. Each step proposes a new state to that session, and the session commits once a short interval, the coalescing interval, passes without another step. A burst of steps therefore gives one session, one drop phase, one save of the arrangement, and one history entry. An undo, a redo, a request for another session on the target, a request for key routing while the coalescing session holds it, or a press of a key other than a modifier while it holds key routing commits the coalescing session first, and then proceeds. A burst of wheel notches with the mouse holds key routing, so a grab that the mouse starts on another panel at once is not refused for the rest of the interval. The history's coalescing key, which [Recording](history.md#recording) describes, remains available to producers whose changes are separate commits.
@@ -84,7 +86,9 @@ The handler's check refuses an entry, with a reason:
 - While the target is hidden.
 - While the transform lock holds the target.
 - While another session on the target is live.
-- When the current value of the entry's components differs from the value that the entry expects, because a layout, a rule, a restore, or the client changed them after the commit.
+- While a resize that an undo or a redo applied to the target waits for the client, up to the deadline.
+- While a committed resize of any target waits for its client, because that resize is the newest change and the history has not recorded it yet.
+- When the current value of the entry's components differs from the value that the entry expects, because a layout, a rule, a restore, or the client changed them after the commit. A scale compares within a tolerance far below any change a user makes, because a width computed from a content size and a density can differ in its last place.
 
 The handler applies an entry as a session that commits at once. The session passes through the target's limits, skips the registered stages, and publishes a drop phase, so an undone resize issues a client resize request and follows the size the client commits, and a layout observes an undone move. The interaction service records no entry for that session.
 

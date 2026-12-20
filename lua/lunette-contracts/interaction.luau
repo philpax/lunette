@@ -170,7 +170,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 7 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 8 }
 
 interaction.capability = capability
 

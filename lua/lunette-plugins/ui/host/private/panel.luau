@@ -45,6 +45,20 @@ local function bend(curve: number, axis: number): (number, number)
   return curve, curved.normalizeAxis(axis)
 end
 
+local function finite(value: number): boolean
+  return type(value) == 'number' and value > 0 and value < math.huge
+end
+
+-- The layout sizes that a resize can request: down to a size that still holds a line of text, and without an upper
+-- bound, because the layout scrolls or wraps what it cannot show.
+local CONTENT_LIMITS: vocabulary.ContentLimits = table.freeze {
+  minWidth = 0.05,
+  minHeight = 0.03,
+  maxWidth = math.huge,
+  maxHeight = math.huge,
+  whole = false,
+}
+
 -- Builds the panel record, its handle, and its surface.
 function panel.new(
   provider: Provider,
@@ -273,7 +287,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       local u, v, distance = shape.ray(record, localOrigin, localDirection, false)
       return u, v, if distance then distance * record.scale else nil
     end,
-    -- A two-handed grab zooms the panel: the width it asks for, in world metres, sets a uniform scale.
+    -- A scale zooms the panel: the width it asks for, in world metres, sets a uniform scale and keeps the layout.
     setSize = function(_self: vocabulary.Surface, width: number?, _height: number?): ()
       if record.dead or not width or not (width > 0) or width == math.huge or not (record.width > 0) then
         return
@@ -281,6 +295,29 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       record.scale = width / record.width
       record.sync()
     end,
+    -- A resize reflows the layout into a fixed layout size at the current zoom, or at the zoom that a width in metres
+    -- gives the new size. An attached panel takes its size from its target, so it does not resize.
+    setContentSize = if record.presentation == 'attach'
+      then nil
+      else function(_self: vocabulary.Surface, width: number, height: number, metres: number?): ()
+        if record.dead or not finite(width) or not finite(height) or (metres ~= nil and not finite(metres)) then
+          return
+        end
+        record.sizing = 'fixed'
+        record.maxWidth, record.maxHeight = nil, nil
+        record.width, record.height = width, height
+        if metres then
+          record.scale = metres / width
+        end
+        record.revision += 1
+        record.sync()
+      end,
+    contentLimits = if record.presentation == 'attach'
+      then nil
+      else function(_self: vocabulary.Surface): vocabulary.ContentLimits
+        return CONTENT_LIMITS
+      end,
+    resizing = false,
     triggerGrabs = function(_self: vocabulary.Surface, x: number, y: number): boolean
       return not record.dead and input.grabs(record, env, x, y)
     end,
@@ -308,6 +345,10 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
   local fields = surface :: any
   record.sync = function(): ()
     fields.width, fields.height = record.width * record.scale, record.height * record.scale
+    -- The content size is the layout size, which a resize sets and a zoom keeps.
+    local measured = record.width > 0 and record.height > 0
+    fields.contentWidth = if measured then record.width else nil
+    fields.contentHeight = if measured then record.height else nil
     fields.curve, fields.curveAxis = record.curve, record.curveAxis
     fields.grabbable = record.grabbable
     fields.placementKey = record.placementKey

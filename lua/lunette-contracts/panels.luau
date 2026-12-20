@@ -11,10 +11,16 @@ export type Surface = vocabulary.Surface
 export type Source = lunette.Textured
 export type Kind = 'window' | 'monitor'
 
+-- One of `width` and `height` sets the size in metres and keeps the content size, so the other dimension follows the
+-- content at that density; both fix the panel at that size whatever its content. A window panel can also request a
+-- content size in logical pixels, which takes its density from `width`, or from `height` without a width, and then
+-- follows the content at that density.
 export type Options = {
   read pose: Mat4?,
   read width: number?,
   read height: number?,
+  read contentWidth: number?,
+  read contentHeight: number?,
   read priority: number?,
   read title: string?,
   read chrome: boolean?,
@@ -31,6 +37,11 @@ type PanelFields = {
   read pose: Mat4,
   read width: number,
   read height: number,
+  -- The content size in logical pixels, nil while the source has none, and whether a requested content size awaits
+  -- the client's commit. The size in metres follows the content size at the kept density.
+  read contentWidth: number?,
+  read contentHeight: number?,
+  read resizing: boolean,
   read priority: number,
   read title: string?,
   read chrome: boolean,
@@ -51,6 +62,10 @@ type PanelFields = {
   read raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read setPose: (Surface, Mat4) -> (),
   read setSize: (Surface, number?, number?) -> (),
+  -- A window panel requests a content size within its client's size hints, and a monitor mirror has neither, because
+  -- its content size is fixed. `vocabulary.Surface` states both.
+  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  read contentLimits: ((Surface) -> vocabulary.ContentLimits)?,
   -- Sets the curve and, when given, the axis. A commit notifies listeners, and a preview does not. Answers whether
   -- anything changed.
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
@@ -103,7 +118,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 7 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 8 }
 
 panels.capability = capability
 

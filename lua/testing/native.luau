@@ -80,6 +80,12 @@ export type Window = {
   dead: boolean,
   width: number,
   height: number,
+  minWidth: number?,
+  minHeight: number?,
+  maxWidth: number?,
+  maxHeight: number?,
+  -- The sizes asked of the client, oldest first. A test commits one by setting `width` and `height`.
+  requests: { { width: number, height: number } },
   properties: { [string]: unknown },
   contentType: string,
   sourceCrop: { number },
@@ -97,6 +103,7 @@ export type Window = {
   getSourceCrop: (Window) -> ...number,
   getChildSurfaces: (Window) -> { ChildSurface },
   close: (Window) -> boolean,
+  resize: (Window, number, number) -> boolean,
 }
 export type Monitor = {
   id: string,
@@ -547,6 +554,7 @@ function native.new(): Fake
       dead = false,
       width = 1000,
       height = 500,
+      requests = {},
       properties = {},
       contentType = 'none',
       sourceCrop = { 0, 0, 1, 1 },
@@ -580,6 +588,15 @@ function native.new(): Fake
     function window.close(self: Window): boolean
       events.closed += 1
       self.dead = true
+      return true
+    end
+    -- As the native call does, a size must be whole pixels; the client commits nothing until a test does.
+    function window.resize(self: Window, width: number, height: number): boolean
+      assert(width >= 1 and height >= 1 and width % 1 == 0 and height % 1 == 0, 'a window size is whole pixels')
+      if self.dead then
+        return false
+      end
+      table.insert(self.requests, { width = width, height = height })
       return true
     end
     return window

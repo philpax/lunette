@@ -42,8 +42,8 @@ export type Sessions = {
   -- session where it is, and another detaches. An interactor that drives the session again within the grace period
   -- stays attached.
   read lose: (Session, Pointer, boolean) -> (),
-  -- Advances the clock by seconds, cancels the sessions of hidden targets, and forgets the consumed keys that the key
-  -- state shows released.
+  -- Advances the clock by seconds, cancels the sessions of hidden targets, forgets the consumed keys that the key state
+  -- shows released, and publishes the waiting resizes whose clients committed or whose deadline passed.
   read tick: (number, (KeyCode) -> boolean) -> (),
   -- Answer whether the session that holds key routing, or an earlier one, consumes the event.
   read key: (frame.HostKeyEvent) -> boolean,
@@ -52,6 +52,11 @@ export type Sessions = {
   read sourceEnded: () -> (),
   -- Commits every coalescing session, so the history sees its change before an undo or a redo.
   read settleCoalescing: () -> (),
+  -- Answers whether a commit on the target waits for its client to commit a requested content size, or, without a
+  -- target, whether a commit waits whose change the history has not recorded yet.
+  read waiting: (Target?) -> boolean,
+  -- Publishes every waiting commit at once, such as when the provider stops.
+  read flush: () -> (),
   -- The surface was closed or destroyed, so its session cancels with the target reason.
   read surfaceRemoved: (contracts.Surface) -> (),
   -- The surface's transform lock or visibility changed: hiding cancels its session, and a lock commits it.
@@ -279,6 +284,8 @@ function sessions.new(host: Host): Sessions
     if refused() or not coalescing.free(current, key) then
       return nil
     end
+    -- A resize that waits for its client is published first, so its entry precedes this session's.
+    endings.flush(current, key)
     local kind = if interactor ~= nil then host.kindOf(interactor) else nil
     if interactor ~= nil and kind == nil then
       return nil
@@ -394,6 +401,7 @@ function sessions.new(host: Host): Sessions
       for _, record in table.clone(current.records) do
         advance(record, dt)
       end
+      endings.advance(current, dt)
     end,
     key = function(event: frame.HostKeyEvent): boolean
       return routing.key(current, event)
@@ -406,6 +414,12 @@ function sessions.new(host: Host): Sessions
     end,
     settleCoalescing = function(): ()
       coalescing.settle(current)
+    end,
+    waiting = function(target: Target?): boolean
+      return endings.waiting(current, if target then state.keyOf(target) else nil)
+    end,
+    flush = function(): ()
+      endings.flush(current)
     end,
     surfaceRemoved = function(surface: contracts.Surface): ()
       local record = current.byKey[surface]

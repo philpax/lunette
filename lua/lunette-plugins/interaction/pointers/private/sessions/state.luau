@@ -31,9 +31,11 @@ export type Host = {
   -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
   -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
   read driven: ({ bindings.Method }, boolean) -> (),
-  -- How long, in seconds, a lost interactor stays attached, and how long a coalescing session waits for a step.
+  -- How long, in seconds, a lost interactor stays attached, how long a coalescing session waits for a step, and how
+  -- long a committed resize waits for its client.
   read grace: number,
   read coalescing: number,
+  read deadline: number,
 }
 
 export type Record = {
@@ -64,10 +66,21 @@ export type Record = {
   lost: { [Pointer]: number },
 }
 
+-- A committed session that changed its target's content size while the client had not committed the requested size.
+-- Its drop and its history entry wait for that commit or for the deadline. `records` tells a session whose change the
+-- history records from one that applies a history entry.
+export type Waiting = {
+  read record: Record,
+  read records: boolean,
+  elapsed: number,
+}
+
 export type State = {
   read host: Host,
   read context: plugin.Context,
   read records: { Record },
+  -- The committed resizes that wait for their clients, oldest first.
+  read waiting: { Waiting },
   read byKey: { [unknown]: Record },
   read byView: { [Session]: Record },
   read stages: plugin.Ordered<contracts.Stage>,
@@ -89,6 +102,7 @@ function state.new(host: Host): State
     host = host,
     context = host.context,
     records = {},
+    waiting = {},
     byKey = {},
     byView = {},
     stages = plugin.ordered<<contracts.Stage>>(host.context),

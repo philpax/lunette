@@ -12,6 +12,13 @@ type Pointer = contracts.Pointer
 type Component = contracts.Component
 type Record = state.Record
 type State = state.State
+type Waiting = state.Waiting
+type Commit = {
+  read kind: 'commit',
+  read before: contracts.TargetState,
+  read after: contracts.TargetState,
+  read changed: { read [number]: Component },
+}
 
 local EMPTY: { read [number]: Pointer } = table.freeze({} :: { Pointer })
 local REASONS: { [contracts.SessionCancelReason]: boolean } = {
@@ -87,6 +94,31 @@ function endings.cancel(current: State, record: Record, reason: contracts.Sessio
   return true
 end
 
+-- The components that the session touched and that differ between its start and a state, with their values at both.
+local function difference(record: Record, after: contracts.TargetState): Commit
+  local changed: { Component } = {}
+  local names: { [Component]: boolean } = {}
+  for _, component in targetState.COMPONENTS do
+    if record.touched[component] and not targetState.same(component, record.start, after) then
+      changed[#changed + 1] = component
+      names[component] = true
+    end
+  end
+  return table.freeze {
+    kind = 'commit' :: 'commit',
+    before = targetState.pick(record.start, names),
+    after = targetState.pick(after, names),
+    changed = table.freeze(changed),
+  }
+end
+
+-- The provider's own context begins the sessions that apply history entries, which record nothing.
+local function recorded(current: State, record: Record): boolean
+  return record.owner ~= current.context
+end
+
+-- A session that requested a content size its client has not committed yet waits, so its drop and its history entry
+-- hold the size the client commits. Its owner hears the commit at once, with the state at the commit.
 function endings.commit(current: State, record: Record): boolean
   if not record.live or record.ending then
     return false
@@ -98,28 +130,21 @@ function endings.commit(current: State, record: Record): boolean
   record.ending = true
   local ok, failure = pcall(function(): ()
     local after = targetState.checked(target:state(), "a target's state")
-    local changed: { Component } = {}
-    local names: { [Component]: boolean } = {}
-    for _, component in targetState.COMPONENTS do
-      if record.touched[component] and not targetState.same(component, record.start, after) then
-        changed[#changed + 1] = component
-        names[component] = true
-      end
-    end
+    local ending = difference(record, after)
     record.last = targetState.pick(after, targetState.ALL)
+    if record.touched.contentSize and target.resizing then
+      endings.finish(current, record)
+      table.insert(current.waiting, { record = record, records = recorded(current, record), elapsed = 0 })
+      notify(current, record, ending)
+      return
+    end
     -- The drop is published while the session is still the target's, so a listener can inspect it.
     local surface = target.surface
     if surface then
       current.host.dropped(surface)
     end
     endings.finish(current, record)
-    local ending = table.freeze {
-      kind = 'commit' :: 'commit',
-      before = targetState.pick(record.start, names),
-      after = targetState.pick(after, names),
-      changed = table.freeze(changed),
-    }
-    if #changed > 0 then
+    if #ending.changed > 0 and recorded(current, record) then
       current.host.committed(target, ending)
     end
     notify(current, record, ending)
@@ -131,6 +156,65 @@ function endings.commit(current: State, record: Record): boolean
     error(failure, 0)
   end
   return true
+end
+
+-- Publishes a waiting commit's drop and records its change with the state its target has taken: the size the client
+-- committed, or the size it held when the deadline passed. A closed target publishes nothing, because its closure
+-- drops its entries.
+local function publish(current: State, waiting: Waiting): ()
+  local index = table.find(current.waiting, waiting)
+  if index == nil then
+    return
+  end
+  table.remove(current.waiting, index)
+  local record = waiting.record
+  local target = record.target
+  if target.dead then
+    return
+  end
+  protected.call('interaction: resize commit', function(): ()
+    local ending = difference(record, targetState.checked(target:state(), "a target's state"))
+    local surface = target.surface
+    if surface then
+      current.host.dropped(surface)
+    end
+    if #ending.changed > 0 and waiting.records then
+      current.host.committed(target, ending)
+    end
+  end)
+end
+
+-- Publishes each waiting commit whose client has committed the requested size, whose target has closed, or whose
+-- deadline has passed.
+function endings.advance(current: State, dt: number): ()
+  for _, waiting in table.clone(current.waiting) do
+    waiting.elapsed += dt
+    local target = waiting.record.target
+    if target.dead or not target.resizing or waiting.elapsed >= current.host.deadline then
+      publish(current, waiting)
+    end
+  end
+end
+
+-- Publishes the waiting commits of one target at once, or of every target, such as before a new session on the
+-- target, so the change is recorded before what follows it.
+function endings.flush(current: State, key: unknown?): ()
+  for _, waiting in table.clone(current.waiting) do
+    if key == nil or waiting.record.key == key then
+      publish(current, waiting)
+    end
+  end
+end
+
+-- Answers whether a commit on the target waits for its client, or, without a target, whether a commit waits whose
+-- change the history has not recorded yet.
+function endings.waiting(current: State, key: unknown?): boolean
+  for _, waiting in current.waiting do
+    if if key == nil then waiting.records else waiting.record.key == key then
+      return true
+    end
+  end
+  return false
 end
 
 -- Answers whether the session survives its target's state: a hidden target cancels it with the hidden reason, a dead

@@ -32,6 +32,7 @@ type ConfigurationShape<D> = {
   focusOnPress: schema.Schema<boolean?, boolean>,
   trackingGrace: schema.Schema<number?, number>,
   coalescingInterval: schema.Schema<number?, number>,
+  resizeDeadline: schema.Schema<number?, number>,
   drive: schema.Schema<D?, D>,
 }
 local function configuration<D>(driveHook: D): schema.Schema<
@@ -46,6 +47,9 @@ local function configuration<D>(driveHook: D): schema.Schema<
     trackingGrace = schema.default(schema.number { minimum = 0 })(0.3),
     -- How long, in seconds, a coalescing session waits for another step before it commits.
     coalescingInterval = schema.default(schema.number { minimum = 0 })(0.5),
+    -- How long, in seconds, a committed resize waits for the client to commit the requested size before its drop and
+    -- its history entry take the size the client has committed by then.
+    resizeDeadline = schema.default(schema.number { minimum = 0 })(1),
     drive = defaultCallback(driveHook),
   }
 end

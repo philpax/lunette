@@ -155,6 +155,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     grace = settings.trackingGrace,
     coalescing = settings.coalescingInterval,
+    deadline = settings.resizeDeadline,
   }
   -- Host input capture that ends, whatever the reason, hands the mouse and the keyboard back to the host desktop, so the
   -- sessions they drive cancel. docs/development/native/host-desktop.md#activation-and-release lists the releases.
@@ -199,6 +200,9 @@ local function build(context: plugin.Context, settings: Settings): Service
       if active then
         manipulation.settleCoalescing()
       end
+    end,
+    waiting = function(target: contracts.Target?): boolean
+      return active and manipulation.waiting(target)
     end,
   }
   context:child(producer.definition)
@@ -699,6 +703,8 @@ local function build(context: plugin.Context, settings: Settings): Service
 
   context:effect(function(): () -> ()
     return function()
+      -- A resize that waits for its client is published while the provider can still emit its drop.
+      manipulation.flush()
       active = false
       local inverses: { () -> () } = {
         -- Mechanisms that require this provider stop before it, so a session left here belongs to an owner that is

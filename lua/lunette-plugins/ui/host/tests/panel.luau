@@ -140,6 +140,47 @@ test('a size from a two-handed grab zooms the panel, and hits follow the zoom', 
   expect.near(record.scale, 2, 1e-9, 'a size of zero is ignored')
 end)
 
+test('a resize reflows the layout into the new size at the zoom the panel keeps', function()
+  local uiHost = require '@lunette-contracts/ui-host'
+  local state = fixture.boot {
+    size = 'content',
+    setup = function(service: uiHost.Service, owner: any)
+      fixture.registerKinds(service, owner, {})
+    end,
+  }
+  fixture.show(
+    state,
+    uiHost.element('test/column', {
+      padding = 0.01,
+      uiHost.element('test/column', {
+        key = 'inner',
+        uiHost.element('test/leaf', { width = 0.04, height = 0.02 }),
+      }),
+    })
+  )
+  local surface = fixture.surface(state)
+  expect.near(surface.contentWidth, 0.06, 1e-6, 'a content-sized panel measures its content')
+  local measured = surface.width
+  surface:setSize(measured * 2)
+  expect.near(surface.contentWidth, 0.06, 1e-6, 'a scale keeps the layout size')
+  surface:setContentSize(0.3, 0.2)
+  state.fixture:step()
+  local width, height = state.panel:size()
+  expect.near(width, 0.3, 1e-6, 'the layout takes the new width')
+  expect.near(height, 0.2, 1e-6, 'the layout takes the new height')
+  expect.near(surface.width, 0.6, 1e-6, 'the zoom is kept, so the panel grows in metres')
+  expect.near(surface.contentWidth, 0.3, 1e-6, 'the content size is the layout size')
+  local inner = assert(state.panel:find 'inner'):panelBounds()
+  expect.near(inner.width, 0.28, 1e-6, 'the content reflows into the new width within its padding')
+  surface:setContentSize(0.2, 0.1, 0.8)
+  state.fixture:step()
+  expect.near(surface.width, 0.8, 1e-6, 'a width in metres sets the zoom of the new size')
+  expect.falsy(surface.resizing, 'a toolkit panel resizes at once')
+  local limits = surface:contentLimits()
+  expect.falsy(limits.whole, 'layout units are not whole')
+  state.fixture:close()
+end)
+
 test('a panel is posed in the workspace frame, so a runtime ray hits it where the frame carries it', function()
   local _, _, _, surface = made()
   workspace:set(lovr.math.mat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0))

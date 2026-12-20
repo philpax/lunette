@@ -158,9 +158,21 @@ export type ContentSize = {
   read height: number,
 }
 
+-- The least and greatest content size that a resize can request. `whole` marks content counted in whole units, such as
+-- a window's logical pixels, so a request is rounded to them.
+export type ContentLimits = {
+  read minWidth: number,
+  read minHeight: number,
+  read maxWidth: number,
+  read maxHeight: number,
+  read whole: boolean,
+}
+
 -- A target's state, or a proposal for it, in which an absent component stays as it is. The pose is the target's pose
 -- in the workspace frame, as its owner places it, and the scale is its width in metres, so a uniform scale keeps the
--- aspect ratio.
+-- aspect ratio. The content size is its surface's content size: a scale keeps it, and a resize changes it and keeps
+-- the size of one content unit, so the width in metres follows. A target applies a content size before a scale, so a
+-- state with both sets the size of one content unit from the content size it holds.
 export type TargetState = {
   read pose: Mat4?,
   read scale: number?,
@@ -178,6 +190,9 @@ export type Target = {
   -- The surface that the target moves, which a drop names. A target without one publishes no drop.
   read surface: Surface?,
   read supports: { read [Component]: boolean },
+  -- Whether a content size that the target requested still awaits the client's commit. The state reports the
+  -- committed content size meanwhile.
+  read resizing: boolean,
   read state: (Target) -> TargetState,
   -- Answers the proposal within the target's own limits, which run after every constraint stage.
   read limit: (Target, TargetState) -> TargetState,
@@ -311,8 +326,24 @@ type SurfaceFields = {
   read project: ((Surface, vector, vector) -> (number?, number?, number?))?,
   read onPointer: ((Surface, PointerEvent) -> ())?,
   read setPose: ((Surface, Mat4) -> ())?,
+  -- Sets the width in metres, or the height, and keeps the content size. A window panel with a requested content size
+  -- that its client has not committed yet takes the size of one content unit from the requested size.
   read setSize: ((Surface, number?, number?) -> ())?,
   read setHighlighted: ((Surface, boolean) -> ())?,
+  -- The content size: logical pixels for a window or a monitor mirror, and layout units for a toolkit panel. The width
+  -- in metres over the content width is the size of one content unit, which a resize keeps and a scale changes. A
+  -- change of a client's buffer scale changes neither.
+  read contentWidth: number?,
+  read contentHeight: number?,
+  -- The content sizes a resize can request, such as a client's size hints.
+  read contentLimits: ((Surface) -> ContentLimits)?,
+  -- Requests a content size and keeps the size of one content unit, so the size in metres follows the content. A
+  -- window panel follows the size its client commits, which can differ from the request. A width in metres sets the
+  -- size of one content unit from the requested width instead. Absent where the content size is fixed, such as a
+  -- monitor mirror's.
+  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  -- Whether a requested content size still awaits the client's commit.
+  read resizing: boolean?,
 }
 
 -- Luau rejects the recursive `SurfaceFields` alias and makes `setPose` ambiguous in an intersection.
@@ -340,6 +371,11 @@ type MovableFields = {
   read setPose: (Surface, Mat4) -> (),
   read setSize: ((Surface, number?, number?) -> ())?,
   read setHighlighted: ((Surface, boolean) -> ())?,
+  read contentWidth: number?,
+  read contentHeight: number?,
+  read contentLimits: ((Surface) -> ContentLimits)?,
+  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  read resizing: boolean?,
 }
 
 export type Surface =
