@@ -347,6 +347,11 @@ function settings.control(
         disabledReason = reason,
         onChange = applyPreview,
         onCommit = applyCommit,
+        -- A cancelled drag ends its session, which restores the curvature at its start and frees the panel.
+        onCancel = function()
+          bender:cancel(edited)
+          restored()
+        end,
       }),
     })
   end

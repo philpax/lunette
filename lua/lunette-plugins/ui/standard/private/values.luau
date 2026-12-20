@@ -654,8 +654,10 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
     end,
   })
 
-  -- Angle props: label, value in degrees, min, max, snap, negatable, unit, format, onChange, and onCommit. The dial
-  -- shows the magnitude from 0 to max; the centre button flips the sign unless negatable is false.
+  -- Angle props: label, value in degrees, min, max, snap, negatable, unit, format, onChange, onCommit, and onCancel. The
+  -- dial shows the magnitude from 0 to max; the centre button flips the sign unless negatable is false. A cancelled
+  -- drag reports the value prop through onChange and then calls onCancel, so a consumer that holds state across the
+  -- drag releases it.
   constructors.Angle = service:registerKind(owner, {
     name = 'lunette/angle',
     props = shapes.disableable {
@@ -670,6 +672,7 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
       format = optional(schema.string()),
       onChange = optional(schema.callback(function(_value: number) end)),
       onCommit = optional(schema.callback(function(_value: number) end)),
+      onCancel = optional(shapes.activate),
       showHeading = optional(schema.boolean()),
     },
     role = 'slider',
@@ -749,6 +752,7 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
             if state.preview ~= false then
               act.setState { preview = false }
               act.emit('onChange', props.value)
+              act.emit 'onCancel'
             end
           end,
         }),

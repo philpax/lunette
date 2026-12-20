@@ -160,4 +160,27 @@ test('a frame change cancels a live dial drag, restores the bend, and the readin
   state.fixture:close()
 end)
 
+test('a cancelled dial drag ends its session, restores the bend, and frees the panel', function()
+  local state = boot()
+  local service: interaction.Service, owner = observe(state, interaction.capability)
+  local target = assert(service:targetFor(fixture.surface(state)), 'the panel has a target')
+  find(state, 'bend/track').props.onPreview(90)
+  state.fixture:step()
+  expect.truthy(state.panel:curve() > 0, 'the drag bends the panel')
+  expect.equal(service:begin(owner, { target = target }), nil, 'the drag holds the panel')
+  -- The dial reports its value prop and then the cancellation when the toolkit cancels a drag.
+  local track = find(state, 'bend/track')
+  track.props.onCancel()
+  state.fixture:step()
+  expect.equal(state.panel:curve(), 0, 'the cancel restores the bend')
+  expect.equal(find(state, 'bend/heading/value').props.value, '0.0', 'the entry reads the restored bend')
+  expect.truthy(state.panel:find(POPUP), 'the popup stays open')
+  local control = service:begin(owner, { target = target })
+  expect.truthy(control, 'the panel is free for another session')
+  if control then
+    control:cancel 'user'
+  end
+  state.fixture:close()
+end)
+
 return test
