@@ -31,7 +31,8 @@ return plugin.consumer<<Config, Settings>> {
         'warn'
       )
     end
-    local placed = table.clone(settings.placements.entries) :: { [string]: config.Placement }
+    -- A later format's entries are unvalidated, and it need not hold entries at all, so none of it is read.
+    local placed = (if newer then {} else table.clone(settings.placements.entries)) :: { [string]: config.Placement }
     local function lookup(key: string): config.Placement?
       return placed[key] or if newer then nil else settings.placed[key]
     end

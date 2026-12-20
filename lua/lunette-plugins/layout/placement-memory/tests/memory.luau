@@ -133,19 +133,23 @@ test('a drop saves the current format, and a later format is neither applied nor
   expect.equal(saves[1].placed, nil, 'and never writes the earlier key')
   session:close()
 
-  table.clear(saves)
-  local later = keyed 'later'
-  session = start({}, { later }, {
-    placements = { format = 2, entries = { later = { anchor = 'unknown to this version' } } },
-    placed = { later = { position = vector.create(5, 5, 5), rotation = { 0, 0, 1, 0 } } },
-  }, saves)
-  local logs = (session.native :: any).events.logs
-  expect.truthy(string.find(logs[#logs][1], 'format 2', 1, true), 'the later format is reported')
-  session:update()
-  expect.near(vector.pack(later.pose:getPosition()).x, 0, 1e-6, 'a later format places nothing')
-  session:drop(later)
-  expect.equal(#saves, 0, 'and a drop does not overwrite it')
-  session:close()
+  -- A later entry that this version could read as a placement is still not applied.
+  local valid = { position = vector.create(4, 4, 4), rotation = { 0, 0, 1, 0 } }
+  for _, placements in { { format = 2, entries = { later = valid } }, { format = 2 } } do
+    table.clear(saves)
+    local later = keyed 'later'
+    session = start({}, { later }, {
+      placements = placements,
+      placed = { later = { position = vector.create(5, 5, 5), rotation = { 0, 0, 1, 0 } } },
+    }, saves)
+    local logs = (session.native :: any).events.logs
+    expect.truthy(string.find(logs[#logs][1], 'format 2', 1, true), 'the later format is reported')
+    session:update()
+    expect.near(vector.pack(later.pose:getPosition()).x, 0, 1e-6, 'a later format places nothing')
+    session:drop(later)
+    expect.equal(#saves, 0, 'and a drop does not overwrite it')
+    session:close()
+  end
 end)
 
 test('a surface that gains its key after it is first offered is not moved to a saved placement', function()
