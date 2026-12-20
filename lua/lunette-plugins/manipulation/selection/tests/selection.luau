@@ -1,12 +1,15 @@
 -- Covers the selection service: selecting replaces the set of at most one target, a closed or hidden target leaves it,
 -- the adjust action and the adjust binding select a panel and clear the selection on the selected one, and selection
--- takes no keyboard focus and survives Escape.
+-- takes no keyboard focus and survives Escape, and the provider holds the selection binding context while the set holds
+-- a target.
 local testing = require '@testing'
 local lunette = require '@lunette'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local selection = require '@lunette-contracts/selection'
 local focus = require '@lunette-contracts/focus'
+local bindings = require '@lunette-contracts/bindings'
+local plugin = require '@lunette-plugin'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -237,6 +240,34 @@ test('selection takes no keyboard focus, and Escape reaches the focused content 
   press(env, { 'escape' })
   expect.truthy(env.service:selected(target(env, panel)), 'Escape does not clear the selection')
   expect.equal(focused.service:focusedSink(), focused.sink, 'and the content keeps its focus')
+  env.close()
+end)
+
+test('the selection binding context applies to every input method while the set holds a target', function()
+  local env = start()
+  local probe: bindings.Registration
+  env.session:use(plugin.consumer<<{}, {}>>({
+    name = 'testing/selection-probe',
+    requires = { bindings.capability },
+    init = function(context: plugin.Context, _settings: {}): ()
+      local service: bindings.Service = context:require(bindings.capability)
+      probe = service:register(context, {
+        name = 'probe',
+        description = 'Probes the selection context.',
+        context = 'selection',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'f9' } } } },
+        controllers = { inputs = { { kind = 'controller', controls = { 'thumbtap' } } } },
+      })
+    end,
+  }).definition)
+  expect.falsy(probe:applies 'keyboardMouse', 'an empty selection holds no context')
+  local panel = surface(0)
+  env.service:select(target(env, panel))
+  expect.truthy(probe:applies 'keyboardMouse', 'a selection holds the context for the mouse and keyboard')
+  expect.truthy(probe:applies 'controllers', 'and for controllers')
+  panel.dead = true
+  env.session:update(0.016)
+  expect.falsy(probe:applies 'keyboardMouse', 'the context ends with the selection')
   env.close()
 end)
 

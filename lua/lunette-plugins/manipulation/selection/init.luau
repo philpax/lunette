@@ -3,6 +3,7 @@
 -- cursor, and drops a target that closes or is hidden. Selection starts no session and takes no keyboard focus. See
 -- README.md.
 local plugin = require '@lunette-plugin'
+local bindings = require '@lunette-contracts/bindings'
 local contract = require '@lunette-contracts/selection'
 local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
@@ -55,8 +56,12 @@ local function build(context: plugin.Context): contract.Service
   local frames: frame.Service = context:require(frame.capability)
   local members: { Target } = {}
   local changed = listeners.new<<() -> ()>>(context)
+  local bound: registrations.Set
 
+  -- The selection context applies to every input method while the set holds a target, so the bindings that act on
+  -- the selection, such as the nudges, apply only then.
   local function notify(): ()
+    bound:hold('selection', if #members > 0 then bindings.METHODS else {})
     changed:each('selection: listener', function(run: () -> ()): ()
       run()
     end)
@@ -102,7 +107,7 @@ local function build(context: plugin.Context): contract.Service
     return select(target)
   end
 
-  registrations.connect(context, 'selection/bindings', {
+  bound = registrations.connect(context, 'selection/bindings', {
     {
       name = 'adjust',
       description = 'Selects the panel, or clears the selection when the panel is already selected.',
