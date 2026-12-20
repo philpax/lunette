@@ -126,6 +126,10 @@ export type SessionControl = {
   -- A session whose last interactor detaches stays live until its owner commits or cancels it.
   read detach: (SessionControl, Pointer) -> boolean,
   read setConstraints: (SessionControl, { read [number]: Constraint }) -> (),
+  -- Holds a coalescing session open while `held` is true, so its coalescing interval does not run, and runs the
+  -- interval afresh from the moment it is let go. A mechanism holds its session open while the input that steps it
+  -- stays held, such as a nudge key whose repeats step it. A session that does not coalesce ignores it.
+  read holdOpen: (SessionControl, boolean) -> (),
   read commit: (SessionControl) -> boolean,
   read cancel: (SessionControl, SessionCancelReason) -> boolean,
 }
@@ -193,7 +197,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 12 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 13 }
 
 interaction.capability = capability
 

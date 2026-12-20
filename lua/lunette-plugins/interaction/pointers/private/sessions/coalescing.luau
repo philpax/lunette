@@ -1,5 +1,6 @@
 -- Coalesces consecutive steps on one target into one session: the session commits once the coalescing interval passes
--- without a proposal, and a request for another session on its target, or an undo or a redo, commits it first.
+-- without a proposal while its owner does not hold it open, and a request for another session on its target, or an
+-- undo or a redo, commits it first.
 local endings = require './endings'
 local state = require './state'
 
@@ -31,9 +32,10 @@ function coalescing.free(current: State, key: unknown): boolean
   return coalescing.current(current, key) == nil
 end
 
--- Advances a live coalescing session by seconds, and commits it once the interval passes without a step.
+-- Advances a live coalescing session by seconds, and commits it once the interval passes without a step. A session
+-- that its owner holds open waits.
 function coalescing.advance(current: State, record: Record, dt: number): ()
-  if open(record) then
+  if open(record) and not record.heldOpen then
     record.idle += dt
     if record.idle >= current.host.coalescing then
       endings.commit(current, record)

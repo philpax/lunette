@@ -267,6 +267,14 @@ function sessions.new(host: Host): Sessions
         local list = requests.constraints(constraints, 'setConstraints')
         record.constraints, record.subspace = list, subspace.of(list)
       end,
+      holdOpen = function(_self: Control, held: boolean): ()
+        if type(held) ~= 'boolean' then
+          error('interaction: holdOpen takes a boolean, not a ' .. type(held), 2)
+        end
+        if record.live and record.coalesce and record.heldOpen ~= held then
+          record.heldOpen, record.idle = held, 0
+        end
+      end,
       commit = function(_self: Control): boolean
         return endings.commit(current, record)
       end,
@@ -329,6 +337,7 @@ function sessions.new(host: Host): Sessions
       keyRouting = false,
       coalesce = request.coalesce == true,
       idle = 0,
+      heldOpen = false,
       lost = {},
     }
     record.view, record.control = handles(record)

@@ -1,6 +1,7 @@
 -- Covers how sessions end without their owner: an interactor that returns within the grace period keeps its session,
 -- a hidden target cancels with the hidden reason and reverts, the end of host input capture cancels the sessions that
--- the mouse or the keyboard drives, and a coalescing session commits once the interval passes without a step.
+-- the mouse or the keyboard drives, and a coalescing session commits once the interval passes without a step, which
+-- runs only while its owner does not hold it open.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local fixture = require './support/sessions'
@@ -135,6 +136,32 @@ test('a coalescing session commits once the interval passes without a step, or w
   expect.equal(endings[2] and endings[2].kind, 'commit', 'after committing the coalescing session')
   expect.near(x(surface), 3, 1e-6, 'which keeps its step')
   assert(next):commit()
+  f:close()
+end)
+
+test('a coalescing session that its owner holds open waits, and its interval runs from its release', function()
+  local f = fixture()
+  local surface = f:surface()
+  local control = assert(f.service:begin(f.owner, { target = f:target(surface), coalesce = true }))
+  control:propose { pose = translation(1) }
+  control:holdOpen(true)
+  f.session:update(0.4)
+  f.session:update(0.4)
+  expect.truthy(control.session.live, 'a held session outlasts the interval')
+  control:holdOpen(false)
+  f.session:update(0.4)
+  expect.truthy(control.session.live, 'its release starts the interval afresh')
+  f.session:update(0.2)
+  expect.falsy(control.session.live, 'which then commits it')
+  expect.equal(#f.drops, 1, 'once')
+  local plain = assert(f.service:begin(f.owner, { target = f:target(surface) }))
+  plain:holdOpen(true)
+  f.session:update(1)
+  expect.truthy(plain.session.live, 'a session that does not coalesce ignores it')
+  expect.raises(function()
+    plain:holdOpen((1 :: any) :: boolean)
+  end, 'holdOpen takes a boolean')
+  plain:commit()
   f:close()
 end)
 

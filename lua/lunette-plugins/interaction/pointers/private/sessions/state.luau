@@ -63,8 +63,10 @@ export type Record = {
   effect: plugin.Effect?,
   keyRouting: boolean,
   coalesce: boolean,
-  -- Seconds since the last proposal of a coalescing session.
+  -- Seconds since the last proposal of a coalescing session, or since its owner let it go.
   idle: number,
+  -- Whether the owner holds a coalescing session open, so its interval does not run.
+  heldOpen: boolean,
   -- Seconds since each lost interactor last drove the session.
   lost: { [Pointer]: number },
 }
