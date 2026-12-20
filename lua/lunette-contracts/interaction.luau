@@ -156,6 +156,8 @@ export type Service = {
   -- hand's idle ray stands down until no owner reports it. A report ends when its owner does.
   read reportNear: (Service, Owner, Hand, boolean) -> (),
   read isNear: (Service, Hand) -> boolean,
+  -- Whether a live pointer hovers the surface.
+  read hovered: (Service, Surface) -> boolean,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface

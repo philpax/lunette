@@ -177,7 +177,7 @@ Increment snapping applies only while the increment modifier is held, and it rep
 
 ### Handles
 
-The frame attached around a panel carries its handles, so the content's clip does not cut their hit areas. The frame's edges and corners resize the content, following desktop convention: an edge changes one dimension, and a corner changes both. A separate scale handle scales the panel. On a curved panel, the edge handles follow the curved edges. A target that cannot resize shows no resize handles. Dragging a handle starts a session, so handles take part in snapping, cancellation, and undo like every other mechanism.
+The frame attached around a panel carries its handles, so the content's clip does not cut their hit areas. The frame's edges and corners resize the content, following desktop convention: an edge changes one dimension, and a corner changes both. A separate scale handle scales the panel. On a curved panel, the edge handles follow the curved edges. A target that cannot resize shows no resize handles. Dragging a handle starts a session, so handles take part in snapping, cancellation, and undo like every other mechanism. A panel shows its frame only while the user attends to it: while it is hovered, its content holds keyboard focus, it is selected, or a session moves or shapes it. Frames on every panel would cost drawing every frame and cover the edges of neighbouring content, so a shown frame also gives way to content in its plane.
 
 ## Mouse and keyboard
 

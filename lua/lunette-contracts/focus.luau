@@ -88,6 +88,9 @@ export type Service = {
   read inspect: (Service) -> inspection.Snapshot,
   read register: (Service, Owner, Target) -> TargetHandle,
   read focused: (Service) -> TargetHandle?,
+  -- The sink that the focused target routes to while a native target holds focus, and nil while a local target or
+  -- nothing does, so a consumer can tell which window or monitor panel holds keyboard focus.
+  read focusedSink: (Service) -> lunette.Sink?,
   read onChanged: (Service, Owner, Listener) -> plugin.Effect,
   read newSource: (Service, Owner, SourceOptions?) -> Source,
 }
@@ -101,6 +104,6 @@ function focus.sameNative(first: Target, second: Target): boolean
 end
 
 export type Capability = plugin.Capability<Service>
-focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 3 }
+focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 4 }
 
 return focus

@@ -1,7 +1,8 @@
 -- The geometry of the frame around a panel: where its edges, corners, and scale handle lie in the panel's coordinates,
 -- which region a point falls in, and the content size or width that a drag from one point to another gives. Panel
 -- coordinates are metres from the panel's top-left corner, x right and y down, measured along the arc of a curved
--- panel. The frame lies outside the panel and below the surfaces attached to its bottom edge, such as a titlebar.
+-- panel. The frame lies outside the panel and below the surfaces attached to its bottom edge, such as a titlebar. A
+-- shape's built geometry holds what hit tests and drawing reuse while the shape stays the same.
 
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local interaction = require '@lunette-contracts/interaction'
@@ -33,8 +34,17 @@ export type Shape = {
 
 type ResizeEdges = interaction.ResizeEdges
 
--- The scale handle's radius in frame thicknesses.
-local SCALE_RADIUS = 1.25
+-- What a shape's hit tests and drawing reuse: the plane or cylinder of the panel, the frame's edges as points in the
+-- panel's frame, and the scale handle's centre there.
+export type Built = {
+  read surface: curved.Surface,
+  read lines: { read [number]: { read [number]: vector } },
+  read handle: vector,
+}
+
+-- The scale handle's diameter in frame thicknesses, a little more than the frame's own, which a hit and the drawing
+-- share.
+local SCALE_DIAMETER = 1.25
 
 -- Which way each resize region moves the right and bottom edges: -1 moves the left or top edge, 1 the right or bottom
 -- edge, and 0 leaves the dimension alone.
@@ -67,7 +77,7 @@ end
 
 -- The scale handle's centre and radius, beyond the frame's bottom-right corner along the diagonal.
 function geometry.scaleHandle(shape: Shape): (number, number, number)
-  local radius = shape.band * SCALE_RADIUS
+  local radius = shape.band * SCALE_DIAMETER / 2
   local offset = shape.band + radius
   return shape.width + offset, bottom(shape) + offset, radius
 end
@@ -99,13 +109,12 @@ end
 
 -- The panel coordinates where a ray in the panel's frame meets the panel's plane or cylinder, which extends beyond its
 -- edges, and the distance along the ray.
-function geometry.hit(shape: Shape, origin: vector, direction: vector): (number?, number?, number?)
+function geometry.hit(shape: Shape, built: Built, origin: vector, direction: vector): (number?, number?, number?)
   -- A flat frame, like a flat panel, answers only rays from in front.
   if shape.curve == 0 and direction.z >= 0 then
     return nil, nil, nil
   end
-  local surface = curved.surface(shape.width, shape.height, shape.curve, shape.axis)
-  return curved.ray(surface, origin, direction, false)
+  return curved.ray(built.surface, origin, direction, false)
 end
 
 -- The content size that a drag of a resize region from one point to another gives, from the content size and the
@@ -164,10 +173,39 @@ function geometry.outline(shape: Shape, segments: number): { { vector } }
 end
 
 -- The position in the panel's frame of a point in panel coordinates, on the panel's plane or cylinder.
-function geometry.place(shape: Shape, point: vector): vector
-  local surface = curved.surface(shape.width, shape.height, shape.curve, shape.axis)
+function geometry.place(surface: curved.Surface, point: vector): vector
   local x, y, z = curved.point(surface, point.x, point.y)
   return vector.create(x, y, z)
+end
+
+-- Builds what the shape's hit tests and drawing reuse, with each curved edge in `segments` pieces.
+function geometry.build(shape: Shape, segments: number): Built
+  local surface = curved.surface(shape.width, shape.height, shape.curve, shape.axis)
+  local lines: { { vector } } = {}
+  for index, line in geometry.outline(shape, segments) do
+    local placed: { vector } = {}
+    for position, point in line do
+      placed[position] = geometry.place(surface, point)
+    end
+    lines[index] = placed
+  end
+  local u, v = geometry.scaleHandle(shape)
+  return table.freeze {
+    surface = surface,
+    lines = lines,
+    handle = geometry.place(surface, vector.create(u, v, 0)),
+  }
+end
+
+-- Whether two shapes are the same, so a frame keeps the geometry built for the first.
+function geometry.same(first: Shape, second: Shape): boolean
+  return first.width == second.width
+    and first.height == second.height
+    and first.curve == second.curve
+    and first.axis == second.axis
+    and first.below == second.below
+    and first.band == second.band
+    and first.resizable == second.resizable
 end
 
 return geometry

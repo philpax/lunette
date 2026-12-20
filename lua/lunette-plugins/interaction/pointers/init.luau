@@ -763,6 +763,14 @@ local function build(context: plugin.Context, settings: Settings): Service
       local reports = near[hand]
       return reports ~= nil and next(reports) ~= nil
     end,
+    hovered = function(_self: Service, surface: Surface): boolean
+      for _, state in pairs(states) do
+        if not state.dead and state.hovered == surface then
+          return true
+        end
+      end
+      return false
+    end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
       for _, pointer in ipairs(pointers) do

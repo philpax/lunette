@@ -4,7 +4,7 @@ local color = require '@lunette-contracts/schemas/color'
 local SCHEMA = schema.object {
   -- The thickness of the frame around a panel, as the angle in degrees that it subtends at the head, so a handle is as
   -- easy to point at near and far. Without a tracked head the thickness is measured at one metre. The scale handle's
-  -- radius is a little larger. Headset trials tune it.
+  -- diameter is a little larger, and it takes hits within the sphere it draws. Headset trials tune it.
   thickness = schema.default(schema.number { positive = true, maximum = 10 })(1),
   -- The colour of the frame, or the theme's muted ink when unset.
   color = schema.optional(color),

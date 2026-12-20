@@ -1,13 +1,14 @@
--- Draws a frame around each panel that a manipulation session can scale, and offers its handles for pointing: the
--- frame's edges and corners resize the panel's content, and the scale handle beyond its bottom-right corner scales the
--- panel uniformly. A press of the primary control on a handle starts a session that the drag drives and the release
--- commits, so snapping, cancellation, and undo apply. A drag is a press of a visible control, so the plugin registers
--- no bindings. See README.md.
+-- Draws a frame around a panel that a manipulation session can scale while the user attends to it, and offers its
+-- handles for pointing: the frame's edges and corners resize the panel's content, and the scale handle beyond its
+-- bottom-right corner scales the panel uniformly. A press of the primary control on a handle starts a session that the
+-- drag drives and the release commits, so snapping, cancellation, and undo apply. A drag is a press of a visible
+-- control, so the plugin registers no bindings. See README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local frameContract = require '@lunette-contracts/frame'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
+local focusContract = require '@lunette-contracts/focus'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local config = require '@self/config'
@@ -22,13 +23,25 @@ type Target = interaction.Target
 export type Config = config.Config
 export type Settings = config.Settings
 
--- The frame of one panel: the panel, the surface that offers its handles for pointing, the frame's shape this frame,
--- and the region that each pointer hovers.
+-- The surface that offers a frame's handles for pointing. Its fields are its own, so retiring it marks it dead.
+type FrameSurface = {
+  kind: nil,
+  dead: boolean,
+  grabbable: boolean,
+  raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
+  triggerDrags: (Surface, number, number) -> boolean,
+  onPointer: (Surface, interaction.PointerEvent) -> (),
+}
+
+-- The frame of one panel: the panel, the surface that offers its handles, the frame's shape and the geometry built for
+-- it, the region that each pointer hovers, and whether the frame shows and takes input this frame.
 type Frame = {
   panel: Surface,
-  surface: Surface,
+  surface: FrameSurface,
   shape: geometry.Shape,
-  hovered: { [Pointer]: geometry.Region },
+  built: geometry.Built,
+  hovered: { [Pointer]: geometry.Region? },
+  visible: boolean,
 }
 
 -- A drag of one handle. The pointer is measured against the panel's shape and pose at the start, which a resize does
@@ -38,6 +51,7 @@ type Drag = {
   frame: Frame,
   region: geometry.Region,
   shape: geometry.Shape,
+  built: geometry.Built,
   pose: Mat4,
   from: vector,
   content: interaction.ContentSize?,
@@ -48,8 +62,14 @@ type Drag = {
 local CURVE_SEGMENTS = 16
 -- The least content size a drag proposes; the target's limits raise it to the least the content accepts.
 local LEAST_CONTENT = 1e-3
+-- The fraction of its thickness that a frame's measured thickness may drift by before the frame takes it, so head
+-- motion does not rebuild a frame's geometry every frame.
+local BAND_DRIFT = 0.1
+-- How far, in metres, another surface's content may lie behind a frame's hit and still take the hit, so a frame gives
+-- way to a neighbour that snapping put edge to edge in its plane.
+local COPLANAR = 1e-3
 
--- A panel that the frame surrounds: a live, shown, posed surface of its own that a session can scale and that the
+-- A panel that the frame can surround: a live, shown, posed surface of its own that a session can scale and that the
 -- transform lock does not hold. A surface that directs its grab to another, such as a titlebar, belongs to that
 -- surface's frame.
 local function framed(surface: Surface): boolean
@@ -68,15 +88,35 @@ local function framed(surface: Surface): boolean
     and height > 0
 end
 
--- How far the surfaces attached to the panel, such as its titlebar, hang below its bottom edge, in metres.
-local function hanging(panel: Surface, all: { Surface }): number
-  local pose = panel.pose :: Mat4
-  local inverse = lovr.math.mat4(pose):invert()
+-- The surfaces attached to each panel, such as its titlebar, which direct their grab to it.
+local function attachments(all: { Surface }): { [Surface]: { Surface } }
+  local attached: { [Surface]: { Surface } } = {}
+  for _, other in all do
+    local redirect = other.grabTarget
+    local owner = if redirect and not other.dead then redirect(other) else nil
+    if owner then
+      local list = attached[owner]
+      if list == nil then
+        list = {}
+        attached[owner] = list
+      end
+      table.insert(list, other)
+    end
+  end
+  return attached
+end
+
+-- How far the surfaces attached to the panel hang below its bottom edge, in metres.
+local function hanging(panel: Surface, attached: { Surface }?): number
+  if attached == nil then
+    return 0
+  end
+  local inverse = lovr.math.mat4(panel.pose :: Mat4):invert()
   local edge = -(panel.height :: number) / 2
   local below = 0
-  for _, other in all do
-    local redirect, placed, height = other.grabTarget, other.pose, other.height
-    if other ~= panel and not other.dead and redirect and placed and height and redirect(other) == panel then
+  for _, other in attached do
+    local placed, height = other.pose, other.height
+    if placed and height then
       local _, y = lovr.math.mat4(inverse):mul(placed):getPosition()
       below = math.max(below, edge - (y - height / 2))
     end
@@ -104,12 +144,15 @@ local function init(context: plugin.Context, settings: Settings): ()
   local frames: frameContract.Service = context:require(frameContract.capability)
   local offered: surfaces.Service = context:require(surfaces.capability)
   local themes: theme.Service = context:require(theme.capability)
+  local focus = plugin.connectOptional(context, 'desktop/handles/focus', focusContract.capability)
   local follower = workspaceFrame.follow(context, 'desktop/handles/workspace-frame')
 
   -- Each panel's frame, kept while the panel is framed so a pointer's hover stays on the same surface.
   local byPanel: { [Surface]: Frame } = {}
   local bySurface: { [Surface]: Frame } = {}
   local listed: { Surface } = {}
+  -- The other surfaces offered at the last refresh, whose content a frame gives way to.
+  local others: { Surface } = {}
   -- The drags in progress, by the session's read-only view.
   local drags: { [Session]: Drag } = {}
   -- Set while this plugin reads the offered surfaces, which include its own offer.
@@ -124,33 +167,55 @@ local function init(context: plugin.Context, settings: Settings): ()
     return follower:pointToFrame(vector.create(x, y, z))
   end
 
-  -- The frame's thickness at the panel: the configured angle at the head's distance, or at one metre.
-  local function band(panel: Surface, eyes: vector?): number
+  -- The frame's thickness at the panel: the configured angle at the head's distance, or at one metre. A frame keeps
+  -- its thickness while the measured one stays within the drift.
+  local function band(panel: Surface, eyes: vector?, kept: number?): number
     local x, y, z = (panel.pose :: Mat4):getPosition()
     local distance = if eyes then vector.magnitude(vector.create(x, y, z) - eyes) else 1
-    return math.tan(math.rad(settings.thickness)) * math.max(distance, 0.1)
+    local measured = math.tan(math.rad(settings.thickness)) * math.max(distance, 0.1)
+    if kept and math.abs(measured - kept) <= kept * BAND_DRIFT then
+      return kept
+    end
+    return measured
+  end
+
+  -- Whether another surface's content lies at the hit, or nearer, along the ray.
+  local function covered(record: Frame, origin: vector, direction: vector, distance: number): boolean
+    for _, other in others do
+      if other ~= record.panel and not other.dead and other.hidden ~= true then
+        local _, _, reached = other:raycast(origin, direction)
+        if reached and reached <= distance + COPLANAR then
+          return true
+        end
+      end
+    end
+    return false
   end
 
   local function newFrame(panel: Surface, shape: geometry.Shape): Frame
     local record: Frame
-    local surface: Surface = {
+    local surface: FrameSurface = {
       kind = nil,
       dead = false,
       grabbable = false,
-      -- A hit lands in panel coordinates, from which the press and the hover find the region.
+      -- A hit lands in panel coordinates, from which the press and the hover find the region. A hidden frame takes no
+      -- hit, and a hit on another surface's content in the frame's plane is that surface's.
       raycast = function(
-        self: Surface,
+        _self: Surface,
         origin: vector,
         direction: vector,
         _backFace: boolean?
       ): (number?, number?, number?)
         local pose = record.panel.pose
-        if self.dead or pose == nil then
+        if record.surface.dead or not record.visible or pose == nil then
           return nil, nil, nil
         end
         local localOrigin, localDirection = toPanel(follower, pose, origin, direction)
-        local u, v, distance = geometry.hit(record.shape, localOrigin, localDirection)
+        local u, v, distance = geometry.hit(record.shape, record.built, localOrigin, localDirection)
         if u and v and distance and geometry.region(record.shape, u, v) then
+          if covered(record, origin, direction, distance) then
+            return nil, nil, nil
+          end
           return u, v, distance
         end
         return nil, nil, nil
@@ -168,18 +233,53 @@ local function init(context: plugin.Context, settings: Settings): ()
         end
       end,
     }
-    record = { panel = panel, surface = surface, shape = shape, hovered = setmetatable({}, { __mode = 'k' }) :: any }
+    record = {
+      panel = panel,
+      surface = surface,
+      shape = shape,
+      built = geometry.build(shape, CURVE_SEGMENTS),
+      hovered = {},
+      visible = false,
+    }
     return record
   end
 
   local function retire(record: Frame): ()
     byPanel[record.panel] = nil
     bySurface[record.surface] = nil
-    local fields = record.surface :: any
-    fields.dead = true
+    record.surface.dead = true
+    record.visible = false
   end
 
-  -- Frames each framed panel for this frame, and retires the frames of panels that left.
+  -- Whether the panel's window or monitor holds keyboard focus.
+  local function focused(panel: Surface): boolean
+    local connection = focus()
+    local sink = if connection then connection.service:focusedSink() else nil
+    local own = panel.sink
+    return sink ~= nil and own ~= nil and own(panel) == sink
+  end
+
+  -- Whether the user attends to the panel: a pointer hovers it, a surface attached to it, or its frame, its content
+  -- holds keyboard focus, or a session moves or shapes it. Only then does its frame show and take input.
+  local function attended(record: Frame, target: Target, attached: { Surface }?): boolean
+    for pointer in table.clone(record.hovered) do
+      if pointer.dead or pointer.hovered ~= record.surface then
+        record.hovered[pointer] = nil
+      end
+    end
+    if next(record.hovered) ~= nil or service:hovered(record.panel) then
+      return true
+    end
+    for _, other in attached or {} do
+      if service:hovered(other) then
+        return true
+      end
+    end
+    return service:sessionOf(target) ~= nil or focused(record.panel)
+  end
+
+  -- Frames each framed panel for this frame, keeps the geometry of each frame whose shape is unchanged, decides which
+  -- frames the user attends to, and retires the frames of panels that left.
   local function refresh(): ()
     reading = true
     local ok, all = pcall(offered.all, offered)
@@ -188,32 +288,43 @@ local function init(context: plugin.Context, settings: Settings): ()
       error(all, 0)
     end
     local eyes = head()
+    local attached = attachments(all)
     local seen: { [Surface]: boolean } = {}
     table.clear(listed)
+    table.clear(others)
     for _, panel in all do
-      if not bySurface[panel] and framed(panel) then
-        local target = service:targetFor(panel)
-        if target then
-          seen[panel] = true
-          local shape: geometry.Shape = table.freeze {
-            width = panel.width :: number,
-            height = panel.height :: number,
-            curve = panel.curve or 0,
-            axis = panel.curveAxis or 0,
-            below = hanging(panel, all),
-            band = band(panel, eyes),
-            resizable = target.supports.contentSize == true,
-          }
-          local record = byPanel[panel]
-          if record then
-            record.shape = shape
-          else
-            record = newFrame(panel, shape)
-            byPanel[panel] = record
-            bySurface[record.surface] = record
-          end
-          listed[#listed + 1] = record.surface
-        end
+      if bySurface[panel] then
+        continue
+      end
+      others[#others + 1] = panel
+      if not framed(panel) then
+        continue
+      end
+      local target = service:targetFor(panel)
+      if target == nil then
+        continue
+      end
+      seen[panel] = true
+      local record = byPanel[panel]
+      local shape: geometry.Shape = table.freeze {
+        width = panel.width :: number,
+        height = panel.height :: number,
+        curve = panel.curve or 0,
+        axis = panel.curveAxis or 0,
+        below = hanging(panel, attached[panel]),
+        band = band(panel, eyes, if record then record.shape.band else nil),
+        resizable = target.supports.contentSize == true,
+      }
+      if record == nil then
+        record = newFrame(panel, shape)
+        byPanel[panel] = record
+        bySurface[record.surface] = record
+      elseif not geometry.same(record.shape, shape) then
+        record.shape, record.built = shape, geometry.build(shape, CURVE_SEGMENTS)
+      end
+      record.visible = attended(record, target, attached[panel])
+      if record.visible then
+        listed[#listed + 1] = record.surface
       end
     end
     for panel, record in table.clone(byPanel) do
@@ -231,9 +342,9 @@ local function init(context: plugin.Context, settings: Settings): ()
   })
 
   -- The point where the input's ray meets the panel's shape at the start of the drag, in panel coordinates.
-  local function sample(shape: geometry.Shape, pose: Mat4, input: interaction.Input): vector?
+  local function sample(shape: geometry.Shape, built: geometry.Built, pose: Mat4, input: interaction.Input): vector?
     local origin, direction = toPanel(follower, pose, input.origin, input.direction)
-    local u, v = geometry.hit(shape, origin, direction)
+    local u, v = geometry.hit(shape, built, origin, direction)
     return if u and v then vector.create(u, v, 0) else nil
   end
 
@@ -251,7 +362,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       control:commit()
       return
     end
-    local point = sample(drag.shape, drag.pose, input)
+    local point = sample(drag.shape, drag.built, drag.pose, input)
     if point == nil then
       return
     end
@@ -275,7 +386,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     run = function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): ()
       local record = bySurface[edge.surface]
       local x, y = edge.x, edge.y
-      if record == nil or pointer.session or not edge.primary or x == nil or y == nil then
+      if record == nil or not record.visible or pointer.session or not edge.primary or x == nil or y == nil then
         return
       end
       local region = geometry.region(record.shape, x, y)
@@ -292,7 +403,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       local held = lovr.math.newMat4(pose)
-      local from = sample(record.shape, held, input)
+      local from = sample(record.shape, record.built, held, input)
       if from == nil then
         return
       end
@@ -314,6 +425,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         frame = record,
         region = region,
         shape = record.shape,
+        built = record.built,
         pose = held,
         from = from,
         content = content,
@@ -335,7 +447,9 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function active(record: Frame): { [geometry.Region]: boolean }
     local regions: { [geometry.Region]: boolean } = {}
     for _, region in record.hovered do
-      regions[region] = true
+      if region then
+        regions[region] = true
+      end
     end
     for session, drag in drags do
       if drag.frame == record and session.live then
@@ -346,7 +460,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   local function drawFrame(pass: Pass, record: Frame, quiet: theme.Color, lit: theme.Color): ()
-    local shape, pose = record.shape, record.panel.pose
+    local shape, built, pose = record.shape, record.built, record.panel.pose
     if pose == nil then
       return
     end
@@ -360,23 +474,23 @@ local function init(context: plugin.Context, settings: Settings): ()
     local radius = shape.band / 4
     local color = if resizing then lit else quiet
     pass:setColor(color[1], color[2], color[3], color[4])
-    for _, line in geometry.outline(shape, CURVE_SEGMENTS) do
+    for _, line in built.lines do
       for index = 1, #line - 1 do
-        pass:capsule(geometry.place(shape, line[index]), geometry.place(shape, line[index + 1]), radius)
+        pass:capsule(line[index], line[index + 1], radius)
       end
     end
-    local u, v, handleRadius = geometry.scaleHandle(shape)
+    local _, _, handleRadius = geometry.scaleHandle(shape)
     color = if regions.scale then lit else quiet
     pass:setColor(color[1], color[2], color[3], color[4])
-    local centre = geometry.place(shape, vector.create(u, v, 0))
-    pass:sphere(centre.x, centre.y, centre.z, handleRadius / 2)
+    local centre = built.handle
+    pass:sphere(centre.x, centre.y, centre.z, handleRadius)
     pass:pop()
   end
 
   frames:onDraw(context, {
     phase = 'scene',
     run = function(pass: Pass): ()
-      if next(byPanel) == nil then
+      if #listed == 0 then
         return
       end
       local colors = themes:current().colors
@@ -387,7 +501,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         pass:setMaterial(nil)
         pass:transform(follower:current())
         for _, record in byPanel do
-          if not record.panel.dead and record.panel.hidden ~= true then
+          if record.visible and not record.panel.dead and record.panel.hidden ~= true then
             drawFrame(pass, record, quiet, lit)
           end
         end

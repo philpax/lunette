@@ -391,6 +391,12 @@ local function create(context: plugin.Context, settings: Settings): Service
       end
       return entry.handle
     end,
+    focusedSink = function(self: Service): lunette.Sink?
+      local handle = self:focused()
+      local entry = current()
+      local target = if handle and entry and entry.handle == handle then entry.target else nil
+      return if target and target.kind == 'native' then target.sink else nil
+    end,
     onChanged = function(_self: Service, owner: contract.Owner, listener: contract.Listener): plugin.Effect
       context:checkOwner(owner)
       listeners.check('focus onChanged', listener)
