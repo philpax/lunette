@@ -1,0 +1,391 @@
+-- Keyboard manipulation in the manner of Blender's modal transforms. The transform move, rotate, and scale chords start
+-- a session that holds key routing on the selected target, or on the panel under the mouse cursor when nothing is
+-- selected, with the mouse attached so that its motion drives the session and the cursor's precision modifier and
+-- increment snapping apply. Inside the session, the axis and plane keys constrain it, typed digits set an exact value,
+-- and Enter or the primary button commits it while Escape or the secondary button cancels it. A readout below the
+-- target shows the session's state. With a selection, the nudge chords move each selected target by one increment
+-- through a coalescing session. See README.md.
+local plugin = require '@lunette-plugin'
+local interaction = require '@lunette-contracts/interaction'
+local selectionContract = require '@lunette-contracts/selection'
+local frameContract = require '@lunette-contracts/frame'
+local theme = require '@lunette-contracts/theme'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local passState = require '@lunette-plugins/graphics/pass-state'
+local registrations = require '@lunette-plugins/input/binding-registrations'
+local facing = require '@lunette-plugins/manipulation/facing'
+local config = require '@self/config'
+local specs = require '@self/private/specs'
+local modal = require '@self/private/modal'
+local motion = require '@self/private/motion'
+local readout = require '@self/private/readout'
+
+type Pointer = interaction.Pointer
+type Surface = interaction.Surface
+type Target = interaction.Target
+type Control = interaction.SessionControl
+
+export type Config = config.Config
+export type Settings = config.Settings
+
+-- The live keyboard manipulation: its control, its modal state, and the geometry that its operation and constraint
+-- give. `first` is the cursor's ray at the first mouse update, which a constraint's track measures the mouse's travel
+-- from, and `ray` the latest one. `drag` is the drag along the current track, begun at the first update after the
+-- constraint changed. `buttons` holds the mouse buttons that the last update held, so a press is seen once. `amount`
+-- is the amount of the latest proposal, which the readout shows.
+type Modal = {
+  control: Control,
+  state: modal.State,
+  view: vector,
+  geometry: motion.Geometry,
+  first: motion.Ray?,
+  ray: motion.Ray?,
+  drag: motion.Drag?,
+  buttons: { left: boolean, right: boolean }?,
+  least: number,
+  amount: number,
+}
+
+-- A coalescing nudge session and the offset its nudges have moved its target from the start.
+type Nudge = {
+  control: Control,
+  offset: vector,
+}
+
+-- The workspace frame's up, which the readout's facing keeps.
+local UP = vector.pack(0, 1, 0)
+
+-- The least width in metres that a session without the mouse scales its target to, the interaction service's default
+-- for a pointer.
+local LEAST = 0.15
+
+-- The keys whose repeats act again. A held axis, commit, or cancel key acts once.
+local REPEATS: { [KeyCode]: boolean } = { backspace = true }
+
+-- Each nudge's direction in the target's own axes. A target's front, its +Z axis, faces the viewer.
+local NUDGES: { [specs.Nudge]: vector } = {
+  left = vector.pack(-1, 0, 0),
+  right = vector.pack(1, 0, 0),
+  up = vector.pack(0, 1, 0),
+  down = vector.pack(0, -1, 0),
+  nearer = vector.pack(0, 0, 1),
+  farther = vector.pack(0, 0, -1),
+}
+
+-- The panel that a surface stands for: the surface that an attached surface, such as a titlebar, directs its grab to,
+-- or the surface itself.
+local function panelOf(surface: Surface): Surface
+  local redirect = surface.grabTarget
+  local owner = if redirect then redirect(surface) else nil
+  return owner or surface
+end
+
+-- Whether a key's modifiers are the plane modifier, and whether they include another that the key's binding does not
+-- name. The lunette modifier still held from the chord that started the session, and the lock modifiers, take no part.
+local function modifiersOf(event: frameContract.HostKeyEvent, lunetteModifier: string): (boolean, boolean)
+  local shift, other = false, false
+  for _, name in event.modifiers do
+    if name == 'shift' then
+      shift = true
+    elseif name ~= lunetteModifier and (name == 'control' or name == 'alt' or name == 'logo') then
+      other = true
+    end
+  end
+  return shift, other
+end
+
+local function init(context: plugin.Context, settings: Settings): ()
+  local service: interaction.Service = context:require(interaction.capability)
+  local selection: selectionContract.Service = context:require(selectionContract.capability)
+  local frames: frameContract.Service = context:require(frameContract.capability)
+  local themes: theme.Service = context:require(theme.capability)
+  local follower = workspaceFrame.follow(context, 'desktop/chords/workspace-frame')
+  local bound: registrations.Set
+  local current: Modal? = nil
+  local nudges: { [Target]: Nudge } = {}
+
+  local function applies(name: string): boolean
+    return bound:applies(name, 'keyboardMouse')
+  end
+
+  local function head(): vector?
+    local headset = lovr.headset
+    if not headset or not headset.isTracked 'head' then
+      return nil
+    end
+    local x, y, z = headset.getPose 'head'
+    return follower:pointToFrame(vector.create(x, y, z))
+  end
+
+  -- The selected target, the oldest first, or else the target of the panel under the mouse cursor.
+  local function chosen(): Target?
+    for _, target in selection:targets() do
+      if not target.dead and not target.hidden then
+        return target
+      end
+    end
+    local hovered = service:hoveredBy 'mouse'
+    return if hovered then service:targetFor(panelOf(hovered)) else nil
+  end
+
+  local function propose(
+    entry: Modal,
+    proposal: interaction.TargetState,
+    kind: interaction.ProposalKind,
+    amount: number
+  )
+    entry.amount = amount
+    entry.control:propose(proposal, kind)
+  end
+
+  -- Proposes what the manipulation's input sets now: the typed value, or the mouse's travel along the track, or, with
+  -- neither, the start.
+  local function drive(entry: Modal): ()
+    local value = modal.value(entry.state)
+    if value then
+      local proposal, amount = motion.typed(entry.geometry, value, entry.least)
+      propose(entry, proposal, 'exact', amount)
+      return
+    end
+    local first, ray = entry.first, entry.ray
+    if not first or not ray then
+      local proposal, amount = motion.unchanged(entry.geometry)
+      propose(entry, proposal, 'exact', amount)
+      return
+    end
+    -- A constraint's track measures the travel from the cursor's ray at the start, as Blender does, so pressing an
+    -- axis key keeps the part of the travel along that axis.
+    local from = if entry.drag
+      then nil
+      else motion.onTrack(entry.geometry, first) or motion.onTrack(entry.geometry, ray)
+    if from then
+      entry.drag = motion.begin(entry.geometry, from)
+    end
+    local drag = entry.drag
+    local point = motion.onTrack(entry.geometry, ray)
+    if drag and point then
+      local proposal, amount = motion.propose(entry.geometry, drag, point, entry.least)
+      propose(entry, proposal, 'motion', amount)
+    end
+  end
+
+  local function reconstrain(entry: Modal): ()
+    local geometry = motion.geometry(entry.state.mode, entry.state.constraint, entry.control.session.start, entry.view)
+    if geometry == nil then
+      return
+    end
+    entry.geometry, entry.drag = geometry, nil
+    entry.control:setConstraints { geometry.constraint }
+    drive(entry)
+  end
+
+  local function onKey(control: Control, event: frameContract.HostKeyEvent): ()
+    local entry = current
+    if entry == nil or entry.control ~= control or not context:active() then
+      return
+    end
+    local key = event.key
+    if event.isRepeat and not REPEATS[key] and modal.character(key) == nil then
+      return
+    end
+    local shift, other = modifiersOf(event, bound:modifier())
+    if other then
+      return
+    end
+    local state = entry.state
+    local axis = modal.axisOf(key)
+    local character = modal.character(key)
+    if axis then
+      if applies(if shift then 'plane' else 'axis') and modal.constrain(state, axis, shift) then
+        reconstrain(entry)
+      end
+    elseif shift then
+      return
+    elseif character then
+      if applies 'value' and modal.type(state, character) then
+        drive(entry)
+      end
+    elseif key == 'backspace' then
+      if applies 'erase' and modal.erase(state) then
+        drive(entry)
+      end
+    elseif key == 'return' or key == 'kpenter' then
+      if applies 'commit' then
+        control:commit()
+      end
+    elseif key == 'escape' then
+      if applies 'cancel' then
+        control:cancel 'user'
+      end
+    end
+  end
+
+  local function onInput(
+    control: Control,
+    pointer: Pointer,
+    input: interaction.Input,
+    _: { read [number]: Surface }
+  ): ()
+    local entry = current
+    if entry == nil or entry.control ~= control then
+      return
+    end
+    local left, right = input.buttons.left == true, input.buttons.right == true
+    local seen = entry.buttons
+    entry.buttons = { left = left, right = right }
+    -- A button already held at the first update was pressed before the session, so only a later press acts.
+    if seen and left and not seen.left and applies 'commit' then
+      control:commit()
+      return
+    elseif seen and right and not seen.right and applies 'cancel' then
+      control:cancel 'user'
+      return
+    end
+    entry.least = pointer.tuning.resizeMinimum
+    local ray: motion.Ray = {
+      origin = follower:pointToFrame(input.origin),
+      direction = vector.normalize(follower:directionToFrame(input.direction)),
+    }
+    entry.first = entry.first or ray
+    entry.ray = ray
+    if not modal.typing(entry.state) then
+      drive(entry)
+    end
+  end
+
+  local function begin(target: Target, pointer: Pointer?): Control?
+    return service:begin(context, {
+      target = target,
+      interactor = pointer,
+      keyRouting = true,
+      onInput = onInput,
+      onKey = onKey,
+      onEnded = function(ended: Control, _ending: interaction.Ending): ()
+        local entry = current
+        if entry and entry.control == ended then
+          current = nil
+        end
+      end,
+    })
+  end
+
+  local function start(mode: modal.Mode): ()
+    local target = if context:active() then chosen() else nil
+    local component: interaction.Component = if mode == 'scale' then 'scale' else 'pose'
+    if target == nil or target.supports[component] ~= true then
+      return
+    end
+    local state = modal.new(mode)
+    local pose = target:state().pose
+    local eyes = head()
+    local view = if eyes and pose then eyes - facing.position(pose) else nil
+    if pose and (view == nil or vector.magnitude(view) < 1e-6) then
+      local x, y, z = facing.orientation(pose):mul(0, 0, 1, 0)
+      view = vector.pack(x, y, z)
+    end
+    if view == nil then
+      return
+    end
+    local mouse = service:pointerOf 'mouse'
+    if mouse and mouse.session then
+      mouse = nil
+    end
+    -- A mouse that cannot join, such as one withdrawn this frame, leaves the session to the keyboard.
+    local control = begin(target, mouse) or (if mouse then begin(target, nil) else nil)
+    if control == nil then
+      return
+    end
+    local geometry = motion.geometry(mode, state.constraint, control.session.start, vector.normalize(view))
+    if geometry == nil then
+      control:cancel 'user'
+      return
+    end
+    control:setConstraints { geometry.constraint }
+    current = {
+      control = control,
+      state = state,
+      view = vector.normalize(view),
+      geometry = geometry,
+      least = if mouse then mouse.tuning.resizeMinimum else LEAST,
+      amount = 0,
+    }
+  end
+
+  -- Moves each selected target by one increment along a direction in its own axes, through a coalescing session that a
+  -- burst of nudges extends.
+  local function nudge(direction: specs.Nudge): ()
+    if not context:active() then
+      return
+    end
+    for _, target in selection:targets() do
+      local entry = nudges[target]
+      if entry == nil or not entry.control.session.live then
+        local control = service:begin(context, {
+          target = target,
+          coalesce = true,
+          onEnded = function(ended: Control, _ending: interaction.Ending): ()
+            local held = nudges[target]
+            if held and held.control == ended then
+              nudges[target] = nil
+            end
+          end,
+        })
+        if control == nil then
+          continue
+        end
+        entry = { control = control, offset = vector.zero }
+        nudges[target] = entry
+      end
+      local nudging = entry :: Nudge
+      local start = nudging.control.session.start.pose
+      if start then
+        local orientation = facing.orientation(start)
+        local unit = NUDGES[direction]
+        local x, y, z = orientation:mul(unit.x, unit.y, unit.z, 0)
+        nudging.offset += vector.pack(x, y, z) * settings.nudge
+        nudging.control:propose({
+          pose = facing.place(facing.position(start) + nudging.offset, orientation, facing.scale(start)),
+        }, 'exact')
+      end
+    end
+  end
+
+  bound = registrations.connect(context, 'desktop/chords/bindings', specs.list { start = start, nudge = nudge })
+
+  frames:onDraw(context, {
+    phase = 'feedback',
+    run = function(pass: Pass): ()
+      local entry = current
+      if entry == nil or not entry.control.session.live then
+        return
+      end
+      local target = entry.control.session.target
+      local state = target:state()
+      local pose = state.pose
+      if pose == nil or target.dead then
+        return
+      end
+      local surface = target.surface
+      local width = if surface and surface.width then surface.width else state.scale or 0
+      local height = if surface and surface.height then surface.height else width
+      local text = readout.text(entry.state, entry.amount)
+      local transform = readout.place(pose, width, height, head(), UP)
+      passState.withRestore(pass, function(): ()
+        pass:transform(follower:current())
+        readout.draw(pass, transform, text, themes:current().colors, lovr.graphics.getDefaultFont())
+      end)
+    end,
+  })
+end
+
+return plugin.consumer<<Config, Settings>> {
+  name = 'desktop/chords',
+  requires = {
+    interaction.capability,
+    selectionContract.capability,
+    frameContract.capability,
+    theme.capability,
+  },
+  schema = config.schema,
+  init = init,
+}

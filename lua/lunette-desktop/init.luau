@@ -40,6 +40,7 @@ local decorations = require '@lunette-plugins/panels/decorations'
 local pointing = require '@lunette-plugins/input/hand-pointers'
 local mousePointer = require '@lunette-plugins/input/mouse-pointer'
 local grab = require '@lunette-plugins/manipulation/grab'
+local chords = require '@lunette-plugins/manipulation/chords'
 local snapping = require '@lunette-plugins/manipulation/snapping'
 local handles = require '@lunette-plugins/manipulation/handles'
 local gizmo = require '@lunette-plugins/manipulation/gizmo'
@@ -108,6 +109,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/pointing', definition = pointing.definition },
   { id = 'desktop/mouse-pointer', definition = mousePointer.definition },
   { id = 'desktop/grab', definition = grab.definition },
+  { id = 'desktop/chords', definition = chords.definition },
   { id = 'desktop/snapping', definition = snapping.definition },
   { id = 'desktop/handles', definition = handles.definition },
   { id = 'desktop/gizmo', definition = gizmo.definition },

@@ -1,0 +1,154 @@
+-- The bindings that the keyboard chords register. The bindings service executes the chords that start a keyboard
+-- manipulation and the nudges; the session executes the keys it receives through key routing, which are registered in
+-- the key routing context for inspection and conflict checking. docs/users/bindings/desktop/chords.md lists them.
+local bindings = require '@lunette-contracts/bindings'
+local modal = require './modal'
+
+local specs = {}
+
+-- A nudge's direction in the target's own axes: right, up, or towards its front, which faces the viewer.
+export type Nudge = 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther'
+
+-- What the broker runs for the chords it executes.
+export type Runs = {
+  read start: (modal.Mode) -> (),
+  read nudge: (Nudge) -> (),
+}
+
+local NUDGE_KEYS: { [KeyCode]: Nudge } = {
+  left = 'left',
+  right = 'right',
+  up = 'up',
+  down = 'down',
+  pageup = 'farther',
+  pagedown = 'nearer',
+}
+
+-- The keys whose presses `nudge` maps to a direction.
+function specs.nudgeOf(key: KeyCode): Nudge?
+  return NUDGE_KEYS[key]
+end
+
+local function chord(key: KeyCode): { bindings.Input }
+  return { { kind = 'key', controls = { key }, modifiers = { 'lunette' } } }
+end
+
+-- The specs in registration order.
+function specs.list(runs: Runs): { bindings.Spec }
+  local function starts(mode: modal.Mode): (bindings.Press) -> ()
+    return function(_press: bindings.Press): ()
+      runs.start(mode)
+    end
+  end
+  local function nudges(press: bindings.Press): ()
+    local direction = specs.nudgeOf(press.key)
+    if direction then
+      runs.nudge(direction)
+    end
+  end
+  return {
+    {
+      name = 'move',
+      description = 'Starts a keyboard move of the selected panel, or of the panel under the cursor when nothing is '
+        .. 'selected.',
+      context = 'always',
+      keyboardMouse = { label = 'Super+G', inputs = chord 'g' },
+      run = starts 'move',
+    },
+    {
+      name = 'rotate',
+      description = 'Starts a keyboard rotation of the selected panel, or of the panel under the cursor when nothing '
+        .. 'is selected.',
+      context = 'always',
+      keyboardMouse = { label = 'Super+R', inputs = chord 'r' },
+      run = starts 'rotate',
+    },
+    {
+      name = 'scale',
+      description = 'Starts a keyboard scale of the selected panel, or of the panel under the cursor when nothing is '
+        .. 'selected.',
+      context = 'always',
+      keyboardMouse = { label = 'Super+S', inputs = chord 's' },
+      run = starts 'scale',
+    },
+    {
+      name = 'axis',
+      description = "Constrains the manipulation to an axis; pressing the same key again switches between the panel's "
+        .. "axes and the workspace frame's axes.",
+      context = 'key-routing',
+      keyboardMouse = { label = 'X, Y, or Z', inputs = { { kind = 'key', controls = { 'x', 'y', 'z' } } } },
+    },
+    {
+      name = 'plane',
+      description = 'Constrains the manipulation to the plane that excludes an axis.',
+      context = 'key-routing',
+      keyboardMouse = {
+        label = 'Shift+X, Shift+Y, or Shift+Z',
+        inputs = { { kind = 'key', controls = { 'x', 'y', 'z' }, modifiers = { 'shift' } } },
+      },
+    },
+    {
+      name = 'value',
+      description = 'Types an exact value.',
+      context = 'key-routing',
+      keyboardMouse = {
+        label = 'Digits, period, and minus',
+        inputs = { { kind = 'key', controls = modal.CHARACTER_KEYS } },
+      },
+    },
+    {
+      name = 'erase',
+      description = 'Erases the last character of a typed value.',
+      context = 'key-routing',
+      keyboardMouse = { label = 'Backspace', inputs = { { kind = 'key', controls = { 'backspace' } } } },
+    },
+    {
+      name = 'commit',
+      description = 'Commits the manipulation.',
+      context = 'key-routing',
+      keyboardMouse = {
+        label = 'Enter or primary button',
+        inputs = {
+          { kind = 'key', controls = { 'return', 'kpenter' } },
+          { kind = 'mouse', controls = { 'primary' } },
+        },
+      },
+    },
+    {
+      name = 'cancel',
+      description = 'Cancels the manipulation and returns the panel to where it started.',
+      context = 'key-routing',
+      keyboardMouse = {
+        label = 'Escape or secondary button',
+        inputs = {
+          { kind = 'key', controls = { 'escape' } },
+          { kind = 'mouse', controls = { 'secondary' } },
+        },
+      },
+    },
+    {
+      name = 'nudge',
+      description = 'Moves the selected panel by one increment within its plane.',
+      context = 'selection',
+      keyboardMouse = {
+        label = 'Super+Left, Super+Right, Super+Up, or Super+Down',
+        inputs = {
+          { kind = 'key', controls = { 'left', 'right', 'up', 'down' }, modifiers = { 'lunette' } },
+        },
+      },
+      run = nudges,
+    },
+    {
+      name = 'nudge-depth',
+      description = 'Moves the selected panel by one increment in depth.',
+      context = 'selection',
+      keyboardMouse = {
+        label = 'Super+Page Up or Super+Page Down',
+        inputs = { { kind = 'key', controls = { 'pageup', 'pagedown' }, modifiers = { 'lunette' } } },
+      },
+      run = nudges,
+    },
+  }
+end
+
+return specs

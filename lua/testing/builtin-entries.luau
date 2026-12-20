@@ -39,6 +39,7 @@ local modules: { [string]: string } = {
   ['desktop/pointing'] = '@lunette-plugins/input/hand-pointers',
   ['desktop/mouse-pointer'] = '@lunette-plugins/input/mouse-pointer',
   ['desktop/grab'] = '@lunette-plugins/manipulation/grab',
+  ['desktop/chords'] = '@lunette-plugins/manipulation/chords',
   ['desktop/snapping'] = '@lunette-plugins/manipulation/snapping',
   ['desktop/handles'] = '@lunette-plugins/manipulation/handles',
   ['desktop/gizmo'] = '@lunette-plugins/manipulation/gizmo',
