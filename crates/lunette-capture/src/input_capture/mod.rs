@@ -21,7 +21,9 @@ mod tap;
 mod worker;
 
 #[cfg(target_os = "linux")]
-pub use crate::input_capture::linux::{HostSessionWatcher, SessionConfig, SessionWatchError};
+pub use crate::input_capture::linux::{
+    DbusInhibitor, HostSessionWatcher, SessionConfig, SessionWatchError,
+};
 pub use crate::input_capture::{
     controller::STALL_TIMEOUT,
     event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
