@@ -17,6 +17,10 @@ export type Panel = {
   onPointer: (Panel, interaction.PointerEvent) -> (),
   setPose: (Panel, Mat4) -> (),
   setSize: (Panel, number) -> (),
+  -- A resizable panel's content size, at a thousand units a metre.
+  contentWidth: number?,
+  contentHeight: number?,
+  setContentSize: ((Panel, number, number, number?) -> ())?,
 }
 export type Options = {
   read config: snapping.Config?,
@@ -35,8 +39,12 @@ export type Fixture = {
   listed: number,
   -- A metre-wide, half-metre-high flat panel facing +Z at a position, turned by a yaw.
   panel: (Fixture, string, number, number, number, number?) -> Panel,
+  -- A panel as `panel` makes, whose content resizes at a thousand units a metre.
+  resizable: (Fixture, string, number, number, number) -> Panel,
   pointer: (Fixture, interaction.InteractorKind) -> interaction.Pointer,
   begin: (Fixture, Panel, interaction.Pointer?, { interaction.Constraint }?) -> interaction.SessionControl,
+  -- Begins a resize drag of the given edges.
+  resize: (Fixture, Panel, interaction.Pointer, interaction.ResizeEdges) -> interaction.SessionControl,
   -- Holds the named keys, and releases every other.
   keys: (Fixture, { string }) -> (),
   -- Presses or releases the upper face button of the left controller.
@@ -107,6 +115,15 @@ return function(options: Options?): Fixture
     table.insert(self.panels, result)
     return result
   end
+  function f:resizable(name: string, x: number, y: number, z: number): Panel
+    local result = self:panel(name, x, y, z)
+    result.contentWidth, result.contentHeight = 1000, 500
+    function result:setContentSize(width: number, height: number, _metres: number?)
+      self.contentWidth, self.contentHeight = width, height
+      self.width, self.height = width / 1000, height / 1000
+    end
+    return result
+  end
   function f:pointer(kind: interaction.InteractorKind): interaction.Pointer
     return self.service:newPointer(self.owner, { kind = kind })
   end
@@ -117,6 +134,14 @@ return function(options: Options?): Fixture
   ): interaction.SessionControl
     local target = assert(self.service:targetFor(panel :: any), 'the panel is a target')
     return assert(self.service:begin(self.owner, { target = target, interactor = pointer, constraints = constraints }))
+  end
+  function f:resize(
+    panel: Panel,
+    pointer: interaction.Pointer,
+    edges: interaction.ResizeEdges
+  ): interaction.SessionControl
+    local target = assert(self.service:targetFor(panel :: any), 'the panel is a target')
+    return assert(self.service:begin(self.owner, { target = target, interactor = pointer, edges = edges }))
   end
   function f:keys(names: { string })
     table.clear(self.native.events.held)

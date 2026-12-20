@@ -240,6 +240,12 @@ export type Constraint = {
 
 -- A read-only view of one live manipulation of one target, which any plugin can observe. Only the owner that began the
 -- session changes it, through the control that `begin` answers. `live` turns false at its commit or cancellation.
+-- The edges of a target that a resize drag moves. An absent one does not move with the drag.
+export type ResizeEdges = {
+  read horizontal: ('left' | 'right')?,
+  read vertical: ('top' | 'bottom')?,
+}
+
 export type Session = {
   read target: Target,
   read live: boolean,
@@ -252,6 +258,9 @@ export type Session = {
   read keyRouting: boolean,
   -- What the session's own constraints leave free together. It changes when the owner sets new constraints.
   read subspace: Subspace,
+  -- The edges that a resize drag moves, as its request names them, so an assist snaps those edges. Nil for a session
+  -- that drags no edge.
+  read edges: ResizeEdges?,
 }
 
 -- Press bookkeeping remains private to the interaction provider.

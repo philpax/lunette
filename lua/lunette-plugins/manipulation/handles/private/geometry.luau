@@ -4,6 +4,7 @@
 -- panel. The frame lies outside the panel and below the surfaces attached to its bottom edge, such as a titlebar.
 
 local curved = require '@lunette-plugins/graphics/curved-surface'
+local interaction = require '@lunette-contracts/interaction'
 
 local geometry = {}
 
@@ -30,6 +31,8 @@ export type Shape = {
   read resizable: boolean,
 }
 
+type ResizeEdges = interaction.ResizeEdges
+
 -- The scale handle's radius in frame thicknesses.
 local SCALE_RADIUS = 1.25
 
@@ -45,6 +48,17 @@ local DIRECTIONS: { [Region]: { number } } = {
   ['bottom-left'] = { -1, 1 },
   ['bottom-right'] = { 1, 1 },
 }
+
+-- The edges of the panel that a drag of a resize region moves, or nil for the scale handle.
+function geometry.edges(region: Region): ResizeEdges?
+  local direction = DIRECTIONS[region]
+  if direction == nil then
+    return nil
+  end
+  local horizontal: ('left' | 'right')? = if direction[1] < 0 then 'left' elseif direction[1] > 0 then 'right' else nil
+  local vertical: ('top' | 'bottom')? = if direction[2] < 0 then 'top' elseif direction[2] > 0 then 'bottom' else nil
+  return table.freeze { horizontal = horizontal, vertical = vertical }
+end
 
 -- The bottom of the frame's inner edge: the panel's bottom edge, or the bottom of what hangs below it.
 local function bottom(shape: Shape): number

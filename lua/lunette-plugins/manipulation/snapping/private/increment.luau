@@ -1,16 +1,18 @@
 -- Increment snapping: rounds a proposal's change from the session's start to whole steps within the session's
 -- subspace. Movement rounds along each free direction, a free turn rounds its yaw, pitch, and roll in the workspace
--- frame, a turn about one free axis rounds its twist about that axis, and scale rounds its width.
+-- frame, a turn about one free axis rounds its twist about that axis, scale rounds its width, and a resize drag rounds
+-- each dimension of its content size.
 local interaction = require '@lunette-contracts/interaction'
 local facing = require '@lunette-plugins/manipulation/facing'
 
 local increment = {}
 
--- The steps in metres, radians, and metres of width.
+-- The steps in metres, radians, metres of width, and units of content.
 export type Steps = {
   read distance: number,
   read angle: number,
   read scale: number,
+  read content: number,
 }
 
 local function round(value: number, step: number): number
@@ -60,15 +62,18 @@ local function width(start: number, proposed: number, step: number): number
   return start + steps * step
 end
 
--- The proposal with its pose and scale rounded from the session's start. Other components pass unchanged.
+-- The proposal with its pose and scale rounded from the session's start, and the content size of a resize drag. Other
+-- components pass unchanged.
 function increment.apply(
   start: interaction.TargetState,
   state: interaction.TargetState,
   subspace: interaction.Subspace,
-  steps: Steps
+  steps: Steps,
+  resizing: boolean
 ): interaction.TargetState
   local pose, from = state.pose, start.pose
   local scale, fromScale = state.scale, start.scale
+  local size, fromSize = state.contentSize, start.contentSize
   local rounded: Mat4? = pose
   if pose and from then
     local position = move(facing.position(from), facing.position(pose), subspace.translation, steps.distance)
@@ -77,7 +82,14 @@ function increment.apply(
   return {
     pose = rounded,
     scale = if scale and fromScale and subspace.scale then width(fromScale, scale, steps.scale) else scale,
-    contentSize = state.contentSize,
+    contentSize = if resizing
+        and size
+        and fromSize
+      then {
+        width = width(fromSize.width, size.width, steps.content),
+        height = width(fromSize.height, size.height, steps.content),
+      }
+      else size,
     curvature = state.curvature,
   }
 end

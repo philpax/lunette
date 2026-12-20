@@ -1,6 +1,7 @@
 -- Registers alignment snapping and increment snapping as assist stages with the interaction service, and draws a guide
 -- for each active alignment. Increment snapping applies while its modifier is held and replaces alignment snapping, and
--- the suspension modifier turns alignment snapping off during a mouse drag. See README.md.
+-- the suspension modifier turns alignment snapping off during a mouse drag. A resize drag snaps the edges it moves. See
+-- README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local frameContract = require '@lunette-contracts/frame'
@@ -68,6 +69,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     distance = settings.increment.distance,
     angle = math.rad(settings.increment.angle),
     scale = settings.increment.scale,
+    content = settings.increment.content,
   }
   -- The guides of each session's latest proposal with a pose. A session that ends drops its guides at the next draw.
   local active: { [Session]: { alignment.Guide } } = setmetatable({}, { __mode = 'k' }) :: any
@@ -121,6 +123,45 @@ local function init(context: plugin.Context, settings: Settings): ()
     return scene
   end
 
+  -- The units of content per metre across at the session's start, which a resize keeps.
+  local function density(session: Session): number?
+    local start = session.start
+    local content, width = start.contentSize, start.scale
+    return if content and width and width > 0 then content.width / width else nil
+  end
+
+  -- A resize drag's proposal with its moved edges snapped to the other panels' edges and centres, or nil when it is
+  -- not one. The resize keeps the target's centre, so the content size alone changes.
+  local function alignResize(session: Session, state: TargetState): TargetState?
+    local size, edges, start = state.contentSize, session.edges, session.start
+    local surface = session.target.surface
+    local pose, units = start.pose, density(session)
+    if state.pose or not size or not edges or not surface or not pose or not units then
+      return nil
+    end
+    local eyes = head()
+    local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
+    local resized = alignment.resize(
+      {
+        pose = pose,
+        width = size.width / units,
+        height = size.height / units,
+        curve = surface.curve or 0,
+        curveAxis = surface.curveAxis or 0,
+      },
+      sceneOf(session, surface),
+      edges,
+      { distance = math.tan(math.rad(settings.alignment.gap)) * distance, angle = math.rad(settings.alignment.turn) }
+    )
+    active[session] = if #resized.guides > 0 then resized.guides else nil
+    return {
+      pose = nil,
+      scale = state.scale,
+      contentSize = { width = resized.width * units, height = resized.height * units },
+      curvature = state.curvature,
+    }
+  end
+
   -- The proposal snapped to the other panels and the workspace frame, or nil when alignment does not apply to it.
   local function align(session: Session, state: TargetState): TargetState?
     local pose = state.pose
@@ -161,7 +202,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         return state
       end
       -- A proposal without a pose, such as a two-handed grab's scale, keeps the guides of the last pose.
-      return align(session, state) or state
+      return alignResize(session, state) or align(session, state) or state
     end,
   })
   service:addStage(context, {
@@ -170,7 +211,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       if not incrementing(session) then
         return state
       end
-      return increment.apply(session.start, state, session.subspace, steps)
+      return increment.apply(session.start, state, session.subspace, steps, session.edges ~= nil)
     end,
   })
 

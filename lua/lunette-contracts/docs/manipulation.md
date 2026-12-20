@@ -22,6 +22,8 @@ Each registered constraint runs once per proposal, in composition order, so it h
 
 A constraint that a mechanism attaches declares what it leaves free in the workspace frame: the directions the position can move along, the axis the orientation can turn about, and the components it fixes. The session exposes the intersection of its constraints' declarations as its subspace, which changes when the mechanism sets new constraints, and an assist acts within that subspace. A constraint without a declaration leaves the subspace whole, so an assist can move a state off it; the constraint's own run after the assist then restores it.
 
+A resize drag, such as a frame handle's, names the edges that it moves in its request, and the session exposes them, so an assist acts on those edges: alignment snapping meets a moved edge with the edges and centres of other panels, and increment snapping rounds the change of content size. The resize keeps the target's centre, so an assist changes only the content size.
+
 A mechanism builds each motion proposal from its input and its own state since the session started, never from the state the target took. An assist may have moved the target to that state, and a small step proposed from a snapped state stays within the snap's reach, so the target could not leave the snap.
 
 ### Commit and cancellation

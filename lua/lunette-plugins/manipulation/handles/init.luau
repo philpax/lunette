@@ -300,6 +300,8 @@ local function init(context: plugin.Context, settings: Settings): ()
       local control = service:begin(context, {
         target = target,
         interactor = pointer,
+        -- Assists snap the edges that the drag moves.
+        edges = geometry.edges(region),
         onInput = onInput,
         onEnded = function(ended: Control, _ending: interaction.Ending): ()
           drags[ended.session] = nil

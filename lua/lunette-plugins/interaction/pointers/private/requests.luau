@@ -64,6 +64,7 @@ function requests.request(request: unknown): contracts.SessionRequest
     'onKey',
     'onText',
     'coalesce',
+    'edges',
   }, 3)
   local fields = request :: { [string]: unknown }
   for _, callback in { 'onInput', 'onDetached', 'onEnded', 'onKey', 'onText' } do
@@ -74,6 +75,20 @@ function requests.request(request: unknown): contracts.SessionRequest
   for _, flag in { 'keyRouting', 'coalesce' } do
     if fields[flag] ~= nil and type(fields[flag]) ~= 'boolean' then
       error('interaction: a request ' .. flag .. ' is a boolean, not a ' .. type(fields[flag]), 3)
+    end
+  end
+  local edges = fields.edges
+  if edges ~= nil then
+    if type(edges) ~= 'table' then
+      error('interaction: a request edges is a table, not a ' .. type(edges), 3)
+    end
+    plugin.rejectUnknownFields('interaction: begin edges', edges, { 'horizontal', 'vertical' }, 3)
+    local named = edges :: { [string]: unknown }
+    if named.horizontal ~= nil and named.horizontal ~= 'left' and named.horizontal ~= 'right' then
+      error('interaction: a horizontal edge is left or right, not ' .. tostring(named.horizontal), 3)
+    end
+    if named.vertical ~= nil and named.vertical ~= 'top' and named.vertical ~= 'bottom' then
+      error('interaction: a vertical edge is top or bottom, not ' .. tostring(named.vertical), 3)
     end
   end
   return request :: contracts.SessionRequest

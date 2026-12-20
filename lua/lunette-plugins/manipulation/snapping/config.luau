@@ -22,6 +22,9 @@ local INCREMENT = schema.object {
   angle = schema.default(POSITIVE)(15),
   -- The step, in metres of width, that a change of scale from the start of the manipulation rounds to.
   scale = schema.default(POSITIVE)(0.05),
+  -- The step, in units of content such as a window's logical pixels, that each dimension of a resize drag's content
+  -- size rounds its change from the start of the manipulation to.
+  content = schema.default(POSITIVE)(16),
 }
 
 local SCHEMA = schema.object {

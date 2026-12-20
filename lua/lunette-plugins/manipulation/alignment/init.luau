@@ -1,6 +1,6 @@
 -- Alignment geometry for manipulation assists. It finds the alignments of a proposed pose with other panels and with
 -- the workspace frame, and the guide that shows each: edges and centres, coplanarity, equal spacing, and level and
--- facing orientations. Every pose, position, and direction is in the workspace frame, where up is +Y, and every
+-- facing orientations. It also aligns the edges that a resize moves with the edges and centres of other panels. Every pose, position, and direction is in the workspace frame, where up is +Y, and every
 -- function answers values that the caller owns. The library reads no device, keeps no state, and acquires no
 -- resources; a caller that snaps many proposals among panels that stay where they are keeps their scene.
 -- docs/development/ui/manipulation.md#snapping specifies the snaps.
@@ -11,6 +11,7 @@ local alignments = require '@self/private/alignments'
 local orientation = require '@self/private/orientation'
 local position = require '@self/private/position'
 local spacing = require '@self/private/spacing'
+local resize = require '@self/private/resize'
 
 local alignment = {}
 
@@ -20,6 +21,8 @@ export type Tuning = shape.Tuning
 export type View = shape.View
 export type GuideKind = shape.GuideKind
 export type Guide = shape.Guide
+export type Edges = resize.Edges
+export type Resized = resize.Resized
 
 -- The snapped pose, which keeps the given pose's scale, and a guide for each alignment that holds at it.
 export type Snapped = {
@@ -108,6 +111,13 @@ function alignment.snapIn(target: Panel, scene: Scene, view: View, subspace: Sub
     pose = facing.place(centre, turned, facing.scale(target.pose)),
     guides = distinct(guides),
   }
+end
+
+-- Snaps a resize that keeps the target's centre: each edge that `edges` names meets an edge or the centre of another
+-- panel of the scene, within the tuning's distance, and the guide of each alignment that holds is answered. The
+-- target's width and height are the proposed size in metres, and its pose stays as it is.
+function alignment.resize(target: Panel, scene: Scene, edges: Edges, tuning: Tuning): Resized
+  return resize.snap(target, scene.shapes, edges, tuning.distance)
 end
 
 -- Adds every position alignment of the target whose move lies within the limit.

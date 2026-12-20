@@ -35,6 +35,7 @@ export type Constraint = vocabulary.Constraint
 export type Freedom = vocabulary.Freedom
 export type Subspace = vocabulary.Subspace
 export type Session = vocabulary.Session
+export type ResizeEdges = vocabulary.ResizeEdges
 
 export type ButtonState = vocabulary.ButtonState
 export type Haptic = vocabulary.Haptic
@@ -144,6 +145,8 @@ export type SessionRequest = {
   -- first. While it holds key routing, a press of a key other than a modifier commits it, and the press then follows
   -- the normal routing order.
   read coalesce: boolean?,
+  -- The edges that a resize drag moves, such as a frame handle's, which the session exposes to assists.
+  read edges: ResizeEdges?,
 }
 
 export type Service = {
@@ -170,7 +173,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 8 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 9 }
 
 interaction.capability = capability
 

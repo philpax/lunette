@@ -234,6 +234,10 @@ function sessions.new(host: Host): Sessions
       subspace = function(given: Record): unknown
         return given.subspace
       end,
+      edges = function(given: Record): unknown
+        local edges = given.request.edges
+        return if edges then table.freeze { horizontal = edges.horizontal, vertical = edges.vertical } else nil
+      end,
     }
     local view = setmetatable({}, {
       __index = function(_view: unknown, key: unknown): unknown
