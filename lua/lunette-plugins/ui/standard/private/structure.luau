@@ -24,7 +24,8 @@ end
 function structure.register(
   service: uiHost.Service,
   owner: any,
-  menus: contextMenu.Menus
+  menus: contextMenu.Menus,
+  openers: settings.Openers
 ): { [string]: uiHost.Constructor }
   local constructors: { [string]: uiHost.Constructor } = {}
 
@@ -38,7 +39,8 @@ function structure.register(
       detail = optional(schema.string()),
       onBack = optional(shapes.activate),
       onClose = optional(shapes.activate),
-      -- The header's Settings control: the gear and quick locks left of close, with the bend, axis, and both locks.
+      -- The header's Settings control: the gear and quick locks left of close, with the bend, axis, both locks, and
+      -- the sections that other plugins contribute.
       -- A dialog's own header is not a Panel, so it has no such control.
       propertiesControl = optional(schema.boolean()),
       properties = optional(settings.schema),
@@ -104,7 +106,7 @@ function structure.register(
       if menuControl then
         actions[#actions + 1] = menuControl :: uiHost.Element
       end
-      local control = settings.control(props, state, act, props.properties)
+      local control = settings.control(props, state, act, props.properties, openers)
       if control then
         actions[#actions + 1] = control :: uiHost.Element
       end

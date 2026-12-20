@@ -1,11 +1,14 @@
--- Registers the standard kinds, their visuals, and the theme's fonts, and publishes their constructors.
+-- Registers the standard kinds, their visuals, and the theme's fonts, and publishes their constructors and the opening
+-- of a panel's Settings popup.
 
 local plugin = require '@lunette-plugin'
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local structure = require '@self/private/structure'
+local settings = require '@self/private/settings'
 local display = require '@self/private/display'
 local actions = require '@self/private/actions'
 local choices = require '@self/private/choices'
@@ -36,19 +39,26 @@ local function build(context: plugin.Context): uiComponents.Service
     local current = connection()
     return if current then current.service else nil
   end
-  local constructors: { [string]: uiHost.Constructor } = {}
+  local openers = settings.openers()
+  local published: { [string]: any } = {}
   local function add(registered: { [string]: uiHost.Constructor }): ()
     for name, constructor in registered do
-      assert(constructors[name] == nil, `ui standard: {name} is registered twice`)
-      constructors[name] = constructor
+      assert(published[name] == nil, `ui standard: {name} is registered twice`)
+      published[name] = constructor
     end
   end
   add(display.register(host, context))
-  add(structure.register(host, context, menus))
+  add(structure.register(host, context, menus, openers))
   for _, family in { actions, choices, values, collections, overlays, fields, markdown, scrollView } do
     add(family.register(host, context))
   end
-  return table.freeze(constructors) :: any
+  published.openSettings = function(_self: uiComponents.Service, surface: vocabulary.Surface): boolean
+    if type(surface) ~= 'table' then
+      error('ui standard: openSettings takes a surface, not a ' .. type(surface), 2)
+    end
+    return openers:open(surface)
+  end
+  return table.freeze(published) :: any
 end
 
 return plugin.provider<<{}, {}, uiComponents.Service>> {

@@ -3,11 +3,35 @@
 -- Lengths that accept a token name, such as a gap of 'md', also accept metres.
 
 local plugin = require '@lunette-plugin'
+local schema = require '@lunette-plugin/schema'
 local uiHost = require '@lunette-contracts/ui-host'
+local vocabulary = require '@lunette-contracts/vocabulary'
 
 local uiComponents = {}
 
 export type Constructor = uiHost.Constructor
+
+-- A surface checked only for being a table: the outlet's props type names the surface, which is too large a type for
+-- a schema's inference.
+local function surfaceOf(value: unknown): { [any]: any }
+  if type(value) ~= 'table' then
+    error('ui components: a Settings section edits a surface, not a ' .. type(value))
+  end
+  return value :: any
+end
+
+-- The sections that other plugins contribute to a panel's Settings popup, which the popup places beside its own
+-- controls. `surface` is the surface of the panel that the popup edits: the panel itself, or the surface that an
+-- attached panel, such as a window's titlebar, stands for.
+uiComponents.settingsSections = uiHost.outlet {
+  name = 'lunette/ui-components/settings-sections',
+  version = { major = 1, minor = 0 },
+  props = schema.object {
+    surface = schema.custom<<{ [any]: any }>> { runtimeType = 'table', validate = surfaceOf },
+  },
+}
+
+export type SettingsSectionProps = { read surface: vocabulary.Surface }
 
 -- A choice among options, as a segmented control, a radio group, a dropdown, or tabs shows it.
 export type Option = {
@@ -79,10 +103,14 @@ export type Service = {
   -- Overlays: the content of dialog and follow panels.
   read Dialog: Constructor,
   read Toast: Constructor,
+  -- Opens the Settings popup of the titled Panel that stands for the surface, which shows the contributed sections
+  -- beside its own controls, and answers whether a Panel with a Settings control stands for it. A popup that is
+  -- already open stays as it is.
+  read openSettings: (Service, vocabulary.Surface) -> boolean,
 }
 
 export type Capability = plugin.Capability<Service>
 
-uiComponents.capability = plugin.capability<<Service>> { name = 'lunette/ui-components', version = 1 }
+uiComponents.capability = plugin.capability<<Service>> { name = 'lunette/ui-components', version = 2 }
 
 return uiComponents

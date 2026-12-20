@@ -1,11 +1,15 @@
 -- The Settings control a titled panel shows in its header: quick lock icons, a gear, and a popup with the panel's
--- bend, axis, and both locks. The control reads and writes one Controller, so a native titlebar's Settings target the
--- native panel and a toolkit panel's Settings target the panel that holds the header.
+-- bend, axis, and both locks, beside the sections that other plugins contribute. The control reads and writes one
+-- Controller, so a native titlebar's Settings target the native panel and a toolkit panel's Settings target the panel
+-- that holds the header. Each control registers with the openers, so another plugin can open its popup.
 
 local uiHost = require '@lunette-contracts/ui-host'
+local uiComponents = require '@lunette-contracts/ui-components'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local schema = require '@lunette-plugin/schema'
 local curvature = require './curvature'
 local icons = require './icons'
+local subject = require './subject'
 
 local element = uiHost.element
 
@@ -67,6 +71,46 @@ end
 
 settings.schema = schema.custom<<Controller>> { runtimeType = 'table', validate = checked }
 
+-- One Settings control that stands for a surface. `open` answers false once the control's node is gone, and `live`
+-- answers false once its panel is destroyed.
+type Opener = { read open: () -> boolean, read live: () -> boolean }
+
+-- The Settings controls of the live panels, by the surface each stands for, which `openSettings` opens.
+export type Openers = {
+  read register: (Openers, vocabulary.Surface, Opener) -> (),
+  read open: (Openers, vocabulary.Surface) -> boolean,
+}
+
+-- A control registers at each expansion, so the newest expansion of the Panel that stands for a surface answers for it.
+-- The entries of destroyed panels leave when a surface registers for the first time, which bounds the table by the
+-- live panels.
+function settings.openers(): Openers
+  local bySurface: { [vocabulary.Surface]: Opener } = {}
+  return {
+    register = function(_self: Openers, surface: vocabulary.Surface, opener: Opener): ()
+      if bySurface[surface] == nil then
+        for listed, entry in bySurface do
+          if not entry.live() then
+            bySurface[listed] = nil
+          end
+        end
+      end
+      bySurface[surface] = opener
+    end,
+    open = function(_self: Openers, surface: vocabulary.Surface): boolean
+      local entry = bySurface[surface]
+      if entry == nil then
+        return false
+      end
+      if entry.live() and entry.open() then
+        return true
+      end
+      bySurface[surface] = nil
+      return false
+    end,
+  }
+end
+
 -- The default controller writes the panel the header is in, as a toolkit panel's Settings do.
 local function ownPanel(act: uiHost.Actions): Controller
   return {
@@ -106,12 +150,14 @@ function settings.control(
   props: uiHost.Props,
   state: { read [string]: any },
   act: uiHost.Actions,
-  given: Controller?
+  given: Controller?,
+  openers: Openers?
 ): uiHost.Child
   if props.propertiesControl == false then
     return nil
   end
   local controller = given or ownPanel(act)
+  local edited = subject.of(act.surface())
   local inputAvailable = controller.inputLock.available
   local transformAvailable = controller.transformLock.available
 
@@ -157,12 +203,16 @@ function settings.control(
     }
   end
 
-  local function open(): ()
-    local current = controller.bend()
-    local values = curvature.read(current)
+  -- Opening reads the controller at that moment, and a popup that is already open keeps its uncommitted state.
+  local function opening(current: { read [string]: any }): { [string]: any }
+    if current.settingsOpen then
+      return {}
+    end
+    local bent = controller.bend()
+    local values = curvature.read(bent)
     local read = controller.raw
-    local committed = if read then read() else { curve = current.curve, axis = current.axis }
-    act.setState {
+    local committed = if read then read() else { curve = bent.curve, axis = bent.axis }
+    return {
       settingsOpen = true,
       seeded = true,
       inputLocked = controller.inputLock.get(),
@@ -174,6 +224,27 @@ function settings.control(
       committedCurve = committed.curve,
       committedAxis = committed.axis,
     }
+  end
+
+  local function open(): ()
+    act.setState(opening)
+  end
+
+  if openers and edited then
+    openers:register(edited, {
+      -- The host skips an update of a removed node without calling it, so a control whose node is gone answers false.
+      open = function(): boolean
+        local reached = false
+        act.setState(function(current: { read [string]: any }): { [string]: any }
+          reached = true
+          return opening(current)
+        end)
+        return reached
+      end,
+      live = function(): boolean
+        return act.surface() ~= nil
+      end,
+    })
   end
 
   local function close(): ()
@@ -320,73 +391,86 @@ function settings.control(
       sticky = true,
       onDismiss = close,
       element('lunette/menu', {
-        element('lunette/body', {
-          key = 'body',
-          gap = 'md',
-          text('Settings', 'heading', 'title'),
-          column(
-            'bend',
-            'Bend',
-            bendValue,
-            bendText,
-            state.bendInvalid == true,
-            false,
-            nil,
-            0,
-            bendLimit,
-            controller.negative,
-            function(value: number)
-              act.setState { bendText = curvature.format(value), bendInvalid = false }
-              preview(value, axisRadians)
-            end,
-            function(value: number)
-              commit(value, axisRadians)
-            end,
-            bendEntry,
-            bendSubmit
-          ),
-          column(
-            'axis',
-            'Axis',
-            axisValue,
-            axisText,
-            state.axisInvalid == true,
-            not controller.axis,
-            controller.axisReason,
-            0,
-            curvature.MAX_AXIS,
-            controller.axis,
-            function(value: number)
-              act.setState { axisText = curvature.format(value), axisInvalid = false }
-              preview(bendValue, math.rad(value))
-            end,
-            function(value: number)
-              commit(bendValue, math.rad(curvature.wrapAxis(value)))
-            end,
-            axisEntry,
-            axisSubmit
-          ),
-          -- A disabled axis states its reason in place, not only in the hover tooltip.
-          if not controller.axis
-            then text(controller.axisReason or 'The axis is unavailable.', 'caption', 'axis-reason', 'muted')
+        -- The contributed sections sit beside the panel's own controls and bring their own padding, so an outlet
+        -- without contributions adds no space.
+        element('lunette/row', {
+          align = 'start',
+          gap = 0,
+          element('lunette/body', {
+            key = 'body',
+            gap = 'md',
+            text('Settings', 'heading', 'title'),
+            column(
+              'bend',
+              'Bend',
+              bendValue,
+              bendText,
+              state.bendInvalid == true,
+              false,
+              nil,
+              0,
+              bendLimit,
+              controller.negative,
+              function(value: number)
+                act.setState { bendText = curvature.format(value), bendInvalid = false }
+                preview(value, axisRadians)
+              end,
+              function(value: number)
+                commit(value, axisRadians)
+              end,
+              bendEntry,
+              bendSubmit
+            ),
+            column(
+              'axis',
+              'Axis',
+              axisValue,
+              axisText,
+              state.axisInvalid == true,
+              not controller.axis,
+              controller.axisReason,
+              0,
+              curvature.MAX_AXIS,
+              controller.axis,
+              function(value: number)
+                act.setState { axisText = curvature.format(value), axisInvalid = false }
+                preview(bendValue, math.rad(value))
+              end,
+              function(value: number)
+                commit(bendValue, math.rad(curvature.wrapAxis(value)))
+              end,
+              axisEntry,
+              axisSubmit
+            ),
+            -- A disabled axis states its reason in place, not only in the hover tooltip.
+            if not controller.axis
+              then text(controller.axisReason or 'The axis is unavailable.', 'caption', 'axis-reason', 'muted')
+              else nil,
+            element('lunette/separator', {}),
+            element('lunette/toggle', {
+              key = 'input-lock',
+              label = 'Input lock',
+              value = inputLocked,
+              disabled = not inputAvailable,
+              disabledReason = controller.inputLock.reason,
+              onChange = setInputLocked,
+            }),
+            element('lunette/toggle', {
+              key = 'transform-lock',
+              label = 'Transform lock',
+              value = transformLocked,
+              disabled = not transformAvailable,
+              disabledReason = controller.transformLock.reason,
+              onChange = setTransformLocked,
+            }),
+          }),
+          if edited
+            then element('lunette/outlet', {
+              key = 'sections',
+              outlet = uiComponents.settingsSections,
+              props = { surface = edited },
+            })
             else nil,
-          element('lunette/separator', {}),
-          element('lunette/toggle', {
-            key = 'input-lock',
-            label = 'Input lock',
-            value = inputLocked,
-            disabled = not inputAvailable,
-            disabledReason = controller.inputLock.reason,
-            onChange = setInputLocked,
-          }),
-          element('lunette/toggle', {
-            key = 'transform-lock',
-            label = 'Transform lock',
-            value = transformLocked,
-            disabled = not transformAvailable,
-            disabledReason = controller.transformLock.reason,
-            onChange = setTransformLocked,
-          }),
         }),
       }),
     })

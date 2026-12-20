@@ -5,8 +5,8 @@
 
 local uiHost = require '@lunette-contracts/ui-host'
 local menu = require '@lunette-contracts/menu'
-local vocabulary = require '@lunette-contracts/vocabulary'
 local icons = require './icons'
+local subject = require './subject'
 
 local element = uiHost.element
 
@@ -14,16 +14,6 @@ local contextMenu = {}
 
 -- The live menu service, or nil while no menu provider runs.
 export type Menus = () -> menu.Service?
-
--- The surface whose actions the menu lists: the surface that an attached panel directs its grab to, or the panel's own.
-local function subject(own: vocabulary.Surface?): vocabulary.Surface?
-  if own == nil then
-    return nil
-  end
-  local redirect = own.grabTarget
-  local target = if redirect then redirect(own) else nil
-  return target or own
-end
 
 local function row(descriptor: menu.PanelDescriptor, invoke: (menu.PanelDescriptor) -> ()): uiHost.Element
   local reason = descriptor.disabledReason
@@ -66,7 +56,7 @@ function contextMenu.control(
   -- open. Any other answer closes it; the menu service reports an action that raised.
   local function invoke(descriptor: menu.PanelDescriptor): ()
     local service = menus()
-    local surface = subject(act.surface())
+    local surface = subject.of(act.surface())
     local result = if service and surface then service:invokePanel(descriptor.id, surface, descriptor.token) else nil
     if result and result.kind == 'unavailable' then
       act.setState(function(current: { read [string]: any }): { [string]: any }
@@ -80,7 +70,7 @@ function contextMenu.control(
   local popup: uiHost.Element? = nil
   if open then
     local service = menus()
-    local surface = subject(act.surface())
+    local surface = subject.of(act.surface())
     local listed = if service and surface and not surface.dead then service:listPanel(surface) else {}
     local rows: { uiHost.Element } = {}
     local group: string? = nil
