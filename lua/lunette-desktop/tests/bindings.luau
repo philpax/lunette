@@ -11,6 +11,7 @@ local LABELS: { [string]: { string } } = {
   ['bindings.modifier'] = { 'Super', 'None', 'None' },
   ['bindings.passthrough'] = { 'Super+Escape', 'None', 'None' },
   ['desktop/actions.hide-panels'] = { 'None', "Double-tap the left hand's upper face button", 'None' },
+  ['desktop/decorations.context-menu'] = { 'Secondary button on a titlebar', 'None', 'None' },
   ['desktop/grab.depth'] = { 'Super+wheel over a panel', 'None', 'None' },
   ['desktop/grab.depth-axis'] = { 'Wheel', 'Thumbstick up and down', 'None' },
   ['desktop/grab.grab'] = { 'Super+primary drag anywhere on a panel', 'Grip on a grabbable surface', 'None' },

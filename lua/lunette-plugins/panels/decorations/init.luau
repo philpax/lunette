@@ -1,24 +1,46 @@
 -- Gives native panels without their own chrome a titlebar: a toolkit panel attached below the window or monitor
--- panel, which moves it when grabbed and offers its close request and monitor actions, inside a joined outline.
+-- panel, which moves it when grabbed and offers its close request, its monitor actions, and the panel's context menu,
+-- inside a joined outline. The menu control opens the context menu for every input method, and the context menu
+-- binding opens it from the mouse.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
+local interaction = require '@lunette-contracts/interaction'
 local panels = require '@lunette-contracts/panels'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local ui = require '@lunette-plugins/ui/react'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 local config = require '@self/config'
 local controls = require '@self/private/controls'
 
 export type Config = config.Config
 export type Settings = config.Settings
 
-type TitlebarProps = { options: ui.Store<controls.Options> }
+-- The binding takes the secondary button without a modifier, so a modifier drag on the titlebar stays another
+-- binding's, such as direct grab's rotate drag.
+local MODIFIER_KEYS: { KeyCode } = { 'lctrl', 'rctrl', 'lalt', 'lshift', 'rshift', 'lgui', 'rgui' }
+
+local SPECS: { bindings.Spec } = {
+  {
+    name = 'context-menu',
+    description = "Opens the panel's context menu.",
+    context = 'always',
+    keyboardMouse = {
+      label = 'Secondary button on a titlebar',
+      inputs = { { kind = 'mouse', controls = { 'secondary' }, gestures = { 'tap' }, surfaces = { 'titlebar' } } },
+    },
+  },
+}
+
+type TitlebarProps = { options: ui.Store<controls.Options>, menu: ui.WritableStore<boolean> }
 
 local Titlebar = ui.component('Titlebar', function(props: TitlebarProps): ui.Child
   local c = ui.useComponents()
   local options = ui.useStore(props.options)
+  local menuOpen = ui.useStore(props.menu)
   local buttons: { ui.Child } = {}
   for _, action in options.actions do
     buttons[#buttons + 1] = c.Button {
@@ -34,6 +56,11 @@ local Titlebar = ui.component('Titlebar', function(props: TitlebarProps): ui.Chi
     onClose = options.close,
     properties = options.properties,
     propertiesControl = options.properties ~= nil,
+    -- The titlebar also opens the menu from the mouse, so it holds whether the menu is open.
+    menuOpen = menuOpen,
+    onMenuOpenChange = function(open: boolean)
+      props.menu:set(open)
+    end,
     c.HeaderActions { buttons },
   }
 end)
@@ -41,6 +68,7 @@ end)
 type Entry = {
   panel: uiHost.Panel,
   options: ui.WritableStore<controls.Options>,
+  menu: ui.WritableStore<boolean>,
   attachment: vocabulary.FrameAttachment?,
 }
 
@@ -89,6 +117,7 @@ return plugin.consumer<<Config, Settings>> {
           end
         else
           local store = ui.store(options)
+          local menu = ui.store(false)
           local surface = (target :: any) :: vocabulary.Surface
           local panel = host:newPanel(context, {
             name = `desktop/decorations/{target.kind}/{target.source.id}`,
@@ -106,8 +135,8 @@ return plugin.consumer<<Config, Settings>> {
               borderColor = table.clone(theme.colors.header),
             })
             else nil
-          ui.mount(panel, Titlebar { options = store }, { components = components, owner = context })
-          entries[target] = { panel = panel, options = store, attachment = attachment }
+          ui.mount(panel, Titlebar { options = store, menu = menu }, { components = components, owner = context })
+          entries[target] = { panel = panel, options = store, menu = menu, attachment = attachment }
         end
         local current = entries[target]
         -- The titlebar follows its target's curve and axis without committing, so the bar and the panel wrap
@@ -130,6 +159,46 @@ return plugin.consumer<<Config, Settings>> {
         remove(target)
       end,
     })
+    -- The context menu binding: a mouse's secondary press on a titlebar opens its panel's context menu.
+    local bound = registrations.connect(context, 'desktop/decorations/bindings', SPECS)
+    local function modified(): boolean
+      for _, key in MODIFIER_KEYS do
+        if frames:isKeyDown(key) then
+          return true
+        end
+      end
+      return false
+    end
+    local function openMenu(surface: vocabulary.Surface): boolean
+      for _, entry in entries do
+        if not entry.panel.dead and entry.panel:surface() == surface then
+          entry.menu:set(true)
+          return true
+        end
+      end
+      return false
+    end
+    context:child(plugin.consumer<<{}, {}>>({
+      name = 'desktop/decorations/context-menu',
+      requires = { interaction.capability },
+      init = function(child: plugin.Context, _settings: {}): ()
+        local service: interaction.Service = child:require(interaction.capability)
+        service:onEdge(child, {
+          run = function(pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge): ()
+            if
+              pointer.kind == 'mouse'
+              and edge.secondary
+              and pointer.session == nil
+              and not modified()
+              and bound:applies('context-menu', 'keyboardMouse')
+              and openMenu(edge.surface)
+            then
+              edge.consume()
+            end
+          end,
+        })
+      end,
+    }).definition)
     refresh()
     frames:onUpdate(context, {
       phase = 'scene',
