@@ -22,7 +22,7 @@ use tracing::{debug, warn};
 use crate::input_capture::{
     event::{ButtonCode, Held},
     heartbeat::Heartbeat,
-    hook_stream::{HookKey, HookStream, Item, Output, key_code},
+    hook_stream::{HookGrab, HookKey, HookStream, Item, Output, key_code},
     hook_watch::Device,
     source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind, SourceReport},
     state::{Activation, EndReason, SourceKind, Unavailable},
@@ -117,7 +117,7 @@ impl CaptureSource for WindowsSource {
         // check is captured. A press before it reaches the host and shows
         // below, and one that races the check has its release passed to the
         // host.
-        self.shared.grabbed.store(true, Ordering::SeqCst);
+        self.shared.grab();
         if let Some(held) = inputs_down() {
             self.shared.release();
             return Ok(Grab::Held(held));
@@ -282,57 +282,44 @@ impl error::Error for HookFailure {
 #[derive(Debug)]
 pub(crate) struct Shared {
     /// Whether the hooks swallow input.
-    grabbed: AtomicBool,
+    grab: HookGrab,
     /// Set when the hook thread could not queue an item.
     overflowed: AtomicBool,
-    /// Set when a hook found the worker stopped responding and stopped
-    /// swallowing, until the forwarding thread reports it.
-    took_back: AtomicBool,
     /// Why the source can no longer capture, once it cannot.
     failure: Mutex<Option<HookFailure>>,
-    worker: Heartbeat,
 }
 
 impl Shared {
     fn new(worker: Heartbeat) -> Self {
         Self {
-            grabbed: AtomicBool::new(false),
+            grab: HookGrab::new(worker),
             overflowed: AtomicBool::new(false),
-            took_back: AtomicBool::new(false),
             failure: Mutex::new(None),
-            worker,
         }
     }
 
     pub(crate) fn grabbed(&self) -> bool {
-        self.grabbed.load(Ordering::SeqCst)
+        self.grab.grabbed()
     }
 
-    /// Whether the hooks swallow input: capture is grabbed, and the worker
-    /// still responds. The hook procedure asks on every event, so a worker
-    /// that stops responding gets the input back at the next event; the
-    /// forwarding thread then reports the end of capture. It reads an atomic
-    /// and the clock, which keeps the hook procedure quick.
+    /// Whether the hooks swallow input, which a worker that stopped
+    /// responding ends, as [`HookGrab::swallowing`] decides. The hook
+    /// procedure asks on every event.
     pub(crate) fn swallowing(&self) -> bool {
-        if !self.grabbed() {
-            return false;
-        }
-        if self.worker.stale(Instant::now()) {
-            if self.grabbed.swap(false, Ordering::SeqCst) {
-                self.took_back.store(true, Ordering::SeqCst);
-            }
-            return false;
-        }
-        true
+        self.grab.swallowing(Instant::now())
     }
 
     fn take_took_back(&self) -> bool {
-        self.took_back.swap(false, Ordering::SeqCst)
+        self.grab.take_took_back()
+    }
+
+    fn grab(&self) {
+        self.grab.grab();
     }
 
     /// Stops swallowing. Idempotent.
     pub(crate) fn release(&self) {
-        self.grabbed.store(false, Ordering::SeqCst);
+        self.grab.release();
     }
 
     pub(crate) fn overflow(&self) {

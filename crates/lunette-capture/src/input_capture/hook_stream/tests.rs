@@ -483,3 +483,28 @@ fn clearing_forgets_what_the_host_holds() {
     held.clear();
     assert!(held.swallows(HookInput::Key(0x41), false, true));
 }
+
+#[test]
+fn a_grab_stops_swallowing_once_the_worker_stops_responding_and_says_so_once() {
+    use crate::input_capture::heartbeat::{Heartbeat, WORKER_TIMEOUT};
+
+    let start = Instant::now();
+    let grab = HookGrab::new(Heartbeat::new(start, WORKER_TIMEOUT));
+    assert!(!grab.swallowing(start), "nothing is grabbed yet");
+
+    grab.grab();
+    assert!(grab.swallowing(start + WORKER_TIMEOUT / 2));
+    assert!(!grab.take_took_back());
+
+    assert!(!grab.swallowing(start + WORKER_TIMEOUT));
+    assert!(!grab.grabbed(), "the hook released capture itself");
+    assert!(grab.take_took_back());
+    assert!(!grab.swallowing(start + WORKER_TIMEOUT * 2));
+    assert!(!grab.take_took_back(), "the release is reported once");
+
+    grab.release();
+    assert!(
+        !grab.take_took_back(),
+        "a release by the worker is not reported"
+    );
+}

@@ -11,6 +11,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
 
@@ -18,6 +19,7 @@ use crate::{
     hid::scancode::{self, Set1},
     input_capture::{
         event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
+        heartbeat::Heartbeat,
         hook_watch::{Device, HookWatch},
         source::SourceReport,
         state::{EndReason, HostReport},
@@ -388,6 +390,65 @@ pub(crate) fn key_code(key: HookKey) -> Option<KeyCode> {
             })
             .map(KeyCode::new)
         }
+    }
+}
+
+/// Whether the hooks swallow input, shared by the worker, which grabs and
+/// releases, the hook procedure, which asks on every event, and the
+/// forwarding thread, which reports a release the hooks made themselves.
+#[derive(Debug)]
+pub(crate) struct HookGrab {
+    grabbed: AtomicBool,
+    /// Set when a hook found the worker stopped responding and stopped
+    /// swallowing, until the forwarding thread reports it.
+    took_back: AtomicBool,
+    worker: Heartbeat,
+}
+
+impl HookGrab {
+    pub(crate) const fn new(worker: Heartbeat) -> Self {
+        Self {
+            grabbed: AtomicBool::new(false),
+            took_back: AtomicBool::new(false),
+            worker,
+        }
+    }
+
+    pub(crate) fn grab(&self) {
+        self.grabbed.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops swallowing. Idempotent.
+    pub(crate) fn release(&self) {
+        self.grabbed.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn grabbed(&self) -> bool {
+        self.grabbed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the hooks swallow input at `now`: capture is grabbed, and the
+    /// worker still responds. A worker that stopped responding gets the input
+    /// back at the next event, and the forwarding thread then reports the end
+    /// of capture. It reads atomics and allocates nothing, which keeps the
+    /// hook procedure quick.
+    pub(crate) fn swallowing(&self, now: Instant) -> bool {
+        if !self.grabbed() {
+            return false;
+        }
+        if self.worker.stale(now) {
+            if self.grabbed.swap(false, Ordering::SeqCst) {
+                self.took_back.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        true
+    }
+
+    /// Whether the hooks released capture for a worker that stopped
+    /// responding since this was last asked.
+    pub(crate) fn take_took_back(&self) -> bool {
+        self.took_back.swap(false, Ordering::SeqCst)
     }
 }
 
