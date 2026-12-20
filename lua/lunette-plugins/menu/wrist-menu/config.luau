@@ -24,8 +24,12 @@ local descriptor = schema.object {
   offset = schema.default(schema.vector())(vector.pack(-0.03, -0.01, 0.125)),
   expanded = schema.default(expanded)(expanded.parse {}),
   -- Ids of menu actions shown as buttons above the menu button, left to right. An action that is not registered
-  -- shows no button.
-  shortcuts = schema.default(schema.array(schema.string())) { 'desktop/keyboard/toggle', 'workspace-frame/recenter' },
+  -- shows no button. The host capture toggle's button shows the capture state.
+  shortcuts = schema.default(schema.array(schema.string())) {
+    'desktop/keyboard/toggle',
+    'workspace-frame/recenter',
+    'desktop/capture/toggle',
+  },
   -- Saved by the menu: whether its list was open, and whether it was torn off the wrist, so a reload or a restart
   -- leaves it as it was. Placement memory keeps where a torn-off menu was left.
   open = schema.default(schema.boolean())(false),
