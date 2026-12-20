@@ -14,4 +14,6 @@ function lovr.conf(t: LovrConfiguration)
   t.modules.audio = false
   t.modules.graphics = false
   t.modules.headset = false
+  -- The run's deadline measures frame time.
+  t.modules.timer = true
 end

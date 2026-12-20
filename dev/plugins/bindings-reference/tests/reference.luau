@@ -239,6 +239,48 @@ test('an entry id that is not a path of lowercase words raises', function()
   end
 end)
 
+test('a binding name that is not lowercase words joined by hyphens raises rather than breaking the table', function()
+  for _, name in { 'a|b', 'a`b', 'two\nlines', 'Upper', 'a.b', 'a b', '-a', 'a-', 'a--b', '' } do
+    expect.raises(function()
+      reference.files(listing { listed('sample', name, { keyboardMouse = 'A' }) })
+    end, 'is not its entry id and a name of lowercase words', name)
+  end
+end)
+
+test('a binding id that is not its entry id and name joined by a dot raises', function()
+  for _, id in { 'sample.other', 'other.name', 'sample/name', 'sample.name|x' } do
+    local binding = table.clone(listed('sample', 'name', { keyboardMouse = 'A' })) :: any
+    binding.id = id
+    expect.raises(function()
+      reference.files(listing { binding })
+    end, `the binding id {id} is not its entry id`, id)
+  end
+end)
+
+test('rows with the same id are sorted by their text, whatever the listing order', function()
+  local items = {
+    listed('sample', 'twice', { keyboardMouse = 'B' }),
+    listed('sample', 'once', { keyboardMouse = 'C' }),
+    listed('sample', 'twice', { keyboardMouse = 'A', hands = 'Pinch' }),
+    listed('sample', 'twice', { keyboardMouse = 'A' }),
+  }
+  local expected = table.concat({
+    '| `sample.once` | Does once. | C | None | None |',
+    '| `sample.twice` | Does twice. | A | None | None |',
+    '| `sample.twice` | Does twice. | A | None | Pinch |',
+    '| `sample.twice` | Does twice. | B | None | None |',
+  }, '\n')
+  local reversed: { bindings.Listed } = {}
+  for index = #items, 1, -1 do
+    reversed[#reversed + 1] = items[index]
+  end
+  for label, order in { listed = items, reversed = reversed } do
+    local contents = filesOf(order)['sample.md']
+    local start = assert(string.find(contents, '| `sample.', 1, true), 'the rows')
+    expect.equal(string.sub(contents, start), expected .. '\n', `the rows in the {label} order`)
+  end
+end)
+
 test('a binding with an availability outside the always context raises', function()
   expect.raises(function()
     reference.files(listing {

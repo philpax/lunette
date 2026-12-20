@@ -42,19 +42,34 @@ local RESERVATIONS: { [bindings.Reservation]: string } = {
 
 type Section = {
   read title: string,
-  read rows: { bindings.Listed },
+  -- The rendered table rows.
+  read rows: { string },
 }
+
+local function isWords(text: string): boolean
+  return string.match(text, '^[a-z0-9][a-z0-9%-]*$') ~= nil
+    and not string.find(text, '%-$')
+    and not string.find(text, '%-%-')
+end
 
 -- An entry id becomes a path, so each component is lowercase words joined by hyphens.
 local function checkEntry(entry: string): ()
   for component in string.gmatch(entry .. '/', '([^/]*)/') do
-    if
-      not string.match(component, '^[a-z0-9][a-z0-9%-]*$')
-      or string.find(component, '%-$')
-      or string.find(component, '%-%-')
-    then
+    if not isWords(component) then
       error(`bindings reference: the entry id {entry} is not a path of lowercase words joined by hyphens`, 0)
     end
+  end
+end
+
+-- A binding id is rendered as code in a table cell, so it is held to the bindings service's naming rule rather than
+-- escaped: the entry id, a dot, and a name of lowercase words joined by hyphens.
+local function checkId(binding: bindings.Listed): ()
+  if not isWords(binding.name) or binding.id ~= binding.entry .. '.' .. binding.name then
+    error(
+      `bindings reference: the binding id {binding.id} is not its entry id and a name of lowercase words joined by `
+        .. 'hyphens, joined by a dot',
+      0
+    )
   end
 end
 
@@ -94,60 +109,6 @@ local function index(listing: bindings.Listing, entries: { string }): string
   return table.concat(lines, '\n') .. '\n'
 end
 
--- The entry's bindings grouped by section and sorted by id. The always context comes first, as the bindings a reader
--- starts from, then each availability, then the other contexts from most to least specific. A binding with an
--- availability is in the always context, and its availability names its section.
-local function sections(listing: bindings.Listing, listed: { bindings.Listed }): { Section }
-  local order: { string } = { ALWAYS }
-  local titles: { [string]: string } = {}
-  for _, context in listing.contexts do
-    titles[context.name] = context.title
-  end
-  for _, availability in listing.availabilities do
-    order[#order + 1] = availability.name
-    titles[availability.name] = availability.title
-  end
-  for _, context in listing.contexts do
-    if context.name ~= ALWAYS then
-      order[#order + 1] = context.name
-    end
-  end
-  if not titles[ALWAYS] then
-    error('bindings reference: the listing does not describe the always context', 0)
-  end
-  local grouped: { [string]: { bindings.Listed } } = {}
-  for _, binding in listed do
-    local key: string = binding.context
-    local availability = binding.availability
-    if availability then
-      if binding.context ~= ALWAYS then
-        error(`bindings reference: {binding.id} has an availability outside the always context`, 0)
-      end
-      key = availability
-    end
-    if not titles[key] then
-      error(`bindings reference: {binding.id} is in {key}, which the listing does not describe`, 0)
-    end
-    local rows = grouped[key]
-    if not rows then
-      rows = {}
-      grouped[key] = rows
-    end
-    rows[#rows + 1] = binding
-  end
-  local result: { Section } = {}
-  for _, key in order do
-    local rows = grouped[key]
-    if rows then
-      table.sort(rows, function(first: bindings.Listed, second: bindings.Listed): boolean
-        return first.id < second.id
-      end)
-      result[#result + 1] = { title = titles[key], rows = rows }
-    end
-  end
-  return result
-end
-
 -- A table cell holds one line, and a vertical bar in it is escaped so that it does not end the cell.
 local function cell(id: string, text: string): string
   if string.find(text, '[\r\n]') then
@@ -184,6 +145,74 @@ local function row(binding: bindings.Listed): string
   return `| {table.concat(cells, ' | ')} |`
 end
 
+type Row = {
+  read id: string,
+  read text: string,
+}
+
+-- The entry's bindings grouped by section and sorted by id. The always context comes first, as the bindings a reader
+-- starts from, then each availability, then the other contexts from most to least specific. A binding with an
+-- availability is in the always context, and its availability names its section. Rows with the same id, which the
+-- bindings service does not register, are sorted by their rendered text, so the order never depends on the listing's.
+local function sections(listing: bindings.Listing, listed: { bindings.Listed }): { Section }
+  local order: { string } = { ALWAYS }
+  local titles: { [string]: string } = {}
+  for _, context in listing.contexts do
+    titles[context.name] = context.title
+  end
+  for _, availability in listing.availabilities do
+    order[#order + 1] = availability.name
+    titles[availability.name] = availability.title
+  end
+  for _, context in listing.contexts do
+    if context.name ~= ALWAYS then
+      order[#order + 1] = context.name
+    end
+  end
+  if not titles[ALWAYS] then
+    error('bindings reference: the listing does not describe the always context', 0)
+  end
+  local grouped: { [string]: { Row } } = {}
+  for _, binding in listed do
+    checkId(binding)
+    local key: string = binding.context
+    local availability = binding.availability
+    if availability then
+      if binding.context ~= ALWAYS then
+        error(`bindings reference: {binding.id} has an availability outside the always context`, 0)
+      end
+      key = availability
+    end
+    if not titles[key] then
+      error(`bindings reference: {binding.id} is in {key}, which the listing does not describe`, 0)
+    end
+    local rows = grouped[key]
+    if not rows then
+      rows = {}
+      grouped[key] = rows
+    end
+    rows[#rows + 1] = { id = binding.id, text = row(binding) }
+  end
+  local result: { Section } = {}
+  for _, key in order do
+    local rows = grouped[key]
+    if rows then
+      table.sort(rows, function(first: Row, second: Row): boolean
+        if first.id ~= second.id then
+          return first.id < second.id
+        end
+        return first.text < second.text
+      end)
+      local texts: { string } = {}
+      for _, sorted in rows do
+        texts[#texts + 1] = sorted.text
+      end
+      result[#result + 1] = { title = titles[key], rows = texts }
+    end
+  end
+  return result
+end
+
 local function entryFile(listing: bindings.Listing, entry: string, listed: { bindings.Listed }): string
   local _, depth = string.gsub(entry, '/', '')
   local lines: { string } = {
@@ -196,16 +225,16 @@ local function entryFile(listing: bindings.Listing, entry: string, listed: { bin
     lines[#lines + 1] = `## {section.title}`
     lines[#lines + 1] = ''
     lines[#lines + 1] = HEADER
-    for _, binding in section.rows do
-      lines[#lines + 1] = row(binding)
+    for _, text in section.rows do
+      lines[#lines + 1] = text
     end
   end
   return table.concat(lines, '\n') .. '\n'
 end
 
 -- Answers the files of the reference, sorted by path. Raises for a listing that the reference cannot state exactly: an
--- entry id that is not a path, a binding whose section the listing does not describe, or text that a table cell
--- cannot hold.
+-- entry id that is not a path, a binding id that is not its entry id and name, a binding whose section the listing
+-- does not describe, or text that a table cell cannot hold.
 function reference.files(listing: bindings.Listing): { File }
   local byEntry: { [string]: { bindings.Listed } } = {}
   local entries: { string } = {}
