@@ -11,7 +11,7 @@ use ::windows::{
                 GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
                 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
                 MAPVK_VSC_TO_VK_EX, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
                 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
                 MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VK_CAPITAL,
                 VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT,
@@ -218,6 +218,37 @@ fn deliver_pointer(
     };
     send(&[event])?;
     Ok(true)
+}
+
+/// Moves the host pointer by a relative distance, as mirror passthrough does.
+///
+/// The move carries no absolute flag, so Windows treats it as a physical
+/// mouse's motion: it applies the user's pointer speed and acceleration to
+/// the cursor, and an application that reads Raw Input receives the distance
+/// unchanged. `MOUSEEVENTF_MOVE_NOCOALESCE` is left off, as for a physical
+/// mouse: coalescing merges queued `WM_MOUSEMOVE` messages into the newest
+/// position without losing distance, and Raw Input readers receive every move
+/// either way.
+///
+/// # Errors
+///
+/// Returns an error if Windows refuses the input, such as when a window of an
+/// elevated application is in the foreground.
+pub fn relative_motion(dx: i32, dy: i32) -> Result<()> {
+    if dx == 0 && dy == 0 {
+        return Ok(());
+    }
+    send(&[INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..MOUSEINPUT::default()
+            },
+        },
+    }])
 }
 
 /// Releases a button whose press Lunette sent. Release even after occlusion or focus loss.

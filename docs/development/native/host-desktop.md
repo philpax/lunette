@@ -34,7 +34,7 @@ Virtual keyboards must receive a valid keymap before any key. The binary supplie
 
 On a Linux host where neither a relative uinput device nor a virtual pointer is available, the provider reports relative injection as unavailable, and the mouse pointer reports mirror passthrough as unavailable rather than starting it. The capture sources exclude the relative device like every other device that lunette creates, as [Device selection](#device-selection) states.
 
-On Windows, `SendInput` injects relative motion as a mouse move without the absolute flag, so mirror passthrough is available there. User Interface Privilege Isolation limits relative injection as it limits other injected input: a window of an elevated application refuses it from a lunette process that is not elevated, as [Windows](#windows) states. The Windows capture source excludes the input that lunette injects, as [Captured input and the input domain leak](#captured-input-and-the-input-domain-leak) states.
+On Windows, `SendInput` injects relative motion as a mouse move without the absolute flag, so mirror passthrough is available there. Windows applies the user's pointer speed and acceleration to the move, as it does to a physical mouse, and an application that reads Raw Input receives the distance unchanged. User Interface Privilege Isolation limits relative injection as it limits other injected input: a window of an elevated application refuses it from a lunette process that is not elevated, as [Windows](#windows) states. The Windows capture source excludes the input that lunette injects, as [Captured input and the input domain leak](#captured-input-and-the-input-domain-leak) states.
 
 ## Pointer mapping
 
