@@ -187,7 +187,7 @@ Host input capture takes the physical mouse and keyboard from the host desktop a
 
 Captured events reach Lua through the frame dispatch, the same path as events from the desktop window, and each event carries its source. The cursor, the bindings broker, and physical routing handle captured and window input without separate paths. The desktop simulator can capture input too. It has no XR session, so the release and the start refusal that depend on the XR session do not apply there.
 
-The [host capture plugin](../../../lua/lunette-plugins/input/host-capture/README.md) presents capture in VR. It adds the capture toggle to the wrist menu, posts a notification on each transition and on each automatic release with its reason, and shows the capture state on the wrist gauntlet.
+The [host capture plugin](../../../lua/lunette-plugins/input/host-capture/README.md) presents capture in VR. It adds the capture toggle to the wrist menu and posts a notification on each transition and on each automatic release with its reason. The capture toggle is one of the wrist menu's default shortcuts, and that shortcut is the gauntlet's capture indicator: it shows the capture state on the wrist gauntlet.
 
 ### Key routing
 
@@ -249,7 +249,7 @@ Recovery bindings, such as the default appearance binding and the native capture
 
 A pinch on content presses and drags, as a controller's trigger does. A pinch on a titlebar, or on another surface that answers `triggerGrabs`, such as a toolkit panel's header band, grabs the panel along the pinch ray, within reach and beyond it. A pinch on a frame edge or corner resizes the content through the [handles](#handles), as every input method does. The grasp of the grab sphere that [#69](https://github.com/philpax/lunette/issues/69) specifies is a separate interactor outside this design, which starts sessions through the interaction contract as every mechanism does.
 
-A hand scrolls by a pinch drag where the content claims drag-to-scroll, as toolkit scroll containers do through the gesture claims of #69, and through visible scroll controls elsewhere. Window and monitor panels receive no touch from a hand, so a pinch drag on a Wayland client's content is a pointer drag, which selects or drags rather than scrolls. Scrolling a Wayland client by a hand drag needs the touch bridge, which remains deferred, as [Input](input.md) records. A hand therefore scrolls a window through the window's own visible scroll controls.
+A hand scrolls by a pinch drag where the content claims drag-to-scroll, as toolkit scroll containers do through the gesture claims of #69, and through visible scroll controls elsewhere. Window and monitor panels receive no touch from a hand, so a pinch drag on a Wayland client's content is a pointer drag, which selects or drags rather than scrolls. Scrolling a Wayland client by a hand drag needs a touch bridge, which lunette does not provide, as [Input](input.md) records. A hand therefore scrolls a window through the window's own visible scroll controls.
 
 A pinch grab within reach follows the hand at full gain, because a held object that slides away from the hand is disorienting. A pinch grab beyond reach uses the facing policy and the gain pipeline, and the target's distance follows the hand's distance from the head, scaled by their ratio at the start of the grab, in the manner of HOMER, which [Research](research.md#manipulation-research) records. A small movement of the hand towards or away from the head therefore moves a distant panel a long way.
 
