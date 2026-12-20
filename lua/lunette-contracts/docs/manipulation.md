@@ -20,6 +20,8 @@ A registered stage declares itself a constraint or an assist when it registers. 
 
 Each registered constraint runs once per proposal, in composition order, so it holds against the stages before it but not against a later entry's assist: an assist registered after a constraint can move a state outside that constraint. Only the session's own constraints run again after each assist.
 
+A constraint that a mechanism attaches declares what it leaves free in the workspace frame: the directions the position can move along, the axis the orientation can turn about, and the components it fixes. The session exposes the intersection of its constraints' declarations as its subspace, which changes when the mechanism sets new constraints, and an assist acts within that subspace. A constraint without a declaration leaves the subspace whole, so an assist can move a state off it; the constraint's own run after the assist then restores it.
+
 ### Commit and cancellation
 
 The session applies each constrained state to the target at once, so the target shows the result while the session is live. A commit keeps the applied state, and the interaction service records an entry for it in the history, as [Undo and redo](#undo-and-redo) states. A cancellation restores each component of the target's state that the session changed, such as its pose or its content size, to its value at the session's start, unless the target no longer exists. It leaves the components that the session did not change, so it does not reverse a change that a layout, a rule, a restore, or the client made during the session. The mechanism that started a session receives its commit or its cancellation reason while its owner lives.

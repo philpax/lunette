@@ -187,9 +187,34 @@ export type Target = {
 -- The reason a session is cancelled. A cancellation restores the components the session changed.
 export type SessionCancelReason = 'user' | 'frame' | 'target' | 'hidden' | 'source' | 'owner'
 
--- A constraint that a mechanism attaches to its own session, such as an axis or a plane.
+-- What a constraint leaves free, in the workspace frame. `translation` lists directions whose span the position can
+-- move in: none fixes it, one gives an axis, and two give a plane. `rotation` lists at most one axis, about which the
+-- orientation can turn, and none fixes it. A missing field leaves its part free, and a false component is fixed.
+export type Freedom = {
+  read translation: { read [number]: vector }?,
+  read rotation: { read [number]: vector }?,
+  read scale: boolean?,
+  read contentSize: boolean?,
+  read curvature: boolean?,
+}
+
+-- What a session's own constraints leave free together, in the workspace frame, which an assist acts within.
+-- `translation` is an orthonormal basis of the directions the position can move along, and `rotation` an orthonormal
+-- basis of the axes the orientation can turn about: three for a free part, one for a single axis, and none for a fixed
+-- part. A translation of two spans a plane; a rotation never has two.
+export type Subspace = {
+  read translation: { read [number]: vector },
+  read rotation: { read [number]: vector },
+  read scale: boolean,
+  read contentSize: boolean,
+  read curvature: boolean,
+}
+
+-- A constraint that a mechanism attaches to its own session, such as an axis or a plane. `free` declares what the
+-- constraint leaves free, which the session's subspace takes in; a constraint without it leaves the subspace whole.
 export type Constraint = {
   read run: (Session, TargetState) -> TargetState,
+  read free: Freedom?,
 }
 
 -- A read-only view of one live manipulation of one target, which any plugin can observe. Only the owner that began the
@@ -204,6 +229,8 @@ export type Session = {
   read interactors: { read [number]: Pointer },
   -- Whether the session holds key routing, and so receives every key press and text event before the bindings broker.
   read keyRouting: boolean,
+  -- What the session's own constraints leave free together. It changes when the owner sets new constraints.
+  read subspace: Subspace,
 }
 
 -- Press bookkeeping remains private to the interaction provider.

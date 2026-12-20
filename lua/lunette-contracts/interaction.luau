@@ -32,6 +32,8 @@ export type TargetState = vocabulary.TargetState
 export type Target = vocabulary.Target
 export type SessionCancelReason = vocabulary.SessionCancelReason
 export type Constraint = vocabulary.Constraint
+export type Freedom = vocabulary.Freedom
+export type Subspace = vocabulary.Subspace
 export type Session = vocabulary.Session
 
 export type ButtonState = vocabulary.ButtonState
@@ -82,8 +84,9 @@ export type EdgeObserver = { read run: (Pointer, Input, Edge) -> () }
 export type ProposalKind = 'motion' | 'exact' | 'restore'
 
 -- A constraint applies to every proposal that passes the registered stages, and an assist only to motion proposals.
--- The session's own constraints run again after each assist, so an assist stays within them. A stage that raises or
--- answers something other than a state is reported and skipped for that proposal.
+-- An assist acts within the session's `subspace`, and the session's own constraints run again after each assist, so an
+-- assist stays within them. A stage that raises or answers something other than a state is reported and skipped for
+-- that proposal.
 export type StageKind = 'constraint' | 'assist'
 export type Stage = {
   read kind: StageKind,
@@ -166,7 +169,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 6 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 7 }
 
 interaction.capability = capability
 

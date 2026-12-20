@@ -59,7 +59,7 @@ test('stages run in composition order, and an assist stays within the session co
   local surface = f:surface()
   local control = assert(f.service:begin(f.owner, {
     target = f:target(surface),
-    constraints = { stage(log, 'axis', 'constraint', onAxis) },
+    constraints = { { run = stage(log, 'axis', 'constraint', onAxis).run } },
   }))
   control:propose { pose = at(2) }
   expect.equal(table.concat(log, ' '), 'axis snap axis late', 'the earlier entry runs first whatever registered first')

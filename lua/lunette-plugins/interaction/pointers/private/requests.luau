@@ -2,6 +2,7 @@
 -- control method that received the value.
 local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/interaction'
+local subspace = require './subspace'
 
 local requests = {}
 
@@ -17,6 +18,8 @@ function requests.constraints(value: unknown, operation: string): { Constraint }
     if type(constraint) ~= 'table' or type((constraint :: { [string]: unknown }).run) ~= 'function' then
       error('interaction: ' .. operation .. ' constraint ' .. index .. ' is a table with a run function', 3)
     end
+    plugin.rejectUnknownFields(`interaction: {operation} constraint {index}`, constraint, { 'run', 'free' }, 3)
+    subspace.validate((constraint :: { [string]: unknown }).free, `{operation} constraint {index}`)
     list[index] = constraint :: Constraint
   end
   return list

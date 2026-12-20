@@ -11,6 +11,7 @@ local protected = require '@lunette-plugins/diagnostics/protected-call'
 local keyRouting = require './key-routing'
 local pipeline = require './pipeline'
 local requests = require './requests'
+local subspace = require './subspace'
 local targetState = require './target-state'
 
 local sessions = {}
@@ -88,6 +89,7 @@ type Record = {
   interactors: { Pointer },
   interactorView: { read [number]: Pointer },
   constraints: { Constraint },
+  subspace: contracts.Subspace,
   effect: plugin.Effect?,
   keyRouting: boolean,
   coalesce: boolean,
@@ -446,6 +448,9 @@ function sessions.new(host: Host): Sessions
       keyRouting = function(current: Record): unknown
         return current.keyRouting
       end,
+      subspace = function(current: Record): unknown
+        return current.subspace
+      end,
     }
     local view = setmetatable({}, {
       __index = function(_view: unknown, key: unknown): unknown
@@ -469,7 +474,8 @@ function sessions.new(host: Host): Sessions
         return detach(record, pointer)
       end,
       setConstraints = function(_self: Control, constraints: { read [number]: Constraint }): ()
-        record.constraints = requests.constraints(constraints, 'setConstraints')
+        local list = requests.constraints(constraints, 'setConstraints')
+        record.constraints, record.subspace = list, subspace.of(list)
       end,
       commit = function(_self: Control): boolean
         return commit(record)
@@ -547,6 +553,7 @@ function sessions.new(host: Host): Sessions
       interactors = {},
       interactorView = EMPTY,
       constraints = constraints,
+      subspace = subspace.of(constraints),
       effect = nil,
       keyRouting = false,
       coalesce = request.coalesce == true,
