@@ -30,10 +30,14 @@ plugin.rejectUnknownFields = fields.rejectUnknownFields
 
 plugin.ownerLabel = adapter.ownerLabel
 
+-- The entry id of the owner's root entry, which a child shares and a restart keeps, or nil for a value that is not a
+-- plugin context.
+plugin.ownerEntry = adapter.ownerEntry
+
 -- A registry of owner-scoped values in desktop composition order, for a provider whose registrations run in that
--- order whatever order its owners registered in.
-function plugin.ordered<T>(context: Context): Ordered<T>
-  return ordered.new<<T>>(context)
+-- order whatever order its owners registered in. `changed` runs after each registration joins or leaves.
+function plugin.ordered<T>(context: Context, changed: (() -> ())?): Ordered<T>
+  return ordered.new<<T>>(context, changed)
 end
 
 -- The getter returns a live service and its child owner, or nil while no provider is active.

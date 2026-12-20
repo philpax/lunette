@@ -112,4 +112,41 @@ test('management orders registrations by composition, and a restored entry keeps
   running.runtime:close()
 end)
 
+test('the change callback follows each join and leave, and an owner names its entry', function()
+  local changes = 0
+  local names: { string? } = {}
+  local entryOf = adapter.define {
+    name = 'named',
+    init = function(context: adapter.Context)
+      names[1] = plugin.ownerEntry(context)
+      context:child(adapter.define {
+        name = 'named/child',
+        init = function(child: adapter.Context)
+          names[2] = plugin.ownerEntry(child)
+        end,
+      })
+    end,
+  }
+  local counted = adapter.define {
+    name = 'counted',
+    init = function(context: adapter.Context)
+      local registry = plugin.ordered<<string>>(context, function()
+        changes += 1
+      end)
+      local effect = registry:add(context, 'one')
+      registry:add(context, 'two')
+      effect:dispose()
+    end,
+  }
+  local running = management.start(plugin.compose {
+    { id = 'composed/name', definition = entryOf },
+    { id = 'counter', definition = counted },
+  })
+  expect.equal(names[1], 'composed/name', 'management names the entry id, not the definition name')
+  expect.equal(names[2], 'composed/name', 'a child names its root entry')
+  expect.equal(changes, 3, 'two joins and a leave')
+  expect.equal(plugin.ownerEntry({} :: any), nil, 'a value that is not a context')
+  running.runtime:close()
+end)
+
 return test

@@ -26,8 +26,14 @@ type Item<T> = {
   active: boolean,
 }
 
-function ordered.new<T>(context: adapter.Context): Ordered<T>
+-- `changed` runs after each registration joins and after each one leaves.
+function ordered.new<T>(context: adapter.Context, changed: (() -> ())?): Ordered<T>
   local items: { Item<T> } = {}
+  local function notify(): ()
+    if changed then
+      changed()
+    end
+  end
   -- Positions stay private to the registry, because they order owners only within one runtime.
   local positions: { [Item<T>]: number } = {}
   return {
@@ -35,7 +41,7 @@ function ordered.new<T>(context: adapter.Context): Ordered<T>
       local item: Item<T> = { owner = owner, value = value, active = true }
       -- Every owner that passes acquisition belongs to a runtime; an unknown position only keeps the order total.
       local position = adapter.ownerPosition(owner) or math.huge
-      return context:acquire(owner, function(): () -> ()
+      local effect = context:acquire(owner, function(): () -> ()
         local index = #items + 1
         for at, other in ipairs(items) do
           if position < positions[other] then
@@ -51,9 +57,12 @@ function ordered.new<T>(context: adapter.Context): Ordered<T>
           local found = table.find(items, item)
           if found then
             table.remove(items, found)
+            notify()
           end
         end
       end)
+      notify()
+      return effect
     end,
     list = function(_self: Ordered<T>): { Entry<T> }
       return table.clone(items) :: any

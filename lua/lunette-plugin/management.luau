@@ -219,6 +219,9 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
       local id = entryOf[instanceId]
       return if id then table.find(catalogOrder, id) else nil
     end,
+    entry = function(instanceId: string): string?
+      return entryOf[instanceId]
+    end,
   }
   local changing = true
   local good: contract.GoodConfiguration? = nil
