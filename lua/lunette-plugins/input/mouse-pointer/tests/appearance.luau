@@ -21,6 +21,7 @@ type Over = {
   read cursor: { [string]: any }?,
   -- How the mirror shows the host cursor.
   read hostCursor: ('embedded' | 'absent')?,
+  read locked: boolean?,
 }
 
 -- Boots one panel of a kind two metres ahead of the head, a thousand pixels to its metre, and answers the frame's
@@ -33,6 +34,7 @@ local function over(options: Over): { testing.DrawCall }
   if options.hostCursor then
     panel.source.hostCursor = options.hostCursor
   end
+  panel.locked = options.locked
   scene.capture(state)
   scene.move(state, 0, 0, 'capture')
   assert(scene.seat(state)).cursor = options.cursor :: any
@@ -106,6 +108,13 @@ test('a mirror whose capture leaves the host cursor out shows the lunette cursor
     local calls = over { kind = 'monitor', config = { mirrorCursor = policy }, hostCursor = 'absent' }
     expect.equal(#spheres(calls), 2, `the lunette cursor under the {policy} policy`)
   end
+end)
+
+test('an input-locked mirror or window shows the lunette cursor, because no cursor there follows the mouse', function()
+  expect.equal(#spheres(over { kind = 'monitor', locked = true }), 2, 'a locked mirror whose image carries the cursor')
+  local calls = over { kind = 'window', locked = true, cursor = image() }
+  expect.equal(#images(calls), 0, 'no client image over a locked window')
+  expect.equal(#spheres(calls), 2, 'the lunette cursor instead')
 end)
 
 test("a window panel shows the image its client sets, with the hotspot at the cursor's point", function()

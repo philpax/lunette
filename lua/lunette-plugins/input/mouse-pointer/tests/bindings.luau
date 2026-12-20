@@ -53,7 +53,11 @@ test('while a drag payload is carried, the wheel moves the cursor nearer and far
   scene.frame(state)
   expect.near(vector.magnitude(assert(scene.cursor(state))), 0.2, 1e-5, 'no nearer than the reach minimum')
 
+  scene.frame(state, 4)
+  expect.truthy(scene.cursor(state), 'a carried payload keeps the cursor through the idle timeout')
+
   carrying:dispose()
+  scene.move(state, 0, 0, 'capture')
   scene.frame(state)
   expect.near(vector.magnitude(assert(scene.cursor(state))), 2 / math.cos(50 * ANGULAR), 1e-4, 'back on the panel')
   state.native.captureMouse { kind = 'wheel', dx = 0, dy = 1 }

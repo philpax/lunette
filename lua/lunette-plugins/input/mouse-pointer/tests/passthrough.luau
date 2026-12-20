@@ -235,6 +235,25 @@ test('a withheld chord modifier reaches the host before a mouse press or the whe
   scene.close(state)
 end)
 
+test('a mirror that is locked or hidden during passthrough ends it', function()
+  for _, field in { 'locked', 'hidden' } do
+    local setup = boot()
+    local state = setup.state
+    chord(state)
+    scene.frame(state)
+    expect.falsy(setup.probe:applies 'keyboardMouse', 'passthrough runs')
+    local mirror = state.panels[1] :: any
+    mirror[field] = true
+    scene.frame(state)
+    expect.truthy(setup.probe:applies 'keyboardMouse', `a {field} mirror ends passthrough`)
+    table.clear(state.native.events.input)
+    scene.move(state, 5, 0, 'capture')
+    scene.frame(state)
+    expect.equal(#scene.calls(state, 'moveRelative'), 0, `no motion reaches the {field} mirror's host`)
+    scene.close(state)
+  end
+end)
+
 test('ending capture ends passthrough, and the cursor shows where it started', function()
   local setup = boot()
   local state = setup.state

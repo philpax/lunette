@@ -33,8 +33,8 @@ local descriptor = schema.object {
   mirrorCursor = schema.default(schema.enum<<'requested' | 'lunette' | 'host'>> { 'requested', 'lunette', 'host' }) 'requested',
   toolkitCursor = schema.default(policy) 'requested',
   -- Seconds without mouse input after which a headset session withdraws the cursor, so it does not hover whatever
-  -- lies under it; the next mouse input brings it back where it was. The desktop simulator keeps it, and so does a
-  -- manipulation that the mouse drives, however long the mouse is held still.
+  -- lies under it; the next mouse input brings it back where it was. The desktop simulator keeps it, and so do a
+  -- manipulation that the mouse drives, a held button, and a carried drag payload, however long the mouse is still.
   idleTimeout = schema.default(positive)(3),
   -- The colours default to the toolkit theme's muted ink, its accent, and its surface.
   color = schema.optional(color),

@@ -373,8 +373,12 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       idle += dt
       local view = window.view()
-      -- A mouse held still through a manipulation stays with it, however long the hold.
-      local idled = idle > settings.idleTimeout and current.pointer.session == nil
+      -- A mouse held still through a manipulation, a held button, or a carried payload keeps the cursor, however long
+      -- the hold, because withdrawing it would cancel the hold.
+      local idled = idle > settings.idleTimeout
+        and current.pointer.session == nil
+        and not buttons.holding(held)
+        and not carrying()
       local head = if view == nil and idled then nil else headPose()
       if not head then
         withdraw(current)

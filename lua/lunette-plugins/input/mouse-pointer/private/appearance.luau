@@ -4,7 +4,9 @@
 -- that is the cursor the client set for the mouse's seat: its image, nothing for a hidden cursor, and the lunette
 -- cursor where the client leaves the cursor to the compositor. Over a monitor mirror it is the host cursor where the
 -- mirror's image carries it, and the lunette cursor where capture leaves it out. A toolkit panel requests no cursor,
--- so it shows the lunette cursor. The lunette cursor is a disc with an outline.
+-- so it shows the lunette cursor. An input-locked target takes no pointer input, so neither its client's cursor nor
+-- the host cursor follows the mouse there, and it shows the lunette cursor. The lunette cursor is a disc with an
+-- outline.
 local lunette = require '@lunette'
 local theme = require '@lunette-contracts/theme'
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -45,7 +47,7 @@ table.freeze(NONE)
 -- What shows over a surface, or over empty space for nil. `seat` is the mouse's seat, whose cursor the client under
 -- it sets.
 function appearance.shown(policies: Policies, surface: vocabulary.Surface?, seat: lunette.Seat): Shown
-  if not surface then
+  if not surface or surface.locked then
     return LUNETTE
   end
   if surface.kind == 'monitor' then

@@ -145,9 +145,13 @@ function mirror.new(
     phase = 'input',
     run = function(_dt: number): ()
       keys.sync(held, host)
+      -- A mirror that is locked or hidden takes no input, so passthrough over it ends.
       local current = active
-      if current and (current.sink.dead or current.surface.dead) then
-        stop()
+      if current then
+        local surface = current.surface
+        if current.sink.dead or surface.dead or surface.locked or surface.hidden then
+          stop()
+        end
       end
     end,
   })
