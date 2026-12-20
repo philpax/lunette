@@ -1,7 +1,7 @@
 //! Windows-only: the capture source, its shared state, and the forwarding thread.
 
 use std::{
-    error, fmt,
+    error, fmt, io,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,13 +10,14 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use ::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use ::windows::{Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState, core::Error as WinError};
 use parking_lot::Mutex;
 use tracing::{debug, warn};
 
 use crate::input_capture::{
     hook_stream::{HookStream, Item, Output},
-    source::{CaptureSource, Grab, Reporter, SourceError, SourceReport},
+    hook_watch::Device,
+    source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind, SourceReport},
     state::{Activation, EndReason, SourceKind, Unavailable},
     windows::thread::HookThread,
 };
@@ -51,9 +52,7 @@ impl WindowsSource {
     /// registration, a hook, or a thread.
     pub fn open(reporter: Reporter) -> Result<Self, WindowsUnavailable> {
         if OPEN.swap(true, Ordering::SeqCst) {
-            return Err(WindowsUnavailable::new(
-                "another Windows capture source is open in this process",
-            ));
+            return Err(WindowsUnavailable::new(UnavailableKind::AlreadyOpen));
         }
         Self::start(reporter).inspect_err(|_| OPEN.store(false, Ordering::SeqCst))
     }
@@ -77,9 +76,10 @@ impl WindowsSource {
             }),
             Err(error) => {
                 let _ = hook_thread.stop();
-                Err(WindowsUnavailable::new(format!(
-                    "the forwarding thread could not start: {error}"
-                )))
+                Err(WindowsUnavailable::new(UnavailableKind::Thread {
+                    thread: "forwarding thread",
+                    error,
+                }))
             }
         }
     }
@@ -96,7 +96,10 @@ impl CaptureSource for WindowsSource {
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
         if let Some(failure) = self.shared.failure() {
-            return Err(SourceError::new(failure));
+            return Err(SourceError::with_source(
+                SourceErrorKind::Hooks,
+                Arc::new(failure),
+            ));
         }
         // Swallowing starts before the check, so a press after the check is
         // captured. A press before it reaches the host and shows below, and
@@ -141,32 +144,123 @@ impl fmt::Debug for WindowsSource {
 }
 
 /// Why the Windows source could not open.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct WindowsUnavailable {
-    pub reason: String,
+    kind: UnavailableKind,
+}
+
+/// What kind of failure a [`WindowsUnavailable`] is.
+#[derive(Debug)]
+pub(crate) enum UnavailableKind {
+    /// Another Windows source is open in this process.
+    AlreadyOpen,
+    /// The operating system refused to create one of the source's threads.
+    Thread {
+        thread: &'static str,
+        error: io::Error,
+    },
+    /// The hook thread ended before it reported whether it started.
+    HookThreadStopped,
+    /// This process's integrity level could not be read.
+    Integrity,
+    /// The hook thread's desktop could not be read.
+    Desktop,
+    /// Windows refused a step of the hook thread's setup, such as its window,
+    /// the Raw Input registration, or a hook.
+    Refused { step: &'static str, error: WinError },
 }
 
 impl WindowsUnavailable {
-    pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
+    pub(crate) const fn new(kind: UnavailableKind) -> Self {
+        Self { kind }
+    }
+
+    pub(crate) const fn refused(step: &'static str, error: WinError) -> Self {
+        Self::new(UnavailableKind::Refused { step, error })
+    }
+
+    /// The reason without the subsystem prefix, as the capture API reports it
+    /// beside the source's name.
+    #[must_use]
+    pub fn reason(&self) -> String {
+        match &self.kind {
+            UnavailableKind::AlreadyOpen => {
+                "another Windows capture source is open in this process".to_owned()
+            }
+            UnavailableKind::Thread { thread, error } => {
+                format!("the {thread} could not start: {error}")
+            }
+            UnavailableKind::HookThreadStopped => {
+                "the hook thread stopped before it started".to_owned()
+            }
+            UnavailableKind::Integrity => {
+                "could not read this process's integrity level".to_owned()
+            }
+            UnavailableKind::Desktop => "could not read the hook thread's desktop".to_owned(),
+            UnavailableKind::Refused { step, error } => format!("Windows refused {step}: {error}"),
         }
     }
 }
 
 impl fmt::Display for WindowsUnavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "windows input capture: {}", self.reason)
+        write!(f, "windows input capture: {}", self.reason())
     }
 }
 
-impl error::Error for WindowsUnavailable {}
+impl error::Error for WindowsUnavailable {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match &self.kind {
+            UnavailableKind::Thread { error, .. } => Some(error),
+            UnavailableKind::Refused { error, .. } => Some(error),
+            UnavailableKind::AlreadyOpen
+            | UnavailableKind::HookThreadStopped
+            | UnavailableKind::Integrity
+            | UnavailableKind::Desktop => None,
+        }
+    }
+}
 
 impl From<WindowsUnavailable> for Unavailable {
     fn from(unavailable: WindowsUnavailable) -> Self {
         Self {
             source: SourceKind::Windows,
-            reason: unavailable.reason,
+            reason: unavailable.reason(),
+        }
+    }
+}
+
+/// Why the hooks stopped capturing after the source opened.
+#[derive(Clone, Debug)]
+pub(crate) enum HookFailure {
+    /// Windows refused to install a hook again after it removed the hook.
+    Reinstall { device: Device, error: WinError },
+    /// The hook thread could not read its messages, so its hooks are gone.
+    Messages(WinError),
+}
+
+impl fmt::Display for HookFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reinstall { device, error } => write!(
+                f,
+                "Windows refused to install the {} hook again: {error}",
+                device.hook_name()
+            ),
+            Self::Messages(error) => {
+                write!(
+                    f,
+                    "the Windows hook thread could not read its messages: {error}"
+                )
+            }
+        }
+    }
+}
+
+impl error::Error for HookFailure {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Reinstall { error, .. } | Self::Messages(error) => Some(error),
         }
     }
 }
@@ -179,7 +273,7 @@ pub(crate) struct Shared {
     /// Set when the hook thread could not queue an item.
     overflowed: AtomicBool,
     /// Why the source can no longer capture, once it cannot.
-    failure: Mutex<Option<String>>,
+    failure: Mutex<Option<HookFailure>>,
 }
 
 impl Shared {
@@ -201,12 +295,12 @@ impl Shared {
     }
 
     /// Records why the source can no longer capture, and stops swallowing.
-    pub(crate) fn fail(&self, failure: String) {
+    pub(crate) fn fail(&self, failure: HookFailure) {
         self.release();
         *self.failure.lock() = Some(failure);
     }
 
-    fn failure(&self) -> Option<String> {
+    fn failure(&self) -> Option<HookFailure> {
         self.failure.lock().clone()
     }
 }
@@ -236,7 +330,7 @@ fn forward(items: &Receiver<Item>, reporter: &Reporter, shared: &Shared, hook_th
     if let Some(failure) = shared.failure() {
         reporter.source(SourceReport::Ended {
             reason: EndReason::Failed,
-            detail: Some(failure),
+            detail: Some(failure.to_string()),
         });
     }
 }

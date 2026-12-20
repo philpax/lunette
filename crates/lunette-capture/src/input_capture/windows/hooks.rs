@@ -30,7 +30,10 @@ use tracing::error;
 use crate::input_capture::{
     hook_stream::{HookButton, HookInput, HookKey, HostHeld, Item, WheelAxis},
     hook_watch::Device,
-    windows::{source::WindowsUnavailable, thread::Queue},
+    windows::{
+        source::{HookFailure, WindowsUnavailable},
+        thread::Queue,
+    },
 };
 
 /// What the hook procedures work with.
@@ -56,16 +59,10 @@ impl Drop for Installed {
 
 /// Installs both hooks on the calling thread, which must pump messages.
 pub(crate) fn install(queue: Queue) -> Result<Installed, WindowsUnavailable> {
-    let refused = |device: Device| {
-        move |error| {
-            WindowsUnavailable::new(format!(
-                "Windows refused the {} hook: {error}",
-                device.hook_name()
-            ))
-        }
-    };
-    let keyboard = Hook::install(Device::Keyboard).map_err(refused(Device::Keyboard))?;
-    let mouse = Hook::install(Device::Mouse).map_err(refused(Device::Mouse))?;
+    let keyboard = Hook::install(Device::Keyboard)
+        .map_err(|error| WindowsUnavailable::refused("the WH_KEYBOARD_LL hook", error))?;
+    let mouse = Hook::install(Device::Mouse)
+        .map_err(|error| WindowsUnavailable::refused("the WH_MOUSE_LL hook", error))?;
     HOOKS.with(|cell| {
         *cell.borrow_mut() = Some(HookState {
             queue,
@@ -92,10 +89,7 @@ pub(crate) fn reinstall(device: Device) {
         match Hook::install(device) {
             Ok(hook) => *slot = Some(hook),
             Err(error) => {
-                let failure = format!(
-                    "Windows refused to install the {} hook again: {error}",
-                    device.hook_name()
-                );
+                let failure = HookFailure::Reinstall { device, error };
                 error!("input capture: {failure}");
                 state.queue.shared().fail(failure);
             }

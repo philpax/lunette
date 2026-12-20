@@ -22,7 +22,7 @@ use crate::{
             hotplug::NodeChange,
             reader::Ready,
         },
-        source::SourceReport,
+        source::{SourceErrorKind, SourceReport},
         state::EndReason,
         worker::Message,
     },
@@ -113,7 +113,10 @@ fn opening_leaves_unwanted_and_lunette_devices_unread() {
 
     assert_eq!(host.watched(), 1);
     assert!(host.key(&keyboard).is_some());
-    assert_eq!(source.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 }
 
 #[test]
@@ -133,7 +136,10 @@ fn events_reach_the_worker_tagged_by_the_grab() {
         SourceReport::Observed(key(KEY_A, KeyAction::Release))
     );
 
-    assert_eq!(source.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
     assert!(keyboard.grabbed());
     host.input(&keyboard, &press(KEY_A, true));
     assert_eq!(
@@ -150,7 +156,10 @@ fn a_device_plugged_in_during_capture_is_grabbed_and_one_unplugged_is_dropped() 
     let host = FakeHost::default();
     host.plug("event3", &keyboard());
     let (mut source, receiver) = started(&host);
-    assert_eq!(source.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     let mouse = host.plug("event5", &mouse());
     appear(&host, "event5");
@@ -226,7 +235,10 @@ fn a_failed_wait_ends_capture_and_refuses_later_grabs() {
     let host = FakeHost::default();
     let keyboard = host.plug("event3", &keyboard());
     let (mut source, receiver) = started(&host);
-    assert_eq!(source.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     host.fail_wait();
     let SourceReport::Ended { reason, detail } = next(&receiver) else {
@@ -253,8 +265,8 @@ fn the_thread_exits_when_the_worker_stops_taking_reports() {
     host.input(&keyboard, &press(KEY_A, true));
     host.exited();
     assert_eq!(
-        source.grab(),
-        Err(SourceError::new("the evdev reading thread has stopped"))
+        source.grab().err().map(|error| error.kind().clone()),
+        Some(SourceErrorKind::Stopped)
     );
 }
 
@@ -263,7 +275,10 @@ fn dropping_the_source_releases_the_devices_and_joins_the_thread() {
     let host = FakeHost::default();
     let keyboard = host.plug("event3", &keyboard());
     let (mut source, _receiver) = started(&host);
-    assert_eq!(source.grab(), Ok(Grab::Grabbed));
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
 
     drop(source);
     assert!(!keyboard.grabbed());

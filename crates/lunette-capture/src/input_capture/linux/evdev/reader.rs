@@ -12,7 +12,7 @@
 
 use std::{
     collections::BTreeSet,
-    io,
+    error, fmt, io,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -31,7 +31,7 @@ use crate::input_capture::{
         table::{DeviceKey, Read, Table},
         unavailable::ScanOutcome,
     },
-    source::{Reporter, SourceReport},
+    source::{Reporter, SourceError, SourceErrorKind, SourceReport},
     state::EndReason,
 };
 
@@ -117,7 +117,32 @@ enum Exit {
     Stopped,
     /// The worker stopped taking reports.
     WorkerGone,
-    Failed(String),
+    Failed(ReaderFailure),
+}
+
+/// How the reading thread failed.
+#[derive(Debug)]
+enum ReaderFailure {
+    Wait(io::Error),
+    Panicked,
+}
+
+impl fmt::Display for ReaderFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wait(error) => write!(f, "could not wait for input devices: {error}"),
+            Self::Panicked => f.write_str("the evdev reading thread panicked"),
+        }
+    }
+}
+
+impl error::Error for ReaderFailure {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Wait(error) => Some(error),
+            Self::Panicked => None,
+        }
+    }
 }
 
 /// Whether the thread goes on after sending reports.
@@ -155,7 +180,7 @@ impl<P: Platform> Reader<P> {
         let mut ready = Vec::new();
         loop {
             if let Err(error) = self.platform.wait(&mut ready) {
-                return Exit::Failed(format!("could not wait for input devices: {error}"));
+                return Exit::Failed(ReaderFailure::Wait(error));
             }
             if self.shared.stopping() {
                 return Exit::Stopped;
@@ -291,17 +316,25 @@ impl<P: Platform> Reader<P> {
     /// end of capture.
     fn finish(&mut self, exit: Exit) {
         self.finished = true;
-        let reason = match &exit {
-            Exit::Stopped | Exit::WorkerGone => "the evdev reading thread has stopped".to_owned(),
-            Exit::Failed(detail) => format!("the evdev reading thread failed: {detail}"),
-        };
-        self.shared.table.lock().close(reason);
-        if let Exit::Failed(detail) = exit {
-            warn!("input capture stops reading devices: {detail}");
-            self.reporter.source(SourceReport::Ended {
-                reason: EndReason::Failed,
-                detail: Some(detail),
-            });
+        match exit {
+            Exit::Stopped | Exit::WorkerGone => {
+                self.shared
+                    .table
+                    .lock()
+                    .close(SourceError::new(SourceErrorKind::Stopped));
+            }
+            Exit::Failed(failure) => {
+                let detail = failure.to_string();
+                self.shared.table.lock().close(SourceError::with_source(
+                    SourceErrorKind::ReaderFailed,
+                    Arc::new(failure),
+                ));
+                warn!("input capture stops reading devices: {detail}");
+                self.reporter.source(SourceReport::Ended {
+                    reason: EndReason::Failed,
+                    detail: Some(detail),
+                });
+            }
         }
     }
 }
@@ -309,7 +342,7 @@ impl<P: Platform> Reader<P> {
 impl<P: Platform> Drop for Reader<P> {
     fn drop(&mut self) {
         if thread::panicking() && !self.finished {
-            self.finish(Exit::Failed("the evdev reading thread panicked".to_owned()));
+            self.finish(Exit::Failed(ReaderFailure::Panicked));
         }
     }
 }

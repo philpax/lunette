@@ -8,7 +8,7 @@
 //! device that arrives while capture is active is grabbed on arrival, and each
 //! event is tagged with the grab its device had when the event was read.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use tracing::{info, warn};
 
@@ -20,7 +20,7 @@ use crate::input_capture::{
         hotplug::NodeName,
         translate::{Step, Translator},
     },
-    source::{Grab, SourceError, SourceReport},
+    source::{Grab, SourceError, SourceErrorKind, SourceReport},
 };
 
 /// Names one open device for as long as it is open. A node name returns
@@ -65,8 +65,8 @@ pub(crate) struct Table<D> {
     /// followed.
     active: bool,
     /// Why the reading thread stopped. Nothing reads a grabbed device after
-    /// that, so a grab is refused.
-    closed: Option<String>,
+    /// that, so a grab is refused with this error.
+    closed: Option<SourceError>,
     /// Buffers reused across reads.
     events: Vec<RawEvent>,
     translated: Vec<CapturedEvent>,
@@ -165,8 +165,8 @@ impl<D: Device> Table<D> {
     /// grabbed device shows a key or button held, every device is released
     /// again and the answer is [`Grab::Held`].
     pub(crate) fn grab(&mut self) -> Result<Grab, SourceError> {
-        if let Some(reason) = &self.closed {
-            return Err(SourceError::new(reason.clone()));
+        if let Some(error) = &self.closed {
+            return Err(error.clone());
         }
         if self.active {
             return Ok(Grab::Grabbed);
@@ -181,7 +181,9 @@ impl<D: Device> Table<D> {
                 Err(error) => {
                     warn!(device = %entry.name, node = %entry.node, "input capture could not grab a device: {error}");
                     entry.grab = GrabState::Failed;
-                    failure.get_or_insert(error.to_string());
+                    if failure.is_none() {
+                        failure = Some((entry.name.clone(), error));
+                    }
                 }
             }
         }
@@ -198,7 +200,9 @@ impl<D: Device> Table<D> {
                     warn!(device = %entry.name, node = %entry.node, "input capture could not read the held keys, so it leaves the device to the host: {error}");
                     entry.release();
                     entry.grab = GrabState::Failed;
-                    failure.get_or_insert(error.to_string());
+                    if failure.is_none() {
+                        failure = Some((entry.name.clone(), error));
+                    }
                 }
             }
         }
@@ -227,11 +231,11 @@ impl<D: Device> Table<D> {
         }
     }
 
-    /// Releases every device and refuses later grabs, because the reading
-    /// thread has stopped.
-    pub(crate) fn close(&mut self, reason: String) {
+    /// Releases every device and refuses later grabs with `error`, because
+    /// the reading thread has stopped.
+    pub(crate) fn close(&mut self, error: SourceError) {
         self.release();
-        self.closed.get_or_insert(reason);
+        self.closed.get_or_insert(error);
     }
 
     /// Reads a device's available events and reports them, captured when the
@@ -282,9 +286,10 @@ impl<D: Device> Table<D> {
         outcome
     }
 
-    fn nothing_grabbed(&self, failure: Option<String>) -> SourceError {
-        if let Some(failure) = failure {
-            return SourceError::new(format!("no keyboard or mouse could be grabbed: {failure}"));
+    /// Why no device was grabbed, given the first device that failed.
+    fn nothing_grabbed(&self, failure: Option<(String, DeviceError)>) -> SourceError {
+        if let Some((device, error)) = failure {
+            return SourceError::with_source(SourceErrorKind::Device { device }, Arc::new(error));
         }
         if !self.entries.is_empty()
             && self
@@ -292,9 +297,9 @@ impl<D: Device> Table<D> {
                 .values()
                 .all(|entry| entry.grab == GrabState::Busy)
         {
-            return SourceError::new("another process grabs every keyboard and mouse");
+            return SourceError::new(SourceErrorKind::Busy);
         }
-        SourceError::new("no keyboard or mouse is connected")
+        SourceError::new(SourceErrorKind::NoDevice)
     }
 }
 

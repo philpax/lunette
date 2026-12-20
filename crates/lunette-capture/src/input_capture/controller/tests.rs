@@ -3,7 +3,10 @@ use std::time::{Duration, Instant};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::input_capture::event::{ButtonCode, KeyAction, KeyCode};
+use crate::input_capture::{
+    event::{ButtonCode, KeyAction, KeyCode},
+    source::SourceErrorKind,
+};
 
 const EVDEV: SourceInfo = SourceInfo {
     kind: SourceKind::Evdev,
@@ -228,11 +231,13 @@ fn a_failed_grab_ends_with_its_message() {
     harness.step(Input::Start);
 
     assert_eq!(
-        harness.step(Input::Grabbed(Err(SourceError::new("no device")))),
+        harness.step(Input::Grabbed(Err(SourceError::new(
+            SourceErrorKind::NoDevice
+        )))),
         [changed(CaptureChange::Ended {
             source: SourceKind::Evdev,
             reason: EndReason::Failed,
-            detail: Some("no device".to_owned()),
+            detail: Some("no keyboard or mouse is connected".to_owned()),
         })]
     );
 }

@@ -21,7 +21,7 @@
 //! connection after the explicit call, and an inhibition ends even when its
 //! service does not answer the release.
 
-use std::{fmt, time::Duration};
+use std::{error, fmt, time::Duration};
 
 use dbus::{
     Message,
@@ -30,7 +30,7 @@ use dbus::{
 };
 use tracing::{debug, warn};
 
-use crate::input_capture::source::{IdleInhibitor, InhibitError};
+use crate::input_capture::source::{IdleInhibitor, InhibitError, InhibitErrorKind};
 
 /// The application name each inhibition names.
 const APPLICATION: &str = "lunette";
@@ -180,14 +180,10 @@ impl<B: InhibitBus> Inhibitions<B> {
             }
         }
         if self.held.is_empty() {
-            let failures = failures
-                .iter()
-                .map(|(mechanism, failure)| format!("{}: {failure}", mechanism.describe()))
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(InhibitError {
-                message: format!("no inhibition mechanism answered: {failures}"),
-            });
+            return Err(InhibitError::with_source(
+                InhibitErrorKind::NoMechanism,
+                Failures(failures),
+            ));
         }
         // Each desktop implements only some of the mechanisms, so an absent
         // one is expected.
@@ -219,6 +215,22 @@ impl<B: InhibitBus> Drop for Inhibitions<B> {
         self.allow();
     }
 }
+
+/// Each mechanism that failed, with its D-Bus error as its name and message.
+#[derive(Debug)]
+struct Failures(Vec<(Mechanism, String)>);
+
+impl fmt::Display for Failures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, (mechanism, failure)) in self.0.iter().enumerate() {
+            let separator = if index == 0 { "" } else { "; " };
+            write!(f, "{separator}{}: {failure}", mechanism.describe())?;
+        }
+        Ok(())
+    }
+}
+
+impl error::Error for Failures {}
 
 /// A D-Bus error as its name and message.
 fn describe(error: &dbus::Error) -> String {
@@ -395,7 +407,7 @@ mod tests {
     fn takes_every_mechanism() {
         let (mut inhibitions, log) = inhibitions(&[]);
 
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         assert_eq!(log.borrow().taken, Mechanism::ALL);
         assert_eq!(inhibitions.held(), Mechanism::ALL);
@@ -410,7 +422,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let (mut inhibitions, log) = inhibitions(&refused);
 
-            assert_eq!(inhibitions.inhibit(), Ok(()), "{taken:?}");
+            assert!(inhibitions.inhibit().is_ok(), "{taken:?}");
 
             assert_eq!(log.borrow().taken, [taken]);
             assert_eq!(inhibitions.held(), [taken]);
@@ -438,7 +450,7 @@ mod tests {
     #[test]
     fn allow_releases_every_held_mechanism_once() {
         let (mut inhibitions, log) = inhibitions(&[Mechanism::GnomeSession]);
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         inhibitions.allow();
         inhibitions.allow();
@@ -463,10 +475,10 @@ mod tests {
     #[test]
     fn inhibiting_again_takes_only_what_is_not_held() {
         let (mut inhibitions, log) = inhibitions(&[Mechanism::ScreenSaver]);
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
         log.borrow_mut().refuse.clear();
 
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         assert_eq!(
             log.borrow().taken,
@@ -483,7 +495,7 @@ mod tests {
     fn an_unacknowledged_release_still_forgets_the_hold() {
         let (mut inhibitions, log) = inhibitions(&[]);
         log.borrow_mut().refuse_release = vec![Mechanism::ScreenSaver];
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         inhibitions.allow();
         inhibitions.allow();
@@ -495,10 +507,10 @@ mod tests {
     #[test]
     fn inhibits_again_after_allowing() {
         let (mut inhibitions, log) = inhibitions(&[]);
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
         inhibitions.allow();
 
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         assert_eq!(log.borrow().taken.len(), 2 * Mechanism::ALL.len());
         assert_eq!(inhibitions.held(), Mechanism::ALL);
@@ -507,7 +519,7 @@ mod tests {
     #[test]
     fn dropping_releases_what_is_held() {
         let (mut inhibitions, log) = inhibitions(&[]);
-        assert_eq!(inhibitions.inhibit(), Ok(()));
+        assert!(inhibitions.inhibit().is_ok());
 
         drop(inhibitions);
 

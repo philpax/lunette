@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 use crate::input_capture::{
     controller::{Controller, Effect, Input, SourceInfo},
     event::CapturedEvent,
-    source::{CaptureSource, IdleInhibitor, Reporter, SourceReport},
+    source::{CaptureSource, IdleInhibitor, Reporter, SourceError, SourceErrorKind, SourceReport},
     state::{Availability, CaptureChange, Delivery, HostReport, Presence, Toggle},
 };
 
@@ -267,9 +267,7 @@ impl Worker {
                 match effect {
                     Effect::Grab => pending.push_back(Input::Grabbed(match &mut self.source {
                         Some(source) => source.grab(),
-                        None => Err(crate::input_capture::SourceError::new(
-                            "no capture source is open",
-                        )),
+                        None => Err(SourceError::new(SourceErrorKind::NoSource)),
                     })),
                     Effect::Release => {
                         if let Some(source) = &mut self.source {

@@ -5,7 +5,7 @@ use ::windows::Win32::System::Power::{
     ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 
-use crate::input_capture::source::{IdleInhibitor, InhibitError};
+use crate::input_capture::source::{IdleInhibitor, InhibitError, InhibitErrorKind};
 
 /// Requires the system and the display through the calling thread's
 /// execution state.
@@ -22,9 +22,7 @@ impl IdleInhibitor for WindowsInhibitor {
             SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
         };
         if previous.0 == 0 {
-            return Err(InhibitError {
-                message: "Windows refused to require the system and the display".to_owned(),
-            });
+            return Err(InhibitError::new(InhibitErrorKind::Refused));
         }
         Ok(())
     }

@@ -24,7 +24,7 @@ use crate::input_capture::{
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Something the controller reacts to.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Input {
     Source(SourceReport),
     Host(HostReport),
@@ -221,7 +221,7 @@ impl Controller {
             // Something the observed stream never saw go down is held; the
             // next observed release retries.
             Ok(Grab::Held) => {}
-            Err(error) => self.end(EndReason::Failed, Some(error.message), effects),
+            Err(error) => self.end(EndReason::Failed, Some(error.reason()), effects),
         }
     }
 

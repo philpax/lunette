@@ -45,8 +45,8 @@ pub use crate::input_capture::{
     controller::STALL_TIMEOUT,
     event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
     source::{
-        CaptureSource, Grab, IdleInhibitor, InhibitError, NoInhibitor, Reporter, SourceError,
-        SourceReport,
+        CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Reporter,
+        SourceError, SourceErrorKind, SourceReport,
     },
     state::{
         Activation, Availability, CaptureChange, CaptureState, Delivery, EndReason, HostReport,

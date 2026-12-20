@@ -33,7 +33,7 @@ use crate::input_capture::{
         session::{Control, Flow, Session, pump},
         wait,
     },
-    source::{CaptureSource, Grab, Reporter, SourceError},
+    source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind},
     state::{Activation, SourceKind},
 };
 
@@ -134,9 +134,7 @@ impl CaptureSource for PortalSource {
     }
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
-        Err(SourceError::new(
-            "the portal source starts capture only when the host pointer crosses its barrier",
-        ))
+        Err(SourceError::new(SourceErrorKind::Barrier))
     }
 
     /// Asks the portal thread to release the active capture, with the cursor
@@ -239,7 +237,7 @@ mod tests {
         let Err(error) = source.grab() else {
             panic!("the portal source cannot grab");
         };
-        assert!(error.message.contains("barrier"), "{error}");
+        assert_eq!(error.kind(), &SourceErrorKind::Barrier);
     }
 
     #[test]

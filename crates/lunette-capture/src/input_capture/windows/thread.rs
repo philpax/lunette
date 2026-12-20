@@ -61,7 +61,7 @@ use crate::input_capture::{
         desktop,
         hooks::{self, Installed},
         raw::{self, RawRegistration, Registration},
-        source::{Shared, WindowsUnavailable},
+        source::{HookFailure, Shared, UnavailableKind, WindowsUnavailable},
     },
 };
 
@@ -102,13 +102,14 @@ impl HookThread {
             .name("lunette-capture-hooks".to_owned())
             .spawn(move || run(queue, &ready))
             .map_err(|error| {
-                WindowsUnavailable::new(format!("the hook thread could not start: {error}"))
+                WindowsUnavailable::new(UnavailableKind::Thread {
+                    thread: "hook thread",
+                    error,
+                })
             })?;
-        let outcome = started.recv().unwrap_or_else(|_| {
-            Err(WindowsUnavailable::new(
-                "the hook thread stopped before it started",
-            ))
-        });
+        let outcome = started
+            .recv()
+            .unwrap_or_else(|_| Err(WindowsUnavailable::new(UnavailableKind::HookThreadStopped)));
         match outcome {
             Ok(id) => Ok(Self {
                 id,
@@ -226,9 +227,7 @@ fn pump(queue: &Queue) {
                 error!(
                     "input capture: the Windows hook thread could not read its messages: {error}"
                 );
-                queue.shared().fail(format!(
-                    "the Windows hook thread could not read its messages: {error}"
-                ));
+                queue.shared().fail(HookFailure::Messages(error));
                 return;
             }
             _ => {}
@@ -262,11 +261,10 @@ struct Resources {
 
 impl Resources {
     fn create(queue: &Queue) -> Result<Self, WindowsUnavailable> {
-        let own_integrity = desktop::own_integrity().ok_or_else(|| {
-            WindowsUnavailable::new("could not read this process's integrity level")
-        })?;
+        let own_integrity = desktop::own_integrity()
+            .ok_or_else(|| WindowsUnavailable::new(UnavailableKind::Integrity))?;
         let own_desktop = desktop::thread_desktop()
-            .ok_or_else(|| WindowsUnavailable::new("could not read this thread's desktop"))?;
+            .ok_or_else(|| WindowsUnavailable::new(UnavailableKind::Desktop))?;
         let window = Window::create()?;
         let hwnd = window.hwnd;
         let state = WindowStateGuard::install(WindowState {
@@ -278,18 +276,15 @@ impl Resources {
             on_own_desktop: true,
             displaced: [false; 2],
         });
-        let raw = RawRegistration::register(hwnd).map_err(|error| {
-            WindowsUnavailable::new(format!(
-                "Windows refused the Raw Input registration: {error}"
-            ))
-        })?;
+        let raw = RawRegistration::register(hwnd)
+            .map_err(|error| WindowsUnavailable::refused("the Raw Input registration", error))?;
         let hooks = hooks::install(queue.clone())?;
         // SAFETY: a timer on this thread's window, which WM_TIMER reports.
         if unsafe { SetTimer(Some(hwnd), 1, duration_ms(TICK), None) } == 0 {
-            return Err(WindowsUnavailable::new(format!(
-                "Windows refused the hook thread's timer: {}",
-                WinError::from_thread()
-            )));
+            return Err(WindowsUnavailable::refused(
+                "the hook thread's timer",
+                WinError::from_thread(),
+            ));
         }
         let events = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH]
             .into_iter()
@@ -324,9 +319,7 @@ impl Window {
     fn create() -> Result<Self, WindowsUnavailable> {
         // SAFETY: this executable's module handle, which needs no release.
         let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }
-            .map_err(|error| {
-                WindowsUnavailable::new(format!("could not read the module handle: {error}"))
-            })?
+            .map_err(|error| WindowsUnavailable::refused("the module handle", error))?
             .into();
         let class = WNDCLASSEXW {
             cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
@@ -339,9 +332,7 @@ impl Window {
         if unsafe { RegisterClassExW(&raw const class) } == 0 {
             let error = WinError::from_thread();
             if error.code() != ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
-                return Err(WindowsUnavailable::new(format!(
-                    "Windows refused the window class: {error}"
-                )));
+                return Err(WindowsUnavailable::refused("the window class", error));
             }
         }
         // SAFETY: a message-only window of the class registered above.
@@ -361,7 +352,7 @@ impl Window {
                 None,
             )
         }
-        .map_err(|error| WindowsUnavailable::new(format!("Windows refused the window: {error}")))?;
+        .map_err(|error| WindowsUnavailable::refused("the window", error))?;
         Ok(Self { hwnd, instance })
     }
 }
