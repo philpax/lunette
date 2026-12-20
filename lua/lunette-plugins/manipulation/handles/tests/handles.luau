@@ -1,7 +1,7 @@
 -- Covers the handles plugin with window and monitor panels: an edge drag by controller, a corner drag by a hand's
 -- pinch, and a scale drag by the mouse each start a session that the release commits, on flat, turned, and curved
 -- panels; a resize enters the history once the client answers; a frame shows and takes input only while its panel is
--- attended; a frame gives way to a neighbour's content in its plane; a monitor mirror offers only its scale handle; and
+-- attended, including while it is selected; a frame gives way to a neighbour's content in its plane; a monitor mirror offers only its scale handle; and
 -- a hidden or transform-locked panel has no frame.
 local testing = require '@testing'
 local lunette = require '@lunette'
@@ -11,6 +11,7 @@ local interaction = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
 local surfaces = require '@lunette-contracts/surfaces'
 local focusContract = require '@lunette-contracts/focus'
+local selectionContract = require '@lunette-contracts/selection'
 local geometry = require '../private/geometry'
 local expect = testing.expect
 local test = testing.suite()
@@ -48,6 +49,7 @@ local function start(): Environment
     'focus',
     'interaction',
     'history',
+    'selection',
     'desktop/handles',
   }, { native = native })
   local panels = session:observe(panelsContract.capability)
@@ -302,6 +304,21 @@ test('a frame shows and takes input only while its panel is hovered, focused, or
   env.session:update(0.016)
   expect.equal(frames(env), 1, 'a live session shows the frame')
   control:cancel 'user'
+  env.close()
+end)
+
+test('a selected panel shows its frame until the selection clears', function()
+  local env = start()
+  local panel = window(env, 9)
+  local selection = assert(env.session:observe(selectionContract.capability).service)
+  expect.equal(frames(env), 0, 'an unattended panel offers no frame')
+  expect.truthy(selection:select(assert(env.service:targetFor(panel :: any))), 'the panel is selected')
+  env.session:update(0.016)
+  expect.equal(frames(env), 1, 'a selected panel offers its frame')
+  expect.equal((drawn(env)), 4, 'and draws it')
+  selection:clear()
+  env.session:update(0.016)
+  expect.equal(frames(env), 0, 'clearing the selection hides it')
   env.close()
 end)
 

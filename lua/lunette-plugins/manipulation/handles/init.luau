@@ -9,6 +9,7 @@ local frameContract = require '@lunette-contracts/frame'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
 local focusContract = require '@lunette-contracts/focus'
+local selectionContract = require '@lunette-contracts/selection'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local config = require '@self/config'
@@ -145,6 +146,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local offered: surfaces.Service = context:require(surfaces.capability)
   local themes: theme.Service = context:require(theme.capability)
   local focus = plugin.connectOptional(context, 'desktop/handles/focus', focusContract.capability)
+  local selection = plugin.connectOptional(context, 'desktop/handles/selection', selectionContract.capability)
   local follower = workspaceFrame.follow(context, 'desktop/handles/workspace-frame')
 
   -- Each panel's frame, kept while the panel is framed so a pointer's hover stays on the same surface.
@@ -259,8 +261,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     return sink ~= nil and own ~= nil and own(panel) == sink
   end
 
+  local function selected(target: Target): boolean
+    local connection = selection()
+    return connection ~= nil and connection.service:selected(target)
+  end
+
   -- Whether the user attends to the panel: a pointer hovers it, a surface attached to it, or its frame, its content
-  -- holds keyboard focus, or a session moves or shapes it. Only then does its frame show and take input.
+  -- holds keyboard focus, it is selected, or a session moves or shapes it. Only then does its frame show and take
+  -- input.
   local function attended(record: Frame, target: Target, attached: { Surface }?): boolean
     for pointer in table.clone(record.hovered) do
       if pointer.dead or pointer.hovered ~= record.surface then
@@ -275,7 +283,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         return true
       end
     end
-    return service:sessionOf(target) ~= nil or focused(record.panel)
+    return service:sessionOf(target) ~= nil or focused(record.panel) or selected(target)
   end
 
   -- Frames each framed panel for this frame, keeps the geometry of each frame whose shape is unchanged, decides which
