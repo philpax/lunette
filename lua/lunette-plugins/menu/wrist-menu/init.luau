@@ -278,7 +278,7 @@ return plugin.consumer<<Config, Settings>> {
         local wrist = wristPose(device, settings.offset, settings.size)
         local hx, hy, hz = lovr.headset.getPose 'head'
         local opacity = facing.opacity(facing.angle(wrist, vector.pack(hx, hy, hz)), settings.facing)
-        local pose = lovr.math.newMat4(workspace:toFrame(wrist))
+        local pose = workspace:toFrame(wrist)
         gauntlet:setPose(pose)
         gauntlet:setOpacity(opacity)
         showGauntlet(true)

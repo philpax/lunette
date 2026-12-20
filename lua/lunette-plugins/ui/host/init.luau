@@ -32,6 +32,7 @@ local renderer = require '@self/private/rendering/renderer'
 local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local passState = require '@lunette-plugins/graphics/pass-state'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -374,43 +375,43 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end
       local held = assert(resources)
       renderer.beginFrame(held)
-      pass:push 'transform'
-      pass:transform(workspace:current())
-      local drawn: { records.Panel } = {}
-      for _, entry in live do
-        drawn[#drawn + 1] = entry.record
-      end
-      for _, entry in live do
-        local record = entry.record
-        if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
-          protected.call(`ui: panel '{record.name}' draw`, function(): ()
-            -- A grab can move the target during pointing, after its attachment was placed for hit testing.
-            if record.presentation == 'attach' and not presentation.attach(record, current) then
-              return
-            end
-            layout.place(record)
-            local packed = pack.run(record, env, function(name: string): { uiHost.Visual }
-              return registry.visuals(kinds, name)
-            end, renderer.glyphs(held), entry.packed)
-            entry.packed = packed
-            for _, marker in touching.markers do
-              if marker.panel == record then
-                pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
-              end
-            end
-            renderer.draw(
-              held,
-              pass,
-              record,
-              assert(entry.packed),
-              current,
-              presentation.blocked(record, drawn),
-              protected.call
-            )
-          end)
+      passState.withRestore(pass, function(): ()
+        pass:transform(workspace:current())
+        local drawn: { records.Panel } = {}
+        for _, entry in live do
+          drawn[#drawn + 1] = entry.record
         end
-      end
-      pass:pop 'transform'
+        for _, entry in live do
+          local record = entry.record
+          if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
+            protected.call(`ui: panel '{record.name}' draw`, function(): ()
+              -- A grab can move the target during pointing, after its attachment was placed for hit testing.
+              if record.presentation == 'attach' and not presentation.attach(record, current) then
+                return
+              end
+              layout.place(record)
+              local packed = pack.run(record, env, function(name: string): { uiHost.Visual }
+                return registry.visuals(kinds, name)
+              end, renderer.glyphs(held), entry.packed)
+              entry.packed = packed
+              for _, marker in touching.markers do
+                if marker.panel == record then
+                  pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
+                end
+              end
+              renderer.draw(
+                held,
+                pass,
+                record,
+                assert(entry.packed),
+                current,
+                presentation.blocked(record, drawn),
+                protected.call
+              )
+            end)
+          end
+        end
+      end)
       renderer.endFrame(held)
     end,
   })

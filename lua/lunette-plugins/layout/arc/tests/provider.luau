@@ -70,4 +70,12 @@ test(
   end
 )
 
+test('a head-anchored layout takes the workspace frame, because panel poses are relative to it', function()
+  local tuning = require('../config').schema.parse({}).tuning
+  expect.raises(function()
+    arc.layout(tuning, 'head')
+  end, 'takes the workspace frame', 'a head anchor without the frame')
+  expect.truthy(arc.layout(tuning, 'origin'), 'an origin anchor needs none')
+end)
+
 return test

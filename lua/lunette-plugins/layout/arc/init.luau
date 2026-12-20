@@ -25,22 +25,22 @@ local function headFrame(frame: Mat4): Mat4?
   return lovr.math.newMat4():translate(head.x, head.y - 1.5, head.z)
 end
 
--- Panel poses are in the workspace frame. A head anchor needs the frame to find the head in it; without one, the frame
--- is the default frame.
+-- Panel poses are in the workspace frame, so a head anchor needs the frame to find the head in it.
 function arc.layout(
   tuning: Tuning,
   anchor: ('origin' | 'head')?,
   frame: (() -> Mat4)?
 ): ({ read [number]: layouts.Panel }) -> ()
+  if anchor == 'head' and frame == nil then
+    error('arc layout: a head anchor takes the workspace frame', 2)
+  end
   return function(panels: { read [number]: layouts.Panel }): ()
     local widths: { number } = {}
     for index = 1, #panels do
       local panel = panels[index]
       widths[index] = panel.width or 0
     end
-    local origin = if anchor == 'head' and #panels > 0
-      then headFrame(if frame then frame() else lovr.math.mat4())
-      else nil
+    local origin = if frame and anchor == 'head' and #panels > 0 then headFrame(frame()) else nil
     for index, pose in ipairs(geometry.poses(widths, tuning)) do
       panels[index]:setPose(if origin then lovr.math.mat4(origin):mul(pose) else pose)
     end

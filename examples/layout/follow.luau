@@ -3,7 +3,7 @@
 
 local plugin = require '@lunette-plugin'
 local layouts = require '@lunette-contracts/layouts'
-local workspaceFrame = require '@lunette-contracts/workspace-frame'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local geometry = require '@lunette-plugins/layout/arc/geometry'
 
 local schema = require '@lunette-plugin/schema'
@@ -23,14 +23,13 @@ local function turn(from: number, to: number): number
   return (to - from + math.pi) % (2 * math.pi) - math.pi
 end
 
-local function follow(options: Settings, frames: workspaceFrame.Service): ({ read [number]: layouts.Panel }) -> ()
+local function follow(options: Settings, frame: workspaceFrame.Follower): ({ read [number]: layouts.Panel }) -> ()
   -- Each registration keeps an independent heading and turn state.
   local heading: number? = nil
   local turning = false
   return function(panels: { read [number]: layouts.Panel }): ()
-    local frame = frames:current()
-    local head = workspaceFrame.pointToFrame(frame, vector.pack(lovr.headset.getPosition 'head'))
-    local direction = workspaceFrame.directionToFrame(frame, vector.pack(lovr.headset.getDirection 'head'))
+    local head = frame:pointToFrame(vector.pack(lovr.headset.getPosition 'head'))
+    local direction = frame:directionToFrame(vector.pack(lovr.headset.getDirection 'head'))
     local x, y, z = head.x, head.y, head.z
     local facing = math.atan2(-direction.x, -direction.z)
     local current = heading or facing
@@ -71,11 +70,12 @@ end
 
 return plugin.consumer<<Config, Settings>> {
   name = 'follow-layout',
-  requires = { layouts.capability, workspaceFrame.capability },
+  requires = { layouts.capability },
   schema = descriptor,
   init = function(context: plugin.Context, settings: Settings)
     local service: layouts.Service = context:require(layouts.capability)
-    local frames: workspaceFrame.Service = context:require(workspaceFrame.capability)
-    service:register(context, { name = 'follow', apply = follow(settings, frames), continuous = true })
+    -- The frame connects optionally, so the layout keeps working while no frame provider runs.
+    local frame = workspaceFrame.follow(context, 'follow-layout/workspace-frame')
+    service:register(context, { name = 'follow', apply = follow(settings, frame), continuous = true })
   end,
 }
