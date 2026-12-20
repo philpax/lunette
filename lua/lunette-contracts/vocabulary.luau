@@ -175,7 +175,7 @@ export type Target = {
 }
 
 -- The reason a session is cancelled. A cancellation restores the components the session changed.
-export type SessionCancelReason = 'user' | 'frame' | 'target' | 'hidden' | 'source' | 'owner' | 'provider-replaced'
+export type SessionCancelReason = 'user' | 'frame' | 'target' | 'hidden' | 'source' | 'owner'
 
 -- A constraint that a mechanism attaches to its own session, such as an axis or a plane.
 export type Constraint = {

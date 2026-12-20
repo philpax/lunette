@@ -32,7 +32,8 @@ Every cancellation carries one reason from a closed set:
 - hidden: the target was hidden, such as by a workspace switch or the hide panels action.
 - source: the input source that drove the session ended, such as host input capture releasing during a session that the mouse or the keyboard drives.
 - owner: the mechanism that started the session stopped.
-- provider-replaced: the interaction provider was replaced.
+
+A replaced interaction provider has no reason of its own. The runtime stops every mechanism that requires the provider before the provider stops, so each of their sessions ends with the owner reason, and no mechanism outlives the provider to receive another.
 
 The [interaction contract](../interaction.luau) names the reasons, and no other reason exists.
 

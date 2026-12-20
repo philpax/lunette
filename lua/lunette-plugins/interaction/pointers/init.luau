@@ -560,8 +560,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     return function()
       active = false
       local inverses: { () -> () } = {
+        -- Mechanisms that require this provider stop before it, so a session left here belongs to an owner that is
+        -- stopping with it.
         function(): ()
-          manipulation.cancelAll 'provider-replaced'
+          manipulation.cancelAll 'owner'
         end,
       }
       for _, pointer in ipairs(table.clone(pointers)) do

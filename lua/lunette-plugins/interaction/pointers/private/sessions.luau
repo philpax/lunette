@@ -77,7 +77,6 @@ local REASONS: { [contracts.SessionCancelReason]: boolean } = {
   hidden = true,
   source = true,
   owner = true,
-  ['provider-replaced'] = true,
 }
 local KINDS: { [contracts.ProposalKind]: boolean } = { motion = true, exact = true, restore = true }
 
