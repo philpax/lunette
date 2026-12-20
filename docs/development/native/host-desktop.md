@@ -66,6 +66,8 @@ After a removed hook releases capture, the Windows source installs the hook agai
 
 The Windows source reports keys in evdev numbering through the scan code table that Windows injection uses. A key outside that table, such as a media key, is withheld from the host while capture is active and does not reach lunette.
 
+Remappers that inject their output, such as AutoHotkey and the Keyboard Manager of Microsoft PowerToys, pass through during capture. The hooks pass every injected event on, so that lunette's own injection reaches the host, and they cannot tell a remapper's injection from it: when a remapper's hook takes a physical key before lunette's hook and injects its replacement, the replacement reaches the host desktop rather than lunette. When lunette's hook sees the physical key first, capture takes it unremapped.
+
 ### Activation and release
 
 The capture toggle is a native binding. It is a field of `conf.luau`, which the native layer reads at startup: once per Lua state, when the configuration first requires the native module, so neither a source reload nor a later change to LÖVR's resolved configuration moves the toggle. The native layer recognises it before Lua dispatch, so a running plugin can neither rebind nor consume it, and it is outside the key routing of manipulation sessions. The toggle starts capture with the evdev and Windows sources and ends capture with every source, which makes it the emergency release. With the portal source, only a barrier crossing starts capture: the toggle and the wrist menu action end portal capture but cannot start it. After the toggle ends portal capture, the source asks the host compositor to place the cursor at the centre of the screen that carries the barrier, so capture does not activate again at once. The [host capture plugin](../../../lua/lunette-plugins/input/host-capture/README.md) presents capture in the session through the capture API, including a toggle in the wrist menu and the capture state in VR. The native API reports the toggle to binding inspection as a reserved recovery binding under the pseudo-entry id `native/capture`, as [Bindings](../../../lua/lunette-contracts/docs/manipulation.md#bindings) states, so the [bindings reference](../../users/bindings/README.md) lists it.
@@ -96,6 +98,8 @@ Capture starts only once no key or button is held, so the host desktop never see
 ### Device selection
 
 The evdev source captures only devices that report keyboard keys or relative pointer axes. It never captures power buttons, lid switches, tablets, or game controllers, so the host keeps handling power and lid events. Gamepads and tablets as XR controls are out of scope.
+
+A grab takes a whole device, so a power, sleep, or wake key that a keyboard reports on the same interface as its typing keys is captured with that keyboard: while capture is active, it reaches lunette rather than the host's power handling. Power buttons on a device of their own, such as the ACPI power button or a keyboard's separate system-control interface, stay with the host.
 
 Capture delivers keys and the mouse buttons from `BTN_LEFT` through `BTN_TASK`. A captured device's other button codes, such as the touch and tool reports of a mouse with a touch surface or the buttons an MMO mouse reports past `BTN_TASK`, are withheld from the host while capture is active and do not reach lunette. They never count as held, so a finger resting on a touch surface neither blocks a start nor the toggle.
 
