@@ -355,6 +355,11 @@ impl<T> Session<T> {
                 }
                 lunette_capture::input_capture::Delivery::Changed(change) => {
                     ended |= self.capture.apply(&change);
+                    if let lunette_capture::input_capture::CaptureChange::Started { .. } = change {
+                        // Checked as capture starts, because a remapper grabs
+                        // injection's devices some time after they appear.
+                        self.capture.note_injection_grab(self.host.injection_grab());
+                    }
                     self.push_event(LuaEvent::InputCaptureChanged(change));
                 }
             }

@@ -21,7 +21,7 @@ use crate::{
     hid::{
         evdev::{
             EV_ABS, EV_KEY, EV_REL, EVIOCGID, EVIOCGRAB, EVIOCSCLOCKID, IntRequest, ReadRequest,
-            eviocgbit, eviocgkey, eviocgname,
+            eviocgbit, eviocgkey, eviocgname, eviocgphys,
         },
         identity::DeviceIdentity,
     },
@@ -170,6 +170,15 @@ impl EventDevice {
         };
         self.read_request(EVIOCGID, &mut id)?;
 
+        let mut phys = [0_u8; NAME_BYTES];
+        match self.read_request(eviocgphys(), &mut phys) {
+            Ok(()) => {}
+            // The device reports no physical path.
+            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => {}
+            Err(error) => return Err(error),
+        }
+        let phys = phys.split(|byte| *byte == 0).next().unwrap_or_default();
+
         let mut capabilities = Capabilities::default();
         self.read_request::<EventBits>(eviocgbit(0), &mut capabilities.events)?;
         self.read_request::<KeyBits>(eviocgbit(EV_KEY), &mut capabilities.keys)?;
@@ -182,6 +191,7 @@ impl EventDevice {
         Ok(DeviceInfo {
             identity: DeviceIdentity {
                 name: String::from_utf8_lossy(name).into_owned(),
+                phys: String::from_utf8_lossy(phys).into_owned(),
                 bustype: id.bustype,
                 vendor: id.vendor,
                 product: id.product,

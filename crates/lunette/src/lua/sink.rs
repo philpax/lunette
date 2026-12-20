@@ -151,9 +151,10 @@ impl<T> Sink<T> {
         }
     }
 
-    /// Whether the sink takes input now. A host sink refuses it while portal
-    /// capture is active, because the host compositor would send lunette's
-    /// injection back to capture instead of the host desktop.
+    /// Whether the sink takes input now. A host sink refuses it while
+    /// injected input would return to capture instead of reaching the host
+    /// desktop: during portal capture, and during capture while another
+    /// process grabs injection's devices.
     fn accepts(&self) -> bool {
         self.alive()
             && !(matches!(self.target, SinkTarget::Host(_))

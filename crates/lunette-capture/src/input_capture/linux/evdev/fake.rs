@@ -17,7 +17,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use crate::{
     hid::{
         evdev::{EV_KEY, EV_REL, EV_SW, EV_SYN, REL_X, REL_Y, SYN_DROPPED, SYN_REPORT},
-        identity::{BUS_USB, DeviceIdentity, Product, VENDOR},
+        identity::{BUS_USB, BUS_VIRTUAL, DeviceIdentity, Product, VENDOR},
     },
     input_capture::linux::{
         clock::MonotonicTime,
@@ -378,6 +378,7 @@ pub(crate) fn info(name: &str, events: &[u16], keys: &[u16], relative: &[u16]) -
     DeviceInfo {
         identity: DeviceIdentity {
             name: name.to_owned(),
+            phys: "usb-0000:00:14.0-1/input0".to_owned(),
             bustype: BUS_USB,
             vendor: 0x046d,
             product: 0xc52b,
@@ -417,7 +418,8 @@ pub(crate) fn lunette(product: Product) -> DeviceInfo {
     };
     info.identity = DeviceIdentity {
         name: product.name().to_owned(),
-        bustype: BUS_USB,
+        phys: product.phys().to_owned(),
+        bustype: BUS_VIRTUAL,
         vendor: VENDOR,
         product: product.id(),
     };

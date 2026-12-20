@@ -9,7 +9,10 @@ use std::{
 };
 
 use lunette_capture::{
-    hid::RelativeMotion,
+    hid::{
+        RelativeMotion,
+        identity::{InjectionGrab, Product},
+    },
     input_capture::{
         Activation, Availability, ButtonCode, CaptureChange, CaptureHandle, CapturedEvent,
         Delivery, EndReason, KeyAction, KeyCode, Presence, Refusal, SourceKind, SystemClock,
@@ -533,6 +536,53 @@ fn host_sinks_refuse_input_while_portal_capture_is_active() {
         "return lunette.monitors()[1].sink:pointer(1, 1), lunette.relativeMotion().available",
     );
     assert_eq!((pointed, available), (true, true));
+}
+
+#[test]
+fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    *harness.host.grab.borrow_mut() = InjectionGrab::Grabbed(vec![Product::Keyboard]);
+    capture.deliver(Delivery::Changed(CaptureChange::Started {
+        source: SourceKind::Evdev,
+    }));
+    harness.frame(Presence::Visible);
+
+    let (pointed, available, reason): (bool, bool, String) = run(
+        &harness.lua,
+        "local support = lunette.relativeMotion()
+         return lunette.monitors()[1].sink:pointer(1, 1), support.available, support.reason",
+    );
+    assert_eq!((pointed, available), (false, false));
+    assert!(reason.contains("lunette Keyboard"), "{reason}");
+
+    capture.deliver(Delivery::Changed(CaptureChange::Ended {
+        source: SourceKind::Evdev,
+        reason: EndReason::Request,
+        detail: None,
+    }));
+    harness.frame(Presence::Visible);
+    let pointed: bool = run(
+        &harness.lua,
+        "return lunette.monitors()[1].sink:pointer(1, 1)",
+    );
+    assert!(pointed, "the refusal lasts as long as capture");
+}
+
+#[test]
+fn host_sinks_take_input_during_capture_when_nothing_grabs_the_injection_devices() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    capture.deliver(Delivery::Changed(CaptureChange::Started {
+        source: SourceKind::Evdev,
+    }));
+    harness.frame(Presence::Visible);
+
+    let pointed: bool = run(
+        &harness.lua,
+        "return lunette.monitors()[1].sink:pointer(1, 1)",
+    );
+    assert!(pointed);
 }
 
 #[test]

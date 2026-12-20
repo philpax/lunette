@@ -218,14 +218,10 @@ record! {
 pub(crate) fn relative_motion_support<T>(session: &Session<T>) -> RelativeMotionSupport {
     use lunette_capture::hid::RelativeSupport;
 
-    if session.capture().blocks_host_injection() {
+    if let Some(reason) = session.capture().host_refusal() {
         return RelativeMotionSupport {
             available: false,
-            reason: Some(
-                "portal capture is active, and the host compositor sends lunette's injected input \
-                 back to capture rather than to the host desktop"
-                    .to_owned(),
-            ),
+            reason: Some(reason),
         };
     }
     match session.host().relative_support() {

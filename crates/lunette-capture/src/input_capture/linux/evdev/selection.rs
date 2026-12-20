@@ -139,7 +139,7 @@ mod tests {
     use crate::{
         hid::{
             evdev::{ABS_X, ABS_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES},
-            identity::{BUS_USB, DeviceIdentity, Product, VENDOR},
+            identity::{BUS_USB, BUS_VIRTUAL, DeviceIdentity, Product, VENDOR},
         },
         input_capture::linux::evdev::capabilities::{AbsBits, EventBits, KeyBits, RelBits},
     };
@@ -171,6 +171,7 @@ mod tests {
         DeviceInfo {
             identity: DeviceIdentity {
                 name: name.to_owned(),
+                phys: "usb-0000:00:14.0-2/input0".to_owned(),
                 bustype: BUS_USB,
                 vendor: 0x046d,
                 product: 0xc52b,
@@ -398,7 +399,8 @@ mod tests {
         };
         info.identity = DeviceIdentity {
             name: product.name().to_owned(),
-            bustype: BUS_USB,
+            phys: product.phys().to_owned(),
+            bustype: BUS_VIRTUAL,
             vendor: VENDOR,
             product: product.id(),
         };
@@ -429,9 +431,13 @@ mod tests {
     }
 
     #[test]
-    fn a_device_sharing_only_lunettes_vendor_is_captured() {
-        let mut keyboard = lunette_device(Product::Keyboard);
-        keyboard.identity.name = "Linux Foundation keyboard".to_owned();
-        assert_eq!(classify(&keyboard), Selection::Capture);
+    fn a_virtual_keyboard_sharing_only_part_of_lunettes_identity_is_captured() {
+        let mut renamed = lunette_device(Product::Keyboard);
+        renamed.identity.name = "keyd virtual keyboard".to_owned();
+        let mut unplaced = lunette_device(Product::Keyboard);
+        unplaced.identity.phys = String::new();
+        for keyboard in [renamed, unplaced] {
+            assert_eq!(classify(&keyboard), Selection::Capture, "{keyboard:?}");
+        }
     }
 }
