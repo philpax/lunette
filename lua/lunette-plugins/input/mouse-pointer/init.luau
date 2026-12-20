@@ -172,16 +172,16 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- without input it withdraws rather than hovering whatever the user looks at.
   local idle = 0
 
+  -- Whether the mouse drives a manipulation now.
+  local function driving(): boolean
+    local current = mouse
+    return current ~= nil and not current.pointer.dead and current.pointer.session ~= nil
+  end
+
   -- The fraction of the cursor's gain that applies now: the precision fraction while the modifier is held during a
   -- manipulation that the mouse drives, and full gain otherwise.
   local function gain(): number
-    local current = mouse
-    if
-      not current
-      or current.pointer.dead
-      or current.pointer.session == nil
-      or not bound:applies('precision', 'keyboardMouse')
-    then
+    if not driving() or not bound:applies('precision', 'keyboardMouse') then
       return 1
     end
     local shift = frameService:isKeyDown 'lshift' or frameService:isKeyDown 'rshift'
@@ -198,8 +198,10 @@ local function init(context: plugin.Context, settings: Settings): ()
       if event.kind == 'move' then
         local fraction = gain()
         -- In the simulator the ray follows the window's own cursor, except while the window holds the mouse in
-        -- relative mode to turn the head, where the cursor has no place and the aim stays put. The precision modifier
-        -- slows the ray against the window's cursor, and the ray returns to it once the modifier is released.
+        -- relative mode to turn the head, where the cursor has no place and the aim stays put. During a manipulation
+        -- that the mouse drives, the ray instead turns by the window cursor's turn at the cursor's gain, so the
+        -- precision modifier slows it and its release leaves the ray where it is. The ray returns to the window's
+        -- cursor at the first movement after the manipulation ends.
         if not view then
           aim = cursor.move(aim, event.dx * fraction, event.dy * fraction, settings)
         elseif lovr.system.getMouseMode() ~= 'relative' then
@@ -207,7 +209,7 @@ local function init(context: plugin.Context, settings: Settings): ()
           if width > 0 and height > 0 then
             local through = cursor.fromWindow(event.x, event.y, width, height, view)
             local last = windowAim
-            aim = if fraction < 1 and last then cursor.toward(aim, last, through, fraction) else through
+            aim = if last and driving() then cursor.toward(aim, last, through, fraction) else through
             windowAim = through
           end
         end

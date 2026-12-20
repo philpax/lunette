@@ -294,32 +294,50 @@ test('holding Shift during a manipulation that the mouse drives slows the cursor
   scene.state.fixture:close()
 end)
 
-test('in the simulator Shift during a mouse manipulation slows the ray against the window cursor', function()
-  local scene = boot()
-  local events = scene.state.fixture.native.events
-  events.headsetActive = false
-  local x, y = windowPoint(scene, 'go')
-  lovr.mousemoved(x, y, 0, 0)
-  frame(scene)
-  events.held.lgui = true
-  lovr.mousepressed(x, y, 1)
-  frame(scene)
-  local start = cursorYaw(scene)
-  events.held.lshift = true
-  lovr.mousemoved(x + 40, y, 40, 0)
-  frame(scene)
-  local slowed = cursorYaw(scene) - start
-  events.held.lshift = nil
-  lovr.mousemoved(x + 40, y, 0, 0)
-  frame(scene)
-  local full = cursorYaw(scene) - start
-  expect.truthy(full > 0.01, 'the window cursor turned the ray')
-  expect.near(slowed, full * 0.25, 1e-4, 'Shift moved the ray a quarter of the way, and its release returns it')
-  lovr.mousereleased(x + 40, y, 1)
-  events.held.lgui = nil
-  frame(scene)
-  scene.state.fixture:close()
-end)
+test(
+  'in the simulator Shift during a mouse manipulation slows the ray, and its release leaves the ray in place',
+  function()
+    local scene = boot()
+    local events = scene.state.fixture.native.events
+    events.headsetActive = false
+    local x, y = windowPoint(scene, 'go')
+    -- Outside a manipulation the ray passes through the window cursor, which measures the cursor's turns.
+    lovr.mousemoved(x + 40, y, 40, 0)
+    frame(scene)
+    local turned = cursorYaw(scene)
+    lovr.mousemoved(x + 80, y, 40, 0)
+    frame(scene)
+    local further = cursorYaw(scene)
+    lovr.mousemoved(x, y, -80, 0)
+    frame(scene)
+    local start = cursorYaw(scene)
+    expect.truthy(turned - start > 0.01, 'the window cursor turns the ray')
+
+    events.held.lgui = true
+    lovr.mousepressed(x, y, 1)
+    frame(scene)
+    events.held.lshift = true
+    lovr.mousemoved(x + 40, y, 40, 0)
+    frame(scene)
+    local slowed = cursorYaw(scene)
+    expect.near(slowed - start, (turned - start) * 0.25, 1e-4, 'Shift turns the ray a quarter of the way')
+    events.held.lshift = nil
+    lovr.mousemoved(x + 40, y, 0, 0)
+    frame(scene)
+    expect.near(cursorYaw(scene), slowed, 1e-6, 'releasing Shift leaves the ray where it is')
+    lovr.mousemoved(x + 80, y, 40, 0)
+    frame(scene)
+    expect.near(cursorYaw(scene) - slowed, further - turned, 1e-4, 'the ray goes on from there at full gain')
+
+    lovr.mousereleased(x + 80, y, 1)
+    events.held.lgui = nil
+    frame(scene)
+    lovr.mousemoved(x + 80, y, 0, 0)
+    frame(scene)
+    expect.near(cursorYaw(scene), further, 1e-4, 'after the manipulation the ray returns to the window cursor')
+    scene.state.fixture:close()
+  end
+)
 
 test('capture ending with a captured button held cancels its press, and the next press works', function()
   local scene = boot()
