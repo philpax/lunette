@@ -183,4 +183,20 @@ test('a cancelled dial drag ends its session, restores the bend, and frees the p
   state.fixture:close()
 end)
 
+test('a commit that cannot begin leaves the panel as it is and the readings return to it', function()
+  local state = boot()
+  local service: interaction.Service, owner = observe(state, interaction.capability)
+  local target = assert(service:targetFor(fixture.surface(state)), 'the panel has a target')
+  local holder = assert(service:begin(owner, { target = target }), 'another session holds the panel')
+  enterBend(state, '45')
+  expect.equal(state.panel:curve(), 0, 'the refused commit leaves the panel flat')
+  expect.equal(find(state, 'bend/heading/value').props.value, '0.0', 'the entry reads the panel again')
+  expect.equal(find(state, 'axis/heading/value').props.value, '0.0', 'and so does the axis entry')
+  holder:cancel 'user'
+  enterBend(state, '45')
+  expect.near(degrees(state), 45, 0.5, 'a commit with the panel free bends it')
+  expect.equal(find(state, 'bend/heading/value').props.value, '45.0', 'and the entry shows it')
+  state.fixture:close()
+end)
+
 return test

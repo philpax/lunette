@@ -21,8 +21,8 @@ export type Bending = {
   -- something other than the popup cancels the edit, such as a frame change or a hidden panel.
   read preview: (Bending, Surface, Curvature, () -> ()) -> (),
   -- Proposes a curvature within the surface's edit and commits it: a dial's release as motion, and a typed value as an
-  -- exact state.
-  read commit: (Bending, Surface, Curvature, interaction.ProposalKind) -> (),
+  -- exact state. It answers false when no edit could begin, such as when another session holds the target.
+  read commit: (Bending, Surface, Curvature, interaction.ProposalKind) -> boolean,
   -- Cancels the surface's live edit, which restores the curvature at its start.
   read cancel: (Bending, Surface?) -> (),
 }
@@ -100,12 +100,14 @@ function bending.new(connection: () -> plugin.Connection<interaction.Service>?):
         control:propose({ curvature = curvature }, 'motion')
       end
     end,
-    commit = function(_self: Bending, surface: Surface, curvature: Curvature, kind: interaction.ProposalKind): ()
+    commit = function(_self: Bending, surface: Surface, curvature: Curvature, kind: interaction.ProposalKind): boolean
       local control = edit(surface, nothing)
-      if control then
-        control:propose({ curvature = curvature }, kind)
-        control:commit()
+      if control == nil then
+        return false
       end
+      control:propose({ curvature = curvature }, kind)
+      control:commit()
+      return true
     end,
     cancel = function(_self: Bending, surface: Surface?): ()
       local control = if surface then live(surface) else nil

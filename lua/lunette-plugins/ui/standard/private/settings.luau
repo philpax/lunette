@@ -194,17 +194,20 @@ function settings.control(
     end
   end
 
-  -- A dial's release commits its drag as motion, and an entry commits its typed value as an exact state.
+  -- A dial's release commits its drag as motion, and an entry commits its typed value as an exact state. A commit that
+  -- could not begin, such as one on a target that another session holds, leaves the panel as it is, so the readings
+  -- return to it.
   local function commit(degrees: number, axis: number, kind: 'motion' | 'exact'): ()
-    if edited then
-      bender:commit(edited, curveFor(degrees, axis), kind)
+    if edited and bender:commit(edited, curveFor(degrees, axis), kind) then
+      act.setState {
+        bendText = curvature.format(degrees),
+        axisText = curvature.format(curvature.wrapAxis(math.deg(axis))),
+        bendInvalid = false,
+        axisInvalid = false,
+      }
+    else
+      restored()
     end
-    act.setState {
-      bendText = curvature.format(degrees),
-      axisText = curvature.format(curvature.wrapAxis(math.deg(axis))),
-      bendInvalid = false,
-      axisInvalid = false,
-    }
   end
 
   -- Opening reads the controller at that moment, and a popup that is already open keeps its uncommitted state.
@@ -368,7 +371,6 @@ function settings.control(
     end
     local clamped = math.clamp(value, minimum, bendLimit)
     commit(clamped, axisRadians, 'exact')
-    act.setState { bendText = curvature.format(clamped) }
   end
 
   local function axisEntry(text: string): ()
