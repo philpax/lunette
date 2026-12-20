@@ -291,3 +291,57 @@ fn the_worker_thread_captures_through_a_reporter_and_releases_when_dropped() {
     assert!(!log.lock().grabbed);
     assert!(!reporter.source(SourceReport::Captured(motion)));
 }
+
+/// A source whose drop joins a thread that reports until the inbox closes, as a
+/// platform source joins its reading thread.
+struct FloodingSource {
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl CaptureSource for FloodingSource {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Evdev
+    }
+
+    fn activation(&self) -> Activation {
+        Activation::Request
+    }
+
+    fn grab(&mut self) -> Result<Grab, crate::input_capture::SourceError> {
+        Ok(Grab::Grabbed)
+    }
+
+    fn release(&mut self) {}
+}
+
+impl Drop for FloodingSource {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("the reporting thread");
+        }
+    }
+}
+
+#[test]
+fn a_reading_thread_blocked_on_a_full_inbox_exits_when_the_worker_stops() {
+    let (reporter, inbox) = channel();
+    let motion = CapturedEvent::Motion { dx: 1.0, dy: 0.0 };
+    // Once the worker stops reading, the inbox fills and the send blocks until
+    // the inbox closes.
+    let flood =
+        std::thread::spawn(move || while reporter.source(SourceReport::Observed(motion)) {});
+    let handle = CaptureHandle::spawn(WorkerConfig {
+        inbox,
+        source: Some(Box::new(FloodingSource {
+            thread: Some(flood),
+        })),
+        availability: Availability::default(),
+        inhibitor: Box::new(FakeInhibitor::default()),
+        clock: Box::new(SystemClock),
+        toggle: None,
+    })
+    .expect("the worker thread");
+
+    // Returns once the worker has dropped the source, which joined the thread.
+    drop(handle);
+}

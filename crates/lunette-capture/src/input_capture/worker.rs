@@ -126,7 +126,7 @@ impl CaptureHandle {
         let (worker, receiver, deliveries) = Worker::new(config);
         let thread = thread::Builder::new()
             .name("lunette-input-capture".to_owned())
-            .spawn(move || worker.run(&receiver))?;
+            .spawn(move || worker.run(receiver))?;
         Ok(Self {
             inbox: sender,
             deliveries,
@@ -228,7 +228,7 @@ impl Worker {
         )
     }
 
-    fn run(mut self, receiver: &Receiver<Message>) {
+    fn run(mut self, receiver: Receiver<Message>) {
         loop {
             match receiver.recv_timeout(TICK) {
                 Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
@@ -237,6 +237,10 @@ impl Worker {
             }
         }
         self.shutdown();
+        // The inbox closes before the source drops, so a reading thread that
+        // waits for room in it fails its send and exits, and a source that
+        // joins its threads on drop cannot wait on it forever.
+        drop(receiver);
     }
 
     /// Handles one inbox message, then checks the watchdog, because a stream
