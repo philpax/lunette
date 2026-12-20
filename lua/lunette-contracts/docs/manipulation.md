@@ -86,7 +86,7 @@ The handler applies an entry as a session that commits at once. The session pass
 
 ## Menu contributions
 
-The panel context menu takes contributions through the [menu contract](../menu.luau), so a mechanism adds its actions without importing the owner of the titlebar. Direct grab contributes the face action, the selection provider contributes the adjust action, and the [history provider](../../lunette-plugins/session/history/README.md) contributes Undo and Redo, each labelled with the entry it would apply. The history provider also registers Undo and Redo as actions, which the wrist menu lists.
+The panel context menu takes contributions through the [menu contract](../menu.luau), so a mechanism adds its actions without importing the owner of the titlebar. Direct grab contributes the face action, the selection provider contributes the adjust action, and the [history provider](../../lunette-plugins/session/history/README.md) contributes Undo and Redo, each labelled with the entry it would apply. The history provider also registers Undo and Redo as actions, which the wrist menu lists. A contribution to the context menu is a panel action, which runs on the panel that the menu opened for and answers per panel whether it appears and whether it is disabled.
 
 The menu control on a window panel's titlebar or in a toolkit panel's header band opens the context menu for every input method, and a mouse binding on the titlebar also opens it. No long press opens the context menu, because a press held still at the start of a titlebar grab would otherwise open the menu instead of moving the panel.
 
