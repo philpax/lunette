@@ -27,23 +27,29 @@ local function request(panel: contract.Panel, width: number, height: number, met
   setContentSize(panel, width, height, metres)
 end
 
-test('a window panel follows the size its client commits at the density it keeps', function()
+test('a window panel keeps its width as its client resizes itself, and follows its content once resized', function()
   local env = start()
   local window = env.native.newWindow(1)
   window.width, window.height = 800, 600
   local panel = env.panels:fromWindow(env.owner, window, { width = 0.8 })
-  expect.near(panel.height, 0.6, 1e-12, 'the height at the density the width set')
+  expect.near(panel.height, 0.6, 1e-12, 'the height follows the aspect')
   expect.equal(panel.contentWidth, 800, 'the content width in logical pixels')
   window.width, window.height = 1200, 400
   env.panels:update()
-  expect.near(panel.width, 1.2, 1e-12, 'the width follows the client at a thousand pixels a metre')
-  expect.near(panel.height, 0.4, 1e-12, 'the height follows the client at the same density')
-  panel:setSize(2.4)
-  expect.equal(panel.width, 2.4, 'a scale sets the width exactly')
+  expect.equal(panel.width, 0.8, 'a client that resizes itself keeps the width its creator gave')
+  expect.near(panel.height, 0.8 / 3, 1e-12, 'and the height follows the new aspect')
+  request(panel, 1200, 800)
+  window.width, window.height = 1200, 800
+  env.panels:update()
+  expect.near(panel.width, 0.8, 1e-12, 'a resize keeps the density of the width')
+  expect.near(panel.height, 0.8 * 800 / 1200, 1e-12, 'so the height grows with its pixels')
+  panel:setSize(1.6)
+  expect.equal(panel.width, 1.6, 'a scale sets the width exactly')
   expect.equal(panel.contentWidth, 1200, 'a scale keeps the content size')
   window.width, window.height = 600, 400
   env.panels:update()
-  expect.near(panel.width, 1.2, 1e-12, 'the client after a scale follows at the scaled density')
+  expect.near(panel.width, 0.8, 1e-12, 'a resized panel follows its client at the scaled density')
+  expect.near(panel.height, 0.8 * 400 / 600, 1e-12, 'in both dimensions')
   env.session:close()
 end)
 

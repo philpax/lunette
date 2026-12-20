@@ -326,8 +326,7 @@ type SurfaceFields = {
   read project: ((Surface, vector, vector) -> (number?, number?, number?))?,
   read onPointer: ((Surface, PointerEvent) -> ())?,
   read setPose: ((Surface, Mat4) -> ())?,
-  -- Sets the width in metres, or the height, and keeps the content size. A window panel with a requested content size
-  -- that its client has not committed yet takes the size of one content unit from the requested size.
+  -- Sets the width in metres, or the height, and keeps the content size.
   read setSize: ((Surface, number?, number?) -> ())?,
   read setHighlighted: ((Surface, boolean) -> ())?,
   -- The content size: logical pixels for a window or a monitor mirror, and layout units for a toolkit panel. The width

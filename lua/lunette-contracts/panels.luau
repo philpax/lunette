@@ -11,10 +11,10 @@ export type Surface = vocabulary.Surface
 export type Source = lunette.Textured
 export type Kind = 'window' | 'monitor'
 
--- One of `width` and `height` sets the size in metres and keeps the content size, so the other dimension follows the
--- content at that density; both fix the panel at that size whatever its content. A window panel can also request a
--- content size in logical pixels, which takes its density from `width`, or from `height` without a width, and then
--- follows the content at that density.
+-- One of `width` and `height` sets the size in metres and keeps the content size; the panel keeps that dimension and
+-- the other follows the content's aspect. Both fix the panel at that size whatever its content. A window panel can also
+-- request a content size in logical pixels, which puts it at the density that `width` gives, or `height` without a
+-- width, so its size in metres follows its content in both dimensions.
 export type Options = {
   read pose: Mat4?,
   read width: number?,
@@ -38,7 +38,7 @@ type PanelFields = {
   read width: number,
   read height: number,
   -- The content size in logical pixels, nil while the source has none, and whether a requested content size awaits
-  -- the client's commit. The size in metres follows the content size at the kept density.
+  -- the client's commit. A resized panel's size in metres follows its content at the density it keeps.
   read contentWidth: number?,
   read contentHeight: number?,
   read resizing: boolean,

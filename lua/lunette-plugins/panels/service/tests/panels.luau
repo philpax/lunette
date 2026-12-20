@@ -43,7 +43,7 @@ test('a panel takes its size from its source, is found by it, and only its creat
   env.session:close()
 end)
 
-test('a monitor panel keeps its density when its geometry turns, and is removed once its source dies', function()
+test('a monitor panel follows its oriented geometry, and is removed once its source dies', function()
   local env = start()
   local source = env.native.newMonitor 'portrait'
   source.logicalWidth, source.logicalHeight = 1080, 1920
@@ -53,8 +53,8 @@ test('a monitor panel keeps its density when its geometry turns, and is removed 
   expect.equal(panel.setContentSize, nil, 'a mirror has a fixed content size')
   source.logicalWidth, source.logicalHeight = 1920, 1080
   env.panels:update()
-  expect.near(panel.width, 1920 / 1080, 1e-9, 'the turned width at the kept density')
-  expect.near(panel.height, 1, 1e-9, 'the turned height at the kept density')
+  expect.near(panel.height, 1080 / 1920, 1e-9, 'rotation refreshes the aspect')
+  expect.equal(panel.contentWidth, 1920, 'the turned content width')
   source.dead = true
   env.panels:update()
   expect.truthy(panel.dead, 'the panel after its source died')

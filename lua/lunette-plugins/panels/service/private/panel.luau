@@ -60,12 +60,13 @@ type PanelData = {
   pose: Mat4,
   width: number,
   height: number,
-  -- The dimension that the creator or the last scale gave in metres. Outside fixed sizing, the size in metres follows
-  -- the content at the kept density, and the dimension only chooses where the density comes from before the content
-  -- has a size. A fixed panel keeps both dimensions whatever its content.
-  sizeAxis: 'width' | 'height' | 'fixed',
+  -- How the size in metres follows the content. A width or a height keeps that dimension, which the creator or an
+  -- owner gave, and the other follows the content's aspect, so a client that resizes itself keeps the panel's
+  -- footprint. A fixed panel keeps both dimensions. A panel at a density, which a content request puts it at, follows
+  -- the content in both dimensions, so a resize keeps the size of one content unit.
+  sizeAxis: 'width' | 'height' | 'fixed' | 'density',
   sourceAspect: number,
-  -- Content units per metre across, once the content has a size, outside fixed sizing.
+  -- Content units per metre across, at a density.
   density: number?,
   -- The content size that the size in metres was last computed from.
   seenWidth: number?,
@@ -583,8 +584,9 @@ local function finite(value: number?): boolean
   return value ~= nil and value > 0 and value < math.huge
 end
 
--- Sets the size in metres from the creator or a scale: both dimensions fix the panel, and one sets the density, so
--- the content size is kept and the other dimension follows it. The given dimension is kept exactly.
+-- Sets the size in metres from the creator, an owner, or a scale. Both dimensions fix the panel. One dimension keeps
+-- the content size: a panel at a density takes the density that the dimension gives, and another panel keeps that
+-- dimension while the other follows the content's aspect. The given dimension is kept exactly.
 function panel.resize(target: State, width: number?, height: number?)
   if not width and not height then
     error 'panels: a size needs a width, a height, or both'
@@ -599,20 +601,18 @@ function panel.resize(target: State, width: number?, height: number?)
     target.sizeAxis, target.density = 'fixed', nil
     return
   end
-  target.sizeAxis = if width then 'width' else 'height'
   local contentWidth, contentHeight = panel.contentSize(target)
-  if contentWidth and contentHeight then
+  if target.sizeAxis == 'density' and contentWidth and contentHeight then
     local density = if width then contentWidth / width else contentHeight / (height :: number)
     target.density = density
     target.seenWidth, target.seenHeight = contentWidth, contentHeight
     target.width = width or contentWidth / density
     target.height = height or contentHeight / density
-  else
-    -- Without content the density waits for the first content size, and the aspect stands in for it.
-    target.density = nil
-    target.width = width or (height :: number) * aspect
-    target.height = height or (width :: number) / aspect
+    return
   end
+  target.sizeAxis, target.density = if width then 'width' else 'height', nil
+  target.width = width or (height :: number) * aspect
+  target.height = height or (width :: number) / aspect
 end
 
 -- The content sizes a window's client accepts: its size hints in whole logical pixels.
@@ -635,9 +635,9 @@ function panel.limits(target: State): vocabulary.ContentLimits
   }
 end
 
--- Asks a window's client for a content size in whole logical pixels within its size hints, keeping the density, so
--- the size in metres follows the size the client commits. `metres` sets the density from the requested width instead.
--- A fixed panel takes the density of its current width.
+-- Asks a window's client for a content size in whole logical pixels within its size hints and puts the panel at a
+-- density, so its size in metres follows the size the client commits. `metres` sets the density from the requested
+-- width; otherwise the panel keeps the density of its current width.
 function panel.request(target: State, width: number, height: number, metres: number?): ()
   if not finite(width) or not finite(height) then
     error(`panels: a content size is positive and finite, and {width}x{height} is not`, 3)
@@ -655,16 +655,13 @@ function panel.request(target: State, width: number, height: number, metres: num
   local limits = panel.limits(target)
   local wanted = math.clamp(math.round(width), limits.minWidth, limits.maxWidth)
   local high = math.clamp(math.round(height), limits.minHeight, limits.maxHeight)
-  local contentWidth = (panel.contentSize(target))
   if metres then
     -- The density is the one the caller asked for, even where the client's hints change the size.
     target.density = width / metres
-  elseif target.sizeAxis == 'fixed' or target.density == nil then
-    target.density = (contentWidth or wanted) / target.width
+  elseif target.sizeAxis ~= 'density' or target.density == nil then
+    target.density = ((panel.contentSize(target)) or wanted) / target.width
   end
-  if target.sizeAxis == 'fixed' then
-    target.sizeAxis = 'width'
-  end
+  target.sizeAxis = 'density'
   -- The size in metres is computed again from the content at the density, now or once the content has a size.
   target.seenWidth, target.seenHeight = nil, nil
   local request: Request =
@@ -675,8 +672,9 @@ function panel.request(target: State, width: number, height: number, metres: num
   panel.follow(target)
 end
 
--- Follows the content size at the kept density, and settles a request once the client commits its size. A request's
--- width in metres applies exactly when its size arrives, so the state a session restores reads back unchanged.
+-- Publishes the content size, settles a request once the client commits its size, and keeps a panel at a density in
+-- step with its content. A request's width in metres applies exactly when its size arrives, so the state a session
+-- restores reads back unchanged.
 function panel.follow(target: State): ()
   local contentWidth, contentHeight = panel.contentSize(target)
   target.contentWidth, target.contentHeight = contentWidth, contentHeight
@@ -684,19 +682,8 @@ function panel.follow(target: State): ()
   if request and contentWidth == request.width and contentHeight == request.height then
     target.requested, target.resizing = nil, false
   end
-  if target.sizeAxis == 'fixed' or not contentWidth or not contentHeight then
-    return
-  end
   local density = target.density
-  if density == nil then
-    density = if target.sizeAxis == 'width' then contentWidth / target.width else contentHeight / target.height
-    target.density = density
-    target.seenWidth, target.seenHeight = contentWidth, contentHeight
-    if target.sizeAxis == 'width' then
-      target.height = contentHeight / density
-    else
-      target.width = contentWidth / density
-    end
+  if target.sizeAxis ~= 'density' or density == nil or not contentWidth or not contentHeight then
     return
   end
   if contentWidth == target.seenWidth and contentHeight == target.seenHeight then
@@ -794,10 +781,9 @@ function panel.update(target: State)
   local aspect = sourceAspect(target)
   if aspect ~= target.sourceAspect then
     target.sourceAspect = aspect
-    -- Without content, the aspect stands in for the density.
-    if target.density == nil and target.sizeAxis == 'width' then
+    if target.sizeAxis == 'width' then
       target.height = target.width / aspect
-    elseif target.density == nil and target.sizeAxis == 'height' then
+    elseif target.sizeAxis == 'height' then
       target.width = target.height * aspect
     end
   end
