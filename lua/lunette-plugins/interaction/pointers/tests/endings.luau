@@ -2,7 +2,6 @@
 -- a hidden target cancels with the hidden reason and reverts, the end of host input capture cancels the sessions that
 -- the mouse or the keyboard drives, and a coalescing session commits once the interval passes without a step.
 local testing = require '@testing'
-local lunette = require '@lunette'
 local interaction = require '@lunette-contracts/interaction'
 local fixture = require './support/sessions'
 local expect = testing.expect
@@ -82,19 +81,7 @@ test('a hidden target cancels its session with the hidden reason, reverts it, an
 end)
 
 test('the end of host input capture cancels the sessions that the mouse or the keyboard drives', function()
-  local handlers: { (any) -> () } = {}
-  local f = fixture(function()
-    -- The native capture API, which reports each change of host input capture.
-    (lunette :: any).onInputCaptureChanged = function(handler: (any) -> ()): () -> ()
-      handlers[#handlers + 1] = handler
-      return function()
-        local index = table.find(handlers, handler)
-        if index then
-          table.remove(handlers, index)
-        end
-      end
-    end
-  end)
+  local f = fixture()
   local endings, onEnded = recorder()
   local function ended(): string?
     local ending = endings[#endings]
@@ -106,22 +93,21 @@ test('the end of host input capture cancels the sessions that the mouse or the k
     onEnded = onEnded,
   }))
   local controller = assert(f.service:begin(f.owner, { target = f:target(f:surface()), interactor = f:pointer() }))
-  expect.equal(#handlers, 1, 'the provider follows capture changes')
-  handlers[1] { change = 'started', state = 'active' }
+  expect.equal(f.native.subscriptionCount 'onInputCaptureChanged', 1, 'the provider follows capture changes')
+  f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
   expect.truthy(mouse.session.live, 'a start ends nothing')
-  handlers[1] { change = 'ended', state = 'inactive', reason = 'stall' }
+  f.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'stall' }
   expect.falsy(mouse.session.live, 'the end of capture ends the mouse session')
   expect.equal(ended(), 'source', 'with the source reason')
   expect.truthy(controller.session.live, 'a controller session goes on')
   local keyboard =
     assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true, onEnded = onEnded }))
-  handlers[1] { change = 'ended', state = 'inactive', reason = 'toggle' }
+  f.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'toggle' }
   expect.falsy(keyboard.session.live, 'the end of capture ends a session that holds key routing')
   expect.equal(ended(), 'source', 'with the source reason')
   controller:commit()
   f:close()
-  expect.equal(#handlers, 0, 'the subscription ends with the provider');
-  (lunette :: any).onInputCaptureChanged = nil
+  expect.equal(f.native.subscriptionCount 'onInputCaptureChanged', 0, 'the subscription ends with the provider')
 end)
 
 test('a coalescing session commits once the interval passes without a step, or when its target is requested', function()

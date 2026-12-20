@@ -9,7 +9,6 @@ local panelsContract = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local picking = require '@lunette-plugins/interaction/picking'
 local input = require '@self/private/input'
-local capture = require '@self/private/capture'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local nativeFocus = require '@self/private/native-focus'
 local sessions = require '@self/private/sessions'
@@ -147,15 +146,16 @@ local function build(context: plugin.Context, settings: Settings): Service
     grace = settings.trackingGrace,
     coalescing = settings.coalescingInterval,
   }
-  -- Host input capture that ends hands the mouse and the keyboard back to the host desktop, so the sessions they drive
-  -- cancel.
-  context:acquire(context, function(): () -> ()
-    return capture.onEnded(function(): ()
-      if active then
+  -- Host input capture that ends, whatever the reason, hands the mouse and the keyboard back to the host desktop, so the
+  -- sessions they drive cancel. docs/development/native/host-desktop.md#activation-and-release lists the releases.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if active and event.change == 'ended' then
         manipulation.sourceEnded()
       end
-    end)
-  end)
+    end,
+  }
   -- A target holds its surface, and a weak-keyed table marks its values strongly, so a cache weak only in its keys
   -- would keep every surface it ever saw. A target that nothing else holds is rebuilt on the next request.
   local targets: { [Surface]: contracts.Target } = setmetatable({}, { __mode = 'kv' }) :: any

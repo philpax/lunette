@@ -37,16 +37,12 @@ export type Fixture = {
   close: (Fixture) -> (),
 }
 
--- `prepare` runs after the fake native API is installed and before the providers start, so it can add to that API.
-return function(prepare: (() -> ())?): Fixture
+return function(): Fixture
   local native = testing.native()
   local lunette = require '@lunette'
   local seat = lunette.newSeat { name = 'sessions-fixture' }
   lunette.defaultSeat = function(): typeof(seat)
     return seat
-  end
-  if prepare then
-    prepare()
   end
   local session = testing.boot({ 'frame', 'drops', 'focus', 'interaction' }, { native = native })
   local observed = session:observe(interaction.capability)
