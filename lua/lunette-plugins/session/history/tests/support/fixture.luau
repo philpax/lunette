@@ -22,7 +22,7 @@ export type Fixture = {
   observed: testing.Observed<history.Service>,
   values: { [string]: number },
   modes: { [string]: Mode },
-  -- Every handler call, as `check subject` or `apply subject value`.
+  -- Every handler call, as `check subject`, `apply subject value`, or `settle`.
   calls: { string },
   -- Records made by the handler's apply, which the service suppresses.
   nested: { history.Recorded },
@@ -70,8 +70,14 @@ function fixture.refresh(f: Fixture): ()
   f.owner = assert(f.observed.context)
 end
 
--- Registers the producer's handler under its owner, through the service the owner required.
-function fixture.handle(f: Fixture, owner: testing.Context?, service: history.Service?): testing.Effect
+-- Registers the producer's handler under its owner, through the service the owner required. The handler settles only
+-- when given a settle, which runs after the handler logs it.
+function fixture.handle(
+  f: Fixture,
+  owner: testing.Context?,
+  service: history.Service?,
+  settle: (() -> ())?
+): testing.Effect
   local function check(application: history.Application<Values>): history.Readiness
     local subject = application.subject
     table.insert(f.calls, 'check ' .. subject)
@@ -98,7 +104,18 @@ function fixture.handle(f: Fixture, owner: testing.Context?, service: history.Se
       table.insert(f.nested, fixture.set(f, subject, application.to.value))
     end
   end
-  return (service or f.service):handle(owner or f.owner, fixture.KIND, { check = check, apply = apply })
+  local settling: (() -> ())? = nil
+  if settle then
+    settling = function(): ()
+      table.insert(f.calls, 'settle')
+      settle()
+    end
+  end
+  return (service or f.service):handle(
+    owner or f.owner,
+    fixture.KIND,
+    { check = check, apply = apply, settle = settling }
+  )
 end
 
 function fixture.change(f: Fixture, subject: string, value: number): history.Change

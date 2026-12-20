@@ -1,5 +1,6 @@
 -- Serves lunette/history for one activation over a timeline that outlives it: handler registration, validated records,
--- closures, and undo and redo, which check every change of an entry and apply them only when all are ready.
+-- closures, and undo and redo, which settle the producers' pending changes, then check every change of an entry and
+-- apply them only when all are ready.
 
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/history'
@@ -25,6 +26,8 @@ export type Hooks = {
 }
 
 type Registered = {
+  -- The registration sequence, which orders the handlers' settles.
+  order: number,
   owner: contract.Owner,
   kind: contract.Kind<unknown>,
   handler: contract.Handler<unknown>,
@@ -36,7 +39,7 @@ type Prepared = {
 }
 
 local RECORD_FIELDS: { string } = { 'label', 'changes', 'coalesce' }
-local HANDLER_FIELDS: { string } = { 'check', 'apply' }
+local HANDLER_FIELDS: { string } = { 'check', 'apply', 'settle' }
 local EMPTY: Outcome = table.freeze { kind = 'empty' :: 'empty' }
 
 local function refusedOutcome(label: string, reason: string): Outcome
@@ -139,6 +142,10 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
   local changed = listeners.new<<() -> ()>>(context)
   -- An undo or a redo in progress, during which records are suppressed and closures wait for it to finish.
   local busy = false
+  -- The handlers are settling before an undo or a redo picks its entry. Records are not suppressed then, because the
+  -- settle commits the producer's pending changes, but another undo or redo waits for the one in progress.
+  local settling = false
+  local sequence = 0
   local closures: { string } = {}
 
   timeline.bound(state, hooks.limits.capacity)
@@ -219,6 +226,26 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
     end
   end
 
+  -- Lets every handler that settles commit its pending changes, in registration order. A settle that ends another
+  -- handler's owner or registration keeps that handler from settling.
+  local function settle(): ()
+    local pending: { Registered } = {}
+    for _, registered in handlers do
+      if registered.handler.settle ~= nil and live(registered) then
+        table.insert(pending, registered)
+      end
+    end
+    table.sort(pending, function(first: Registered, second: Registered): boolean
+      return first.order < second.order
+    end)
+    for _, registered in pending do
+      local run = registered.handler.settle
+      if run ~= nil and handlers[registered.kind.name] == registered and live(registered) then
+        protected.call('history: settle of a ' .. registered.kind.name .. ' handler', run)
+      end
+    end
+  end
+
   -- Checks every change of the next entry and applies them when all are ready. A closed subject's changes are dropped
   -- and the next entry is tried; a refusal stops at the entry.
   local function attempt(direction: Direction): (Outcome, boolean)
@@ -268,9 +295,18 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
     if not context:active() then
       return EMPTY
     end
-    if busy then
+    if busy or settling then
       local upcoming = timeline.next(state, direction)
       return refusedOutcome(if upcoming then upcoming.label else '', 'another undo or redo is applying')
+    end
+    settling = true
+    local settled, problem = pcall(settle)
+    settling = false
+    if not settled then
+      error(problem, 0)
+    end
+    if not context:active() then
+      return EMPTY
     end
     busy = true
     local ok, outcome, moved = pcall(attempt, direction)
@@ -346,11 +382,16 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
       if type(handler.check) ~= 'function' or type(handler.apply) ~= 'function' then
         error('history: a handler has check and apply functions', 2)
       end
+      if handler.settle ~= nil and type(handler.settle) ~= 'function' then
+        error('history: a handler settle is a function, not a ' .. type(handler.settle), 2)
+      end
       local current = handlers[declared.name]
       if current and live(current) then
         error('history: ' .. plugin.ownerLabel(current.owner) .. ' already handles ' .. declared.name, 2)
       end
+      sequence += 1
       local registered: Registered = {
+        order = sequence,
         owner = owner,
         kind = declared,
         handler = (handler :: any) :: contract.Handler<unknown>,

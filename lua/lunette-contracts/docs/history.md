@@ -22,12 +22,14 @@ A plugin declares a kind with a typed declaration that holds a name, a version, 
 
 The service validates an entry's values against the kind's schema when the entry is recorded and again before the entry is applied. It refuses a record whose values are not plain data or do not match the schema, and it refuses to apply an entry whose values no longer match.
 
-The owner of a kind registers one handler for it. The handler has two operations:
+The owner of a kind registers one handler for it. The handler has two operations and an optional hook:
 
 - Check reports whether an entry can be applied now. It answers ready, a refusal with a reason, such as the subject being hidden or locked, or the subject's values having changed since the entry was recorded, or that the subject has closed. A closed answer is a closure report, as [Closed subjects](#closed-subjects) describes, and the undo or the redo continues with the next entry.
 - Apply applies the entry's before or after values through the producer's normal path. A manipulation entry applies as a session that commits at once.
 
-The service calls each handler operation under a protected call. An error in check or apply becomes a refusal with the error as its reason, and the service reports the error.
+- Settle lets the producer commit pending changes before an undo or a redo picks its entry, such as a live manipulation session that is still coalescing. The service calls the settle of every registered handler once per request, in registration order, before it chooses the entry, so the history records the pending changes first. A record made while settling is recorded as any other record is, so it discards the entries after the position, and a redo that follows finds nothing to redo. A handler whose owner has ended does not settle.
+
+The service calls each handler operation under a protected call. An error in check or apply becomes a refusal with the error as its reason, and the service reports the error. An error in settle is reported, and the undo or the redo proceeds. An undo or a redo requested while the handlers settle is refused, as one requested while an entry applies is.
 
 When the owner of a handler ends, the kind becomes unavailable. The service keeps the kind's entries and refuses them, with a reason, until an owner registers a handler for the kind again, as the producer does when the plugin manager starts it again.
 

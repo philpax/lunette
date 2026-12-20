@@ -67,11 +67,16 @@ export type Application<V> = {
 -- A check's answer. A closed subject has closed or been destroyed, which drops its entries as `close` does.
 export type Readiness = { read kind: 'ready' } | { read kind: 'refused', read reason: string } | { read kind: 'closed' }
 
--- Both operations run under a protected call, and an error in either becomes a refusal with the error as its reason.
+-- Check and apply run under a protected call, and an error in either becomes a refusal with the error as its reason.
 export type Handler<V> = {
   read check: (Application<V>) -> Readiness,
   -- Applies `to` through the producer's normal path.
   read apply: (Application<V>) -> (),
+  -- Runs before every undo and redo picks its entry, so the producer commits pending changes, such as a coalescing
+  -- session, and the history records them first. The records that it makes are recorded normally, so they discard the
+  -- entries after the position as any new record does. It runs under a protected call, and an error is reported and
+  -- does not stop the undo or the redo.
+  read settle: (() -> ())?,
 }
 
 -- An empty history has no entry in the direction asked for.
@@ -128,7 +133,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-history.capability = plugin.capability<<Service>> { name = 'lunette/history', version = 1 }
+history.capability = plugin.capability<<Service>> { name = 'lunette/history', version = 2 }
 
 local READY: Readiness = table.freeze { kind = 'ready' :: 'ready' }
 local CLOSED: Readiness = table.freeze { kind = 'closed' :: 'closed' }
