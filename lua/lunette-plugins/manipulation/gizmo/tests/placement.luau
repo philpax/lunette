@@ -1,7 +1,7 @@
 -- Covers where the gizmo shows and what it takes: its handles draw on the selected panel and take a press where they
--- overlap its content while the content takes presses elsewhere, frame axes move a turned panel along the workspace
--- frame's axes, a curved panel's gizmo stands on the chord in front of its centre, and a hidden gizmo or a
--- transform-locked panel shows none.
+-- overlap its content while the content takes presses elsewhere, the adjust binding over a handle acts on its panel,
+-- frame axes move a turned panel along the workspace frame's axes, a curved panel's gizmo stands on the chord in front
+-- of its centre, and a hidden gizmo or a transform-locked panel shows none.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local geometry = require '@lunette-plugins/manipulation/gizmo-geometry'
@@ -67,6 +67,25 @@ test('a handle takes a press where it overlaps the content, and the content take
   expect.falsy(pointer.session, 'and the press starts no drag')
   expect.equal(presses(env), 1, 'but reaches the content')
   env:point(pointer, content, false)
+  env:close()
+end)
+
+test('the adjust binding over a handle acts on the panel that the gizmo stands on', function()
+  local env = fixture.new { entries = { 'bindings' } }
+  local panel = env:window(1)
+  env:select(panel)
+  local mouse = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  env:point(mouse, fixture.middle(env:placement(panel), handle('move', 2)), false)
+  local hovered = env.service:hoveredBy 'mouse'
+  expect.truthy(hovered ~= nil and hovered ~= panel :: any, 'the cursor hovers a handle')
+  env.native.events.held.lgui = true
+  env.native.events.held.a = true
+  lovr.keypressed('lgui', 0, false)
+  lovr.keypressed('a', 0, false)
+  env.native.events.held.lgui = nil
+  env.native.events.held.a = nil
+  env.session:update(0.016)
+  expect.equal(#env.selection:targets(), 0, 'Super+A over the handle clears the selection of its panel')
   env:close()
 end)
 

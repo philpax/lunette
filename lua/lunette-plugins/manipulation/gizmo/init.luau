@@ -28,11 +28,13 @@ export type Config = config.Config
 export type Settings = config.Settings
 
 -- The surface that offers a gizmo's handles for pointing. A hit's x is the handle's index in the geometry's handle
--- list. Its fields are its own, so retiring it marks it dead.
+-- list. It directs its grab to its target's surface, so a binding that acts on the panel under the cursor, such as the
+-- adjust binding, acts on that panel over a handle. Its fields are its own, so retiring it marks it dead.
 type GizmoSurface = {
   kind: nil,
   dead: boolean,
   grabbable: boolean,
+  grabTarget: (Surface) -> Surface?,
   raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   triggerDrags: (Surface, number, number) -> boolean,
   onPointer: (Surface, interaction.PointerEvent) -> (),
@@ -176,6 +178,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       kind = nil,
       dead = false,
       grabbable = false,
+      grabTarget = function(_self: Surface): Surface?
+        return target.surface
+      end,
       -- A hidden gizmo takes no hit. Elsewhere the ray reaches the content behind it.
       raycast = function(
         _self: Surface,
