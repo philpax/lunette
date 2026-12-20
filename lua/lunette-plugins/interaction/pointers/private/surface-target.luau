@@ -3,6 +3,7 @@
 -- `setContentSize` requests at the kept size of one content unit. A window panel's state reports the size its client
 -- commits, never the size requested of it.
 local contracts = require '@lunette-contracts/interaction'
+local vocabulary = require '@lunette-contracts/vocabulary'
 
 local surfaceTarget = {}
 
@@ -11,10 +12,6 @@ type Target = contracts.Target
 type TargetState = contracts.TargetState
 type ContentSize = contracts.ContentSize
 
-local function finite(value: unknown): boolean
-  return type(value) == 'number' and value == value and math.abs(value) ~= math.huge
-end
-
 -- A surface scales while it has a width and a way to set it, which can change during its life.
 local function scalable(surface: Surface): boolean
   return surface.setSize ~= nil and surface.width ~= nil
@@ -22,7 +19,7 @@ end
 
 local function contentOf(surface: Surface): ContentSize?
   local width, height = surface.contentWidth, surface.contentHeight
-  if finite(width) and finite(height) and (width :: number) > 0 and (height :: number) > 0 then
+  if vocabulary.positiveSize(width) and vocabulary.positiveSize(height) then
     return table.freeze { width = width :: number, height = height :: number }
   end
   return nil
@@ -40,7 +37,7 @@ local function limited(surface: Surface, size: ContentSize): ContentSize
     error('interaction: the surface cannot be resized, because its content size is fixed', 0)
   end
   local width, height = size.width, size.height
-  if not finite(width) or not finite(height) or width <= 0 or height <= 0 then
+  if not vocabulary.positiveSize(width) or not vocabulary.positiveSize(height) then
     error(`interaction: a proposed content size is positive and finite, not {width}x{height}`, 0)
   end
   local limits = surface.contentLimits
@@ -81,7 +78,7 @@ function surfaceTarget.new(surface: Surface): Target?
       local pose = state.pose
       if pose ~= nil then
         for _, element in { pose:unpack(true) } do
-          if not finite(element) then
+          if element ~= element or math.abs(element) == math.huge then
             error('interaction: a proposed pose has finite elements', 0)
           end
         end
@@ -91,7 +88,7 @@ function surfaceTarget.new(surface: Surface): Target?
         if not scalable(surface) then
           error('interaction: the surface cannot be scaled', 0)
         end
-        if not finite(scale) or scale <= 0 then
+        if not vocabulary.positiveSize(scale) then
           error('interaction: a proposed scale is a positive finite width, not ' .. tostring(scale), 0)
         end
       end

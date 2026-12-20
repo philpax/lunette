@@ -45,10 +45,6 @@ local function bend(curve: number, axis: number): (number, number)
   return curve, curved.normalizeAxis(axis)
 end
 
-local function finite(value: number): boolean
-  return type(value) == 'number' and value > 0 and value < math.huge
-end
-
 -- The layout sizes that a resize can request: down to a size that still holds a line of text, and without an upper
 -- bound, because the layout scrolls or wraps what it cannot show.
 local CONTENT_LIMITS: vocabulary.ContentLimits = table.freeze {
@@ -300,7 +296,12 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     setContentSize = if record.presentation == 'attach'
       then nil
       else function(_self: vocabulary.Surface, width: number, height: number, metres: number?): ()
-        if record.dead or not finite(width) or not finite(height) or (metres ~= nil and not finite(metres)) then
+        if
+          record.dead
+          or not vocabulary.positiveSize(width)
+          or not vocabulary.positiveSize(height)
+          or (metres ~= nil and not vocabulary.positiveSize(metres))
+        then
           return
         end
         record.sizing = 'fixed'

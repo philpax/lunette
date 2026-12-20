@@ -168,6 +168,12 @@ export type ContentLimits = {
   read whole: boolean,
 }
 
+-- Whether a value is a size that a surface can take: a width or a height in metres or in content units, which is a
+-- positive finite number.
+function vocabulary.positiveSize(value: unknown): boolean
+  return type(value) == 'number' and value > 0 and value < math.huge
+end
+
 -- A target's state, or a proposal for it, in which an absent component stays as it is. The pose is the target's pose
 -- in the workspace frame, as its owner places it, and the scale is its width in metres, so a uniform scale keeps the
 -- aspect ratio. The content size is its surface's content size: a scale keeps it, and a resize changes it and keeps
