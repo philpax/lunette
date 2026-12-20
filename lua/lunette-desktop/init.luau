@@ -20,6 +20,7 @@ local accessibilityProvider = require '@lunette-plugins/ui/accessibility'
 local accessibilitySettings = require '@lunette-plugins/ui/accessibility-settings'
 local menu = require '@lunette-plugins/menu/action-registry'
 local history = require '@lunette-plugins/session/history'
+local selection = require '@lunette-plugins/manipulation/selection'
 local tags = require '@lunette-plugins/workspace/tags'
 local rules = require '@lunette-plugins/window/rule-resolver'
 local placement = require '@lunette-plugins/window/placement'
@@ -88,6 +89,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'accessibility', definition = accessibilityProvider.definition },
   { id = 'menu', definition = menu.definition },
   { id = 'history', definition = history.definition },
+  { id = 'selection', definition = selection.definition },
   { id = 'tags', definition = tags.definition },
   { id = 'rules', definition = rules.definition },
   { id = 'placement', definition = placement.definition },

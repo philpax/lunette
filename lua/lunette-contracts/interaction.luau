@@ -168,6 +168,9 @@ export type Service = {
   read isNear: (Service, Hand) -> boolean,
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
+  -- The surface that a live pointer of the kind hovers, the earliest made such pointer first, or nil. A key binding
+  -- that acts on the panel under the mouse cursor reads the mouse's.
+  read hoveredBy: (Service, InteractorKind) -> Surface?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
@@ -187,7 +190,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 10 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 11 }
 
 interaction.capability = capability
 

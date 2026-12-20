@@ -56,6 +56,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/snapping.suspend'] = { 'Hold Alt during a mouse drag', 'None', 'None' },
   ['history.redo'] = { 'Super+Shift+Z', 'None', 'None' },
   ['history.undo'] = { 'Super+Z', 'None', 'None' },
+  ['selection.adjust'] = { 'Super+A over a panel', 'None', 'None' },
   ['laser.precision'] = { 'None', "Hold either hand's lower face button", 'None' },
   ['laser.press'] = { 'None', 'Trigger on content', 'Pinch on content' },
   ['laser.scroll'] = { 'None', 'Thumbstick on content', 'Pinch drag on toolkit content that scrolls by dragging' },

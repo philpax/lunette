@@ -787,6 +787,19 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return false
     end,
+    hoveredBy = function(_self: Service, kind: contracts.InteractorKind): Surface?
+      if not KINDS[kind] then
+        error('interaction: hoveredBy takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
+      end
+      for _, pointer in ipairs(pointers) do
+        local state = states[pointer]
+        local surface = if state and not state.dead and state.kind == kind then state.hovered else nil
+        if surface and not surface.dead then
+          return surface
+        end
+      end
+      return nil
+    end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
       for _, pointer in ipairs(pointers) do
