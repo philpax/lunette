@@ -36,7 +36,8 @@ mod worker;
 
 #[cfg(target_os = "linux")]
 pub use crate::input_capture::linux::{
-    EvdevConfig, EvdevSource, EvdevUnavailable, PortalSource, PortalUnavailable, portal,
+    DbusInhibitor, EvdevConfig, EvdevSource, EvdevUnavailable, HostSessionWatcher, PortalSource,
+    PortalUnavailable, SessionConfig, SessionWatchError, portal,
 };
 #[cfg(windows)]
 pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, WindowsUnavailable};
