@@ -157,8 +157,11 @@ enum ReaderFailure {
 impl fmt::Display for ReaderFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Wait(error) => write!(f, "could not wait for input devices: {error}"),
-            Self::Panicked => f.write_str("the evdev reading thread panicked"),
+            Self::Wait(error) => write!(
+                f,
+                "evdev input capture: could not wait for input devices: {error}"
+            ),
+            Self::Panicked => f.write_str("evdev input capture: the reading thread panicked"),
         }
     }
 }

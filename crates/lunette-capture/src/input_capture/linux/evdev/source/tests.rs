@@ -341,7 +341,8 @@ fn a_failed_wait_ends_capture_and_refuses_later_grabs() {
     assert!(
         detail
             .as_deref()
-            .is_some_and(|detail| detail.starts_with("could not wait for input devices: ")),
+            .is_some_and(|detail| detail
+                .starts_with("evdev input capture: could not wait for input devices: ")),
         "{detail:?}"
     );
     assert!(!keyboard.grabbed());

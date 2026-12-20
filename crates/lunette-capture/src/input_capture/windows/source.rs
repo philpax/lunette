@@ -257,13 +257,13 @@ impl fmt::Display for HookFailure {
         match self {
             Self::Reinstall { device, error } => write!(
                 f,
-                "Windows refused to install the {} hook again: {error}",
+                "windows input capture: Windows refused to install the {} hook again: {error}",
                 device.hook_name()
             ),
             Self::Messages(error) => {
                 write!(
                     f,
-                    "the Windows hook thread could not read its messages: {error}"
+                    "windows input capture: the hook thread could not read its messages: {error}"
                 )
             }
         }
