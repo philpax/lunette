@@ -19,8 +19,19 @@ PLUGIN = ROOT / "dev" / "plugins" / "bindings-reference"
 SHIPPED_CONF = ROOT / "etc" / "xdg" / "lunette" / "conf.luau"
 # The identity that the plugin's conf.luau sets, and the directory of its save directory that the plugin writes.
 OUTPUT = Path("LOVR") / "lunette-bindings-reference" / "bindings-reference"
-# A run boots in about a second. The bound applies only to a run that never quits.
-TIMEOUT = 120
+# A run boots in about a second, and the run fails itself when its generator has not written the reference within
+# the deadline in dev/plugins/bindings-reference/private/deadline.luau. This bound applies only to a run that stalls
+# inside a frame, so it exceeds that deadline.
+TIMEOUT = 60
+# The variables the run inherits. The run needs no others, and leaving them out keeps the reference independent of the
+# caller's keyboard layout, locale, configuration directories, control socket, display, and home directory. PATH and
+# LD_LIBRARY_PATH locate programs and shared libraries as they do for the caller; the nix development shell provides
+# its runtime libraries through LD_LIBRARY_PATH.
+INHERITED = ("PATH", "LD_LIBRARY_PATH")
+# A stalled run logs an error from each frame's update until its deadline, so a failure quotes the start of its stderr,
+# where activation reports a plugin that failed, and the end, where the run reports why it quit.
+EXCERPT_HEAD = 40
+EXCERPT_TAIL = 10
 
 
 def main(argv):
@@ -37,9 +48,11 @@ def main(argv):
             print(f"bindings reference: {error}", file=sys.stderr)
             return 1
         if arguments.mode == "write":
-            if arguments.reference.exists():
-                shutil.rmtree(arguments.reference)
-            shutil.copytree(generated, arguments.reference)
+            try:
+                replace_tree(generated, arguments.reference)
+            except OSError as error:
+                print(f"bindings reference: {arguments.reference} could not be replaced: {error}", file=sys.stderr)
+                return 1
             return 0
         difference = first_difference(read_tree(arguments.reference), read_tree(generated))
         if difference:
@@ -64,11 +77,7 @@ def run(lunette, temporary):
     # lunette verifies the mode that the XDG specification requires of the runtime directory.
     runtime.chmod(0o700)
 
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in ("HOME", "DISPLAY", "WAYLAND_DISPLAY", "LUNETTE_CONFIG_PATH")
-    }
+    environment = {key: os.environ[key] for key in INHERITED if key in os.environ}
     environment.update(
         XDG_DATA_HOME=str(data),
         XDG_RUNTIME_DIR=str(runtime),
@@ -78,17 +87,71 @@ def run(lunette, temporary):
     )
     command = [str(lunette), "--config-path", str(configuration)]
     try:
-        completed = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=TIMEOUT)
+        completed = subprocess.run(
+            command,
+            env=environment,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=TIMEOUT,
+        )
     except subprocess.TimeoutExpired as error:
-        raise RunError(f"the run did not quit within {TIMEOUT} seconds; stderr was:\n{error.stderr or ''}") from error
+        stderr = excerpt(decode(error.stderr))
+        raise RunError(f"the run did not quit within {TIMEOUT} seconds; stderr was:\n{stderr}") from error
     except OSError as error:
         raise RunError(f"{lunette} could not be run: {error}") from error
     if completed.returncode != 0:
-        raise RunError(f"the run exited {completed.returncode}; stderr was:\n{completed.stderr}")
+        raise RunError(f"the run exited {completed.returncode}; stderr was:\n{excerpt(completed.stderr)}")
     output = data / OUTPUT
     if not (output / "README.md").is_file():
-        raise RunError(f"the run exited 0 but wrote no index to {OUTPUT}; stderr was:\n{completed.stderr}")
+        raise RunError(f"the run exited 0 but wrote no index to {OUTPUT}; stderr was:\n{excerpt(completed.stderr)}")
     return output
+
+
+def decode(output):
+    """Answers captured output as text. A timeout carries bytes on POSIX even when the run decodes its output."""
+    if output is None:
+        return ""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output
+
+
+def excerpt(text):
+    """Answers the text, or its first and last lines around a line counting the lines it leaves out."""
+    lines = text.splitlines(keepends=True)
+    if len(lines) <= EXCERPT_HEAD + EXCERPT_TAIL:
+        return text
+    omitted = len(lines) - EXCERPT_HEAD - EXCERPT_TAIL
+    marker = f"[{omitted} {'line' if omitted == 1 else 'lines'} omitted]\n"
+    return "".join([*lines[:EXCERPT_HEAD], marker, *lines[-EXCERPT_TAIL:]])
+
+
+def replace_tree(source, destination):
+    """Replaces the destination with a copy of the source directory.
+
+    The copy goes to a temporary directory beside the destination, on the same file system, and is renamed into place
+    only once it is complete, so a failed copy leaves the old tree in place. The old tree is renamed aside before the
+    new one replaces it and removed afterwards, and it is renamed back if the replacement fails.
+    """
+    staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}-", dir=destination.parent))
+    try:
+        copy = staging / "copy"
+        shutil.copytree(source, copy)
+        if destination.exists() or destination.is_symlink():
+            retired = staging / "retired"
+            destination.rename(retired)
+            try:
+                copy.rename(destination)
+            except OSError:
+                retired.rename(destination)
+                raise
+        else:
+            copy.rename(destination)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    shutil.rmtree(staging)
 
 
 def read_tree(directory):
