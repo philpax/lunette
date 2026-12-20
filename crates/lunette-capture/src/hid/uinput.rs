@@ -31,13 +31,15 @@ use crate::hid::{
     HidProvider,
     evdev::{
         ABS_X, ABS_Y, BitRequest, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_HWHEEL_HI_RES,
-        REL_WHEEL_HI_RES, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY,
-        UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
+        REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
+        UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
         WHEEL_HI_RES_PER_DETENT,
     },
     identity::{BUS_USB, Product, VENDOR},
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
+    pointer::{
+        DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
+    },
     selection::{ProviderError, ProviderKind},
 };
 
@@ -48,6 +50,13 @@ const DEVICE: &str = "/dev/uinput";
 pub struct UinputProvider {
     keyboard: UinputDevice,
     mouse: UinputDevice,
+    /// The relative pointer for mirror passthrough, separate from the absolute
+    /// `mouse` because a device reporting absolute axes has its relative
+    /// motion ignored by libinput. `Err` names why it could not be created;
+    /// the absolute devices work without it.
+    relative: Result<UinputDevice, String>,
+    /// The fractions of a device unit relative motion has not yet sent.
+    relative_residue: RelativeMotion,
     pending: PendingPointer,
     modifiers: KeyModifiers,
     desktop_origin: DesktopPoint,
@@ -102,11 +111,31 @@ impl UinputProvider {
             Ok(vec![absolute_axis(ABS_X), absolute_axis(ABS_Y)])
         })?;
 
+        // udev tags a device as a mouse only when it reports buttons beside
+        // its relative axes, and libinput ignores an untagged device, so the
+        // device declares the buttons it never sends.
+        let relative = UinputDevice::create(Path::new(DEVICE), Product::RelativeMouse, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            device.set_bit(UI_SET_RELBIT, "relative axis", c_int::from(REL_X))?;
+            device.set_bit(UI_SET_RELBIT, "relative axis", c_int::from(REL_Y))?;
+            for button in PointerButton::ALL {
+                device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
+            }
+            Ok(Vec::new())
+        })
+        .map_err(|error| {
+            warn!(%error, "the relative uinput pointer could not be created, so mirror passthrough is unavailable");
+            format!("the relative uinput pointer could not be created: {error}")
+        });
+
         debug!(device = DEVICE, "created uinput keyboard and mouse devices",);
 
         Ok(Self {
             keyboard,
             mouse,
+            relative,
+            relative_residue: RelativeMotion::ZERO,
             pending: PendingPointer::new(),
             modifiers: KeyModifiers::NONE,
             desktop_origin: DesktopPoint::ORIGIN,
@@ -152,6 +181,17 @@ impl HidProvider for UinputProvider {
         self.pending.move_to(position);
     }
 
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.pending.move_by(delta);
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        match &self.relative {
+            Ok(_) => RelativeSupport::Available,
+            Err(reason) => RelativeSupport::Unavailable(reason.clone()),
+        }
+    }
+
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.pending.press(button, down);
     }
@@ -192,6 +232,19 @@ impl HidProvider for UinputProvider {
     fn commit(&mut self) -> Result<(), ProviderError> {
         let batch = self.pending.take();
 
+        if let Some(delta) = batch.relative
+            && let Ok(device) = &mut self.relative
+        {
+            let (dx, dy) = whole_units(&mut self.relative_residue, delta);
+            if dx != 0 || dy != 0 {
+                device.emit(&[
+                    event(EV_REL, REL_X, dx),
+                    event(EV_REL, REL_Y, dy),
+                    event(EV_SYN, SYN_REPORT, 0),
+                ])?;
+            }
+        }
+
         if let Some(position) = batch.position
             && let Some((x, y)) = self.normalise(position)
         {
@@ -220,6 +273,25 @@ impl HidProvider for UinputProvider {
 
         Ok(())
     }
+}
+
+/// Splits motion plus the residue left by earlier frames into whole device
+/// units, keeping the fraction for the next frame so slow motion still moves.
+fn whole_units(residue: &mut RelativeMotion, delta: RelativeMotion) -> (i32, i32) {
+    let dx = residue.dx + delta.dx;
+    let dy = residue.dy + delta.dy;
+    let whole = |value: f64| {
+        value
+            .trunc()
+            .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+    };
+    let (whole_x, whole_y) = (whole(dx), whole(dy));
+    *residue = RelativeMotion {
+        dx: dx - whole_x,
+        dy: dy - whole_y,
+    };
+    // The clamp above keeps both in range.
+    (whole_x as i32, whole_y as i32)
 }
 
 /// Checks and access guidance for when the uinput provider cannot be created.
@@ -488,5 +560,30 @@ mod tests {
 
         assert_eq!(rendered(&field).len(), libc::UINPUT_MAX_NAME_SIZE - 1);
         assert_eq!(field[libc::UINPUT_MAX_NAME_SIZE - 1], 0);
+    }
+
+    #[test]
+    fn fractions_of_relative_motion_carry_into_later_frames() {
+        let mut residue = RelativeMotion::ZERO;
+        let quarter = RelativeMotion {
+            dx: 0.25,
+            dy: -0.75,
+        };
+
+        assert_eq!(whole_units(&mut residue, quarter), (0, 0));
+        assert_eq!(whole_units(&mut residue, quarter), (0, -1));
+        assert_eq!(whole_units(&mut residue, quarter), (0, -1));
+        assert_eq!(whole_units(&mut residue, quarter), (1, -1));
+        assert_eq!(residue, RelativeMotion::ZERO);
+    }
+
+    #[test]
+    fn whole_relative_motion_passes_through_and_keeps_its_sign() {
+        let mut residue = RelativeMotion::ZERO;
+
+        assert_eq!(
+            whole_units(&mut residue, RelativeMotion { dx: -7.0, dy: 12.0 }),
+            (-7, 12)
+        );
     }
 }

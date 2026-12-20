@@ -10,7 +10,7 @@ use std::{cell::RefCell, io, rc::Rc};
 use crate::hid::{
     HidProvider,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
+    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
     selection::{ProviderError, ProviderKind},
 };
 
@@ -22,6 +22,7 @@ use crate::hid::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum HidEvent {
     MouseMove(DesktopPoint),
+    MoveBy(RelativeMotion),
     Button {
         button: PointerButton,
         down: bool,
@@ -162,6 +163,14 @@ impl HidProvider for RecordingProvider {
 
     fn mouse_move(&mut self, position: DesktopPoint) {
         self.recording.push(HidEvent::MouseMove(position));
+    }
+
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.recording.push(HidEvent::MoveBy(delta));
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
     }
 
     fn send_button(&mut self, button: PointerButton, down: bool) {

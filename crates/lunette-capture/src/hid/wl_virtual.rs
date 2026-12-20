@@ -4,7 +4,8 @@
 //!
 //! This provider needs no device permission or kernel module. Its absolute pointer
 //! requests include the desktop extent, so a monitor-layout change does not
-//! require recreating the device.
+//! require recreating the device. The virtual pointer also takes relative
+//! motion, which mirror passthrough sends.
 //!
 //! Both protocols are wlroots extensions. KWin and mutter do not implement them,
 //! so uinput remains the portable provider.
@@ -55,7 +56,9 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 use crate::hid::{
     HidProvider,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
+    pointer::{
+        DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
+    },
     selection::{ProviderError, ProviderKind},
 };
 
@@ -196,6 +199,14 @@ impl HidProvider for WlVirtualProvider {
         ProviderKind::WlVirtual
     }
 
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.pending.move_by(delta);
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
+    }
+
     fn mouse_move(&mut self, position: DesktopPoint) {
         self.pending.move_to(position);
     }
@@ -251,6 +262,12 @@ impl HidProvider for WlVirtualProvider {
 
     fn commit(&mut self) -> Result<(), ProviderError> {
         let batch = self.pending.take();
+
+        if let Some(delta) = batch.relative {
+            let time = self.now();
+            self.pointer.motion(time, delta.dx, delta.dy);
+            self.pointer.frame();
+        }
 
         if let Some(position) = batch.position
             && let Some(extent) = self.desktop_extent

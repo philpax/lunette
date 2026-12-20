@@ -24,7 +24,10 @@ pub mod wl_virtual;
 pub use crate::hid::{
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, WheelDelta},
+    pointer::{
+        DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, RelativeMotion, RelativeSupport,
+        WheelDelta,
+    },
 };
 
 #[cfg(target_os = "linux")]

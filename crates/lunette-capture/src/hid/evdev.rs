@@ -51,6 +51,11 @@ pub const SYN_REPORT: u16 = 0x00;
 pub const ABS_X: u16 = 0x00;
 pub const ABS_Y: u16 = 0x01;
 
+/// `REL_X`, relative motion rightward.
+pub const REL_X: u16 = 0x00;
+/// `REL_Y`, relative motion downward.
+pub const REL_Y: u16 = 0x01;
+
 /// `REL_WHEEL_HI_RES`, in 120ths of a detent.
 ///
 /// The device declares the high-resolution axes, not `REL_WHEEL`. A host
