@@ -91,6 +91,21 @@ test('movement keys move the head with no modifier held other than the speed mod
   assert(fixture.session):close()
 end)
 
+test('captured movement keys move the head as the desktop window keys do', function()
+  local fixture = boot()
+  local native = fixture.native
+  lovr.simulate(0.016)
+  local start = position(fixture)
+  native.captureKey('w', 'press')
+  lovr.simulate(0.5)
+  expect.near(start.z - position(fixture).z, 1.5, 1e-5, 'a captured w moves forward at the speed')
+  native.captureKey('w', 'release')
+  local stopped = position(fixture)
+  lovr.simulate(0.5)
+  expect.near(stopped.z - position(fixture).z, 0, 1e-6, 'its captured release stops the head')
+  assert(fixture.session):close()
+end)
+
 test('movement keys move the head while nothing has keyboard focus', function()
   local fixture = boot()
   local events = fixture.native.events

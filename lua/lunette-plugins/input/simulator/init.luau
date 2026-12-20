@@ -99,9 +99,17 @@ local function simulatorView(): head.View?
 end
 
 -- The movement and speed keys held now, each while its binding applies. Another modifier held, such as Alt or Super,
--- stops movement, so a chord with it never moves the head.
-local function keys(bound: registrations.Set): head.Keys
-  local down = lovr.system.isKeyDown
+-- stops movement, so a chord with it never moves the head. The frame's key state answers for the desktop window and
+-- host input capture alike, so captured keys move the head too.
+local function keys(bound: registrations.Set, frameService: frame.Service): head.Keys
+  local function down(...: KeyCode): boolean
+    for index = 1, select('#', ...) do
+      if frameService:isKeyDown((select(index, ...))) then
+        return true
+      end
+    end
+    return false
+  end
   local free = not down('lalt', 'ralt', 'lgui', 'rgui')
   local moving = free and bound:applies('move', 'keyboardMouse')
   local rising = free and bound:applies('rise', 'keyboardMouse')
@@ -180,7 +188,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         shownYaw, shownPitch = current.yaw, current.pitch
       end
       if looking or focusService:focused() == nil then
-        current = head.move(current, keys(bound), settings, dt)
+        current = head.move(current, keys(bound, frameService), settings, dt)
       end
       target = current
       shownYaw = head.follow(shownYaw, current.yaw, settings.smoothing, dt)
