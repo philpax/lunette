@@ -225,4 +225,25 @@ test('quit runs its handlers, then stops the runtime', function()
   env.session:close()
 end)
 
+test('a runtime origin change runs the recenter handlers in registration order until their owner ends', function()
+  local env = start()
+  local trace: { string } = {}
+  local record = recorder(trace)
+  local first = consumer(env, 'frame-recenter-first', function(context: plugin.Context, service: frameContract.Service)
+    service:onRecenter(context, { run = record 'first' })
+  end)
+  consumer(env, 'frame-recenter-second', function(context: plugin.Context, service: frameContract.Service)
+    service:onRecenter(context, { run = record 'second' })
+  end)
+  local callback = lovr.recenter
+  assert(callback, 'the frame installs lovr.recenter')
+  callback()
+  expect.equal(table.concat(trace, ' '), 'first second', 'every handler runs, in registration order')
+  table.clear(trace)
+  first:disable()
+  callback()
+  expect.equal(table.concat(trace, ' '), 'second', 'a handler ends with its owner')
+  env.session:close()
+end)
+
 return test

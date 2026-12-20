@@ -22,6 +22,7 @@ type Dispatcher = {
   -- Answers whether any handler took the simulation.
   simulate: (number) -> boolean,
   quit: () -> (),
+  recenter: () -> (),
 }
 
 type Entry<T> = {
@@ -132,6 +133,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local mice: { Entry<(contract.HostMouseEvent) -> ()> } = {}
   local simulations: { Entry<(number) -> ()> } = {}
   local quits: { Entry<() -> ()> } = {}
+  local recenters: { Entry<() -> ()> } = {}
 
   local function register<T>(
     list: { Entry<T> },
@@ -279,6 +281,12 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         return nil
       end)
     end,
+    recenter = function(): ()
+      dispatch('lovr.recenter', recenters, function(run: () -> ()): boolean?
+        run()
+        return nil
+      end)
+    end,
   }
 
   local function describe<T>(
@@ -310,6 +318,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       describe(result, 'frame.onMouse', mice, {}, 'mouse')
       describe(result, 'frame.onSimulate', simulations, {}, 'simulate')
       describe(result, 'frame.onQuit', quits, {})
+      describe(result, 'frame.onRecenter', recenters, {}, 'recenter')
       return inspection.snapshot(result, { active = context:active() })
     end,
     blockText = function(_self: contract.Service, id: number): boolean
@@ -357,6 +366,14 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     onQuit = function(_self: contract.Service, owner: contract.Owner, handler: contract.QuitHandler): plugin.Effect
       local rank, order = validate('onQuit', handler, UNPHASED)
       return (register(quits, owner, rank, order, handler.run))
+    end,
+    onRecenter = function(
+      _self: contract.Service,
+      owner: contract.Owner,
+      handler: contract.RecenterHandler
+    ): plugin.Effect
+      local rank, order = validate('onRecenter', handler, UNPHASED)
+      return (register(recenters, owner, rank, order, handler.run))
     end,
   }
   return service, dispatcher
@@ -483,6 +500,13 @@ function frame.install(hooks: Hooks): ()
     end
     if fallback then
       fallback(dt)
+    end
+  end
+
+  function lovr.recenter()
+    local current = bound
+    if current then
+      current.recenter()
     end
   end
 

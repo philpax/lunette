@@ -100,6 +100,12 @@ export type QuitHandler = {
   read run: () -> (),
 }
 
+-- Recenter handlers run in registration order from `lovr.recenter`, which LÖVR calls after the runtime reports that
+-- its reference space origin changed, whether lunette or the runtime itself moved it.
+export type RecenterHandler = {
+  read run: () -> (),
+}
+
 local inspection = require '@lunette-contracts/inspection'
 
 export type Service = {
@@ -115,6 +121,7 @@ export type Service = {
   read onMouse: (Service, Owner, MouseHandler) -> plugin.Effect,
   read onSimulate: (Service, Owner, SimulateHandler) -> plugin.Effect,
   read onQuit: (Service, Owner, QuitHandler) -> plugin.Effect,
+  read onRecenter: (Service, Owner, RecenterHandler) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
@@ -128,6 +135,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 4 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 5 }
 
 return frame
