@@ -1,0 +1,159 @@
+-- The geometry of the frame around a panel: where its edges, corners, and scale handle lie in the panel's coordinates,
+-- which region a point falls in, and the content size or width that a drag from one point to another gives. Panel
+-- coordinates are metres from the panel's top-left corner, x right and y down, measured along the arc of a curved
+-- panel. The frame lies outside the panel and below the surfaces attached to its bottom edge, such as a titlebar.
+
+local curved = require '@lunette-plugins/graphics/curved-surface'
+
+local geometry = {}
+
+export type Region =
+  'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'scale'
+
+-- A panel's frame: the panel's size in metres, its bend, how far the attached surfaces hang below it, the frame's
+-- thickness, and whether the panel resizes. A panel that does not resize has only the scale handle.
+export type Shape = {
+  read width: number,
+  read height: number,
+  read curve: number,
+  read axis: number,
+  read below: number,
+  read band: number,
+  read resizable: boolean,
+}
+
+-- The scale handle's radius in frame thicknesses.
+local SCALE_RADIUS = 1.25
+
+-- Which way each resize region moves the right and bottom edges: -1 moves the left or top edge, 1 the right or bottom
+-- edge, and 0 leaves the dimension alone.
+local DIRECTIONS: { [Region]: { number } } = {
+  left = { -1, 0 },
+  right = { 1, 0 },
+  top = { 0, -1 },
+  bottom = { 0, 1 },
+  ['top-left'] = { -1, -1 },
+  ['top-right'] = { 1, -1 },
+  ['bottom-left'] = { -1, 1 },
+  ['bottom-right'] = { 1, 1 },
+}
+
+-- The bottom of the frame's inner edge: the panel's bottom edge, or the bottom of what hangs below it.
+local function bottom(shape: Shape): number
+  return shape.height + shape.below
+end
+
+-- The scale handle's centre and radius, beyond the frame's bottom-right corner along the diagonal.
+function geometry.scaleHandle(shape: Shape): (number, number, number)
+  local radius = shape.band * SCALE_RADIUS
+  local offset = shape.band + radius
+  return shape.width + offset, bottom(shape) + offset, radius
+end
+
+-- The region of the frame that a point in panel coordinates falls in, or nil inside the panel, below it where an
+-- attached surface hangs, or outside the frame.
+function geometry.region(shape: Shape, u: number, v: number): Region?
+  local x, y, radius = geometry.scaleHandle(shape)
+  if (u - x) ^ 2 + (v - y) ^ 2 <= radius * radius then
+    return 'scale'
+  end
+  if not shape.resizable then
+    return nil
+  end
+  local band, width, low = shape.band, shape.width, bottom(shape)
+  local column = if u >= -band and u < 0 then -1 elseif u > width and u <= width + band then 1 else 0
+  local row = if v >= -band and v < 0 then -1 elseif v > low and v <= low + band then 1 else 0
+  local inside = (column ~= 0 or (u >= 0 and u <= width)) and (row ~= 0 or (v >= 0 and v <= low))
+  if not inside or (column == 0 and row == 0) then
+    return nil
+  end
+  if column == 0 then
+    return if row < 0 then 'top' else 'bottom'
+  elseif row == 0 then
+    return if column < 0 then 'left' else 'right'
+  end
+  return ((if row < 0 then 'top-' else 'bottom-') .. (if column < 0 then 'left' else 'right')) :: Region
+end
+
+-- The panel coordinates where a ray in the panel's frame meets the panel's plane or cylinder, which extends beyond its
+-- edges, and the distance along the ray.
+function geometry.hit(shape: Shape, origin: vector, direction: vector): (number?, number?, number?)
+  -- A flat frame, like a flat panel, answers only rays from in front.
+  if shape.curve == 0 and direction.z >= 0 then
+    return nil, nil, nil
+  end
+  local surface = curved.surface(shape.width, shape.height, shape.curve, shape.axis)
+  return curved.ray(surface, origin, direction, false)
+end
+
+-- The content size that a drag of a resize region from one point to another gives, from the content size and the
+-- content units per metre at the start. The panel grows about its centre, so the dragged edge follows the pointer
+-- when the content changes by twice the pointer's travel.
+function geometry.resize(
+  region: Region,
+  from: vector,
+  to: vector,
+  content: { read width: number, read height: number },
+  density: number
+): (number, number)
+  local direction = DIRECTIONS[region]
+  if direction == nil then
+    return content.width, content.height
+  end
+  local travel = to - from
+  return content.width + 2 * direction[1] * travel.x * density, content.height + 2 * direction[2] * travel.y * density
+end
+
+-- The width in metres that a drag of the scale handle from one point to another gives: the start width scaled by the
+-- ratio of the point's distance from the panel's centre to its distance at the start.
+function geometry.scale(shape: Shape, from: vector, to: vector): number?
+  local centre = vector.create(shape.width / 2, shape.height / 2, 0)
+  local start = vector.magnitude(from - centre)
+  if start < 1e-6 then
+    return nil
+  end
+  return shape.width * vector.magnitude(to - centre) / start
+end
+
+-- The points of the frame's edges in panel coordinates, as lines from one point to the next, which a curved panel
+-- divides into `segments` pieces along its arc. The lines run along the middle of the frame's thickness.
+function geometry.outline(shape: Shape, segments: number): { { vector } }
+  local half = shape.band / 2
+  local left, right = -half, shape.width + half
+  local top, low = -half, bottom(shape) + half
+  local function line(fromU: number, fromV: number, toU: number, toV: number): { vector }
+    local points: { vector } = {}
+    local count = if shape.curve == 0 then 1 else segments
+    for index = 0, count do
+      local t = index / count
+      points[#points + 1] = vector.create(fromU + (toU - fromU) * t, fromV + (toV - fromV) * t, 0)
+    end
+    return points
+  end
+  if not shape.resizable then
+    return {}
+  end
+  return {
+    line(left, top, right, top),
+    line(right, top, right, low),
+    line(right, low, left, low),
+    line(left, low, left, top),
+  }
+end
+
+-- The position in the panel's frame of a point in panel coordinates, on the panel's plane or cylinder.
+function geometry.place(shape: Shape, point: vector): vector
+  local surface = curved.surface(shape.width, shape.height, shape.curve, shape.axis)
+  local x, y, z = curved.point(surface, point.x, point.y)
+  return vector.create(x, y, z)
+end
+
+return geometry

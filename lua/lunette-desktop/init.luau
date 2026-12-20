@@ -40,6 +40,7 @@ local pointing = require '@lunette-plugins/input/hand-pointers'
 local mousePointer = require '@lunette-plugins/input/mouse-pointer'
 local grab = require '@lunette-plugins/manipulation/grab'
 local snapping = require '@lunette-plugins/manipulation/snapping'
+local handles = require '@lunette-plugins/manipulation/handles'
 local simulator = require '@lunette-plugins/input/simulator'
 local input = require '@lunette-plugins/input/physical-routing'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
@@ -104,6 +105,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/mouse-pointer', definition = mousePointer.definition },
   { id = 'desktop/grab', definition = grab.definition },
   { id = 'desktop/snapping', definition = snapping.definition },
+  { id = 'desktop/handles', definition = handles.definition },
   { id = 'desktop/simulator', definition = simulator.definition },
   { id = 'desktop/input', definition = input.definition },
   { id = 'desktop/keyboard', definition = keyboardDisplay.definition },

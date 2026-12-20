@@ -39,6 +39,7 @@ local modules: { [string]: string } = {
   ['desktop/mouse-pointer'] = '@lunette-plugins/input/mouse-pointer',
   ['desktop/grab'] = '@lunette-plugins/manipulation/grab',
   ['desktop/snapping'] = '@lunette-plugins/manipulation/snapping',
+  ['desktop/handles'] = '@lunette-plugins/manipulation/handles',
   ['desktop/simulator'] = '@lunette-plugins/input/simulator',
   ['desktop/input'] = '@lunette-plugins/input/physical-routing',
   ['desktop/keyboard'] = '@lunette-plugins/input/keyboard-display',

@@ -91,9 +91,19 @@ test('wrist menu actions are VR accessible', function(): ()
   expect.truthy(lyingDown, 'a pointer turns the lying-down setting on, and the toggle shows it')
   invoke 'desktop/reload'
   expect.equal(reloads, 1, 'a pointer invokes public reload once')
-  local beforeManager = #services.surfaces:all()
+  -- Panels are the posed surfaces; the frame handles around a panel are surfaces of their own.
+  local function posed(): number
+    local count = 0
+    for _, surface in services.surfaces:all() do
+      if surface.setPose then
+        count += 1
+      end
+    end
+    return count
+  end
+  local beforeManager = posed()
   invoke 'desktop/manager/open'
-  expect.equal(#services.surfaces:all(), beforeManager + 1, 'Plugins opens the manager panel surface')
+  expect.equal(posed(), beforeManager + 1, 'Plugins opens the manager panel surface')
   wristMenu.close(fixture, panels)
   expect.falsy(panels:pressable(wristMenu.LIST), 'Close puts the list away')
   expect.truthy(panels:pressable(wristMenu.PANEL), 'and the gauntlet stays on the wrist')

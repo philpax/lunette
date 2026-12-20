@@ -75,9 +75,9 @@ The menu control in a titled panel's header band, including a window or monitor 
 
 Scale changes a panel's size in metres and keeps its content size, so text and controls grow with it. Resize changes the content size and keeps the pixel density, so a window panel grows in metres as it gains pixels, and a terminal gains rows and columns at the same text size. Content size counts an application's logical pixels, so the output scale that lunette adjusts with a panel's distance changes how many pixels the application draws but not the panel's size in metres.
 
-Two controllers or two hands grabbing the same panel scale it by the change in distance between them, and two hands also turn it. The scale handle on the panel's frame, the gizmo, the inspector, and the grab scale binding scale a panel with one controller, one hand, or the mouse. Scale is always uniform, so only a resize changes a panel's proportions.
+Two controllers or two hands grabbing the same panel scale it by the change in distance between them, and two hands also turn it. The scale handle beyond the bottom-right corner of the panel's frame, the gizmo, the inspector, and the grab scale binding scale a panel with one controller, one hand, or the mouse. Scale is always uniform, so only a resize changes a panel's proportions.
 
-Dragging an edge of the panel's frame resizes one dimension, and dragging a corner resizes both. An application resizes at its own pace and can settle on a size other than the one requested; the panel follows the size the application commits. A toolkit panel reflows its layout into the new size. A monitor mirror has a fixed content size, so it scales and shows no resize handles.
+Dragging an edge of the panel's frame resizes one dimension, and dragging a corner resizes both. The panel grows or shrinks about its centre, so the dragged edge follows the pointer and the opposite edge moves as far the other way. An application resizes at its own pace and can settle on a size other than the one requested; the panel follows the size the application commits. A toolkit panel reflows its layout into the new size. A monitor mirror has a fixed content size, so it scales and shows no resize handles.
 
 ### Settings popup and bend
 
