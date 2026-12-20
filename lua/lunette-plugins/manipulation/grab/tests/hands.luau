@@ -1,7 +1,7 @@
 -- Covers tracked hands: a pinch on a titlebar grabs, a grasp grabs nothing until the grab sphere exists, a pinch
 -- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER, from the pose
 -- that the hold follows, while one within reach does not, two pinching hands scale the panel and turn it about the
--- workspace frame's up, and a bare hand grabs through the laser.
+-- workspace frame's up, also when they start one above the other, and a bare hand grabs through the laser.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local laser = require '@lunette-contracts/laser'
@@ -108,6 +108,27 @@ test(
     f:close()
   end
 )
+
+test('two pinching hands that start one above the other turn the panel once their line leaves the up', function()
+  local f = fixture()
+  local first, second = f:pointer 'hand', f:pointer 'hand'
+  local panel = titlebar(f)
+  f:update(first, { panel }, { y = -0.2, buttons = { left = true }, pose = at(0, -0.2, 0) })
+  f:update(second, { panel }, { y = 0.2, buttons = { left = true }, pose = at(0, 0.2, 0) })
+  expect.equal(second.session, first.session, 'the second hand joins with their line along the up')
+  f:update(second, { panel }, { y = 0.2, buttons = { left = true }, pose = at(0.4, -0.2, 0) })
+  local swung = at(0.4 * math.cos(math.pi / 4), -0.2, -0.4 * math.sin(math.pi / 4))
+  f:update(second, { panel }, { y = 0.2, buttons = { left = true }, pose = swung })
+  f:update(first, { panel }, { y = -0.2, buttons = { left = true }, pose = at(0, -0.2, 0.001) })
+  local fx, _, fz = panel.pose:mul(0, 0, 1, 0)
+  local toward = assert(facing.toward(facing.position(panel.pose), vector.zero, vector.pack(0, 1, 0), panel.pose))
+  local tx, _, tz = toward:mul(0, 0, 1, 0)
+  local turned = math.atan2(tz * fx - tx * fz, tx * fx + tz * fz)
+  expect.near(turned, math.pi / 4, 1e-3, 'the turn starts from the first line that leaves the up')
+  f:update(first, { panel }, {})
+  f:update(second, { panel }, {})
+  f:close()
+end)
 
 test('a tracked bare hand grabs a titlebar by pinching through the laser', function()
   local f = fixture { entries = { 'theme', 'laser' } }
