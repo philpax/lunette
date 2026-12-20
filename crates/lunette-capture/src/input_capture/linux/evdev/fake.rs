@@ -2,8 +2,8 @@
 //! evdev source's grab, hotplug, and reading logic runs without a device.
 //!
 //! A fake device follows the kernel's grab rules: a second grab of a grabbed
-//! device is refused as busy, and releasing a device that is not grabbed is an
-//! error.
+//! device is refused as busy, releasing a device that is not grabbed is an
+//! error, and closing the handle that holds the grab releases it.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -46,17 +46,47 @@ pub(crate) struct FakeDeviceState {
     pub(crate) grabs: usize,
     /// A key the user presses just as the next grab succeeds.
     pub(crate) press_on_grab: Option<u16>,
+    /// Whether releasing the grab fails with an error other than unplugged.
+    pub(crate) stuck: bool,
+    /// How many handles closed while they held the grab.
+    pub(crate) closed_grabbed: usize,
     pub(crate) held: KeyBits,
     pub(crate) pending: VecDeque<RawEvent>,
 }
 
 /// A device whose state a test shares.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FakeDevice(Arc<Mutex<FakeDeviceState>>);
+///
+/// The table holds a clone as its open handle. A clone holds no grab, and a
+/// handle that holds the grab releases it when it drops, as closing a
+/// descriptor does.
+#[derive(Debug, Default)]
+pub(crate) struct FakeDevice {
+    state: Arc<Mutex<FakeDeviceState>>,
+    holds_grab: bool,
+}
+
+impl Clone for FakeDevice {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            holds_grab: false,
+        }
+    }
+}
+
+impl Drop for FakeDevice {
+    fn drop(&mut self) {
+        if self.holds_grab {
+            let mut state = self.state();
+            state.grabbed = false;
+            state.closed_grabbed += 1;
+        }
+    }
+}
 
 impl FakeDevice {
     pub(crate) fn state(&self) -> MutexGuard<'_, FakeDeviceState> {
-        self.0.lock()
+        self.state.lock()
     }
 
     pub(crate) fn grabbed(&self) -> bool {
@@ -76,7 +106,7 @@ impl FakeDevice {
     }
 
     fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 }
 
@@ -97,6 +127,8 @@ impl Device for FakeDevice {
         if let Some(code) = state.press_on_grab.take() {
             state.held.set(code, true);
         }
+        drop(state);
+        self.holds_grab = true;
         Ok(())
     }
 
@@ -108,7 +140,12 @@ impl Device for FakeDevice {
         if !state.grabbed {
             return Err(DeviceError::Io(io::Error::from_raw_os_error(libc::EINVAL)));
         }
+        if state.stuck {
+            return Err(DeviceError::Io(io::Error::from_raw_os_error(libc::EIO)));
+        }
         state.grabbed = false;
+        drop(state);
+        self.holds_grab = false;
         Ok(())
     }
 

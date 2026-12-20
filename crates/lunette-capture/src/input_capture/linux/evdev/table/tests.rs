@@ -283,6 +283,36 @@ fn a_release_returns_every_device_and_repeats_harmlessly() {
 }
 
 #[test]
+fn a_device_that_will_not_let_go_is_taken_out_to_be_opened_again() {
+    let mut harness = Harness::new();
+    let (keyboard_key, keyboard) = harness.plug("event3", &keyboard());
+    let (_, mouse) = harness.plug("event4", &mouse());
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    keyboard.state().stuck = true;
+
+    harness.table.release();
+    assert!(!mouse.grabbed());
+    assert!(keyboard.grabbed(), "the release failed");
+    assert!(harness.table.needs_reopen());
+
+    let reopened = harness
+        .table
+        .take_reopens(&harness.clock, &mut harness.reports);
+    assert_eq!(
+        reopened.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        [keyboard_key]
+    );
+    drop(reopened);
+    assert!(!keyboard.grabbed(), "closing the device dropped its grab");
+    assert_eq!(keyboard.state().closed_grabbed, 1);
+    assert!(!harness.table.needs_reopen());
+    assert!(!harness.table.contains(&name("event3")));
+}
+
+#[test]
 fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
     let mut harness = Harness::new();
     let (_, before) = harness.plug("event3", &keyboard());

@@ -13,6 +13,7 @@ use crate::input_capture::{
     linux::evdev::{
         reader::{Platform, Reader, Shared, Waker},
         system::System,
+        table::Table,
         unavailable::{self, EvdevUnavailable, ScanOutcome},
     },
     source::{CaptureSource, Grab, Reporter, SourceError},
@@ -134,11 +135,26 @@ impl<P: Platform> CaptureSource for Source<P> {
     }
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
-        self.shared.table.lock().grab()
+        let mut table = self.shared.table.lock();
+        let outcome = table.grab();
+        self.reopen_if_needed(&table);
+        outcome
     }
 
     fn release(&mut self) {
-        self.shared.table.lock().release();
+        let mut table = self.shared.table.lock();
+        table.release();
+        self.reopen_if_needed(&table);
+    }
+}
+
+impl<P: Platform> Source<P> {
+    /// Wakes the reading thread to close and open again a device that
+    /// refused to release its grab.
+    fn reopen_if_needed(&self, table: &Table<P::Device>) {
+        if table.needs_reopen() {
+            self.waker.wake();
+        }
     }
 }
 

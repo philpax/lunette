@@ -109,6 +109,7 @@ impl<D: Device> Table<D> {
             device: opened.device,
             grab: GrabState::Free,
             busy_logged: false,
+            reopen: false,
         };
         if self.active {
             entry.join_capture();
@@ -262,11 +263,42 @@ impl<D: Device> Table<D> {
     }
 
     /// Returns every device to the host. Idempotent.
+    ///
+    /// A device that refuses to let go is marked for the reading thread to
+    /// close and open again, because closing its descriptor drops the grab;
+    /// [`Table::needs_reopen`] tells the caller to wake that thread.
     pub(crate) fn release(&mut self) {
         self.active = false;
         for entry in self.entries.values_mut() {
             entry.release();
         }
+    }
+
+    /// Whether a device that refused to let go waits to be opened again.
+    pub(crate) fn needs_reopen(&self) -> bool {
+        self.entries.values().any(|entry| entry.reopen)
+    }
+
+    /// Removes each device that refused to let go, reporting the releases of
+    /// what its stream shows held, so the reading thread can close it, which
+    /// drops its grab, and open its node again.
+    pub(crate) fn take_reopens(
+        &mut self,
+        clock: &ClockReference,
+        reports: &mut Vec<SourceReport>,
+    ) -> Vec<(DeviceKey, Removed<D>)> {
+        let stuck: Vec<DeviceKey> = self
+            .entries
+            .iter()
+            .filter_map(|(key, entry)| entry.reopen.then_some(*key))
+            .collect();
+        stuck
+            .into_iter()
+            .filter_map(|key| {
+                self.remove(key, clock, reports)
+                    .map(|removed| (key, removed))
+            })
+            .collect()
     }
 
     /// Releases every device and refuses later grabs with `error`, because
@@ -386,6 +418,9 @@ struct Entry<D> {
     grab: GrabState,
     /// Whether the refusal of this device's grab was logged.
     busy_logged: bool,
+    /// Whether the device refused to release its grab, so it waits to be
+    /// closed and opened again.
+    reopen: bool,
 }
 
 impl<D: Device> Entry<D> {
@@ -438,7 +473,8 @@ impl<D: Device> Entry<D> {
         match self.device.ungrab() {
             Ok(()) | Err(DeviceError::Gone) => {}
             Err(error) => {
-                warn!(device = %self.name, node = %self.node, "input capture could not release a device: {error}");
+                warn!(device = %self.name, node = %self.node, "input capture could not release a device, so it closes the device and opens it again: {error}");
+                self.reopen = true;
             }
         }
     }

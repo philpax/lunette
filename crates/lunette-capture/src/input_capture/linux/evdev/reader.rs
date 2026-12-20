@@ -198,6 +198,9 @@ impl<P: Platform> Reader<P> {
                     return Exit::WorkerGone;
                 }
             }
+            if let Flow::WorkerGone = self.reopen() {
+                return Exit::WorkerGone;
+            }
         }
     }
 
@@ -285,6 +288,24 @@ impl<P: Platform> Reader<P> {
         }
         debug!(%node, device = %name, "input capture reads a device");
         ScanOutcome::Captured
+    }
+
+    /// Closes each device that refused to release its grab, which drops the
+    /// grab with the descriptor, and opens its node again.
+    fn reopen(&mut self) -> Flow {
+        let stuck = self
+            .shared
+            .table
+            .lock()
+            .take_reopens(&ClockReference::now(), &mut self.reports);
+        for (key, removed) in stuck {
+            self.platform.unwatch(key, &removed.device);
+            let node = removed.node;
+            drop(removed.device);
+            debug!(%node, "input capture opens a device again to drop its grab");
+            self.admit(node);
+        }
+        self.send()
     }
 
     /// Reads the directory again after its change queue overflowed: drops the

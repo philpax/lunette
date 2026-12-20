@@ -242,6 +242,31 @@ fn a_rescan_drops_vanished_devices_and_opens_new_ones() {
 }
 
 #[test]
+fn a_device_that_will_not_let_go_is_closed_and_opened_again() {
+    let host = FakeHost::default();
+    let keyboard = host.plug("event3", &keyboard());
+    let (mut source, _receiver) = started(&host);
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    keyboard.state().stuck = true;
+
+    source.release();
+    host.settle();
+    assert!(!keyboard.grabbed(), "closing the device dropped its grab");
+    assert_eq!(keyboard.state().closed_grabbed, 1);
+    assert!(host.key(&keyboard).is_some(), "the node was opened again");
+
+    keyboard.state().stuck = false;
+    assert_eq!(
+        source.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    assert!(keyboard.grabbed());
+}
+
+#[test]
 fn a_failed_wait_ends_capture_and_refuses_later_grabs() {
     let host = FakeHost::default();
     let keyboard = host.plug("event3", &keyboard());
