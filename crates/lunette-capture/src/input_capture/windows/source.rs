@@ -1,6 +1,7 @@
 //! Windows-only: the capture source, its shared state, and the forwarding thread.
 
 use std::{
+    collections::BTreeSet,
     error, fmt, io,
     sync::{
         Arc,
@@ -10,12 +11,16 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use ::windows::{Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState, core::Error as WinError};
+use ::windows::{
+    Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW},
+    core::Error as WinError,
+};
 use parking_lot::Mutex;
 use tracing::{debug, warn};
 
 use crate::input_capture::{
-    hook_stream::{HookStream, Item, Output},
+    event::{ButtonCode, Held},
+    hook_stream::{HookKey, HookStream, Item, Output, key_code},
     hook_watch::Device,
     source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind, SourceReport},
     state::{Activation, EndReason, SourceKind, Unavailable},
@@ -101,13 +106,19 @@ impl CaptureSource for WindowsSource {
                 Arc::new(failure),
             ));
         }
-        // Swallowing starts before the check, so a press after the check is
-        // captured. A press before it reaches the host and shows below, and
-        // one that races the check has its release passed to the host.
+        // Nothing is swallowed while something is held, so a press the user
+        // makes while a start waits reaches the host.
+        if let Some(held) = inputs_down() {
+            return Ok(Grab::Held(held));
+        }
+        // Swallowing starts before the second check, so a press after the
+        // check is captured. A press before it reaches the host and shows
+        // below, and one that races the check has its release passed to the
+        // host.
         self.shared.grabbed.store(true, Ordering::SeqCst);
-        if any_input_down() {
+        if let Some(held) = inputs_down() {
             self.shared.release();
-            return Ok(Grab::Held);
+            return Ok(Grab::Held(held));
         }
         Ok(Grab::Grabbed)
     }
@@ -366,12 +377,48 @@ fn deliver(output: Output, reporter: &Reporter, shared: &Shared, hook_thread: u3
     }
 }
 
-/// Whether Windows shows any key or mouse button down.
-fn any_input_down() -> bool {
-    (1..=254).any(|vk| {
+/// What Windows shows down, or `None` when no key or mouse button is. The
+/// list names what has an evdev code; Windows also reports keys that have
+/// none, which leave it shorter or empty.
+fn inputs_down() -> Option<Vec<Held>> {
+    let mut any = false;
+    let mut named = BTreeSet::new();
+    for vk in 1..=254_u16 {
         // SAFETY: reads the asynchronous key state of a virtual-key code.
-        let state = unsafe { GetAsyncKeyState(vk) };
+        let state = unsafe { GetAsyncKeyState(i32::from(vk)) };
         // The most significant bit is set while the key is down.
-        state < 0
+        if state < 0 {
+            any = true;
+            named.extend(held_of(vk));
+        }
+    }
+    any.then(|| named.into_iter().collect())
+}
+
+/// The key or button a virtual-key code names, through the scan code Windows
+/// maps it to, as the keyboard hook converts keys.
+fn held_of(vk: u16) -> Option<Held> {
+    let button = match vk {
+        0x01 => Some(ButtonCode::LEFT),
+        0x02 => Some(ButtonCode::RIGHT),
+        0x04 => Some(ButtonCode::MIDDLE),
+        0x05 => Some(ButtonCode::SIDE),
+        0x06 => Some(ButtonCode::EXTRA),
+        _ => None,
+    };
+    if let Some(button) = button {
+        return Some(Held::Button(button));
+    }
+    // SAFETY: maps a virtual-key code to its scan code; no pointer is passed.
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+    if scan == 0 {
+        return None;
+    }
+    key_code(HookKey {
+        vk: u32::from(vk),
+        scan: scan & 0xff,
+        extended: scan & 0xff00 == 0xe000,
+        up: false,
     })
+    .map(Held::Key)
 }

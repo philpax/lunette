@@ -773,7 +773,7 @@ export type InputCaptureChangedEvent = {
   source: ('evdev' | 'portal' | 'windows')?,
   -- Why capture ended or a start was refused. Every reason but `toggle` and
   -- `request` is an automatic release or a refusal.
-  reason: ('toggle' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'unavailable' | 'barrier')?,
+  reason: ('toggle' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'held' | 'unavailable' | 'barrier')?,
   -- What failed, when the reason is `failed`.
   detail: string?,
 }

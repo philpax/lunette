@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::input_capture::{
-    event::TimedEvent,
+    event::{Held, TimedEvent},
     state::{Activation, EndReason, HostReport, SourceKind},
     worker::Message,
 };
@@ -25,8 +25,10 @@ pub trait CaptureSource: Send {
     ///
     /// The worker calls this only when the observed stream shows no key or
     /// button held. A source that finds one held anyway, such as a key held
-    /// since before lunette started, lets go again and answers
-    /// [`Grab::Held`], so the host never sees a press without its release.
+    /// since before lunette started, answers [`Grab::Held`] with what it
+    /// found, so the host never sees a press without its release. A source
+    /// checks before it grabs, so that a retry withholds nothing while a key
+    /// stays held, and again after, letting go if a press raced the grab.
     ///
     /// # Errors
     ///
@@ -39,11 +41,12 @@ pub trait CaptureSource: Send {
 }
 
 /// The outcome of [`CaptureSource::grab`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Grab {
     Grabbed,
-    /// A key or button is held, so the source let go again.
-    Held,
+    /// A key or button is held, so the source withholds nothing. Lists what
+    /// the source found held that it can name.
+    Held(Vec<Held>),
 }
 
 /// Why a source could not grab its devices.

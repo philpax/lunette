@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, KeyAction, KeyCode, TimedEvent},
+    event::{ButtonCode, Held, KeyAction, KeyCode, TimedEvent},
     source::SourceErrorKind,
 };
 
@@ -258,9 +258,76 @@ fn a_grab_that_finds_a_key_held_stays_pending_and_retries_on_the_next_release() 
     let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
     harness.step(Input::Start);
 
-    assert_eq!(harness.step(Input::Grabbed(Ok(Grab::Held))), []);
+    assert_eq!(harness.step(Input::Grabbed(Ok(Grab::Held(Vec::new())))), []);
     assert_eq!(harness.controller.state(), CaptureState::Pending);
     assert_eq!(harness.observed(key(A, KeyAction::Release)), [Effect::Grab]);
+}
+
+/// Keeps the frame watchdog quiet while time passes in one-second steps, and
+/// answers what the last tick did.
+fn wait_with_frames(harness: &mut Harness, seconds: u64) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for _ in 0..seconds {
+        harness.advance(Duration::from_secs(1));
+        harness.step(Input::Frame(Presence::Visible));
+        effects = harness.step(Input::Tick);
+    }
+    effects
+}
+
+#[test]
+fn a_start_that_waits_too_long_ends_naming_what_stayed_held() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.observed(key(A, KeyAction::Press));
+    harness.step(Input::Start);
+
+    assert_eq!(
+        wait_with_frames(&mut harness, PENDING_TIMEOUT.as_secs() - 1),
+        []
+    );
+    assert_eq!(
+        wait_with_frames(&mut harness, 1),
+        [changed(CaptureChange::Ended {
+            source: SourceKind::Evdev,
+            reason: EndReason::Held,
+            detail: Some("A (evdev 30) stayed held for 10 s".to_owned()),
+        })]
+    );
+    assert_eq!(harness.controller.state(), CaptureState::Inactive);
+}
+
+#[test]
+fn what_the_source_finds_held_is_named_when_a_start_gives_up() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Start);
+    harness.step(Input::Grabbed(Ok(Grab::Held(vec![Held::Button(
+        ButtonCode::LEFT,
+    )]))));
+
+    assert_eq!(
+        wait_with_frames(&mut harness, PENDING_TIMEOUT.as_secs()),
+        [changed(CaptureChange::Ended {
+            source: SourceKind::Evdev,
+            reason: EndReason::Held,
+            detail: Some("the Left (evdev 0x110) button stayed held for 10 s".to_owned()),
+        })]
+    );
+}
+
+#[test]
+fn a_held_input_the_source_cannot_name_is_still_reported() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Start);
+    harness.step(Input::Grabbed(Ok(Grab::Held(Vec::new()))));
+
+    assert_eq!(
+        wait_with_frames(&mut harness, PENDING_TIMEOUT.as_secs()),
+        [changed(CaptureChange::Ended {
+            source: SourceKind::Evdev,
+            reason: EndReason::Held,
+            detail: Some("a key or button that lunette cannot name stayed held".to_owned()),
+        })]
+    );
 }
 
 #[test]
@@ -425,7 +492,7 @@ fn a_toggle_tap_while_pending_cancels_the_start() {
     harness.observed(key(A, KeyAction::Press));
     harness.step(Input::Start);
     harness.observed(key(A, KeyAction::Release));
-    harness.step(Input::Grabbed(Ok(Grab::Held)));
+    harness.step(Input::Grabbed(Ok(Grab::Held(Vec::new()))));
     harness.observed(toggle(KeyAction::Press));
 
     assert_eq!(

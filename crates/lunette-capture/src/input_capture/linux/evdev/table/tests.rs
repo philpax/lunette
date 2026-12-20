@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+    event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
     linux::{
         clock::MonotonicTime,
         evdev::{
@@ -209,17 +209,23 @@ fn a_device_that_fails_to_grab_leaves_the_others_grabbed() {
 }
 
 #[test]
-fn a_held_key_releases_every_device_and_answers_held() {
+fn a_held_key_grabs_nothing_and_answers_what_is_held() {
     let mut harness = Harness::new();
     let (_, keyboard) = harness.plug("event3", &keyboard());
     let (_, mouse) = harness.plug("event4", &mouse());
     keyboard.state().held.set(KEY_A, true);
+    mouse.state().held.set(BTN_LEFT, true);
 
     assert_eq!(
         harness.table.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Held)
+        Ok(Grab::Held(vec![
+            Held::Key(KeyCode::new(KEY_A)),
+            Held::Button(ButtonCode::LEFT),
+        ]))
     );
-    assert!(!keyboard.grabbed() && !mouse.grabbed());
+    assert_eq!(keyboard.state().grabs, 0, "a retry withholds nothing");
+    assert_eq!(mouse.state().grabs, 0);
+    mouse.state().held.set(BTN_LEFT, false);
 
     keyboard.state().held.set(KEY_A, false);
     assert_eq!(
@@ -227,6 +233,20 @@ fn a_held_key_releases_every_device_and_answers_held() {
         Ok(Grab::Grabbed)
     );
     assert!(keyboard.grabbed() && mouse.grabbed());
+}
+
+#[test]
+fn a_press_that_races_the_grab_releases_every_device_and_names_it() {
+    let mut harness = Harness::new();
+    let (_, keyboard) = harness.plug("event3", &keyboard());
+    let (_, mouse) = harness.plug("event4", &mouse());
+    keyboard.state().press_on_grab = Some(KEY_RIGHTCTRL);
+
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Held(vec![Held::Key(KeyCode::RIGHT_CTRL)]))
+    );
+    assert!(!keyboard.grabbed() && !mouse.grabbed());
 }
 
 #[test]

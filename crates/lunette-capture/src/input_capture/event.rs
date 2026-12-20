@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeSet, fmt, time::Instant};
 
+use crate::hid::{PointerButton, VirtualKey};
+
 /// An evdev key code, `KEY_*`, which every source reports keys as.
 ///
 /// A Windows source converts scan codes into this numbering, so the toggle and
@@ -152,9 +154,37 @@ impl CapturedEvent {
 
 /// One held key or button, ordered so that releases synthesise in a stable order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Held {
+pub enum Held {
     Key(KeyCode),
     Button(ButtonCode),
+}
+
+impl Held {
+    /// The held key or button an evdev key code names.
+    #[must_use]
+    pub fn from_code(code: u16) -> Self {
+        ButtonCode::new(code).map_or(Self::Key(KeyCode::new(code)), Self::Button)
+    }
+}
+
+/// Names the key or button as the host-injection key names do, so a person
+/// can find it on the keyboard.
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Key(key) => match VirtualKey::from_evdev(key.get()) {
+                Some(named) => write!(f, "{named}"),
+                None => write!(f, "{key}"),
+            },
+            Self::Button(button) => match PointerButton::ALL
+                .iter()
+                .find(|named| named.evdev_code() == button.get())
+            {
+                Some(named) => write!(f, "the {named} button"),
+                None => write!(f, "{button}"),
+            },
+        }
+    }
 }
 
 /// The keys and buttons one stream shows held.
@@ -215,5 +245,15 @@ impl HeldInputs {
     /// Adds everything `other` holds.
     pub(crate) fn merge(&mut self, other: Self) {
         self.0.extend(other.0);
+    }
+
+    /// Adds each of `held`.
+    pub(crate) fn extend(&mut self, held: impl IntoIterator<Item = Held>) {
+        self.0.extend(held);
+    }
+
+    /// Everything held, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Held> + '_ {
+        self.0.iter().copied()
     }
 }

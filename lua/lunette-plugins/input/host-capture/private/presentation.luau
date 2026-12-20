@@ -94,6 +94,11 @@ local RELEASED = 'The mouse and keyboard control the host desktop again.'
 
 local function ended(event: lunette.InputCaptureChangedEvent): notifications.Notification
   local reason = event.reason
+  if reason == 'held' then
+    -- The start waited and never took the devices, so nothing is released.
+    local held = if event.detail then `{event.detail}.` else 'A key or button stayed held.'
+    return { title = 'Capture did not start', body = `{held} Release it and start capture again.`, level = 'warning' }
+  end
   if reason == nil or reason == 'toggle' or reason == 'request' then
     return { title = 'Capture ended', body = RELEASED, level = 'info' }
   elseif reason == 'failed' then

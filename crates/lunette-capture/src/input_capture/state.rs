@@ -57,6 +57,8 @@ closed_set! {
         SecureDesktop = "secure-desktop",
         /// The source failed to grab or lost its devices.
         Failed = "failed",
+        /// A start waited for a key or button that stayed held, and gave up.
+        Held = "held",
     }
 }
 
@@ -132,7 +134,8 @@ pub enum CaptureChange {
     Ended {
         source: SourceKind,
         reason: EndReason,
-        /// What failed, for [`EndReason::Failed`].
+        /// What failed, for [`EndReason::Failed`], or what stayed held, for
+        /// [`EndReason::Held`].
         detail: Option<String>,
     },
     Refused {

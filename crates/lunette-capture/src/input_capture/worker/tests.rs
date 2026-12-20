@@ -164,7 +164,7 @@ fn a_grab_answered_held_retries_after_the_next_release() {
         .log()
         .lock()
         .answers
-        .push_back(Ok(Grab::Held));
+        .push_back(Ok(Grab::Held(Vec::new())));
     harness.worker.handle(Message::Frame(Presence::Visible));
     harness.worker.handle(Message::Start);
     assert!(!harness.source.log().lock().grabbed);

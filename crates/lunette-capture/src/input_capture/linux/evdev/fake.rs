@@ -42,6 +42,10 @@ pub(crate) struct FakeDeviceState {
     pub(crate) gone: bool,
     /// Whether a grab fails with an error other than busy.
     pub(crate) broken: bool,
+    /// How many grabs succeeded.
+    pub(crate) grabs: usize,
+    /// A key the user presses just as the next grab succeeds.
+    pub(crate) press_on_grab: Option<u16>,
     pub(crate) held: KeyBits,
     pub(crate) pending: VecDeque<RawEvent>,
 }
@@ -89,6 +93,10 @@ impl Device for FakeDevice {
             return Err(DeviceError::Busy);
         }
         state.grabbed = true;
+        state.grabs += 1;
+        if let Some(code) = state.press_on_grab.take() {
+            state.held.set(code, true);
+        }
         Ok(())
     }
 

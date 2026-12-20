@@ -8,12 +8,15 @@
 //! device that arrives while capture is active is grabbed on arrival, and each
 //! event is tagged with the grab its device had when the event was read.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use tracing::{info, warn};
 
 use crate::input_capture::{
-    event::TimedEvent,
+    event::{Held, TimedEvent},
     linux::{
         clock::ClockReference,
         evdev::{
@@ -176,15 +179,22 @@ impl<D: Device> Table<D> {
             .collect()
     }
 
-    /// Grabs every device. A device another process holds is left to it. If a
-    /// grabbed device shows a key or button held, every device is released
-    /// again and the answer is [`Grab::Held`].
+    /// Grabs every device. A device another process holds is left to it.
+    ///
+    /// While any device shows a key or button held, nothing is grabbed and
+    /// the answer is [`Grab::Held`], so a press the user makes while a start
+    /// waits reaches the host. If a press races the grab, every device is
+    /// released again with the same answer.
     pub(crate) fn grab(&mut self) -> Result<Grab, SourceError> {
         if let Some(error) = &self.closed {
             return Err(error.clone());
         }
         if self.active {
             return Ok(Grab::Grabbed);
+        }
+        let held = self.held(|_| true);
+        if !held.is_empty() {
+            return Ok(Grab::Held(held));
         }
         let mut failure = None;
         for entry in self.entries.values_mut() {
@@ -202,13 +212,13 @@ impl<D: Device> Table<D> {
                 }
             }
         }
-        let mut held = false;
+        let mut raced = false;
         for entry in self.entries.values_mut() {
             if entry.grab != GrabState::Grabbed {
                 continue;
             }
             match entry.device.held() {
-                Ok(keys) => held |= !keys.is_empty(),
+                Ok(keys) => raced |= !keys.is_empty(),
                 // Closing the descriptor drops the grab.
                 Err(DeviceError::Gone) => entry.grab = GrabState::Free,
                 Err(error) => {
@@ -221,9 +231,10 @@ impl<D: Device> Table<D> {
                 }
             }
         }
-        if held {
+        if raced {
+            let held = self.held(|entry| entry.grab == GrabState::Grabbed);
             self.release();
-            return Ok(Grab::Held);
+            return Ok(Grab::Held(held));
         }
         if !self
             .entries
@@ -236,6 +247,18 @@ impl<D: Device> Table<D> {
         }
         self.active = true;
         Ok(Grab::Grabbed)
+    }
+
+    /// The keys and buttons that the chosen devices show held now, in order.
+    /// A device that cannot answer is left to the grab, which reports it.
+    fn held(&mut self, chosen: impl Fn(&Entry<D>) -> bool) -> Vec<Held> {
+        let mut held = BTreeSet::new();
+        for entry in self.entries.values_mut().filter(|entry| chosen(entry)) {
+            if let Ok(keys) = entry.device.held() {
+                held.extend(keys.codes().map(Held::from_code));
+            }
+        }
+        held.into_iter().collect()
     }
 
     /// Returns every device to the host. Idempotent.

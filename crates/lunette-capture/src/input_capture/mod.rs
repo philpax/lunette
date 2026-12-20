@@ -42,8 +42,8 @@ pub use crate::input_capture::linux::{
 #[cfg(windows)]
 pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, WindowsUnavailable};
 pub use crate::input_capture::{
-    controller::STALL_TIMEOUT,
-    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
+    controller::{PENDING_TIMEOUT, STALL_TIMEOUT},
+    event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode, TimedEvent},
     source::{
         CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Reporter,
         SourceError, SourceErrorKind, SourceReport,
