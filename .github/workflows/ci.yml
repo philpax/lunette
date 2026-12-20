@@ -123,6 +123,9 @@ jobs:
       - run: make check-install
         if: matrix.half == 'test'
 
+      - run: make check-bindings
+        if: matrix.half == 'test'
+
       - name: Check offscreen graphics with Mesa lavapipe
         if: matrix.half == 'test'
         run: |
