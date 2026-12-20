@@ -97,6 +97,33 @@ test('a hidden panel publishes a hidden surface, and a destroyed one a closed su
   expect.falsy(surface.hidden, 'and closed rather than hidden')
 end)
 
+test('a panel and the actions of its kinds answer the surface it offers until it is destroyed', function()
+  local seen: { any } = {}
+  local probe: any
+  local state = fixture.boot {
+    width = 0.2,
+    height = 0.1,
+    setup = function(service: any, owner: any): ()
+      probe = service:registerKind(owner, {
+        name = 'test/surface-probe',
+        layout = { kind = 'container' },
+        expand = function(_props: any, _children: any, _state: any, act: any): any
+          seen[#seen + 1] = act.surface()
+          return nil
+        end,
+      })
+    end,
+  }
+  local surface = fixture.surface(state)
+  expect.equal(state.panel:surface(), surface, 'the handle answers the surface it offers')
+  fixture.show(state, probe {})
+  expect.truthy(#seen > 0, 'the kind expands')
+  expect.equal(seen[#seen], surface, "the kind's actions answer the panel's surface")
+  state.panel:destroy()
+  expect.equal(state.panel:surface(), nil, 'a destroyed panel answers none')
+  state.fixture:close()
+end)
+
 local function hits(surface: any): boolean
   return surface:raycast(vector.pack(0, 0, 1), vector.pack(0, 0, -1)) ~= nil
 end

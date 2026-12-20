@@ -206,6 +206,8 @@ export type Panel = {
   placementKey: string?,
   -- The outlet instances placed in the panel, whose contributions render in its commits.
   placements: { Placement },
+  -- The surface the panel offers for pointing, once it is made.
+  surface: vocabulary.Surface?,
 }
 
 -- A live contribution to an outlet, by its owner.

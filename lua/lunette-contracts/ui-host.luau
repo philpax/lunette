@@ -247,6 +247,8 @@ export type Actions = {
   read setTransformLocked: (boolean, boolean?) -> (),
   -- Whether the transform lock can apply: a dialog or follow panel has no placement a grab can move.
   read transformAvailable: () -> boolean,
+  -- The surface that the node's panel offers for pointing, or nil once the panel is destroyed.
+  read surface: () -> vocabulary.Surface?,
 }
 
 export type Role =
@@ -459,6 +461,8 @@ export type Panel = {
   read transformLocked: (Panel) -> boolean,
   read setTransformLocked: (Panel, boolean, boolean?) -> (),
   read grabbable: (Panel) -> boolean,
+  -- The surface that the panel offers for pointing, which pointer edges name, or nil once the panel is destroyed.
+  read surface: (Panel) -> vocabulary.Surface?,
   -- The shared value the properties store saves and restores.
   read properties: (Panel) -> panelProperties.PanelProperties,
   -- Sets a fixed panel's size, or a content-sized panel's maximum, in metres.
@@ -548,7 +552,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 2 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 3 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

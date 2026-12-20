@@ -190,6 +190,9 @@ function panel.new(
     grabbable = function(_self: uiHost.Panel): boolean
       return record.grabbable
     end,
+    surface = function(_self: uiHost.Panel): vocabulary.Surface?
+      return if record.dead then nil else record.surface
+    end,
     properties = function(_self: uiHost.Panel): panelProperties.PanelProperties
       return panelProperties.propertiesOf {
         curve = record.curve,
@@ -344,6 +347,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       else nil,
   }
   local fields = surface :: any
+  record.surface = surface
   record.sync = function(): ()
     fields.width, fields.height = record.width * record.scale, record.height * record.scale
     -- The content size is the layout size, which a resize sets and a zoom keeps.
@@ -422,6 +426,7 @@ function panel.record(
     modality = nil,
     followTarget = nil,
     placements = {},
+    surface = nil,
   }
   -- A committed property change reaches the host's properties listeners; a preview applies without saving.
   record.setCurve = function(self: records.Panel, curve: number, axis: number?, commit: boolean?)

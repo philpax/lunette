@@ -2,6 +2,7 @@
 
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local shape = require './shape'
 local curved = require '@lunette-plugins/graphics/curved-surface'
@@ -283,6 +284,9 @@ function handles.actions(node: records.Node): uiHost.Actions
     -- A world or attached panel has placement a grab moves; a dialog or follow panel has none.
     transformAvailable = function(): boolean
       return panel.grabbable
+    end,
+    surface = function(): vocabulary.Surface?
+      return if panel.dead then nil else panel.surface
     end,
   }
 end
