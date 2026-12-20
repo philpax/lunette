@@ -196,7 +196,7 @@ export type Target = {
   -- The surface that the target moves, which a drop names. A target without one publishes no drop.
   read surface: Surface?,
   read supports: { read [Component]: boolean },
-  -- Whether a content size that the target requested still awaits the client's commit. The state reports the
+  -- Whether a content size that the target requested still awaits the client's answer. The state reports the
   -- committed content size meanwhile.
   read resizing: boolean,
   read state: (Target) -> TargetState,
@@ -347,8 +347,13 @@ type SurfaceFields = {
   -- size of one content unit from the requested width instead. Absent where the content size is fixed, such as a
   -- monitor mirror's.
   read setContentSize: ((Surface, number, number, number?) -> ())?,
-  -- Whether a requested content size still awaits the client's commit.
+  -- Whether a requested content size still awaits the client's answer, which is the commit that acknowledges the
+  -- request, whatever size it carries.
   read resizing: boolean?,
+  -- Stops waiting for a requested content size, so `resizing` answers false until the next request. The interaction
+  -- service calls it once its resize deadline passes, so a client that never answers stops holding the surface's
+  -- resizes. Absent where a resize never waits.
+  read abandonResize: ((Surface) -> ())?,
 }
 
 -- Luau rejects the recursive `SurfaceFields` alias and makes `setPose` ambiguous in an intersection.
@@ -381,6 +386,7 @@ type MovableFields = {
   read contentLimits: ((Surface) -> ContentLimits)?,
   read setContentSize: ((Surface, number, number, number?) -> ())?,
   read resizing: boolean?,
+  read abandonResize: ((Surface) -> ())?,
 }
 
 export type Surface =

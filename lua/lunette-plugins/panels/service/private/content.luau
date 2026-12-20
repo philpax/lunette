@@ -33,7 +33,8 @@ type SizedFields = {
   seenHeight: number?,
   contentWidth: number?,
   contentHeight: number?,
-  -- The content size last asked of a window's client, until it commits that size.
+  -- The content size last asked of a window's client, until the client answers it, a new size in metres replaces it,
+  -- or the interaction service stops waiting for it.
   requested: Request?,
   resizing: boolean,
   read host: { read settings: { read aspect: number } },
@@ -83,7 +84,8 @@ end
 
 -- Sets the size in metres from the creator, an owner, or a scale. Both dimensions fix the panel. One dimension keeps
 -- the content size: a panel at a density takes the density that the dimension gives, and another panel keeps that
--- dimension while the other follows the content's aspect. The given dimension is kept exactly.
+-- dimension while the other follows the content's aspect. The given dimension is kept exactly, and the panel stops
+-- waiting for a content size it requested.
 function content.resize(target: Sized, width: number?, height: number?)
   if not width and not height then
     error 'panels: a size needs a width, a height, or both'
@@ -93,6 +95,7 @@ function content.resize(target: Sized, width: number?, height: number?)
   then
     error(`panels: a panel is at least as large as nothing, and {width}x{height} is not`, 3)
   end
+  content.abandon(target)
   local aspect = content.sourceAspect(target)
   target.sourceAspect = aspect
   if width and height then
@@ -184,15 +187,29 @@ function content.request(target: Sized, width: number, height: number, metres: n
   content.follow(target)
 end
 
--- Publishes the content size, settles a request once the client commits its size, and keeps a panel at a density in
--- step with its content. A request's width in metres applies exactly when its size arrives, so the state a session
--- restores reads back unchanged.
+-- Whether a window's client has yet to answer the last size requested of it.
+local function configuring(target: Sized): boolean
+  local source: Source = target
+  return source.kind == 'window' and not source.source.dead and source.source.configuring
+end
+
+-- Stops waiting for the requested content size, as a new size in metres does, and as the interaction service asks once
+-- its resize deadline passes, so a client that never answers stops holding the panel's resizes. The panel still
+-- follows whatever the client commits later at its density.
+function content.abandon(target: Sized): ()
+  target.requested, target.resizing = nil, false
+end
+
+-- Publishes the content size, settles a request once the client answers it with a commit, whatever size that commit
+-- carries, and keeps a panel at a density in step with its content. A request's width in metres applies exactly when
+-- the size it asked for arrives, so the state a session restores reads back unchanged; another size takes the size in
+-- metres that the density gives it.
 function content.follow(target: Sized): ()
   local contentWidth, contentHeight = content.size(target)
   target.contentWidth, target.contentHeight = contentWidth, contentHeight
   local request = target.requested
-  if request and contentWidth == request.width and contentHeight == request.height then
-    target.requested, target.resizing = nil, false
+  if request and not configuring(target) then
+    content.abandon(target)
   end
   local density = target.density
   if target.sizeAxis ~= 'density' or density == nil or not contentWidth or not contentHeight then

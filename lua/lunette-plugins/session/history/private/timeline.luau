@@ -7,7 +7,9 @@ export type Change = {
   read kind: string,
   read version: number,
   read subject: string,
-  read before: unknown,
+  -- A merge replaces the after values, and a subject that settles on other values than it took replaces the side it
+  -- took.
+  before: unknown,
   after: unknown,
 }
 
@@ -147,6 +149,16 @@ function timeline.close(history: Timeline, subject: string): boolean
     end
   end
   return dropped
+end
+
+-- Whether the change is still in an entry of the history.
+function timeline.holds(history: Timeline, change: Change): boolean
+  for _, entry in history.entries do
+    if table.find(entry.changes, change) then
+      return true
+    end
+  end
+  return false
 end
 
 -- The entry that undo or redo would apply next.

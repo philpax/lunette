@@ -140,7 +140,7 @@ test(
     local request = reopened.requests[#reopened.requests]
     expect.equal(request and request.width, 1200, 'the restore asks for the saved content width')
     expect.equal(request and request.height, 800, 'and the saved content height')
-    reopened.width, reopened.height = 1200, 800
+    reopened:answer(1200, 800)
     panels:update()
     expect.near(restored.width, 1.5, 1e-12, 'the saved density gives the size in metres')
     expect.near(restored.height, 1, 1e-12, 'in both dimensions')

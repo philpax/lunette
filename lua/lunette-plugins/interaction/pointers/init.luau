@@ -204,6 +204,11 @@ local function build(context: plugin.Context, settings: Settings): Service
     waiting = function(target: contracts.Target?): boolean
       return active and manipulation.waiting(target)
     end,
+    settled = function(target: contracts.Target, run: (contracts.TargetState) -> ()): ()
+      if active then
+        manipulation.settled(target, run)
+      end
+    end,
   }
   context:child(producer.definition)
   local edges = plugin.ordered<<contracts.EdgeObserver>>(context)

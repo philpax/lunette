@@ -47,8 +47,8 @@ local function configuration<D>(driveHook: D): schema.Schema<
     trackingGrace = schema.default(schema.number { minimum = 0 })(0.3),
     -- How long, in seconds, a coalescing session waits for another step before it commits.
     coalescingInterval = schema.default(schema.number { minimum = 0 })(0.5),
-    -- How long, in seconds, a committed resize waits for the client to commit the requested size before its drop and
-    -- its history entry take the size the client has committed by then.
+    -- How long, in seconds, a committed resize waits for the client to answer the request before its drop and its
+    -- history entry take the size the client has committed by then, and the panel stops waiting for the answer.
     resizeDeadline = schema.default(schema.number { minimum = 0 })(1),
     drive = defaultCallback(driveHook),
   }

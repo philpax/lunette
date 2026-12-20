@@ -67,11 +67,18 @@ export type Application<V> = {
 -- A check's answer. A closed subject has closed or been destroyed, which drops its entries as `close` does.
 export type Readiness = { read kind: 'ready' } | { read kind: 'refused', read reason: string } | { read kind: 'closed' }
 
+-- Replaces the values that an applied change took, for a subject that settles on other values than `to`, such as a
+-- window whose client commits another size than the one asked of it. The entry then expects the settled values when
+-- it applies in the other direction. Raises for values that are not plain data or do not match the kind's schema, and
+-- does nothing once the change has left the history.
+export type Settled<V> = (V) -> ()
+
 -- Check and apply run under a protected call, and an error in either becomes a refusal with the error as its reason.
 export type Handler<V> = {
   read check: (Application<V>) -> Readiness,
-  -- Applies `to` through the producer's normal path.
-  read apply: (Application<V>) -> (),
+  -- Applies `to` through the producer's normal path. A producer whose subject settles later, or on other values,
+  -- reports what it settled on through `settled`, which stays valid after apply returns.
+  read apply: (Application<V>, Settled<V>) -> (),
   -- Runs before every undo and redo picks its entry, so the producer commits pending changes, such as a coalescing
   -- session, and the history records them first. The records that it makes are recorded normally, so they discard the
   -- entries after the position as any new record does. It runs under a protected call, and an error is reported and
@@ -133,7 +140,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-history.capability = plugin.capability<<Service>> { name = 'lunette/history', version = 2 }
+history.capability = plugin.capability<<Service>> { name = 'lunette/history', version = 3 }
 
 local READY: Readiness = table.freeze { kind = 'ready' :: 'ready' }
 local CLOSED: Readiness = table.freeze { kind = 'closed' :: 'closed' }

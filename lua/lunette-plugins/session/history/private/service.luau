@@ -36,6 +36,8 @@ type Registered = {
 type Prepared = {
   registered: Registered,
   application: contract.Application<unknown>,
+  -- The change in the history that the application applies.
+  change: timeline.Change,
 }
 
 local RECORD_FIELDS: { string } = { 'label', 'changes', 'coalesce' }
@@ -200,12 +202,37 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
     if not ok then
       return nil, contract.refused(message or 'the check raised an error')
     end
-    return { registered = registered, application = application }, readiness
+    return { registered = registered, application = application, change = change }, readiness
+  end
+
+  -- The callback through which a handler reports the values that an applied change settled on. They replace the side
+  -- of the change that the application took, so the entry expects them when it applies in the other direction.
+  local function settler(item: Prepared): contract.Settled<unknown>
+    local kind, change, direction = item.registered.kind, item.change, item.application.direction
+    return function(values: unknown): ()
+      local problem = plain.problem(values)
+      if problem then
+        error('history: the settled values of a ' .. kind.name .. ' change are not plain data: ' .. problem, 2)
+      end
+      local ok, parsed = pcall(kind.schema.parse, values, kind.name)
+      if not ok then
+        error('history: the settled values of a ' .. kind.name .. ' change do not match: ' .. tostring(parsed), 2)
+      end
+      if not context:active() or not timeline.holds(state, change) then
+        return
+      end
+      if direction == 'undo' then
+        change.before = parsed
+      else
+        change.after = parsed
+      end
+      announce()
+    end
   end
 
   local function apply(item: Prepared): (boolean, string?)
     return protected.attempt('history: apply of a ' .. item.registered.kind.name .. ' change', function(): ()
-      item.registered.handler.apply(item.application)
+      item.registered.handler.apply(item.application, settler(item))
     end)
   end
 
@@ -222,6 +249,7 @@ function service.new(context: plugin.Context, state: timeline.Timeline, hooks: H
           from = application.to,
           to = application.from,
         },
+        change = item.change,
       }
     end
   end

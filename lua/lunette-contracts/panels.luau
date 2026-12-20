@@ -38,10 +38,13 @@ type PanelFields = {
   read width: number,
   read height: number,
   -- The content size in logical pixels, nil while the source has none, and whether a requested content size awaits
-  -- the client's commit. A resized panel's size in metres follows its content at the density it keeps.
+  -- the client's answer. A resized panel's size in metres follows its content at the density it keeps.
   read contentWidth: number?,
   read contentHeight: number?,
   read resizing: boolean,
+  -- Content units per metre across while a content request or a restore holds the panel at a density, and nil while
+  -- it keeps a width, a height, or both.
+  read density: number?,
   read priority: number,
   read title: string?,
   read chrome: boolean,
@@ -66,6 +69,7 @@ type PanelFields = {
   -- its content size is fixed. `vocabulary.Surface` states both.
   read setContentSize: ((Surface, number, number, number?) -> ())?,
   read contentLimits: ((Surface) -> vocabulary.ContentLimits)?,
+  read abandonResize: ((Surface) -> ())?,
   -- Sets the curve and, when given, the axis. A commit notifies listeners, and a preview does not. Answers whether
   -- anything changed.
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
@@ -118,7 +122,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 8 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 9 }
 
 panels.capability = capability
 

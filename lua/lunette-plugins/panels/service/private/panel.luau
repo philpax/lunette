@@ -108,6 +108,7 @@ type PanelMethods = {
   read setSize: (vocabulary.Surface, number?, number?) -> (),
   read setContentSize: ((vocabulary.Surface, number, number, number?) -> ())?,
   read contentLimits: ((vocabulary.Surface) -> vocabulary.ContentLimits)?,
+  read abandonResize: ((vocabulary.Surface) -> ())?,
   read raycast: (vocabulary.Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read sink: (vocabulary.Surface) -> lunette.Sink?,
   read update: (Panel) -> (),
@@ -181,6 +182,11 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     contentLimits = if source.kind == 'window'
       then function(_self: vocabulary.Surface): vocabulary.ContentLimits
         return content.limits(created)
+      end
+      else nil,
+    abandonResize = if source.kind == 'window'
+      then function(_self: vocabulary.Surface): ()
+        content.abandon(created)
       end
       else nil,
     raycast = function(

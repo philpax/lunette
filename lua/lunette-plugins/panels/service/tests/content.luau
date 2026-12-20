@@ -39,7 +39,7 @@ test('a window panel keeps its width as its client resizes itself, and follows i
   expect.equal(panel.width, 0.8, 'a client that resizes itself keeps the width its creator gave')
   expect.near(panel.height, 0.8 / 3, 1e-12, 'and the height follows the new aspect')
   request(panel, 1200, 800)
-  window.width, window.height = 1200, 800
+  window:answer(1200, 800)
   env.panels:update()
   expect.near(panel.width, 0.8, 1e-12, 'a resize keeps the density of the width')
   expect.near(panel.height, 0.8 * 800 / 1200, 1e-12, 'so the height grows with its pixels')
@@ -53,7 +53,7 @@ test('a window panel keeps its width as its client resizes itself, and follows i
   env.session:close()
 end)
 
-test('a request asks for whole pixels within the client hints and waits for its commit', function()
+test('a request asks for whole pixels within the client hints and waits for its answer', function()
   local env = start()
   local window = env.native.newWindow(2)
   window.width, window.height = 800, 600
@@ -68,25 +68,52 @@ test('a request asks for whole pixels within the client hints and waits for its 
   expect.equal(window.requests[1].height, 300, 'the height raised to the minimum')
   expect.truthy(panel.resizing, 'the panel waits for the client')
   expect.equal(panel.width, 0.8, 'the panel keeps its size until the client commits')
-  window.width, window.height = 1600, 300
+  window:answer(1600, 300)
   env.panels:update()
-  expect.falsy(panel.resizing, 'the commit settles the request')
+  expect.falsy(panel.resizing, 'the answer settles the request')
   expect.near(panel.width, 1.6, 1e-12, 'the committed width at the kept density')
   expect.near(panel.height, 0.3, 1e-12, 'the committed height at the kept density')
   env.session:close()
 end)
 
-test('a client that commits another size is followed, and the request keeps waiting', function()
+test('a client that answers with another size settles the request at that size', function()
   local env = start()
   local window = env.native.newWindow(3)
   window.width, window.height = 800, 600
   local panel = env.panels:fromWindow(env.owner, window, { height = 0.6 })
   request(panel, 1000, 700)
-  window.width, window.height = 996, 690
+  window.width, window.height = 1000, 700
   env.panels:update()
+  expect.truthy(panel.resizing, 'a size that arrives before the answer leaves the request waiting')
+  -- A terminal rounds its size to whole character cells.
+  window:answer(996, 690)
+  env.panels:update()
+  expect.falsy(panel.resizing, 'the answer settles the request whatever size it carries')
   expect.near(panel.width, 0.996, 1e-12, 'the width of the size the client chose')
   expect.near(panel.height, 0.69, 1e-12, 'the height of the size the client chose')
-  expect.truthy(panel.resizing, 'the request still waits for the size it asked for')
+  window.width, window.height = 1000, 700
+  env.panels:update()
+  expect.near(panel.width, 1, 1e-12, 'a settled request leaves the panel following its client at its density')
+  env.session:close()
+end)
+
+test('a new size in metres or the interaction deadline stops a panel waiting for its client', function()
+  local env = start()
+  local window = env.native.newWindow(8)
+  window.width, window.height = 800, 600
+  local panel = env.panels:fromWindow(env.owner, window, { width = 0.8 })
+  request(panel, 1000, 600, 2)
+  expect.truthy(panel.resizing, 'the request waits')
+  panel:setSize(0.8)
+  expect.falsy(panel.resizing, 'a scale replaces the request')
+  window:answer(1000, 600)
+  env.panels:update()
+  expect.near(panel.width, 1, 1e-12, 'the commit takes the scaled density, not the width the request named')
+  request(panel, 1200, 600)
+  expect.truthy(panel.resizing, 'the next request waits')
+  assert(panel.abandonResize)(panel)
+  expect.falsy(panel.resizing, 'the interaction service stops the wait at its deadline')
+  expect.truthy(window.configuring, 'whether or not the client ever answers')
   env.session:close()
 end)
 
@@ -96,7 +123,7 @@ test('a request with a width in metres sets the density and lands on that width 
   window.width, window.height = 800, 600
   local panel = env.panels:fromWindow(env.owner, window, { width = 0.8, height = 0.3 })
   request(panel, 1000, 300, 0.7)
-  window.width, window.height = 1000, 300
+  window:answer(1000, 300)
   env.panels:update()
   expect.equal(panel.width, 0.7, 'the width in metres of the request')
   expect.near(panel.height, 0.21, 1e-12, 'the height at that density')
@@ -112,7 +139,7 @@ test('a fixed panel that is resized keeps the density of its width', function()
   window.width, window.height = 800, 600
   local panel = env.panels:fromWindow(env.owner, window, { width = 1.6, height = 0.6 })
   request(panel, 400, 600)
-  window.width, window.height = 400, 600
+  window:answer(400, 600)
   env.panels:update()
   expect.near(panel.width, 0.8, 1e-12, 'the width at five hundred pixels a metre')
   expect.near(panel.height, 1.2, 1e-12, 'the height at the same density')
@@ -126,13 +153,13 @@ test('a window panel created with a content size asks for it at the density its 
   local panel = env.panels:fromWindow(env.owner, window, { width = 1, contentWidth = 2000, contentHeight = 1000 })
   expect.equal(window.requests[1].width, 2000, 'the requested width')
   expect.equal(window.requests[1].height, 1000, 'the requested height')
-  window.width, window.height = 2000, 1000
+  window:answer(2000, 1000)
   env.panels:update()
   expect.equal(panel.width, 1, 'the width given with the content size')
   expect.near(panel.height, 0.5, 1e-12, 'the height at that density')
   local tall = env.native.newWindow(7)
   local fromHeight = env.panels:fromWindow(env.owner, tall, { height = 0.5, contentWidth = 400, contentHeight = 200 })
-  tall.width, tall.height = 400, 200
+  tall:answer(400, 200)
   env.panels:update()
   expect.near(fromHeight.width, 1, 1e-12, 'a height alone gives the density of a content request')
   expect.raises(function()

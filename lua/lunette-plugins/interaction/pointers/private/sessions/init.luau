@@ -55,6 +55,8 @@ export type Sessions = {
   -- Answers whether a commit on the target waits for its client to commit a requested content size, or, without a
   -- target, whether a commit waits whose change the history has not recorded yet.
   read waiting: (Target?) -> boolean,
+  -- Runs once the target's waiting commit publishes, with the target's state then, or at once without one.
+  read settled: (Target, (contracts.TargetState) -> ()) -> (),
   -- Publishes every waiting commit at once, such as when the provider stops.
   read flush: () -> (),
   -- The surface was closed or destroyed, so its session cancels with the target reason.
@@ -417,6 +419,9 @@ function sessions.new(host: Host): Sessions
     end,
     waiting = function(target: Target?): boolean
       return endings.waiting(current, if target then state.keyOf(target) else nil)
+    end,
+    settled = function(target: Target, run: (contracts.TargetState) -> ()): ()
+      endings.settled(current, state.keyOf(target), target, run)
     end,
     flush = function(): ()
       endings.flush(current)

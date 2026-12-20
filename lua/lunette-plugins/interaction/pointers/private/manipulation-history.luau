@@ -1,6 +1,6 @@
 -- Makes the interaction service a producer for the history. It declares the manipulation kind, records the changed
 -- components of each committed session, reports closed panels, and applies an entry as a session that commits at once
--- through the target's limits. A target without a stable identity records nothing. The check finds a window or monitor
+-- through the target's limits, reporting the state that the target settles on. A target without a stable identity records nothing. The check finds a window or monitor
 -- subject through the panels service and a toolkit subject through the surfaces service, which it connects to itself.
 
 local plugin = require '@lunette-plugin'
@@ -50,6 +50,8 @@ export type Host = {
   -- Whether a committed resize of the target waits for its client, or, without a target, whether one waits that the
   -- history has not recorded yet.
   read waiting: (Target?) -> boolean,
+  -- Runs once the target's waiting commit publishes, with the target's state then, or at once without one.
+  read settled: (Target, (TargetState) -> ()) -> (),
 }
 
 export type Producer = {
@@ -131,6 +133,17 @@ local function holds(values: Values, current: TargetState): boolean
     return false
   end
   return values.curvature == nil or values.curvature == current.curvature
+end
+
+-- The values of the components that `applied` names, as the target holds them.
+local function taken(applied: Values, current: TargetState): Values
+  local held = valuesOf(current)
+  return {
+    pose = if applied.pose then held.pose or applied.pose else nil,
+    scale = if applied.scale then held.scale or applied.scale else nil,
+    contentSize = if applied.contentSize then held.contentSize or applied.contentSize else nil,
+    curvature = if applied.curvature then held.curvature or applied.curvature else nil,
+  }
 end
 
 local function labelOf(surface: Surface, values: Values): string
@@ -252,7 +265,9 @@ function manipulationHistory.new(host: Host): Producer
     return history.READY
   end
 
-  local function apply(application: history.Application<Values>): ()
+  -- A target can settle on other values than an entry applied, such as the size that a client commits in answer to an
+  -- undone resize, so the entry then expects the values the target took.
+  local function apply(application: history.Application<Values>, settled: history.Settled<Values>): ()
     local active = current()
     local surface = (resolve(application.subject))
     local target = if surface then host.targetFor(surface) else nil
@@ -266,6 +281,11 @@ function manipulationHistory.new(host: Host): Producer
     end
     control:propose(stateOf(application.to), 'restore')
     control:commit()
+    host.settled(target, function(state: TargetState): ()
+      if not holds(application.to, state) then
+        settled(taken(application.to, state))
+      end
+    end)
   end
 
   local definition = plugin.consumer<<{}, {}>>({

@@ -133,7 +133,7 @@ test(
     expect.equal(requested(source), '900x600', 'the right edge widens by twice its travel at the kept density')
     release(env, pointer, x + 0.05, 0.02)
     expect.falsy(pointer.session, 'the release commits')
-    source.width, source.height = 900, 600
+    source:answer(900, 600)
     env.panels:update()
     env.session:update(0.016)
     expect.near(panel.width, 0.9, 1e-12, 'the panel follows the committed size at the kept density')

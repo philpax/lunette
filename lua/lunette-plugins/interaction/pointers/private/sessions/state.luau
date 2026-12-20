@@ -66,12 +66,14 @@ export type Record = {
   lost: { [Pointer]: number },
 }
 
--- A committed session that changed its target's content size while the client had not committed the requested size.
--- Its drop and its history entry wait for that commit or for the deadline. `records` tells a session whose change the
+-- A committed session that changed its target's content size while the client had not answered the request. Its drop
+-- and its history entry wait for the answer or for the deadline. `records` tells a session whose change the
 -- history records from one that applies a history entry.
 export type Waiting = {
   read record: Record,
   read records: boolean,
+  -- Run with the target's state once the commit publishes, for a history entry that expects the state it settles on.
+  read settled: { (contracts.TargetState) -> () },
   elapsed: number,
 }
 

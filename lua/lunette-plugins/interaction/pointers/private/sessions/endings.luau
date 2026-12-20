@@ -13,6 +13,7 @@ type Component = contracts.Component
 type Record = state.Record
 type State = state.State
 type Waiting = state.Waiting
+type Target = contracts.Target
 type Commit = {
   read kind: 'commit',
   read before: contracts.TargetState,
@@ -117,7 +118,7 @@ local function recorded(current: State, record: Record): boolean
   return record.owner ~= current.context
 end
 
--- A session that requested a content size its client has not committed yet waits, so its drop and its history entry
+-- A session that requested a content size its client has not answered yet waits, so its drop and its history entry
 -- hold the size the client commits. Its owner hears the commit at once, with the state at the commit.
 function endings.commit(current: State, record: Record): boolean
   if not record.live or record.ending then
@@ -134,7 +135,8 @@ function endings.commit(current: State, record: Record): boolean
     record.last = targetState.pick(after, targetState.ALL)
     if record.touched.contentSize and target.resizing then
       endings.finish(current, record)
-      table.insert(current.waiting, { record = record, records = recorded(current, record), elapsed = 0 })
+      local waiting: Waiting = { record = record, records = recorded(current, record), settled = {}, elapsed = 0 }
+      table.insert(current.waiting, waiting)
       notify(current, record, ending)
       return
     end
@@ -159,7 +161,7 @@ function endings.commit(current: State, record: Record): boolean
 end
 
 -- Publishes a waiting commit's drop and records its change with the state its target has taken: the size the client
--- committed, or the size it held when the deadline passed. A closed target publishes nothing, because its closure
+-- committed in answer, or the size it held when the deadline passed. A closed target publishes nothing, because its closure
 -- drops its entries.
 local function publish(current: State, waiting: Waiting): ()
   local index = table.find(current.waiting, waiting)
@@ -172,8 +174,11 @@ local function publish(current: State, waiting: Waiting): ()
   if target.dead then
     return
   end
+  local taken: contracts.TargetState? = nil
   protected.call('interaction: resize commit', function(): ()
-    local ending = difference(record, targetState.checked(target:state(), "a target's state"))
+    local after = targetState.checked(target:state(), "a target's state")
+    taken = after
+    local ending = difference(record, after)
     local surface = target.surface
     if surface then
       current.host.dropped(surface)
@@ -182,15 +187,50 @@ local function publish(current: State, waiting: Waiting): ()
       current.host.committed(target, ending)
     end
   end)
+  local state = taken
+  if state == nil or target.dead then
+    return
+  end
+  for _, run in waiting.settled do
+    protected.call('interaction: resize settled', function(): ()
+      run(state)
+    end)
+  end
 end
 
--- Publishes each waiting commit whose client has committed the requested size, whose target has closed, or whose
--- deadline has passed.
+-- Runs once the target's latest waiting commit publishes, with the target's state then, or at once with its state now
+-- when no commit on it waits.
+function endings.settled(current: State, key: unknown, target: Target, run: (contracts.TargetState) -> ()): ()
+  for index = #current.waiting, 1, -1 do
+    local waiting = current.waiting[index]
+    if waiting.record.key == key then
+      table.insert(waiting.settled, run)
+      return
+    end
+  end
+  if not target.dead then
+    protected.call('interaction: settled', function(): ()
+      run(targetState.checked(target:state(), "a target's state"))
+    end)
+  end
+end
+
+-- Publishes each waiting commit whose client has answered the request, whose target has closed, or whose deadline has
+-- passed. At the deadline the target's surface stops waiting for its client.
 function endings.advance(current: State, dt: number): ()
   for _, waiting in table.clone(current.waiting) do
     waiting.elapsed += dt
     local target = waiting.record.target
-    if target.dead or not target.resizing or waiting.elapsed >= current.host.deadline then
+    if target.dead or not target.resizing then
+      publish(current, waiting)
+    elseif waiting.elapsed >= current.host.deadline then
+      local surface = target.surface
+      local abandon = if surface then surface.abandonResize else nil
+      if surface and abandon then
+        protected.call('interaction: resize deadline', function(): ()
+          abandon(surface)
+        end)
+      end
       publish(current, waiting)
     end
   end
