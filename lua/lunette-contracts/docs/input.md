@@ -24,7 +24,7 @@ Physical keys and committed text stay separate. Local receivers get no physical-
 
 Keys and text until the next update share a batch. Batch observers run before update, binding, and delivery handlers, so physical sources record the route revision before bindings can change focus. The frame provider translates each key once. Physical modifier snapshots are optional when the backend cannot report them; text uses modifiers held at its callback.
 
-A route transition invalidates remaining committed text even if focus returns to the same target. A consumed binding, command chord, consumed or failed or refused key, failed or refused text, or source release blocks the batch's remaining text. The block ends at the next update and does not block later keys. LÖVR does not correlate text with a preceding key, so a whole batch is suppressed to avoid stale text reaching a replacement route or source; unrelated later text can be discarded.
+A route transition invalidates remaining committed text even if focus returns to the same target. A consumed binding, command chord, consumed or failed or refused key, failed or refused text, or source release blocks the batch's remaining text. A modifier key that the bindings broker withholds blocks nothing, because a modifier commits no text; the broker forwards it to delivery under the batch current at that time. The block ends at the next update and does not block later keys. LÖVR does not correlate text with a preceding key, so a whole batch is suppressed to avoid stale text reaching a replacement route or source; unrelated later text can be discarded.
 
 ### Key routing order
 

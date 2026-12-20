@@ -1,6 +1,6 @@
 # Frame dispatch
 
-Dispatches LÖVR callbacks and physical-input batches. A consumed binding blocks committed text for the rest of its batch, including unrelated later text.
+Dispatches LÖVR callbacks and physical-input batches. A consumed binding blocks committed text for the rest of its batch, including unrelated later text. A consumed modifier key blocks nothing, because a modifier commits no text, so a broker can withhold one without losing the text typed with it. A binding handler can forward a key event that it consumed to the delivery handlers once, under the current batch, which is how the bindings broker forwards a withheld modifier in its original order.
 
 `frame.install { start, stop }` installs the LÖVR callbacks once, before the plugin runtime starts. The callbacks do nothing while no frame provider is active, apart from runtime startup and shutdown. `lovr.recenter` runs the recenter handlers whenever the runtime reports that its origin moved, whichever program moved it.
 

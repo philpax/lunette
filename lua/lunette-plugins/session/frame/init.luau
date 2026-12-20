@@ -134,6 +134,8 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local simulations: { Entry<(number) -> ()> } = {}
   local quits: { Entry<() -> ()> } = {}
   local recenters: { Entry<() -> ()> } = {}
+  -- Key events that a binding handler consumed and that can still be forwarded to delivery once.
+  local withheld: { [contract.HostKeyEvent]: boolean } = setmetatable({}, { __mode = 'k' }) :: any
 
   local function register<T>(
     list: { Entry<T> },
@@ -165,10 +167,10 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     return effect, entry
   end
 
-  -- A handler disposed or unloaded during dispatch is skipped.
-  local function dispatch<T>(label: string, list: { Entry<T> }, call: (T) -> boolean?): number?
+  -- A handler disposed or unloaded during dispatch is skipped. Handlers of a rank below `from` do not run.
+  local function dispatch<T>(label: string, list: { Entry<T> }, call: (T) -> boolean?, from: number?): number?
     for _, entry in ipairs(table.clone(list)) do
-      if entry.active and context:owns(entry.owner) then
+      if entry.active and entry.rank >= (from or 0) and context:owns(entry.owner) then
         local consumed: boolean? = nil
         local ok = protected.call(label, function(): ()
           consumed = call(entry.run)
@@ -244,7 +246,12 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         end
       )
       if consumedRank == INPUT_RANKS.binding then
-        blockText(event.batch)
+        withheld[event] = true
+        -- A modifier key commits no text, so withholding one leaves the batch's text, such as a capital letter typed
+        -- with a Shift that a broker held back, to reach delivery.
+        if not translation.MODIFIER_KEYS[key] then
+          blockText(event.batch)
+        end
       end
     end,
     text = function(text: string, code: number): ()
@@ -323,6 +330,31 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     end,
     blockText = function(_self: contract.Service, id: number): boolean
       return blockText(id)
+    end,
+    forwardKey = function(_self: contract.Service, event: contract.HostKeyEvent): boolean
+      if not context:active() or not withheld[event] then
+        return false
+      end
+      withheld[event] = nil
+      local batch = currentBatch or openBatch()
+      local forwarded: contract.HostKeyEvent = table.freeze {
+        batch = batch.id,
+        key = event.key,
+        scancode = event.scancode,
+        isRepeat = event.isRepeat,
+        code = event.code,
+        modifiers = event.modifiers,
+        physicalModifiers = event.physicalModifiers,
+      }
+      local consumedRank = dispatch(
+        'frame.forwardKey',
+        keys,
+        function(run: (contract.HostKeyEvent) -> boolean?): boolean?
+          return run(forwarded)
+        end,
+        INPUT_RANKS.delivery
+      )
+      return consumedRank ~= nil
     end,
     onBatch = function(_self: contract.Service, owner: contract.Owner, handler: contract.BatchHandler): plugin.Effect
       local rank, order = validate('onBatch', handler, UNPHASED)

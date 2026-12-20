@@ -112,6 +112,10 @@ export type Service = {
   read inspect: (Service) -> inspection.Snapshot,
   -- Returns false for a batch id that is not current. lua/lunette-contracts/docs/input.md#physical-input-batches states the protocol.
   read blockText: (Service, number) -> boolean,
+  -- Runs the delivery handlers for a key event that a binding handler consumed, under the current batch, and answers
+  -- whether one consumed it. A broker forwards a withheld modifier this way, after the keys that show it begins no
+  -- binding. An event forwards once, and an event that no binding handler consumed forwards nothing and answers false.
+  read forwardKey: (Service, HostKeyEvent) -> boolean,
   -- Registration reports the current batch immediately if one exists.
   read onBatch: (Service, Owner, BatchHandler) -> plugin.Effect,
   read onUpdate: (Service, Owner, UpdateHandler) -> plugin.Effect,
@@ -135,6 +139,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 5 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 6 }
 
 return frame

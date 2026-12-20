@@ -137,6 +137,15 @@ local polled: { PolledModifier } = {
 }
 table.freeze(polled)
 
+-- The keys that change the modifier state, which commit no text of their own.
+local modifierKeys: { [string]: boolean } = {}
+for _, entry in ipairs(polled) do
+  for _, name in ipairs(entry.keys) do
+    modifierKeys[name] = true
+  end
+end
+translation.MODIFIER_KEYS = table.freeze(modifierKeys)
+
 -- The modifiers held now, for a backend whose host events carry no modifier snapshot.
 function translation.held(isDown: (KeyCode) -> boolean): { lunette.ModifierName }
   local held: { lunette.ModifierName } = {}
