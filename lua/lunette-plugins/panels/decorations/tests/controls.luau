@@ -106,6 +106,15 @@ local function clickNode(env: Environment, titlebar: string, key: string): ()
   env.running:click(fixture.nodeGeometry(node(env, titlebar, key)), 0.5, 0.5)
 end
 
+-- Holds the ray on a node until the laser's aim filter, which follows a change of the ray's direction over several
+-- frames, has caught up.
+local function settle(env: Environment, geometry: any): ()
+  env.running:aim(geometry, 0.5, 0.5)
+  for _ = 1, 30 do
+    env.running:step()
+  end
+end
+
 local function label(env: Environment, titlebar: string, key: string): string
   return node(env, titlebar, `{key}/face/label`).props.text
 end
@@ -353,7 +362,6 @@ test('dragging a window titlebar moves the window and drops it once', function()
     end
   end
   local bar = assert(titlebar, 'the window has a titlebar')
-  local tx, ty, tz = bar:pose():getPosition()
   local released: { drops.Drop } = {}
   local observer = env.running.session:observe(drops.capability)
   observer.service:onDropped(observer.context, {
@@ -362,6 +370,8 @@ test('dragging a window titlebar moves the window and drops it once', function()
     end,
   })
   local px, py, pz = env.panel.pose:getPosition()
+  -- Where the titlebar sits relative to the window, which it keeps as the window moves and turns to face the head.
+  local attached = lovr.math.newMat4(env.panel.pose):invert():mul(bar:pose())
   local origin = lovr.math.newMat4():translate(px - 0.2, py - env.panel.height / 2 - 0.025, pz + 0.5)
   env.running:pose('right', origin)
   env.running:tracked('right', true)
@@ -372,9 +382,10 @@ test('dragging a window titlebar moves the window and drops it once', function()
   env.running:step()
   env.running:draw()
   local bx, by, bz = bar:pose():getPosition()
-  expect.near(bx, tx + 0.3, 1e-5, 'the titlebar follows the window in x in the same draw')
-  expect.near(by, ty + 0.1, 1e-5, 'the titlebar follows the window in y in the same draw')
-  expect.near(bz, tz - 0.1, 1e-5, 'the titlebar follows the window in z in the same draw')
+  local ex, ey, ez = lovr.math.newMat4(env.panel.pose):mul(attached):getPosition()
+  expect.near(bx, ex, 1e-5, 'the titlebar follows the window in x in the same draw')
+  expect.near(by, ey, 1e-5, 'the titlebar follows the window in y in the same draw')
+  expect.near(bz, ez, 1e-5, 'the titlebar follows the window in z in the same draw')
   env.running:button('right', 'trigger', false)
   env.running:step()
   local x, y, z = env.panel.pose:getPosition()
@@ -462,6 +473,9 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
       env.host:find(`{entry.titlebar}:header/band/settings/input-lock`),
       'an unlocked panel offers no quick unlock'
     )
+    -- An earlier entry's move leaves the ray turned towards a panel that faced the head, and the laser's aim filter
+    -- takes a few frames to follow a ray whose direction jumps.
+    settle(env, fixture.nodeGeometry(node(env, entry.titlebar, 'settings/gear')))
     clickNode(env, entry.titlebar, 'settings/gear')
     env.running:step()
     env.running:step()
@@ -499,6 +513,8 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
     expect.near(z, pz - 0.1, 1e-5, 'a locked panel moves in z through its titlebar')
     expect.truthy(entry.panel.locked, 'moving retains the lock')
 
+    -- The move turned the panel to face the head, so the button's normal turned too.
+    settle(env, fixture.nodeGeometry(node(env, entry.titlebar, 'settings/input-lock/face')))
     click(env, entry.titlebar, 'settings/input-lock')
     env.running:step()
     env.running:step()

@@ -22,7 +22,8 @@ local descriptor = schema.object {
   -- The cursor's angular radius in radians, so the cursor keeps its apparent size at any distance.
   cursorAngle = schema.default(positive)(0.004),
   -- Seconds without mouse input after which a headset session withdraws the cursor, so it does not hover whatever
-  -- the user looks at; the next mouse input brings it back. The desktop simulator keeps it.
+  -- the user looks at; the next mouse input brings it back. The desktop simulator keeps it, and so does a manipulation
+  -- that the mouse drives, however long the mouse is held still.
   idleTimeout = schema.default(positive)(3),
   -- The colours default to the toolkit theme's muted ink and accent.
   color = schema.optional(color),

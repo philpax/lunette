@@ -1,12 +1,19 @@
--- Moves a target with a pointing interactor through a manipulation session. A grip on a grabbable surface, or the
--- primary control on a surface that answers `triggerGrabs`, starts the session, the target follows the hand rigidly, and
--- the release commits it. A second interactor of the same kind on the same target scales it.
+-- Moves a target with a pointing interactor through a manipulation session under the facing policy. A grip on a
+-- grabbable surface, the primary control on a surface that answers `triggerGrabs`, or a mouse gesture with the
+-- lunette modifier starts the session, and the release commits it. The mouse wheel with the lunette modifier changes
+-- the depth or the scale of the panel under the cursor through a coalescing session. See README.md.
 local plugin = require '@lunette-plugin'
-local bindings = require '@lunette-contracts/bindings'
 local interaction = require '@lunette-contracts/interaction'
+local bindings = require '@lunette-contracts/bindings'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local registrations = require '@lunette-plugins/input/binding-registrations'
-local follow = require '@self/private/follow'
+local facing = require '@lunette-plugins/manipulation/facing'
+local config = require '@self/config'
+local specs = require '@self/private/specs'
+local hold = require '@self/private/hold'
+local pair = require '@self/private/pair'
+local mouse = require '@self/private/mouse'
+local face = require '@self/private/face'
 
 type Pointer = interaction.Pointer
 type Session = interaction.Session
@@ -14,22 +21,45 @@ type Control = interaction.SessionControl
 type Surface = interaction.Surface
 type Target = interaction.Target
 
--- How one interactor holds the target: the input it holds with, its last position, and either the hold that the
--- target follows or the scale that it applies against its partner.
-type Holding = 'grip' | 'trigger'
+export type Config = config.Config
+export type Settings = config.Settings
+
+-- What keeps the grab: the grip, the primary control, which is a controller's trigger, a hand's pinch, or the mouse's
+-- primary button, or the mouse's secondary button for a rotate drag.
+type Holding = 'grip' | 'primary' | 'secondary'
+
+-- How one interactor holds the target: its latest pose in the workspace frame, and either the hold that the target
+-- follows, the pair that scales it against its partner, or the cursor direction of a rotate drag.
 type Hand = {
   holding: Holding,
-  position: vector,
-  hold: follow.Hold?,
-  scale: follow.Scale?,
+  pose: Mat4,
+  hold: hold.Hold?,
+  pair: pair.Pair?,
   partner: Pointer?,
+  direction: vector?,
 }
 
--- A grab's control, which only this plugin holds, and how each of its hands holds the target.
-type Grab = { control: Control, hands: { [Pointer]: Hand } }
+-- A grab's control, which only this plugin holds, and how each of its interactors holds the target. Reach is decided
+-- once, at the start. `homer` is the ratio of a pinched target's distance from the head to the hand's at the start of a
+-- pinch beyond reach.
+type Grab = {
+  control: Control,
+  hands: { [Pointer]: Hand },
+  reach: 'within' | 'beyond',
+  homer: number?,
+  rotate: boolean,
+}
 
-export type Config = {}
-export type Settings = {}
+-- The coalescing session of the wheel gestures, which at most one target has, because it holds key routing.
+type Wheel = { control: Control, target: Target }
+
+local UP = vector.pack(0, 1, 0)
+
+local METHODS: { [interaction.InteractorKind]: bindings.Method } = {
+  controller = 'controllers',
+  hand = 'hands',
+  mouse = 'keyboardMouse',
+}
 
 local function offered(surfaces: { read [number]: Surface }, surface: Surface): boolean
   for index = 1, #surfaces do
@@ -49,78 +79,61 @@ local function attached(session: Session, pointer: Pointer): boolean
   return false
 end
 
-local PANEL: { bindings.SurfaceClass } = { 'content', 'titlebar', 'frame-edge', 'handle' }
+local function forward(pose: Mat4): vector
+  local x, y, z = pose:mul(0, 0, -1, 0)
+  return vector.normalize(vector.pack(x, y, z))
+end
 
--- The bindings the grab acts on, by the input method of each interactor kind.
-local SPECS: { bindings.Spec } = {
-  {
-    name = 'grab',
-    description = 'Grabs a grabbable surface and carries it with the interactor.',
-    context = 'always',
-    controllers = {
-      label = 'Grip on a grabbable surface',
-      inputs = { { kind = 'controller', controls = { 'grip' }, gestures = { 'hold' }, surfaces = PANEL } },
-    },
-  },
-  {
-    name = 'titlebar-grab',
-    description = 'Grabs a panel by its titlebar and carries it with the interactor.',
-    context = 'always',
-    keyboardMouse = {
-      label = 'Primary drag on a titlebar outside its buttons',
-      inputs = { { kind = 'mouse', controls = { 'primary' }, gestures = { 'drag' }, surfaces = { 'titlebar' } } },
-    },
-    controllers = {
-      label = 'Trigger on a titlebar outside its buttons',
-      inputs = { { kind = 'controller', controls = { 'trigger' }, gestures = { 'drag' }, surfaces = { 'titlebar' } } },
-    },
-  },
-  {
-    name = 'depth-axis',
-    description = 'Moves the held panel nearer or farther along the ray, faster when it is farther away.',
-    context = 'grab',
-    keyboardMouse = { label = 'Wheel', inputs = { { kind = 'mouse', controls = { 'wheel' } } } },
-    controllers = {
-      label = 'Thumbstick up and down',
-      inputs = { { kind = 'controller', controls = { 'thumbstick-up', 'thumbstick-down' }, gestures = { 'hold' } } },
-    },
-  },
-  {
-    name = 'two-handed-scale',
-    description = 'Scales the held panel by the change in distance between two interactors.',
-    context = 'grab',
-    controllers = {
-      label = 'Grip the same panel with the other controller',
-      inputs = { { kind = 'controller', controls = { 'grip' }, gestures = { 'hold' }, surfaces = PANEL } },
-    },
-  },
-}
+-- A hand's grasp grabs a target within reach anywhere on a grabbable panel through the grab sphere that #69 specifies.
+-- Until the grab sphere exists, a grasp grabs nothing, and a hand grabs by pinching a titlebar.
+local function grasps(_pointer: Pointer, _input: interaction.Input, _surface: Surface): boolean
+  return false
+end
 
-local METHODS: { [interaction.InteractorKind]: bindings.Method } = {
-  controller = 'controllers',
-  hand = 'hands',
-  mouse = 'keyboardMouse',
-}
-
-local function init(context: plugin.Context, _settings: Settings): ()
+local function init(context: plugin.Context, settings: Settings): ()
   local service: interaction.Service = context:require(interaction.capability)
-  local bound = registrations.connect(context, 'desktop/grab/bindings', SPECS)
+  local bound = registrations.connect(context, 'desktop/grab/bindings', specs)
   local function applies(binding: string, pointer: Pointer): boolean
     return bound:applies(binding, METHODS[pointer.kind] or 'controllers')
   end
-  -- Targets are posed in the workspace frame and hands are tracked in runtime space, so the hand is converted. A frame
-  -- change cancels every session, so a hold never spans two frames.
+  -- Targets are posed in the workspace frame, and the head and the interactors are tracked in runtime space, so both
+  -- are converted. A frame change cancels every session, so a hold never spans two frames. In the frame, up is +Y.
   local frame = workspaceFrame.follow(context, 'desktop/grab/workspace-frame')
-  local function handPose(input: interaction.Input): Mat4?
+  local function poseOf(input: interaction.Input): Mat4?
     local pose = input.pose
     return if pose then frame:toFrame(pose) else nil
   end
+  local function head(): vector?
+    local headset = lovr.headset
+    if not headset or not headset.isTracked 'head' then
+      return nil
+    end
+    local x, y, z, angle, ax, ay, az = headset.getPose 'head'
+    return facing.position(frame:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
+  end
+  local function view(): hold.View
+    return { head = head(), up = UP }
+  end
+  local function held(): mouse.Held
+    return mouse.held(lovr.system.isKeyDown)
+  end
+
   -- Keyed by the session's read-only view, which `sessionOf` and a pointer's `session` answer.
   local grabs: { [Session]: Grab } = {}
+  local wheel: Wheel? = nil
 
-  local function holdFrom(target: Target, hand: Mat4): follow.Hold?
-    local pose = target:state().pose
-    return if pose then follow.hold(hand, pose) else nil
+  -- Rebases a hand on the target's current pose, as held by the interactor at `at`, so a change of how it holds the
+  -- target does not move the target.
+  local function rebase(grab: Grab, hand: Hand, mode: hold.Mode, at: Mat4): ()
+    local pose = grab.control.session.target:state().pose
+    local current = hand.hold
+    if not pose then
+      hand.hold = nil
+    elseif current then
+      hand.hold = hold.rebase(current, at, pose, view(), mode)
+    else
+      hand.hold = hold.start(at, pose, view(), mode, true)
+    end
   end
 
   -- The last interactor's release commits; another's leaves the session with the rest.
@@ -133,20 +146,73 @@ local function init(context: plugin.Context, _settings: Settings): ()
     end
   end
 
-  -- The scale alone is proposed, so the pose does not pass the stages again and is not counted as changed.
-  local function scaleWith(grab: Grab, pointer: Pointer, hand: Hand, scale: follow.Scale, pose: Mat4): ()
+  -- The scale alone is proposed, so the pose does not pass the stages again and is not counted as changed. Two hands
+  -- also turn the target, through the partner's hold, which proposes the pose.
+  local function together(grab: Grab, pointer: Pointer, hand: Hand, start: pair.Pair): ()
     local session = grab.control.session
     local partner = hand.partner
     local partnerHand = if partner then grab.hands[partner] else nil
     if not partner or not partnerHand or not attached(session, partner) then
       -- The partner let go, so this hand continues as an ordinary grab from where the target is.
-      hand.scale, hand.partner = nil, nil
-      hand.hold = holdFrom(session.target, pose)
+      hand.pair, hand.partner = nil, nil
+      rebase(grab, hand, 'facing', hand.pose)
       return
     end
-    local width = follow.scale(scale, follow.separation(hand.position, partnerHand.position), pointer.tuning)
+    local first, second = facing.position(partnerHand.pose), facing.position(hand.pose)
+    local partnerHold = partnerHand.hold
+    if pointer.kind == 'hand' and partnerHold then
+      local turned, angle = pair.turn(start, first, second, UP)
+      hand.pair = turned
+      partnerHand.hold = hold.turn(partnerHold, partnerHand.pose, view(), angle)
+    end
+    local width = pair.scale(start, first, second, pointer.tuning)
     if width then
       grab.control:propose { scale = width }
+    end
+  end
+
+  local function rotateDrag(grab: Grab, hand: Hand): ()
+    local direction = forward(hand.pose)
+    local before = hand.direction
+    hand.direction = direction
+    local pose = grab.control.session.target:state().pose
+    if before and pose then
+      grab.control:propose { pose = mouse.rotate(pose, before, direction, UP, settings.rotateGain) }
+    end
+  end
+
+  -- `previous` is the interactor's pose at the last update, where a change of mode takes effect.
+  local function carry(grab: Grab, pointer: Pointer, hand: Hand, input: interaction.Input, previous: Mat4): ()
+    local rigid = hand.holding == 'grip'
+      and pointer.kind == 'controller'
+      and input.buttons.left == true
+      and applies('rigid-follow', pointer)
+    local before = hand.hold
+    if before and rigid ~= (before.mode == 'rigid') then
+      rebase(grab, hand, if rigid then 'rigid' else 'facing', previous)
+    end
+    local kept = hand.hold
+    if not kept then
+      return
+    end
+    local current: hold.Hold = kept
+    local seen = view()
+    local dt = input.dt or 0
+    if pointer.kind == 'controller' and applies('yaw-axis', pointer) then
+      local deflection = input.scrollX or 0
+      if math.abs(deflection) > pointer.tuning.scrollDeadZone then
+        -- The thumbstick turned right turns the target clockwise seen from above, as a knob turns.
+        current = hold.turn(current, hand.pose, seen, -deflection * settings.yawSpeed * dt)
+      end
+    end
+    if pointer.kind ~= 'hand' and applies('depth-axis', pointer) then
+      current = hold.push(current, input.scrollY or 0, dt, pointer.tuning)
+    end
+    local moved: Mat4?
+    current, moved = hold.follow(current, hand.pose, seen, pointer.tuning, grab.homer)
+    hand.hold = current
+    if moved then
+      grab.control:propose { pose = moved }
     end
   end
 
@@ -162,32 +228,27 @@ local function init(context: plugin.Context, _settings: Settings): ()
       return
     end
     local surface = control.session.target.surface
-    local held = if hand.holding == 'trigger' then input.buttons.left == true else input.grip
-    if not held or (surface ~= nil and not offered(surfaces, surface)) then
+    local holding = if hand.holding == 'grip'
+      then input.grip
+      elseif hand.holding == 'secondary' then input.buttons.right == true
+      else input.buttons.left == true
+    if not holding or (surface ~= nil and not offered(surfaces, surface)) then
       release(grab, pointer)
       return
     end
-    local pose = handPose(input)
+    local pose = poseOf(input)
     if not pose then
       return
     end
-    hand.position = vector.pack(pose:getPosition())
-    local scale = hand.scale
-    if scale then
-      scaleWith(grab, pointer, hand, scale, pose)
-      return
-    end
-    local hold = hand.hold
-    if not hold then
-      return
-    end
-    local moved: Mat4?
-    local push = if applies('depth-axis', pointer) then input.scrollY or 0 else 0
-    hold = follow.push(hold, push, input.dt or 0, pointer.tuning)
-    hold, moved = follow.drag(hold, pose, pointer.tuning)
-    hand.hold = hold
-    if moved then
-      control:propose { pose = moved }
+    local previous = hand.pose
+    hand.pose = pose
+    local start = hand.pair
+    if grab.rotate then
+      rotateDrag(grab, hand)
+    elseif start then
+      together(grab, pointer, hand, start)
+    else
+      carry(grab, pointer, hand, input, previous)
     end
   end
 
@@ -198,24 +259,35 @@ local function init(context: plugin.Context, _settings: Settings): ()
       return
     end
     local session = grab.control.session
-    local position = vector.pack(pose:getPosition())
-    local hand: Hand = { holding = holding, position = position }
+    local hand: Hand = { holding = holding, pose = pose }
     local partner = session.interactors[1]
     local partnerHand = if partner and partner ~= pointer then grab.hands[partner] else nil
     local width = session.target:state().scale
-    local separation = follow.separation(position, partnerHand and partnerHand.position)
-    if partnerHand and width and separation and separation > 0 then
-      hand.scale = { separation = separation, width = width }
-      hand.partner = partner
-    else
-      hand.hold = holdFrom(session.target, pose)
-    end
+    local started = if partnerHand and width
+      then pair.start(facing.position(partnerHand.pose), facing.position(pose), width, UP, pointer.kind == 'hand')
+      else nil
     grab.hands[pointer] = hand
+    if started then
+      hand.pair, hand.partner = started, partner
+    else
+      rebase(grab, hand, 'facing', pose)
+    end
   end
 
-  local function start(target: Target, pointer: Pointer, holding: Holding, pose: Mat4): ()
+  type Start = {
+    read target: Target,
+    read pointer: Pointer,
+    read holding: Holding,
+    read pose: Mat4,
+    read distance: number?,
+    read mode: hold.Mode,
+    read rotate: boolean,
+  }
+
+  local function start(given: Start): ()
+    local pointer = given.pointer
     local begun = service:begin(context, {
-      target = target,
+      target = given.target,
       interactor = pointer,
       onInput = onInput,
       onDetached = function(ended: Control, lost: Pointer): ()
@@ -233,17 +305,120 @@ local function init(context: plugin.Context, _settings: Settings): ()
       return
     end
     local startPose = begun.session.start.pose
+    local position = facing.position(given.pose)
+    local distance = given.distance
+      or (if startPose then vector.magnitude(facing.position(startPose) - position) else math.huge)
+    local reach: 'within' | 'beyond' = if distance <= settings.reachThreshold then 'within' else 'beyond'
+    local seen = view()
+    local homer: number? = nil
+    local eyes = seen.head
+    if pointer.kind == 'hand' and reach == 'beyond' and eyes and startPose then
+      local hand = vector.magnitude(position - eyes)
+      if hand > 1e-3 then
+        homer = vector.magnitude(facing.position(startPose) - eyes) / hand
+      end
+    end
     bound:hold('grab', true)
     grabs[begun.session] = {
       control = begun,
+      reach = reach,
+      homer = homer,
+      rotate = given.rotate,
       hands = {
         [pointer] = {
-          holding = holding,
-          position = vector.pack(pose:getPosition()),
-          hold = if startPose then follow.hold(pose, startPose) else nil,
+          holding = given.holding,
+          pose = given.pose,
+          hold = if startPose then hold.start(given.pose, startPose, seen, given.mode) else nil,
         },
       },
     }
+  end
+
+  -- The surface a grab or a wheel gesture on a hit acts on, or nil when a transform lock refuses it.
+  local function grabbed(pointer: Pointer, hit: Surface, edge: interaction.Edge): Surface?
+    local grabTarget: Surface? = hit
+    local redirect = hit.grabTarget
+    if redirect then
+      grabTarget = redirect(hit)
+      if pointer.dead or pointer.session then
+        return nil
+      end
+    end
+    if
+      not grabTarget
+      or hit.transformLocked == true
+      or grabTarget.transformLocked == true
+      or not edge.offered(grabTarget)
+    then
+      return nil
+    end
+    return grabTarget
+  end
+
+  -- One wheel step over a panel: with the lunette modifier it changes the panel's depth, and with Shift as well its
+  -- scale. Inside the wheel's live session the step matches without the lunette modifier. Answers whether it acted.
+  local function wheelStep(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): boolean
+    local steps = (input.scrollY or 0) * (input.dt or 0)
+    local pose = poseOf(input)
+    local surface = if steps ~= 0 and pose then grabbed(pointer, edge.surface, edge) else nil
+    local target = if surface then service:targetFor(surface) else nil
+    if not target or not pose then
+      return false
+    end
+    local keys, modifier = held(), bound:modifier()
+    local current = wheel
+    local live = current ~= nil
+      and current.control.session.live
+      and service:sessionOf(target) == current.control.session
+    local scaling: boolean
+    if mouse.exactly(keys, { 'lunette', 'shift' }, modifier) and applies('scale', pointer) then
+      scaling = true
+    elseif mouse.exactly(keys, { 'lunette' }, modifier) and applies('depth', pointer) then
+      scaling = false
+    elseif live then
+      scaling = keys.shift == true
+    else
+      return false
+    end
+    local existing = if live and current then current.control else nil
+    local control: Control
+    if existing then
+      control = existing
+    else
+      if current and current.control.session.live then
+        current.control:commit()
+      end
+      local begun = service:begin(context, {
+        target = target,
+        keyRouting = true,
+        coalesce = true,
+        onEnded = function(ended: Control, _ending: interaction.Ending): ()
+          local now = wheel
+          if now and now.control == ended then
+            wheel = nil
+          end
+        end,
+      })
+      if not begun then
+        return false
+      end
+      wheel = { control = begun, target = target }
+      control = begun
+    end
+    local state = target:state()
+    if scaling then
+      local width = state.scale
+      if width then
+        control:propose { scale = mouse.scale(width, steps, settings.scaleStep, pointer.tuning) }
+      end
+    else
+      local at = state.pose
+      local moved = if at then mouse.depth(at, facing.position(pose), steps, pointer.tuning) else nil
+      if moved then
+        control:propose { pose = moved }
+      end
+    end
+    return true
   end
 
   service:onEdge(context, {
@@ -251,62 +426,73 @@ local function init(context: plugin.Context, _settings: Settings): ()
       if pointer.session then
         return
       end
+      if edge.scroll and pointer.kind == 'mouse' and wheelStep(pointer, input, edge) then
+        edge.consume()
+        return
+      end
       local hit = edge.surface
-      local gripGrab = edge.grip and hit.grabbable ~= false
-      local triggerGrab = false
-      local triggerGrabs = hit.triggerGrabs
-      if triggerGrabs and edge.primary and edge.x ~= nil and edge.y ~= nil and applies('titlebar-grab', pointer) then
-        local answer = triggerGrabs(hit, edge.x, edge.y)
-        if pointer.dead or pointer.session or hit.dead then
-          return
+      local isMouse = pointer.kind == 'mouse'
+      local withModifier = isMouse and mouse.exactly(held(), { 'lunette' }, bound:modifier())
+      local holding: Holding? = nil
+      local mode: hold.Mode = 'facing'
+      local rotate = false
+      if edge.grip and pointer.kind == 'controller' and hit.grabbable ~= false and applies('grab', pointer) then
+        holding = 'grip' :: Holding
+      elseif edge.grip and pointer.kind == 'hand' and grasps(pointer, input, hit) and applies('grasp', pointer) then
+        holding, mode = 'grip' :: Holding, 'rigid' :: hold.Mode
+      elseif edge.primary and withModifier and hit.grabbable ~= false and applies('grab', pointer) then
+        holding = 'primary' :: Holding
+      elseif edge.secondary and withModifier and applies('rotate', pointer) then
+        holding, rotate = 'secondary' :: Holding, true
+      elseif edge.primary and not withModifier and edge.x ~= nil and edge.y ~= nil then
+        local triggerGrabs = hit.triggerGrabs
+        if triggerGrabs and applies('titlebar-grab', pointer) then
+          local answer = triggerGrabs(hit, edge.x, edge.y)
+          if pointer.dead or pointer.session or hit.dead then
+            return
+          end
+          assert(type(answer) == 'boolean', 'grab: surface triggerGrabs answers a boolean')
+          if answer then
+            holding = 'primary' :: Holding
+          end
         end
-        assert(type(answer) == 'boolean', 'grab: surface triggerGrabs answers a boolean')
-        triggerGrab = answer
       end
-      if not gripGrab and not triggerGrab then
+      if not holding then
         return
       end
-      local grabTarget: Surface? = hit
-      local redirect = hit.grabTarget
-      if redirect then
-        grabTarget = redirect(hit)
-        if pointer.dead or pointer.session then
-          return
-        end
-      end
-      -- A transform lock on the surface under the pointer, or on the surface that the grab would move, refuses it.
-      if
-        not grabTarget
-        or hit.transformLocked == true
-        or grabTarget.transformLocked == true
-        or not edge.offered(grabTarget)
-      then
-        return
-      end
-      local pose = handPose(input)
-      local target = if pose then service:targetFor(grabTarget) else nil
+      local grip: Holding = holding
+      local surface = grabbed(pointer, hit, edge)
+      local pose = if surface then poseOf(input) else nil
+      local target = if surface and pose then service:targetFor(surface) else nil
       if not pose or not target then
         return
       end
-      local holding: Holding = if gripGrab then 'grip' else 'trigger'
       local existing = service:sessionOf(target)
-      if existing then
-        local grab = grabs[existing]
-        if grab and applies('two-handed-scale', pointer) then
-          join(grab, pointer, holding, pose)
+      local grab = if existing then grabs[existing] else nil
+      if grab then
+        if not grab.rotate and grip ~= 'secondary' and applies('two-handed-scale', pointer) then
+          join(grab, pointer, grip, pose)
         end
         return
       end
-      if holding == 'grip' and not applies('grab', pointer) then
-        return
-      end
-      start(target, pointer, holding, pose)
+      start {
+        target = target,
+        pointer = pointer,
+        holding = grip,
+        pose = pose,
+        distance = edge.distance,
+        mode = mode,
+        rotate = rotate,
+      }
     end,
   })
+
+  context:child(face.definition { service = service, owner = context, head = head, up = UP })
 end
 
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/grab',
   requires = { interaction.capability },
+  schema = config.schema,
   init = init,
 }

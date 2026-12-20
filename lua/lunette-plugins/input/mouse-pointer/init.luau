@@ -219,7 +219,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       idle += dt
       local view = simulatorView()
-      local resting = view == nil and (not settings.headset or idle > settings.idleTimeout)
+      -- A mouse held still through a manipulation stays with it, however long the hold.
+      local idled = idle > settings.idleTimeout and current.pointer.session == nil
+      local resting = view == nil and (not settings.headset or idled)
       local head = if resting then nil else headPose()
       if not head then
         ray = nil

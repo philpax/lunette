@@ -1,0 +1,90 @@
+-- Covers tracked hands: a pinch on a titlebar grabs, a grasp grabs nothing until the grab sphere exists, a pinch
+-- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER while one within
+-- reach does not, and two pinching hands scale the panel and turn it about the workspace frame's up.
+local testing = require '@testing'
+local facing = require '@lunette-plugins/manipulation/facing'
+local fixture = require './support/fixture'
+local expect = testing.expect
+local test = testing.suite()
+
+local function titlebar(f: fixture.Fixture, distance: number?): fixture.Surface
+  local surface = f:surface 'titlebar'
+  function surface:triggerGrabs(): boolean
+    return true
+  end
+  if distance then
+    function surface:raycast(origin: vector): (number?, number?, number?)
+      return origin.x + 0.5, 0.5 - origin.y, distance
+    end
+  end
+  return surface
+end
+
+local function at(x: number, y: number, z: number): Mat4
+  return lovr.math.newMat4():translate(x, y, z)
+end
+
+test('a pinch on a titlebar grabs, and a grasp grabs nothing until the grab sphere exists', function()
+  local f = fixture()
+  local hand = f:pointer 'hand'
+  local panel = titlebar(f)
+  f:update(hand, { panel }, { grip = true })
+  expect.equal(hand.session, nil, 'a grasp waits for the grab sphere')
+  f:update(hand, { panel }, {})
+  f:update(hand, { panel }, { buttons = { left = true } })
+  expect.equal(hand.session and hand.session.target.surface, panel, 'a pinch on the titlebar grabs')
+  f:update(hand, { panel }, {})
+  expect.equal(#f.drops, 1, 'the pinch released commits')
+  f:close()
+end)
+
+test("a pinch beyond reach moves the panel's depth with the hand's distance from the head", function()
+  local f = fixture()
+  local hand = f:pointer 'hand'
+  local panel = titlebar(f)
+  local start = at(0.2, -0.3, -0.3)
+  f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = start })
+  expect.truthy(hand.session, 'the pinch grabs')
+  -- The hand moves a tenth farther from the head, so the panel does too, from its far greater distance.
+  f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = at(0.22, -0.33, -0.33) })
+  expect.near(vector.magnitude(facing.position(panel.pose)), 2.2, 1e-4, 'the panel keeps the ratio of distances')
+  f:update(hand, { panel }, {})
+  f:close()
+end)
+
+test('a pinch within reach carries the panel with the hand alone', function()
+  local f = fixture()
+  local hand = f:pointer 'hand'
+  local panel = titlebar(f, 0.3)
+  f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = at(0.2, -0.3, -0.3) })
+  f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = at(0.22, -0.33, -0.33) })
+  local position = facing.position(panel.pose)
+  expect.near(vector.magnitude(position - vector.pack(0.02, -0.03, -2.03)), 0, 1e-4, 'the panel moves as the hand')
+  f:update(hand, { panel }, {})
+  f:close()
+end)
+
+test("two pinching hands scale the panel and turn it about the frame's up by the line between them", function()
+  local f = fixture()
+  local first, second = f:pointer 'hand', f:pointer 'hand'
+  local panel = titlebar(f)
+  f:update(first, { panel }, { x = -0.2, buttons = { left = true }, pose = at(-0.2, 0, 0) })
+  f:update(second, { panel }, { x = 0.2, buttons = { left = true }, pose = at(0.2, 0, 0) })
+  expect.equal(second.session, first.session, 'the second hand joins')
+  -- The second hand swings forward a quarter turn about the first, and moves apart to twice the separation.
+  local swung = at(-0.2 + 0.8 * math.cos(math.pi / 4), 0, -0.8 * math.sin(math.pi / 4))
+  f:update(second, { panel }, { x = 0.2, buttons = { left = true }, pose = swung })
+  expect.near(panel.width, 2, 1e-4, 'the panel scales by the change in separation')
+  f:update(first, { panel }, { x = -0.2, buttons = { left = true }, pose = at(-0.2, 0, 0.001) })
+  local fx, _, fz = panel.pose:mul(0, 0, 1, 0)
+  local toward = assert(facing.toward(facing.position(panel.pose), vector.zero, vector.pack(0, 1, 0), panel.pose))
+  local tx, _, tz = toward:mul(0, 0, 1, 0)
+  -- The line turned counterclockwise seen from above, so the panel turned that way from facing.
+  local turned = math.atan2(tz * fx - tx * fz, tx * fx + tz * fz)
+  expect.near(turned, math.pi / 4, 1e-3, 'the panel turns with the line between the hands')
+  f:update(first, { panel }, {})
+  f:update(second, { panel }, {})
+  f:close()
+end)
+
+return test

@@ -1,0 +1,110 @@
+-- Covers the mouse's coarse gestures: a titlebar drag and a lunette-modifier drag anywhere grab and hold key routing,
+-- the wheel is the depth axis inside the grab whatever modifiers are held, a lunette-modifier secondary drag rotates,
+-- and the lunette modifier with the wheel changes the depth or the scale of the panel under the cursor through one
+-- coalescing session.
+local testing = require '@testing'
+local facing = require '@lunette-plugins/manipulation/facing'
+local fixture = require './support/fixture'
+local expect = testing.expect
+local test = testing.suite()
+
+local TUNING = { scrollDeadZone = 0, reachScale = 0.1 }
+
+local function depth(surface: fixture.Surface): number
+  return -select(3, surface.pose:getPosition())
+end
+
+test('a titlebar drag grabs and holds key routing, and the wheel inside it is the depth axis', function()
+  local f = fixture()
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  function panel:triggerGrabs(): boolean
+    return true
+  end
+  f:update(cursor, { panel }, { buttons = { left = true } })
+  local session = assert(cursor.session, 'the drag grabs')
+  expect.truthy(session.keyRouting, 'a mouse session holds key routing')
+  f:keys { 'lgui' }
+  f:update(cursor, { panel }, { buttons = { left = true }, scrollY = 1, dt = 1 })
+  expect.near(depth(panel), 2 * math.exp(0.1), 1e-4, 'a notch moves the panel by the push scale of its depth')
+  f:update(cursor, { panel }, {})
+  expect.equal(#f.drops, 1, 'the release commits')
+  f:close()
+end)
+
+test(
+  'the lunette modifier with the primary button grabs anywhere on a panel, and without it the press goes through',
+  function()
+    local f = fixture()
+    local cursor = f:pointer('mouse', TUNING)
+    local panel = f:surface 'panel'
+    f:update(cursor, { panel }, { buttons = { left = true } })
+    expect.equal(cursor.session, nil, 'a plain press on content does not grab')
+    expect.equal(#f:matching('press', cursor, panel), 1, 'and reaches the content')
+    f:update(cursor, { panel }, {})
+    f:keys { 'lshift', 'lgui' }
+    f:update(cursor, { panel }, { buttons = { left = true } })
+    expect.equal(cursor.session, nil, 'another modifier with it is another gesture')
+    f:update(cursor, { panel }, {})
+    f:keys { 'lgui' }
+    f:update(cursor, { panel }, { buttons = { left = true } })
+    expect.truthy(cursor.session, 'the lunette modifier drag grabs')
+    f:update(cursor, { panel }, { buttons = { left = true }, x = 0.3 })
+    expect.near((panel.pose:getPosition()), 0.3, 1e-4, 'and carries the panel')
+    f:update(cursor, { panel }, {})
+    f:close()
+  end
+)
+
+test('the lunette modifier with the secondary button rotates the panel, and its release commits', function()
+  local f = fixture()
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  f:keys { 'rgui' }
+  f:update(cursor, { panel }, { buttons = { right = true } })
+  expect.truthy(cursor.session, 'the secondary drag starts a session')
+  f:update(cursor, { panel }, { buttons = { right = true } })
+  -- The cursor turns right by a tenth of a radian, so the panel's front turns right by twice that.
+  f:update(cursor, { panel }, { buttons = { right = true }, pose = lovr.math.newMat4():rotate(-0.1, 0, 1, 0) })
+  local fx, _, fz = panel.pose:mul(0, 0, 1, 0)
+  expect.near(math.atan2(fx, fz), 0.2, 1e-4, 'horizontal motion turns the panel about the up')
+  f:update(
+    cursor,
+    { panel },
+    { buttons = { right = true }, pose = lovr.math.newMat4():rotate(-0.1, 0, 1, 0):rotate(0.05, 1, 0, 0) }
+  )
+  local _, uy, uz = panel.pose:mul(0, 1, 0, 0)
+  expect.truthy(math.abs(uz) > 0.05 and uy < 1, 'vertical motion pitches it')
+  expect.near(vector.magnitude(facing.position(panel.pose) - vector.pack(0, 0, -2)), 0, 1e-5, 'in place')
+  f:update(cursor, { panel }, {})
+  expect.equal(cursor.session, nil, 'the release ends the rotation')
+  expect.equal(#f.drops, 1, 'and commits it')
+  f:close()
+end)
+
+test('the lunette modifier with the wheel changes depth or scale through one coalescing session', function()
+  local f = fixture()
+  local cursor = f:pointer('mouse', TUNING)
+  local panel = f:surface 'panel'
+  f:keys { 'lgui' }
+  f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
+  expect.near(depth(panel), 2 * math.exp(0.1), 1e-4, 'a notch moves the panel by the push scale of its depth')
+  expect.equal(#f:matching('scroll', cursor, panel), 0, 'and does not scroll its content')
+  expect.equal(cursor.session, nil, 'the cursor stays free')
+  f:keys {}
+  f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
+  expect.near(depth(panel), 2 * math.exp(0.2), 1e-4, 'inside the session the wheel needs no modifier')
+  f:keys { 'lgui', 'lshift' }
+  f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
+  expect.near(panel.width, math.exp(0.1), 1e-4, 'with Shift as well the notch scales the panel')
+  f:tick(0.3)
+  expect.equal(#f.drops, 0, 'nothing commits within the coalescing interval')
+  f:tick(0.3)
+  expect.equal(#f.drops, 1, 'the burst commits once after it')
+  f:keys {}
+  f:update(cursor, { panel }, { scrollY = 1, dt = 1 })
+  expect.equal(#f:matching('scroll', cursor, panel), 1, 'after the session the plain wheel scrolls the content')
+  f:close()
+end)
+
+return test

@@ -1,4 +1,5 @@
--- Starts the interaction service with direct grab, and makes pointers and posed surfaces that record their events.
+-- Starts the interaction service with direct grab under the frame provider and fake XR, and makes pointers, posed
+-- surfaces that record their events, and head poses.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local drops = require '@lunette-contracts/drops'
@@ -10,11 +11,13 @@ export type Fields = {
   read pose: Mat4?,
   read buttons: { [string]: boolean }?,
   read grip: boolean?,
+  read scrollX: number?,
   read scrollY: number?,
   read dt: number?,
 }
 export type Surface = {
   dead: boolean,
+  hidden: boolean?,
   grabbable: boolean?,
   transformLocked: boolean?,
   name: string,
@@ -31,6 +34,12 @@ export type Surface = {
   grabTarget: ((Surface) -> Surface?)?,
 }
 export type Event = { surface: Surface, event: interaction.PointerEvent }
+export type Options = {
+  -- The workspace frame that surfaces are posed in, as the last persisted frame. The default frame is the identity.
+  read frame: Mat4?,
+  -- Entries started besides the interaction service and direct grab, such as `menu` or `bindings`.
+  read entries: { string }?,
+}
 export type Fixture = {
   session: testing.Session,
   native: testing.Native,
@@ -38,19 +47,24 @@ export type Fixture = {
   owner: testing.Context,
   events: { Event },
   drops: { drops.Drop },
-  pointer: (Fixture, interaction.InteractorKind?) -> interaction.Pointer,
+  pointer: (Fixture, interaction.InteractorKind?, interaction.TuningOverride?) -> interaction.Pointer,
   surface: (Fixture, string, number?) -> Surface,
   update: (Fixture, interaction.Pointer, { Surface }, Fields?) -> (),
+  -- Places the head in runtime space.
+  head: (Fixture, Mat4) -> (),
+  -- Holds the named keys, and releases every other.
+  keys: (Fixture, { string }) -> (),
+  -- Advances the frame clock, which ends coalescing sessions and lost interactors.
+  tick: (Fixture, number) -> (),
   matching: (Fixture, string, interaction.Pointer?, Surface?) -> { interaction.PointerEvent },
   -- Takes the messages of the errors reported since the last call.
   reports: (Fixture) -> { string },
   close: (Fixture) -> (),
 }
 
--- `frame` is the workspace frame that surfaces are posed in, as the last persisted frame; the default frame is the
--- identity.
-return function(frame: Mat4?): Fixture
+return function(options: Options?): Fixture
   local native = testing.native()
+  local frame = options and options.frame
   if frame then
     store.write(frame, store.EYE_HEIGHT)
   end
@@ -59,7 +73,12 @@ return function(frame: Mat4?): Fixture
   lunette.defaultSeat = function(): typeof(seat)
     return seat
   end
-  local session = testing.start { 'drops', 'focus', 'interaction', 'desktop/grab' }
+  native.events.headPose:set(lovr.math.newMat4())
+  local entries = { 'frame', 'drops', 'focus', 'interaction', 'desktop/grab' }
+  for _, entry in options and options.entries or {} do
+    table.insert(entries, entry)
+  end
+  local session = testing.boot(entries, { native = native })
   local observed = session:observe(interaction.capability)
   local dropped = session:observe(drops.capability)
   local f: Fixture = {
@@ -75,10 +94,10 @@ return function(frame: Mat4?): Fixture
       f.drops[#f.drops + 1] = drop
     end,
   })
-  function f:pointer(kind: interaction.InteractorKind?): interaction.Pointer
-    return self.service:newPointer(self.owner, { kind = kind })
+  function f:pointer(kind: interaction.InteractorKind?, tuning: interaction.TuningOverride?): interaction.Pointer
+    return self.service:newPointer(self.owner, { kind = kind, tuning = tuning })
   end
-  -- A one-metre square facing the ray at depth `z`, hit where the ray's origin lies within it.
+  -- A one-metre square facing +Z at depth `z`, hit where the ray's origin lies within it.
   function f:surface(name: string, z: number?): Surface
     local result: Surface = {
       dead = false,
@@ -119,9 +138,22 @@ return function(frame: Mat4?): Fixture
       pose = given.pose or lovr.math.newMat4():translate(x, y, 0),
       buttons = given.buttons or {},
       grip = given.grip or false,
+      scrollX = given.scrollX,
       scrollY = given.scrollY,
       dt = given.dt or 1,
     }, surfaces :: any)
+  end
+  function f:head(pose: Mat4)
+    self.native.events.headPose:set(pose)
+  end
+  function f:keys(names: { string })
+    table.clear(self.native.events.held)
+    for _, name in names do
+      self.native.events.held[name] = true
+    end
+  end
+  function f:tick(dt: number)
+    self.session:update(dt)
   end
   function f:matching(kind: string, pointer: interaction.Pointer?, target: Surface?): { interaction.PointerEvent }
     local result: { interaction.PointerEvent } = {}
@@ -145,7 +177,11 @@ return function(frame: Mat4?): Fixture
     table.clear(self.native.events.reported)
     return messages
   end
+  -- The fixture's default seat goes first, because closing the session checks that every native resource is gone.
   function f:close()
+    if not seat.dead then
+      seat:destroy()
+    end
     self.session:close()
   end
   return f
