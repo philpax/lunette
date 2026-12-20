@@ -4,6 +4,7 @@ local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/interaction'
 local dropsContract = require '@lunette-contracts/drops'
 local focusContract = require '@lunette-contracts/focus'
+local frameContract = require '@lunette-contracts/frame'
 local panelsContract = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local picking = require '@lunette-plugins/interaction/picking'
@@ -392,9 +393,29 @@ local function build(context: plugin.Context, settings: Settings): Service
 
   -- A state proposed in the old frame, or against the old runtime origin, means nothing after a change, so every
   -- session reverts. A provider that starts with the frame already held changes nothing.
-  workspaceFrame.follow(context, 'interaction/workspace-frame', function(_kind: workspaceFrame.Kind): ()
-    manipulation.cancelAll 'frame'
-  end)
+  local workspace = workspaceFrame.follow(
+    context,
+    'interaction/workspace-frame',
+    function(_kind: workspaceFrame.Kind): ()
+      manipulation.cancelAll 'frame'
+    end
+  )
+  -- The frame provider reports origin changes made outside lunette as changes, and leaves out the reports of its own
+  -- runtime recenters; while none runs, every origin change the runtime reports cancels the sessions here.
+  context:child(plugin.consumer<<{}, {}>>({
+    name = 'interaction/origin-changes',
+    requires = { frameContract.capability },
+    init = function(child: plugin.Context, _settings: {}): ()
+      local frames: frameContract.Service = child:require(frameContract.capability)
+      frames:onRecenter(child, {
+        run = function(): ()
+          if active and not workspace:connected() then
+            manipulation.cancelAll 'frame'
+          end
+        end,
+      })
+    end,
+  }).definition)
 
   local function tuningFor(overrides: contracts.TuningOverride?): contracts.Tuning
     if not overrides then

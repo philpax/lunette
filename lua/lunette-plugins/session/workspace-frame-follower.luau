@@ -15,6 +15,8 @@ export type Kind = workspaceFrame.ChangeKind | 'provider'
 
 -- The conversions return temporary values, which last for the frame.
 export type Follower = {
+  -- Whether a frame provider runs, so its changes reach `changed`.
+  read connected: (Follower) -> boolean,
   read current: (Follower) -> Mat4,
   read toFrame: (Follower, Mat4) -> Mat4,
   read toRuntime: (Follower, Mat4) -> Mat4,
@@ -41,6 +43,7 @@ end
 function follower.follow(context: plugin.Context, name: string, changed: ((Kind) -> ())?): Follower
   local loaded = store.read()
   local held = if loaded.kind == 'frame' then loaded.frame else lovr.math.newMat4()
+  local connected = false
   context:child(plugin.consumer<<{}, {}>>({
     name = name,
     requires = { workspaceFrame.capability },
@@ -52,6 +55,12 @@ function follower.follow(context: plugin.Context, name: string, changed: ((Kind)
           changed(kind)
         end
       end
+      child:effect(function(): () -> ()
+        connected = true
+        return function(): ()
+          connected = false
+        end
+      end)
       if not same(held, service:current()) then
         adopt 'provider'
       end
@@ -63,6 +72,9 @@ function follower.follow(context: plugin.Context, name: string, changed: ((Kind)
     end,
   }).definition)
   local result: Follower = {
+    connected = function(_self: Follower): boolean
+      return connected
+    end,
     current = function(_self: Follower): Mat4
       return lovr.math.mat4(held)
     end,

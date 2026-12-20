@@ -133,7 +133,7 @@ end)
 
 -- Boots the interaction provider beside the frame provider, and begins a session on a posed surface.
 local function live(native: testing.Native): (testing.Session, { string }, () -> ())
-  local session = testing.boot({ 'frame', entry(), 'drops', 'focus', 'interaction' }, { native = native })
+  local session = testing.boot({ 'frame', entry(), 'menu', 'drops', 'focus', 'interaction' }, { native = native })
   local observed = session:observe(interaction.capability)
   local endings: { string } = {}
   local function begin(): ()
@@ -170,6 +170,37 @@ test('an origin change made outside lunette cancels live sessions with the frame
   session:close()
 end)
 
+test('while no frame provider runs, an origin change the runtime reports still cancels live sessions', function()
+  local native = testing.native()
+  local session, endings, begin = live(native)
+  session.instances['workspace-frame']:disable()
+  begin()
+  assert(lovr.recenter)()
+  expect.equal(table.concat(endings, ' '), 'frame', 'the interaction provider cancels the session itself')
+  session:close()
+end)
+
+test("the runtime's report of the provider's own recenter does not cancel a session begun after it", function()
+  local native = testing.native()
+  lovr.headset.getRecenterStatus = function(): string
+    return 'available'
+  end
+  lovr.headset.recenter = function(): boolean
+    return true
+  end
+  local session, endings, begin = live(native)
+  local actions = assert(session:observe(menu.capability).service)
+  expect.equal(actions:invoke(ID).kind, 'invoked')
+  session:update()
+  begin()
+  local callback = assert(lovr.recenter)
+  callback()
+  expect.equal(#endings, 0, 'the late report of the recenter is not an outside change')
+  callback()
+  expect.equal(table.concat(endings, ' '), 'frame', 'a later report is')
+  session:close()
+end)
+
 test('a replacement provider cancels live sessions only when its frame differs', function()
   local native = testing.native()
   local session, endings, begin = live(native)
@@ -180,7 +211,7 @@ test('a replacement provider cancels live sessions only when its frame differs',
   expect.equal(#endings, 0, 'a provider that restores the same frame changes nothing')
   provider:disable()
   expect.equal(#endings, 0, 'an outage keeps the last frame and changes nothing')
-  store.write(lovr.math.newMat4():translate(0.5, 0, 0.5))
+  store.write(lovr.math.newMat4():translate(0.5, 0, 0.5), store.EYE_HEIGHT)
   provider:enable()
   expect.equal(table.concat(endings, ' '), 'frame', 'a provider with another frame cancels the session')
   session:close()

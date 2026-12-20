@@ -6,7 +6,6 @@ local frame = require '@lunette-contracts/frame'
 local menu = require '@lunette-contracts/menu'
 local inspection = require '@lunette-contracts/inspection'
 local listeners = require '@lunette-plugins/registration/listeners'
-local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local store = require '@lunette-plugins/session/workspace-frame-store'
 local config = require '@self/config'
@@ -31,33 +30,45 @@ local function headTracked(): boolean
   return headset ~= nil and headset.isTracked 'head'
 end
 
--- The frame in the store, and whether a recenter may replace the file. A newer or unreadable file is kept.
-local function load(): (Mat4, boolean)
+local function report(message: string): ()
+  protected.call('workspace frame', function(): ()
+    error(message, 0)
+  end)
+end
+
+-- What the store holds, and why a recenter may not replace the file, which is nil when it may. A newer or unreadable
+-- file is reported and kept.
+local function load(): (Mat4, number, string?)
   local loaded = store.read()
   if loaded.kind == 'frame' then
-    return loaded.frame, true
-  elseif loaded.kind == 'fromTheFuture' then
-    logging.report(
-      `workspace frame: {store.FILE} is from a newer version ({loaded.found}), so a recenter does not save the frame`,
-      'warn'
-    )
-    return lovr.math.newMat4(), false
-  elseif loaded.kind == 'broken' then
-    logging.report(
-      `workspace frame: {store.FILE} is unreadable, so a recenter does not save the frame: {loaded.message}`,
-      'warn'
-    )
-    return lovr.math.newMat4(), false
+    return loaded.frame, loaded.eyeHeight, nil
   end
-  return lovr.math.newMat4(), true
+  local kept: string? = nil
+  if loaded.kind == 'fromTheFuture' then
+    kept = `{store.FILE} is from a newer version ({loaded.found}), so the frame is not saved`
+  elseif loaded.kind == 'broken' then
+    kept = `{store.FILE} is unreadable, so the frame is not saved: {loaded.message}`
+  end
+  if kept then
+    report(kept)
+  end
+  return lovr.math.newMat4(), store.EYE_HEIGHT, kept
 end
+
+-- What the recenter action is doing. A request waits for the next input phase. After a runtime recenter with the
+-- lying-down setting, the frame waits for a tracked head sample in the new runtime space, because the runtime turns
+-- its origin to a heading of its own.
+type Stage = 'idle' | 'requested' | 'settling'
 
 local function build(context: plugin.Context, settings: Settings): Service
   local frameService: frame.Service = context:require(frame.capability)
-  local held, writable = load()
+  local held, eyeHeight, kept = load()
   local lyingDown = settings.lyingDown
   local changes = listeners.new<<(contract.Change) -> ()>>(context)
-  local pending = false
+  local stage: Stage = 'idle'
+  -- Origin changes that this provider's own runtime recenters have yet to report. Each successful runtime recenter
+  -- reports exactly one, which is matched to it in order and is not a change made outside lunette.
+  local ownReports = 0
   local recenterAction: menu.Registration? = nil
   local lyingDownAction: menu.Registration? = nil
   local shownReason: string | false = false
@@ -70,7 +81,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   end
 
   local function reason(): string | false
-    if pending then
+    if stage ~= 'idle' then
       return 'Recenter is pending.'
     elseif not headTracked() then
       return 'Head tracking is unavailable.'
@@ -86,30 +97,56 @@ local function build(context: plugin.Context, settings: Settings): Service
     end
   end
 
-  -- The head is sampled once, before a runtime recenter moves the origin, and the frame is computed against the new
-  -- origin from that sample. A runtime that raises may already have moved its origin, so the change is reported
-  -- before the error.
+  -- Holds exactly what a reader of the store decodes, so a provider that starts from the store is no change.
+  local function adopt(frame: Mat4, eye: number): ()
+    local stored = store.stored(frame, eye)
+    held, eyeHeight = stored.frame, stored.eyeHeight
+    local failure: string? = kept
+    if not failure then
+      local ok, raised = pcall(store.write, frame, eye)
+      failure = if ok then nil else `{store.FILE} could not be saved: {tostring(raised)}`
+    end
+    notify 'recenter'
+    if failure then
+      report(failure)
+    end
+  end
+
+  -- The head's height above the floor, which a gravity-aligned recenter measures for later lying-down recenters.
+  local function measured(head: Mat4): number
+    local _, y = head:getPosition()
+    return if y > 0 then y else eyeHeight
+  end
+
+  local function sample(): Mat4
+    return lovr.math.newMat4(lovr.headset.getPose 'head')
+  end
+
+  -- A runtime that raises may already have moved its origin, so the change is reported before the error.
   local function perform(): ()
-    local head = lovr.math.newMat4(lovr.headset.getPose 'head')
-    local moved = false
+    local head = sample()
     if settings.runtimeRecenter and lovr.headset.getRecenterStatus() == 'available' then
       local ok, result = pcall(lovr.headset.recenter)
       if not ok then
         notify 'origin'
         error(result, 0)
       end
-      moved = result == true
+      if result == true then
+        ownReports += 1
+        if lyingDown then
+          notify 'origin'
+          stage = 'settling'
+        else
+          -- The runtime's new origin is the gravity-aligned frame at the head, so the frame is the origin itself.
+          adopt(lovr.math.newMat4(), measured(head))
+        end
+        return
+      end
     end
-    held = if moved then recenter.relative(head, lyingDown) else recenter.frame(head, lyingDown)
-    local saved: boolean, failure: unknown = true, nil
-    if writable then
-      saved, failure = pcall(store.write, held)
-    end
-    notify 'recenter'
-    if not saved then
-      protected.call('workspace frame: save', function(): ()
-        error(failure, 0)
-      end)
+    if lyingDown then
+      adopt(recenter.lyingDown(head, eyeHeight), eyeHeight)
+    else
+      adopt(recenter.gravity(head), measured(head))
     end
   end
 
@@ -143,7 +180,7 @@ local function build(context: plugin.Context, settings: Settings): Service
             return
           end
           -- Pointing finishes in one coordinate frame; the next input phase recenters before scene work.
-          pending = true
+          stage = 'requested'
           refresh()
         end,
       })
@@ -174,22 +211,30 @@ local function build(context: plugin.Context, settings: Settings): Service
       if not context:active() then
         return
       end
-      local requested = pending
-      pending = false
-      if requested and headTracked() then
-        perform()
+      if stage == 'requested' then
+        stage = 'idle'
+        if headTracked() then
+          perform()
+        end
+      elseif stage == 'settling' and headTracked() then
+        stage = 'idle'
+        adopt(recenter.lyingDown(sample(), eyeHeight), eyeHeight)
       end
       refresh()
     end,
   })
 
-  -- The runtime reports every origin change, including its own recenter and the one this provider requests. The frame
-  -- is relative to the origin, so panels move with it and nothing is compensated.
+  -- The runtime reports every origin change, including the ones this provider requests, which have been handled. The
+  -- frame is relative to the origin, so panels move with it and nothing is compensated.
   frameService:onRecenter(context, {
     run = function(): ()
-      if context:active() then
-        notify 'origin'
+      if not context:active() then
+        return
+      elseif ownReports > 0 then
+        ownReports -= 1
+        return
       end
+      notify 'origin'
     end,
   })
 
@@ -200,8 +245,10 @@ local function build(context: plugin.Context, settings: Settings): Service
         active = context:active(),
         lyingDown = lyingDown,
         runtimeRecenter = settings.runtimeRecenter,
-        saves = writable,
-        pending = pending,
+        saves = kept == nil,
+        stage = stage,
+        ownReports = ownReports,
+        eyeHeight = eyeHeight,
         x = x,
         y = y,
         z = z,

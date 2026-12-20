@@ -21,7 +21,7 @@ local FRAME = lovr.math.newMat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0
 
 local function start(entries: { any }): (testing.Native, testing.Session, contract.Service, testing.Context)
   local native = testing.native()
-  store.write(FRAME)
+  store.write(FRAME, store.EYE_HEIGHT)
   local session = testing.boot(entries, { native = native })
   local observed = session:observe(contract.capability)
   return native, session, assert(observed.service), assert(observed.context)
