@@ -43,6 +43,11 @@ bindgen = "=0.72.1"
 calloop = "=0.14.4"
 cc = "=1.4.0"
 cmake = "=0.1.58"
+# The blocking D-Bus client behind host input capture's session watcher and
+# idle inhibitor. The version is the one `wlx-capture` resolves, so the tree
+# keeps one copy. `stdfd` stays off: feature unification would change the
+# descriptor type that `wlx-capture` reads.
+dbus = "=0.9.12"
 getrandom = "=0.3.4"
 # The vendored compositor keeps WayVR's hit test, which works in glam vectors.
 # The version matches WayVR's lockfile.

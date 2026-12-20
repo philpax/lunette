@@ -939,6 +939,7 @@ name = "lunette-capture"
 version = "0.1.0"
 dependencies = [
  "calloop",
+ "dbus",
  "libc",
  "lunette-compositor",
  "lunette-luau",

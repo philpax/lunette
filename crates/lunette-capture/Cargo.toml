@@ -16,6 +16,9 @@ tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 calloop.workspace = true
+# Host input capture watches logind and the screen savers, and inhibits the
+# host's idle handling, over D-Bus.
+dbus.workspace = true
 # `src/hid/evdev.rs` defines the input ABI and states why `input-linux` is not used.
 libc.workspace = true
 pipewire.workspace = true
