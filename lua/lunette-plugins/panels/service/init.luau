@@ -92,9 +92,11 @@ end
 
 local REMOVED_KEYS: { string } = { 'panel', 'run' }
 
+-- A session without the headset module, such as the headless run that generates the bindings reference, has no
+-- layers to curve.
 local function supportsLayerCurve(): boolean
-  local features = lovr.headset.getFeatures()
-  return features.layerCurve == true
+  local headset = lovr.headset
+  return headset ~= nil and headset.getFeatures().layerCurve == true
 end
 
 local function build(context: plugin.Context, settings: Settings): Service

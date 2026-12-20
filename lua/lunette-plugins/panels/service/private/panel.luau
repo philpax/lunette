@@ -249,7 +249,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
         end)
       end
       if created.chrome then
-        render(paint.font)
+        render(lovr.graphics.getDefaultFont())
       else
         render(nil)
       end

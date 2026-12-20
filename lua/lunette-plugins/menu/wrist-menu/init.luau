@@ -313,7 +313,8 @@ return plugin.consumer<<Config, Settings>> {
           fronted = nil
           list:setPlacementKey(PLACEMENT_KEY)
         end
-        tracked = lovr.headset.isTracked(device)
+        local headset = lovr.headset
+        tracked = headset ~= nil and headset.isTracked(device)
         if not tracked then
           showGauntlet(false)
           showMeters(false)

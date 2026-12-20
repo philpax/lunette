@@ -1,6 +1,8 @@
 -- Covers the menu binding, which opens the action list in front of the user from the keyboard.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
+local bindings = require '@lunette-contracts/bindings'
+local native = require '@testing/native'
 local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
@@ -60,6 +62,34 @@ test('the menu binding opens the list in front of the head, away from the wrist'
   local nx, _, nz = list:pose():mul(0, 0, 1, 0)
   expect.near(nx, 1, 1e-4, 'facing the head')
   expect.near(nz, 0, 1e-4, 'facing the head squarely')
+  running:close()
+end)
+
+test('the menu starts and registers its binding without the headset module', function()
+  local fake = native.new()
+  -- The headless run that generates the bindings reference has no headset module.
+  lovr.headset = nil
+  local running = vrUi.boot({
+    'frame',
+    'surfaces',
+    'drops',
+    'focus',
+    'bindings',
+    'interaction',
+    'theme',
+    'laser',
+    uiPanels.new().entry,
+    'ui-standard',
+    'menu',
+    { id = 'desktop/menu', definition = require('../').definition, config = {} },
+  }, { native = fake })
+  running:step()
+  local listed = assert(running.session:observe(bindings.capability).service):list()
+  local registered = false
+  for _, binding in listed.bindings do
+    registered = registered or (binding.id == 'desktop/menu.open-list' and binding.refused == nil)
+  end
+  expect.truthy(registered, 'the menu binding is registered')
   running:close()
 end)
 
