@@ -166,8 +166,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       end,
       startPassthrough = function(_press: bindings.Press): ()
         local current = mouse
-        if current and not current.pointer.dead and not withdrawn then
-          passthrough:start(current.pointer.hovered)
+        if current and not current.pointer.dead then
+          -- A cursor withdrawn after a pause hovers nothing, so mirror passthrough starts over the panel it rests on.
+          passthrough:start(if withdrawn then model.surface(cursor) else current.pointer.hovered)
         end
       end,
     }

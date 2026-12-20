@@ -158,6 +158,15 @@ function model.reanchor(cursor: Cursor, scene: Scene, direction: vector, hit: Su
   end
 end
 
+-- The live surface that the cursor is held on, or nil off panels.
+function model.surface(cursor: Cursor): Surface?
+  local anchor = cursor.anchor
+  if anchor.kind == 'panel' and live(anchor.surface) then
+    return anchor.surface
+  end
+  return nil
+end
+
 -- Moves the cursor to a direction in runtime space, off panels at its depth, as the recenter binding and the desktop
 -- simulator's window cursor do. The next re-anchor finds the surface there.
 function model.aim(cursor: Cursor, scene: Scene, direction: vector): ()

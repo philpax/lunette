@@ -25,10 +25,9 @@ export type Hooks = {
 
 export type Mirror = {
   read active: (Mirror) -> boolean,
-  -- Starts mirror passthrough over the surface the cursor hovers, or reports why it is unavailable. Does nothing over
+  -- Starts mirror passthrough over the surface under the cursor, or reports why it is unavailable. Does nothing over
   -- anything other than a monitor mirror.
   read start: (Mirror, vocabulary.Surface?) -> (),
-  read stop: (Mirror) -> (),
   -- Takes a mouse event during mirror passthrough, or the release of a button that mirror passthrough pressed on the
   -- host. Answers whether the event belonged to mirror passthrough.
   read mouse: (Mirror, frame.HostMouseEvent) -> boolean,
@@ -44,6 +43,8 @@ local KEY_ORDER = -200
 local TITLE = 'Mirror passthrough is unavailable'
 local NEEDS_CAPTURE = 'Mirror passthrough sends captured input to the host desktop, so it needs host input capture.'
 local LOCKED = "The monitor mirror's input is locked."
+local NO_INPUT = 'The monitor mirror takes no input.'
+local NOT_HOST = "The monitor mirror's input does not reach the host desktop."
 local NO_RELATIVE = 'The host desktop takes no relative mouse motion from lunette.'
 
 type Active = {
@@ -196,7 +197,11 @@ function mirror.new(
       end
       local sinkOf = surface.sink
       local sink = if sinkOf then sinkOf(surface) else nil
-      if not sink or sink.dead or sink.domain ~= 'host' then
+      if not sink or sink.dead then
+        report(NO_INPUT)
+        return
+      elseif sink.domain ~= 'host' then
+        report(NOT_HOST)
         return
       end
       if lunette.inputCapture().state ~= 'active' then
@@ -212,9 +217,6 @@ function mirror.new(
       keySink = sink
       bound:hold('mirror-passthrough', { 'keyboardMouse' })
       hooks.started()
-    end,
-    stop = function(_self: Mirror): ()
-      stop()
     end,
     mouse = function(_self: Mirror, event: frame.HostMouseEvent): boolean
       if event.kind == 'release' then

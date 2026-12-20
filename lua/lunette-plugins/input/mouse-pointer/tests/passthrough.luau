@@ -290,6 +290,43 @@ test('without relative injection or capture, passthrough reports that it is unav
   scene.close(windowed.state)
 end)
 
+test('a mirror whose input does not reach the host reports why passthrough cannot start', function()
+  local setup = boot()
+  local state = setup.state
+  local mirror = state.panels[1] :: any
+  mirror.sink = function(): any
+    return nil
+  end
+  chord(state)
+  scene.frame(state)
+  local windowSink = state.native.newWindow(999).sink
+  mirror.sink = function(): any
+    return windowSink
+  end
+  chord(state)
+  scene.frame(state)
+  expect.equal(#state.notified, 2, 'one report for each refusal')
+  expect.equal(state.notified[1].body, 'The monitor mirror takes no input.', 'a mirror without a sink')
+  expect.equal(state.notified[2].body, "The monitor mirror's input does not reach the host desktop.", 'a window sink')
+  expect.truthy(setup.probe:applies 'keyboardMouse', 'passthrough never started')
+  scene.close(state)
+end)
+
+test('the binding starts passthrough over the mirror where a withdrawn cursor rests', function()
+  local setup = boot()
+  local state = setup.state
+  scene.frame(state, 4)
+  expect.equal(scene.cursor(state), nil, 'the cursor withdraws after a pause')
+  chord(state)
+  scene.frame(state)
+  expect.falsy(setup.probe:applies 'keyboardMouse', 'passthrough starts')
+  table.clear(state.native.events.input)
+  scene.move(state, 3, 0, 'capture')
+  scene.frame(state)
+  expect.equal(#scene.calls(state, 'moveRelative'), 1, 'and motion reaches the host')
+  scene.close(state)
+end)
+
 test('the binding does nothing over anything but a monitor mirror', function()
   local state = scene.boot()
   scene.panel(state, 'window', { kind = 'window', at = vector.pack(0, 0, -2) })
