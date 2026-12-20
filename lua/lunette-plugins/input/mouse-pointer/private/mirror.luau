@@ -90,6 +90,9 @@ function mirror.new(
       return
     end
     active = nil
+    -- A modifier withheld for the ending chord is part of the passthrough that ended, so it never reaches the host once
+    -- the user lets go of it.
+    held.withheld = {}
     bound:hold('mirror-passthrough', {})
     hooks.ended()
   end

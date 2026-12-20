@@ -302,6 +302,38 @@ test('passthrough ends when its sink or its mirror dies, and when relative motio
   end
 end)
 
+test('a chord modifier withheld when passthrough ends reaches the host in no part', function()
+  for _, case in { 'locked', 'hidden', 'sink', 'mirror', 'relative' } do
+    local setup = boot()
+    local state = setup.state
+    chord(state)
+    scene.frame(state)
+    expect.falsy(setup.probe:applies 'keyboardMouse', 'passthrough runs')
+    -- A lone Super press that could still start the ending chord is withheld.
+    state.native.captureKey('lgui', 'press', { super = true })
+    scene.frame(state)
+    table.clear(state.native.events.input)
+    local mirror = state.panels[1] :: any
+    if case == 'sink' then
+      mirror.source.sink.dead = true
+    elseif case == 'mirror' then
+      mirror.dead = true
+    elseif case == 'relative' then
+      state.native.events.capture.relative = { available = false, reason = 'The relative device went away.' }
+      scene.move(state, 5, 0, 'capture')
+    else
+      mirror[case] = true
+    end
+    scene.frame(state)
+    expect.truthy(setup.probe:applies 'keyboardMouse', `passthrough ends when the {case} fails`)
+    state.native.captureKey('lgui', 'release')
+    scene.frame(state)
+    scene.frame(state)
+    expect.equal(#scene.calls(state, 'key'), 0, `the withheld Super never reaches the host after the {case} ends it`)
+    scene.close(state)
+  end
+end)
+
 test('ending capture ends passthrough, and the cursor shows where it started', function()
   local setup = boot()
   local state = setup.state
