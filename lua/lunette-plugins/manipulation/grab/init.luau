@@ -2,6 +2,7 @@
 -- grabbable surface, the primary control on a surface that answers `triggerGrabs`, or a mouse gesture with the
 -- lunette modifier starts the session, and the release commits it. The mouse wheel with the lunette modifier changes
 -- the depth or the scale of the panel under the cursor through a coalescing session. See README.md.
+local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local bindings = require '@lunette-contracts/bindings'
@@ -15,6 +16,7 @@ local hold = require '@self/private/hold'
 local pair = require '@self/private/pair'
 local mouse = require '@self/private/mouse'
 local face = require '@self/private/face'
+local wheel = require '@self/private/wheel'
 
 type Pointer = interaction.Pointer
 type Session = interaction.Session
@@ -61,10 +63,6 @@ type Grab = {
   homer: number?,
   rotate: boolean,
 }
-
--- The coalescing session of the wheel gestures, which at most one target has, because it holds key routing, with the
--- pose and the width that its notches have reached before any assist, so a snap does not hold back the next notch.
-type Wheel = { control: Control, target: Target, pose: Mat4?, width: number? }
 
 local UP = vector.pack(0, 1, 0)
 
@@ -139,7 +137,6 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   -- Keyed by the session's read-only view, which `sessionOf` and a pointer's `session` answer.
   local grabs: { [Session]: Grab } = {}
-  local wheel: Wheel? = nil
 
   -- Holds the grab context for the input methods of the live grabs, so a controller grab leaves the mouse's bindings
   -- alone.
@@ -399,74 +396,24 @@ local function init(context: plugin.Context, settings: Settings): ()
     return grabTarget
   end
 
-  -- One wheel step over a panel: with the lunette modifier it changes the panel's depth, and with Shift as well its
-  -- scale. Inside the wheel's live session the step matches without the lunette modifier. Answers whether it acted.
-  local function wheelStep(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): boolean
-    local steps = (input.scrollY or 0) * (input.dt or 0)
-    local pose = poseOf(input, 'beyond')
-    local surface = if steps ~= 0 and pose then grabbed(pointer, edge.surface, edge) else nil
-    local target = if surface then service:targetFor(surface) else nil
-    if not target or not pose then
-      return false
-    end
-    local keys, modifier = held(), bound:modifier()
-    local current = wheel
-    local live = current ~= nil
-      and current.control.session.live
-      and service:sessionOf(target) == current.control.session
-    local scaling: boolean
-    if mouse.exactly(keys, { 'lunette', 'shift' }, modifier) and applies('scale', pointer) then
-      scaling = true
-    elseif mouse.exactly(keys, { 'lunette' }, modifier) and applies('depth', pointer) then
-      scaling = false
-    elseif live then
-      scaling = keys.shift == true
-    else
-      return false
-    end
-    local existing = if live then current else nil
-    local gesture: Wheel
-    if existing then
-      gesture = existing
-    else
-      if current and current.control.session.live then
-        current.control:commit()
-      end
-      local begun = service:begin(context, {
-        target = target,
-        keyRouting = true,
-        coalesce = true,
-        onEnded = function(ended: Control, _ending: interaction.Ending): ()
-          local now = wheel
-          if now and now.control == ended then
-            wheel = nil
-          end
-        end,
-      })
-      if not begun then
-        return false
-      end
-      local made: Wheel = { control = begun, target = target }
-      gesture, wheel = made, made
-    end
-    local start = gesture.control.session.start
-    if scaling then
-      local width = gesture.width or start.scale
-      if width then
-        local scaled = mouse.scale(width, steps, settings.scaleStep, pointer.tuning)
-        gesture.width = scaled
-        gesture.control:propose { scale = scaled }
-      end
-    else
-      local at = gesture.pose or start.pose
-      local moved = if at then mouse.depth(at, facing.position(pose), steps, pointer.tuning) else nil
-      if moved then
-        gesture.pose = moved
-        gesture.control:propose { pose = moved }
-      end
-    end
-    return true
-  end
+  local wheelStep = wheel.new {
+    service = service,
+    owner = context,
+    scaleStep = settings.scaleStep,
+    target = function(pointer: Pointer, edge: interaction.Edge): Target?
+      local surface = grabbed(pointer, edge.surface, edge)
+      return if surface then service:targetFor(surface) else nil
+    end,
+    origin = function(input: interaction.Input): vector?
+      local pose = poseOf(input, 'beyond')
+      return if pose then facing.position(pose) else nil
+    end,
+    applies = applies,
+    held = held,
+    modifier = function(): lunette.ModifierName
+      return bound:modifier()
+    end,
+  }
 
   service:onEdge(context, {
     run = function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): ()
