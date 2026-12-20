@@ -174,6 +174,67 @@ test('every key reaches the host, the ending chord in no part, and a held key is
   scene.close(state)
 end)
 
+test('a button held when passthrough starts is not pressed again when it ends', function()
+  local setup = boot()
+  local state = setup.state
+  state.native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
+  scene.frame(state)
+  chord(state)
+  scene.frame(state)
+  state.native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }
+  scene.frame(state)
+  chord(state)
+  scene.frame(state)
+  expect.truthy(setup.probe:applies 'keyboardMouse', 'passthrough ended')
+  table.clear(state.native.events.input)
+  scene.frame(state)
+  scene.frame(state)
+  for _, call in scene.calls(state, 'button') do
+    expect.falsy(call[3], `the pointer presses no {call[2]} button after passthrough`)
+  end
+  state.native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
+  scene.frame(state)
+  local pressed = scene.calls(state, 'button')
+  local last = pressed[#pressed]
+  expect.equal(if last then `{last[2]} {last[3]}` else 'nothing', 'left true', 'and a new press reaches the mirror')
+  scene.close(state)
+end)
+
+test('a withheld chord modifier reaches the host before a mouse press or the wheel', function()
+  local setup = boot()
+  local state = setup.state
+  chord(state)
+  scene.frame(state)
+  table.clear(state.native.events.input)
+
+  state.native.captureKey('lgui', 'press', { super = true })
+  state.native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
+  local order: { string } = {}
+  for _, call in state.native.events.input do
+    table.insert(order, `{call[1]}:{call[2]}:{call[3]}`)
+  end
+  expect.equal(
+    table.concat(order, ' '),
+    `key:{CODES.leftMeta}:true button:left:true`,
+    'Super goes to the host before the press it modifies'
+  )
+  state.native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }
+  state.native.captureKey('lgui', 'release')
+  scene.frame(state)
+  table.clear(state.native.events.input)
+
+  state.native.captureKey('lshift', 'press', { shift = true })
+  state.native.captureMouse { kind = 'wheel', dx = 0, dy = 1 }
+  table.clear(order)
+  for _, call in state.native.events.input do
+    table.insert(order, `{call[1]}:{call[2]}`)
+  end
+  expect.equal(table.concat(order, ' '), `key:{CODES.leftShift} scroll:0`, 'Shift goes before the wheel')
+  state.native.captureKey('lshift', 'release')
+  scene.frame(state)
+  scene.close(state)
+end)
+
 test('ending capture ends passthrough, and the cursor shows where it started', function()
   local setup = boot()
   local state = setup.state

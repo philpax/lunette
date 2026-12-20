@@ -51,13 +51,17 @@ local function send(keys: Keys, event: frame.HostKeyEvent, host: Host): ()
   end
 end
 
-local function flush(keys: Keys, host: Host): ()
+-- Sends the withheld modifiers to the host, as a mouse press or the wheel does before it goes there, so a modifier
+-- held with a mouse gesture, such as Super with a drag, reaches the host with it.
+function passthrough.flush(keys: Keys, host: Host): ()
   local withheld = keys.withheld
   keys.withheld = {}
   for _, event in withheld do
     send(keys, event, host)
   end
 end
+
+local flush = passthrough.flush
 
 -- The chord modifiers held now, from the frame's key state.
 local function heldModifiers(host: Host): { [lunette.ModifierName]: boolean }

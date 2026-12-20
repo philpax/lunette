@@ -2,6 +2,7 @@
 -- under the cursor, which input drives a headset session, the idle timeout, and the presses that capture's end
 -- cancels.
 local testing = require '@testing'
+local interaction = require '@lunette-contracts/interaction'
 local toolkit = require './support/toolkit'
 local expect = testing.expect
 
@@ -20,6 +21,21 @@ test('until the mouse moves, the pointer has no seat, hovers nothing, and draws 
   expect.equal(#toolkit.spheres(scene), 0, 'no cursor')
   expect.equal(#scene.log, 0, 'the button sees no event')
   expect.equal(scene.activations, 0, 'no activation')
+
+  -- A click made before the pointer exists never reaches it, even at the first movement.
+  local observed = assert(scene.state.fixture.session):observe(interaction.capability)
+  local presses = 0
+  assert(observed.service):onPress(assert(observed.context), {
+    run = function(_surface: any)
+      presses += 1
+    end,
+  })
+  lovr.mousepressed(0, 0, 1)
+  lovr.mousereleased(0, 0, 1)
+  toolkit.moveTo(scene, 'go')
+  frame(scene)
+  expect.equal(presses, 0, 'the pointer presses nothing')
+  expect.equal(scene.activations, 0, 'the earlier click activates nothing')
   scene.state.fixture:close()
 end)
 

@@ -54,6 +54,18 @@ function buttons.forget(state: State, source: frame.InputSource): boolean
   return forgot
 end
 
+-- Forgets every button and every press since the last sample, as when mirror passthrough takes the mouse: the
+-- releases then go to the host desktop, so no later sample may report the buttons down.
+function buttons.clear(state: State): ()
+  table.clear(state.held)
+  table.clear(state.pressed)
+end
+
+-- Whether any button is physically down.
+function buttons.holding(state: State): boolean
+  return next(state.held) ~= nil
+end
+
 -- The buttons to report this frame. Sampling ends the frame's latched presses.
 function buttons.sample(state: State): { [lunette.PointerButton]: boolean }
   local result: { [lunette.PointerButton]: boolean } = {}

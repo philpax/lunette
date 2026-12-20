@@ -191,6 +191,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     started = function(): ()
       saved = model.copy(cursor)
       pendingX, pendingY, wheelX, wheelY, depthSteps = 0, 0, 0, 0, 0
+      -- Mirror passthrough takes the releases of the buttons held now, so the pointer forgets them.
+      buttons.clear(held)
       local current = mouse
       if current and not current.pointer.dead then
         current.pointer:withdraw()
@@ -278,16 +280,20 @@ local function init(context: plugin.Context, settings: Settings): ()
           pendingY += event.dy * fraction
         end
       elseif event.kind == 'press' then
+        -- A button before the first movement reaches no pointer, and its latched press would otherwise click at the
+        -- first movement.
+        local current = mouse
+        if not current then
+          return
+        end
         local button = buttons.fromNumber(event.button)
         if button then
           buttons.press(held, button, event.source)
         end
         -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going
         -- to the window that was clicked last.
-        local current = mouse
         if
           button == 'left'
-          and current
           and not current.pointer.dead
           and current.pointer.hovered == nil
           and bound:applies('clear-focus', 'keyboardMouse')
@@ -296,7 +302,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         end
       elseif event.kind == 'release' then
         local button = buttons.fromNumber(event.button)
-        if button then
+        if button and mouse then
           buttons.release(held, button)
         end
       elseif mouse then

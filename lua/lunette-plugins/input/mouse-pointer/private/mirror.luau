@@ -239,10 +239,12 @@ function mirror.new(
         end
       elseif event.kind == 'press' then
         local button = buttons.onHost(event.button)
+        keys.flush(held, host)
         if button and not pressed[button] and sink:button(button, true) then
           pressed[button] = sink
         end
       elseif event.kind == 'wheel' then
+        keys.flush(held, host)
         sink:scroll(event.dx * UNITS_PER_DETENT, -event.dy * UNITS_PER_DETENT)
       end
       return true
