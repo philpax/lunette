@@ -48,10 +48,12 @@ type Modal = {
   repeating: boolean,
 }
 
--- A coalescing nudge session and the offset its nudges have moved its target from the start.
+-- A coalescing nudge session, the offset its nudges have moved its target from the start, and the key of the latest
+-- nudge while it stays held, which holds the session open.
 type Nudge = {
   control: Control,
   offset: vector,
+  key: KeyCode?,
 }
 
 -- The workspace frame's up, which the readout's facing keeps.
@@ -334,8 +336,9 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   -- Moves each selected target by one increment along a direction in its own axes, through a coalescing session that a
-  -- burst of nudges extends.
-  local function nudge(direction: specs.Nudge): ()
+  -- burst of nudges extends. The session stays open while the key stays held, so a held key whose first repeat comes
+  -- after the coalescing interval still gives one session, and the interval runs from the key's release.
+  local function nudge(direction: specs.Nudge, key: KeyCode): ()
     if not context:active() then
       return
     end
@@ -355,8 +358,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         if control == nil then
           continue
         end
-        entry = { control = control, offset = vector.zero }
-        nudges[target] = entry
+        local made: Nudge = { control = control, offset = vector.zero, key = nil }
+        entry = made
+        nudges[target] = made
       end
       local nudging = entry :: Nudge
       local start = nudging.control.session.start.pose
@@ -368,9 +372,26 @@ local function init(context: plugin.Context, settings: Settings): ()
         nudging.control:propose({
           pose = facing.place(facing.position(start) + nudging.offset, orientation, facing.scale(start)),
         }, 'exact')
+        nudging.key = key
+        nudging.control:holdOpen(true)
       end
     end
   end
+
+  -- Lets a nudge session go once the key of its latest nudge is released. The frame dispatches presses only, so the
+  -- release shows in its key state.
+  frames:onUpdate(context, {
+    phase = 'input',
+    run = function(_dt: number): ()
+      for _, entry in nudges do
+        local key = entry.key
+        if key and not frames:isKeyDown(key) then
+          entry.key = nil
+          entry.control:holdOpen(false)
+        end
+      end
+    end,
+  })
 
   bound = registrations.connect(context, 'desktop/chords/bindings', specs.list { start = start, nudge = nudge })
 

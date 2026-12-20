@@ -9,10 +9,10 @@ local specs = {}
 -- A nudge's direction in the target's own axes: right, up, or towards its front, which faces the viewer.
 export type Nudge = 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther'
 
--- What the broker runs for the chords it executes.
+-- What the broker runs for the chords it executes. A nudge names the key that pressed it, whose release ends its burst.
 export type Runs = {
   read start: (modal.Mode) -> (),
-  read nudge: (Nudge) -> (),
+  read nudge: (Nudge, KeyCode) -> (),
 }
 
 local NUDGE_KEYS: { [KeyCode]: Nudge } = {
@@ -43,7 +43,7 @@ function specs.list(runs: Runs): { bindings.Spec }
   local function nudges(press: bindings.Press): ()
     local direction = specs.nudgeOf(press.key)
     if direction then
-      runs.nudge(direction)
+      runs.nudge(direction, press.key)
     end
   end
   return {
@@ -137,6 +137,8 @@ function specs.list(runs: Runs): { bindings.Spec }
           { kind = 'key', controls = { 'left', 'right', 'up', 'down' }, modifiers = { 'lunette' } },
         },
       },
+      -- A held nudge follows the host's key repeat; the start chords and the session's keys act once.
+      repeats = true,
       run = nudges,
     },
     {
@@ -147,6 +149,7 @@ function specs.list(runs: Runs): { bindings.Spec }
         label = 'Super+Page Up or Super+Page Down',
         inputs = { { kind = 'key', controls = { 'pageup', 'pagedown' }, modifiers = { 'lunette' } } },
       },
+      repeats = true,
       run = nudges,
     },
   }

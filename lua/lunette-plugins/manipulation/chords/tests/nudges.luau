@@ -1,8 +1,8 @@
 -- Covers the nudges: with a selection, Super and an arrow key move the selected panel by one increment within its own
 -- plane, and Super and Page Up or Page Down move it in depth; consecutive nudges extend one coalescing session that
 -- commits after the coalescing interval as one history entry; a nudge is an exact proposal, which alignment snapping
--- leaves alone, and the broker consumes a held chord's repeats without nudging again; and without a selection the
--- chords reach the focused route.
+-- leaves alone; a held chord nudges again with each repeat, and its burst stays one session until the key's release
+-- even where the first repeat comes after the interval; and without a selection the chords reach the focused route.
 local testing = require '@testing'
 local fixture = require './support/fixture'
 local expect = testing.expect
@@ -56,7 +56,7 @@ test('each nudge moves the selected panel one increment along its own axes, and 
   env:close()
 end)
 
-test('a nudge is exact, so alignment snapping leaves it alone, and a held chord nudges once', function()
+test('a nudge is exact, so alignment snapping leaves it alone, and its repeat nudges again', function()
   local env = fixture.new { entries = { 'desktop/snapping' } }
   local panel = env:window(1)
   -- A neighbour whose left edge lies a centimetre and a half right of the panel's right edge, so each nudge ends
@@ -72,7 +72,37 @@ test('a nudge is exact, so alignment snapping leaves it alone, and a held chord 
   env.native.events.held.lgui = nil
   env.native.events.held.right = nil
   env.session:update(0.016)
-  near(position(panel.pose), vector.pack(0.02, 0, -1), 'and the next one passes it, while its repeat nudges nothing')
+  near(position(panel.pose), vector.pack(0.03, 0, -1), 'and the next one and its repeat pass it')
+  env:close()
+end)
+
+test("a held nudge chord repeats, and its burst stays one session until the key's release", function()
+  local env = fixture.new { config = { nudge = 0.01 } }
+  local panel = env:window(1)
+  env:select(panel)
+  env.native.events.held.lgui = true
+  env.native.events.held.right = true
+  lovr.keypressed('lgui', 0, false)
+  lovr.keypressed('right', 0, false)
+  env.session:update(0.016)
+  local session = assert(fixture.sessionOf(env, panel), 'the press nudges through a session')
+  -- The host's repeat delay can outlast the coalescing interval.
+  env.session:update(0.6)
+  expect.truthy(session.live, 'which stays open while the key is held')
+  for _ = 1, 3 do
+    lovr.keypressed('right', 0, true)
+    env.session:update(0.03)
+  end
+  near(position(panel.pose), vector.pack(0.04, 0, -1), 'each repeat nudges again')
+  expect.equal(fixture.sessionOf(env, panel), session, 'within the same session')
+  env.native.events.held.right = nil
+  env.native.events.held.lgui = nil
+  env.session:update(0.016)
+  env.session:update(0.4)
+  expect.truthy(session.live, 'the release starts the coalescing interval')
+  env.session:update(0.2)
+  expect.falsy(session.live, 'which then commits the burst')
+  expect.equal(#env.history:view().entries, 1, 'as one history entry')
   env:close()
 end)
 
