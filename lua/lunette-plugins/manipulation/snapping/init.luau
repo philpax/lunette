@@ -71,6 +71,11 @@ local function init(context: plugin.Context, settings: Settings): ()
   }
   -- The guides of each session's latest proposal with a pose. A session that ends drops its guides at the next draw.
   local active: { [Session]: { alignment.Guide } } = setmetatable({}, { __mode = 'k' }) :: any
+  -- The scene of the other panels for the one session whose proposals snap now. Other panels stay where they are
+  -- during a session, so its first proposal builds the scene and its later proposals reuse it. A proposal of another
+  -- session replaces it, and a session that ends drops it at the next draw. A scene holds geometry and no surface, and
+  -- the table holds its session weakly.
+  local scenes: { [Session]: alignment.Scene } = setmetatable({}, { __mode = 'k' }) :: any
 
   local function down(keys: { KeyCode }): boolean
     for _, key in keys do
@@ -106,6 +111,16 @@ local function init(context: plugin.Context, settings: Settings): ()
     return facing.position(frame:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
   end
 
+  local function sceneOf(session: Session, own: Surface): alignment.Scene
+    local scene = scenes[session]
+    if scene == nil then
+      table.clear(scenes)
+      scene = alignment.scene(references(offered:all(), own))
+      scenes[session] = scene
+    end
+    return scene
+  end
+
   -- The proposal snapped to the other panels and the workspace frame, or nil when alignment does not apply to it.
   local function align(session: Session, state: TargetState): TargetState?
     local pose = state.pose
@@ -117,7 +132,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     local scale = state.scale or width
     local eyes = head()
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
-    local snapped = alignment.snap(
+    local snapped = alignment.snapIn(
       {
         pose = pose,
         width = scale,
@@ -125,7 +140,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         curve = surface.curve or 0,
         curveAxis = surface.curveAxis or 0,
       },
-      references(offered:all(), surface),
+      sceneOf(session, surface),
       { head = eyes },
       session.subspace,
       {
@@ -166,6 +181,10 @@ local function init(context: plugin.Context, settings: Settings): ()
         if not session.live then
           active[session] = nil
         end
+      end
+      local cached = next(scenes)
+      if cached and not cached.live then
+        table.clear(scenes)
       end
       if next(active) == nil then
         return

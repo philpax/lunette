@@ -1,159 +1,165 @@
 -- Equal spacing: the target beside another panel by the gap of a row of other panels, over or under another panel by
 -- the gap of a column, or centred between two panels beside each other. Rows measure horizontal gaps between side edge
--- midpoints, so a row on an arc around the user spaces as a flat row does.
+-- midpoints, so a row on an arc around the user spaces as a flat row does. A panel further from the target than the
+-- longest gap and the limit takes no part in a row or a column, and the target pairs a panel on its left only with the
+-- panels on its right at a distance that its distance from the first matches within the limit.
 local shape = require './shape'
+local gaps = require './gaps'
+local alignments = require './alignments'
 local position = require './position'
 
 local spacing = {}
 
 type Shape = shape.Shape
-type Guide = shape.Guide
-type Alignment = position.Alignment
+type Gaps = gaps.Gaps
+type Alignment = alignments.Alignment
 
--- A gap between two neighbouring panels that equal spacing repeats, from one panel's side to the other's.
-export type Gap = { read from: vector, read to: vector, read length: number }
-export type Gaps = { read rows: { Gap }, read columns: { Gap } }
+-- A panel on the target's right, with its place among the other panels and the horizontal distance from the target's
+-- right edge to its left edge.
+type Beside = { index: number, other: Shape, distance: number }
 
 local UP = shape.UP
--- A neighbour lies beside a panel when the gap between them points within this angle of the panel's right.
-local SIDEWAYS = math.cos(math.rad(45))
+-- Rounding moves a computed offset by far less than this many metres per metre of distance, so a reach widened by it
+-- keeps every alignment that the exact check accepts.
+local SLACK = 1e-6
 
 -- The private implementation below the public functions.
-local beside: (Shape, vector, number) -> boolean
-local stacked: (Shape, Shape) -> boolean
-local row: ({ Alignment }, Shape, Shape, { Gap }, number) -> ()
-local column: ({ Alignment }, Shape, Shape, { Gap }, number) -> ()
-
--- The gaps between the other panels, once for every alignment of one proposal.
-function spacing.gaps(others: { Shape }): Gaps
-  local rows: { Gap } = {}
-  local columns: { Gap } = {}
-  for _, first in others do
-    for _, second in others do
-      local across = shape.flat(second.left - first.rightEdge)
-      if first ~= second and beside(first, across, 1) and beside(second, across, 1) then
-        rows[#rows + 1] = { from = first.rightEdge, to = second.left, length = vector.magnitude(across) }
-      end
-      local _, _, top = shape.extent(first, UP)
-      local bottom = shape.extent(second, UP)
-      local space = bottom - top
-      if first ~= second and space > 1e-9 and stacked(first, second) then
-        columns[#columns + 1] = { from = first.top, to = first.top + UP * space, length = space }
-      end
-    end
-  end
-  return { rows = rows, columns = columns }
-end
+local row: ({ Alignment }, Shape, Shape, Gaps, number) -> ()
+local column: ({ Alignment }, Shape, Shape, Gaps, number) -> ()
+local nearer: (Beside, Beside) -> boolean
+local earlier: (Beside, Beside) -> boolean
+local from: ({ Beside }, number) -> number
 
 -- Adds the target's spacing alignments against the other panel within the limit.
-function spacing.against(list: { Alignment }, target: Shape, other: Shape, gaps: Gaps, limit: number): ()
-  row(list, target, other, gaps.rows, limit)
-  column(list, target, other, gaps.columns, limit)
+function spacing.against(list: { Alignment }, target: Shape, other: Shape, found: Gaps, limit: number): ()
+  row(list, target, other, found, limit)
+  column(list, target, other, found, limit)
 end
 
--- Adds the target centred between each two panels beside each other that it lies between.
-function spacing.between(list: { Alignment }, target: Shape, others: { Shape }, limit: number): ()
-  local leftOffset, rightOffset = target.left - target.centre, target.rightEdge - target.centre
+-- Adds the target centred between each two panels beside each other that it lies between, in the order of the panel
+-- on its left and then the panel on its right.
+function spacing.between(list: { Alignment }, target: Shape, others: { Shape }, found: Gaps, limit: number): ()
+  local centre = target.centre
+  local left, right = target.left - centre, target.rightEdge - centre
+  local seconds: { Beside } = {}
+  for index, second in others do
+    if gaps.beside(second, shape.flat(second.left - target.rightEdge), 1) then
+      seconds[#seconds + 1] =
+        { index = index, other = second, distance = alignments.rightSpace(centre, right, second.left) }
+    end
+  end
+  if #seconds == 0 then
+    return
+  end
+  table.sort(seconds, nearer)
+  local matched: { Beside } = {}
   for _, first in others do
-    for _, second in others do
-      local span = shape.flat(second.left - first.rightEdge)
-      local inside = first ~= second
-        and beside(first, span, 1)
-        and beside(second, span, 1)
-        and beside(first, shape.flat(target.left - first.rightEdge), 1)
-        and beside(second, shape.flat(second.left - target.rightEdge), 1)
-      if inside then
-        local function difference(centre: vector): number
-          local before = vector.magnitude(shape.flat(centre + leftOffset - first.rightEdge))
-          local after = vector.magnitude(shape.flat(second.left - (centre + rightOffset)))
-          return (after - before) / 2
+    local partners = found.neighbours[first]
+    if partners and gaps.beside(first, shape.flat(target.left - first.rightEdge), 1) then
+      local before = alignments.leftSpace(centre, left, first.rightEdge)
+      local reach = 2 * limit + SLACK * (1 + before)
+      table.clear(matched)
+      for index = from(seconds, before - reach), #seconds do
+        local second = seconds[index]
+        if second.distance > before + reach then
+          break
         end
-        local offset = difference(target.centre)
+        if partners[second.other] then
+          matched[#matched + 1] = second
+        end
+      end
+      table.sort(matched, earlier)
+      for _, second in matched do
+        local offset = (second.distance - before) / 2
         if math.abs(offset) <= limit then
-          list[#list + 1] = {
-            normal = vector.normalize(span),
+          alignments.add(list, {
+            kind = 'between',
+            normal = partners[second.other],
             offset = offset,
-            residual = difference,
-            guides = function(final: Shape): { Guide }
-              return {
-                { kind = 'spacing', from = first.rightEdge, to = final.centre + leftOffset },
-                { kind = 'spacing', from = final.centre + rightOffset, to = second.left },
-              }
-            end,
-          }
+            left = left,
+            right = right,
+            first = first.rightEdge,
+            second = second.other.left,
+          })
         end
       end
     end
   end
-end
-
--- Whether a horizontal gap from a panel's side points out of that side: its right for 1 and its left for -1.
-function beside(from: Shape, across: vector, side: number): boolean
-  local length, right = vector.magnitude(across), shape.flat(from.right)
-  local rightLength = vector.magnitude(right)
-  return length > 1e-9 and rightLength > 1e-9 and vector.dot(across / length, right / rightLength) * side > SIDEWAYS
-end
-
--- Panels stack when the horizontal distance between their centres is within half the wider one's width.
-function stacked(first: Shape, second: Shape): boolean
-  return vector.magnitude(shape.flat(first.centre - second.centre)) <= math.max(first.width, second.width) / 2
-end
-
--- The gap whose length is nearest the given one.
-local function nearest(gaps: { Gap }, length: number): Gap?
-  local best: Gap? = nil
-  for _, candidate in gaps do
-    if best == nil or math.abs(candidate.length - length) < math.abs(best.length - length) then
-      best = candidate
-    end
-  end
-  return best
 end
 
 -- The target beside the other panel by a row's gap: side 1 puts it to the other's right.
-function row(list: { Alignment }, target: Shape, other: Shape, rows: { Gap }, limit: number): ()
-  for _, side in { 1, -1 } do
+function row(list: { Alignment }, target: Shape, other: Shape, found: Gaps, limit: number): ()
+  for side = 1, -1, -2 do
     local offset = (if side == 1 then target.left else target.rightEdge) - target.centre
     local theirs = if side == 1 then other.rightEdge else other.left
-    local function measure(centre: vector): vector
-      return shape.flat(centre + offset - theirs)
-    end
-    local now = measure(target.centre)
-    local reference = if beside(other, now, side) then nearest(rows, vector.magnitude(now)) else nil
-    if reference then
-      local kept: Gap = reference
-      position.gap(list, target, measure, kept.length, now, limit, function(final: Shape): { Guide }
-        return {
-          { kind = 'spacing', from = kept.from, to = kept.to },
-          { kind = 'spacing', from = theirs, to = final.centre + offset },
-        }
-      end)
+    local now = alignments.sideGap(target.centre, offset, theirs)
+    local length = vector.magnitude(now)
+    -- No gap is longer than the longest, so a panel further than it and the limit is beyond every row's reach.
+    local kept = if length - found.longestRow <= limit and gaps.beside(other, now, side)
+      then gaps.nearest(found.rows, length)
+      else nil
+    if kept then
+      local normal, moved = position.gap(kept.length, now, now, limit)
+      if normal then
+        alignments.add(
+          list,
+          { kind = 'row', normal = normal, offset = moved, side = offset, theirs = theirs, gap = kept }
+        )
+      end
     end
   end
 end
 
 -- The target over or under the other panel that it stacks with, by a column's gap.
-function column(list: { Alignment }, target: Shape, other: Shape, columns: { Gap }, limit: number): ()
-  if not stacked(target, other) then
+function column(list: { Alignment }, target: Shape, other: Shape, found: Gaps, limit: number): ()
+  if not gaps.stacked(target, other) then
     return
   end
-  local low, _, high = shape.extent(target, UP)
-  local otherLow, _, otherHigh = shape.extent(other, UP)
-  for _, side in { 1, -1 } do
+  local low, high = target.lowest, target.highest
+  local otherLow, otherHigh = other.lowest, other.highest
+  for side = 1, -1, -2 do
     local current = if side == 1 then low - otherHigh else otherLow - high
-    local reference = if current > 0 then nearest(columns, current) else nil
-    if reference then
-      local kept: Gap = reference
+    local kept = if current > 0 and current - found.longestColumn <= limit + SLACK * (1 + current)
+      then gaps.nearest(found.columns, current)
+      else nil
+    if kept then
       local value = if side == 1 then otherHigh + kept.length else otherLow - kept.length
-      local from = if side == 1 then other.top else other.bottom
-      position.linear(list, target, UP, value, if side == 1 then low else high, limit, function(_: Shape): { Guide }
-        return {
-          { kind = 'spacing', from = kept.from, to = kept.to },
-          { kind = 'spacing', from = from, to = from + UP * (value - vector.dot(from, UP)) },
-        }
-      end)
+      local offset = value - (if side == 1 then low else high)
+      if math.abs(offset) <= limit then
+        alignments.add(list, {
+          kind = 'column',
+          normal = UP,
+          offset = offset,
+          start = target.centre,
+          gap = kept,
+          from = if side == 1 then other.top else other.bottom,
+          value = value,
+        })
+      end
     end
   end
+end
+
+function nearer(first: Beside, second: Beside): boolean
+  return first.distance < second.distance
+end
+
+function earlier(first: Beside, second: Beside): boolean
+  return first.index < second.index
+end
+
+-- The first of the panels sorted by distance whose distance is at least the given one.
+function from(sorted: { Beside }, least: number): number
+  local low, high = 1, #sorted + 1
+  while low < high do
+    local middle = (low + high) // 2
+    if sorted[middle].distance < least then
+      low = middle + 1
+    else
+      high = middle
+    end
+  end
+  return low
 end
 
 return table.freeze(spacing)

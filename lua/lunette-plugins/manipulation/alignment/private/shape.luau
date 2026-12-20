@@ -42,8 +42,9 @@ export type Guide = {
   read to: vector,
 }
 
--- A panel's geometry: its centre, axes, and angles, its edge midpoints, sample points on its outline, and for a curved
--- panel its bend axis's direction, a point on that axis, and the radius.
+-- A panel's geometry: its centre, axes, and angles, its edge midpoints, sample points on its outline and their lowest
+-- and highest along the frame's up, and for a curved panel its bend axis's direction, a point on that axis, and the
+-- radius.
 export type Shape = {
   centre: vector,
   right: vector,
@@ -59,6 +60,8 @@ export type Shape = {
   top: vector,
   bottom: vector,
   points: { vector },
+  lowest: number,
+  highest: number,
   curve: number,
   bend: vector?,
   bendPoint: vector?,
@@ -82,6 +85,16 @@ local function axis(orientation: Mat4, x: number, y: number, z: number): vector
   return vector.normalize(vector.pack(dx, dy, dz))
 end
 
+-- The lowest and the highest of the points along a unit direction.
+local function span(points: { vector }, direction: vector): (number, number)
+  local low, high = math.huge, -math.huge
+  for _, point in points do
+    local along = vector.dot(point, direction)
+    low, high = math.min(low, along), math.max(high, along)
+  end
+  return low, high
+end
+
 function shape.of(panel: Panel, pose: Mat4): Shape
   local width, height = panel.width, panel.height
   local surface = curved.surface(width, height, panel.curve, panel.curveAxis)
@@ -94,6 +107,8 @@ function shape.of(panel: Panel, pose: Mat4): Shape
   end
   local yaw, pitch, roll = facing.angles(orientation)
   local left, rightEdge, top, bottom = at(0, height / 2), at(width, height / 2), at(width / 2, 0), at(width / 2, height)
+  local points = { left, rightEdge, top, bottom, at(0, 0), at(width, 0), at(0, height), at(width, height) }
+  local lowest, highest = span(points, UP)
   local result: Shape = {
     centre = centre,
     right = right,
@@ -108,7 +123,9 @@ function shape.of(panel: Panel, pose: Mat4): Shape
     rightEdge = rightEdge,
     top = top,
     bottom = bottom,
-    points = { left, rightEdge, top, bottom, at(0, 0), at(width, 0), at(0, height), at(width, height) },
+    points = points,
+    lowest = lowest,
+    highest = highest,
     curve = surface.curve,
   }
   if surface.curve ~= 0 then
@@ -125,13 +142,13 @@ function shape.posed(centre: vector, orientation: Mat4): Mat4
   return lovr.math.newMat4():translate(centre):rotate(orientation:getOrientation())
 end
 
--- The lowest, the middle, and the highest of a shape along a unit direction.
+-- The lowest, the middle, and the highest of a shape along a unit direction. Every two panels compare their extents
+-- along the frame's up, so a shape keeps those.
 function shape.extent(given: Shape, direction: vector): (number, number, number)
-  local low, high = math.huge, -math.huge
-  for _, point in given.points do
-    local along = vector.dot(point, direction)
-    low, high = math.min(low, along), math.max(high, along)
+  if direction == UP then
+    return given.lowest, vector.dot(given.centre, direction), given.highest
   end
+  local low, high = span(given.points, direction)
   return low, vector.dot(given.centre, direction), high
 end
 

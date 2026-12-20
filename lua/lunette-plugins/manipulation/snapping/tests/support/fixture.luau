@@ -31,6 +31,8 @@ export type Fixture = {
   service: interaction.Service,
   owner: testing.Context,
   panels: { Panel },
+  -- How many times the surfaces service has listed the panels.
+  listed: number,
   -- A metre-wide, half-metre-high flat panel facing +Z at a position, turned by a yaw.
   panel: (Fixture, string, number, number, number, number?) -> Panel,
   pointer: (Fixture, interaction.InteractorKind) -> interaction.Pointer,
@@ -74,10 +76,12 @@ return function(options: Options?): Fixture
     service = assert(observed.service),
     owner = assert(observed.context),
     panels = {},
+    listed = 0,
   } :: any
   assert(offers.service):offer(assert(offers.context), {
     name = 'snapping-fixture',
     list = function(): { interaction.Surface }
+      f.listed += 1
       return f.panels :: any
     end,
   })

@@ -1,10 +1,13 @@
 -- Alignment geometry for manipulation assists. It finds the alignments of a proposed pose with other panels and with
 -- the workspace frame, and the guide that shows each: edges and centres, coplanarity, equal spacing, and level and
 -- facing orientations. Every pose, position, and direction is in the workspace frame, where up is +Y, and every
--- function answers values that the caller owns. The library reads no device, caches nothing, and acquires no
--- resources. docs/development/ui/manipulation.md#snapping specifies the snaps.
+-- function answers values that the caller owns. The library reads no device, keeps no state, and acquires no
+-- resources; a caller that snaps many proposals among panels that stay where they are keeps their scene.
+-- docs/development/ui/manipulation.md#snapping specifies the snaps.
 local facing = require '@lunette-plugins/manipulation/facing'
 local shape = require '@self/private/shape'
+local gaps = require '@self/private/gaps'
+local alignments = require '@self/private/alignments'
 local orientation = require '@self/private/orientation'
 local position = require '@self/private/position'
 local spacing = require '@self/private/spacing'
@@ -24,13 +27,32 @@ export type Snapped = {
   read guides: { Guide },
 }
 
+-- The geometry of other panels that snaps among them share: their shapes, and the gaps of their rows and columns
+-- sorted by length. A scene holds values and no panel, so a panel that moves after its scene is built keeps its old
+-- place in that scene.
+export type Scene = {
+  read shapes: { shape.Shape },
+  read gaps: gaps.Gaps,
+}
+
 alignment.UP = shape.UP
 
 type Shape = shape.Shape
+type Alignment = alignments.Alignment
 
 -- The private implementation below the public functions.
-local alignments: (Shape, { Shape }, spacing.Gaps, number) -> { position.Alignment }
+local collect: ({ Alignment }, Shape, Scene, number) -> ()
 local distinct: ({ Guide }) -> { Guide }
+
+-- The scene of the other panels. Building it takes time quadratic in their number, so a caller that snaps many
+-- proposals among the same panels builds it once.
+function alignment.scene(others: { read [number]: Panel }): Scene
+  local shapes: { Shape } = {}
+  for _, other in others do
+    shapes[#shapes + 1] = shape.of(other, other.pose)
+  end
+  return table.freeze { shapes = shapes, gaps = gaps.of(shapes) }
+end
 
 -- Snaps a proposed pose of the target to the other panels and to the workspace frame, within the subspace. The
 -- orientation snaps first, about the panel's centre, and then the position, one alignment at a time, shortest move
@@ -43,40 +65,43 @@ function alignment.snap(
   subspace: Subspace,
   tuning: Tuning
 ): Snapped
-  local shapes: { Shape } = {}
-  for _, other in others do
-    shapes[#shapes + 1] = shape.of(other, other.pose)
-  end
+  return alignment.snapIn(target, alignment.scene(others), view, subspace, tuning)
+end
+
+-- Snaps a proposed pose of the target as `snap` does, to the other panels of a scene.
+function alignment.snapIn(target: Panel, scene: Scene, view: View, subspace: Subspace, tuning: Tuning): Snapped
+  local shapes = scene.shapes
   local turned = orientation.snap(target, shapes, view, subspace, tuning)
   local centre = facing.position(target.pose)
-  local gaps = spacing.gaps(shapes)
+  local found: { Alignment } = {}
   local basis = table.clone(subspace.translation) :: { vector }
   while #basis > 0 do
     local current = shape.of(target, shape.posed(centre, turned))
-    local best: { move: vector, normal: vector }? = nil
-    local shortest = tuning.distance
-    for _, found in alignments(current, shapes, gaps, tuning.distance) do
-      local move = facing.within(basis, found.normal, found.offset)
+    local best: vector?, normal, shortest = nil, vector.zero, tuning.distance
+    table.clear(found)
+    collect(found, current, scene, tuning.distance)
+    for _, candidate in found do
+      local move = facing.within(basis, candidate.normal, candidate.offset)
       if move then
         local length = vector.magnitude(move)
-        if length <= shortest and math.abs(found.residual(centre + move)) < shape.HOLDS then
-          best, shortest = { move = move, normal = found.normal }, length
+        if length <= shortest and math.abs(alignments.residual(candidate, centre + move)) < shape.HOLDS then
+          best, normal, shortest = move, candidate.normal, length
         end
       end
     end
     if not best then
       break
     end
-    centre += best.move
-    basis = facing.without(basis, best.normal)
+    centre += best
+    basis = facing.without(basis, normal)
   end
   local final = shape.of(target, shape.posed(centre, turned))
   local guides = orientation.guides(final, shapes, view)
-  for _, found in alignments(final, shapes, gaps, shape.HOLDS) do
-    if math.abs(found.residual(centre)) < shape.HOLDS then
-      for _, guide in found.guides(final) do
-        guides[#guides + 1] = guide
-      end
+  table.clear(found)
+  collect(found, final, scene, shape.HOLDS)
+  for _, candidate in found do
+    if math.abs(alignments.residual(candidate, centre)) < shape.HOLDS then
+      alignments.guides(candidate, final, guides)
     end
   end
   return {
@@ -85,15 +110,13 @@ function alignment.snap(
   }
 end
 
--- Every position alignment of the target whose move lies within the limit.
-function alignments(target: Shape, others: { Shape }, gaps: spacing.Gaps, limit: number): { position.Alignment }
-  local list: { position.Alignment } = {}
-  for _, other in others do
+-- Adds every position alignment of the target whose move lies within the limit.
+function collect(list: { Alignment }, target: Shape, scene: Scene, limit: number): ()
+  for _, other in scene.shapes do
     position.against(list, target, other, limit)
-    spacing.against(list, target, other, gaps, limit)
+    spacing.against(list, target, other, scene.gaps, limit)
   end
-  spacing.between(list, target, others, limit)
-  return list
+  spacing.between(list, target, scene.shapes, scene.gaps, limit)
 end
 
 -- The guides without repeats of one segment of one kind.
