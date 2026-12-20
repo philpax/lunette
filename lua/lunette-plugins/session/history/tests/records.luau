@@ -1,5 +1,5 @@
 -- Covers recording: kinds admit only plain-data schemas, a record must hold plain data that matches its kind's schema,
--- the history stays within its capacity, and a coalescing key merges records within the interval.
+-- the history stays within its capacity, and a coalescing key merges records within the merge interval.
 local testing = require '@testing'
 local expect = testing.expect
 local schema = require '@lunette-plugin/schema'
@@ -78,8 +78,8 @@ test('a record holds plain data that matches its kind, and is refused otherwise'
   f.session:close()
 end)
 
-test('the history keeps its capacity, and a coalescing key merges records within the interval', function()
-  local f = fixture.start { config = { capacity = 2, coalescingInterval = 0.5 } }
+test('the history keeps its capacity, and a coalescing key merges records within the merge interval', function()
+  local f = fixture.start { config = { capacity = 2, mergeInterval = 0.5 } }
   fixture.handle(f)
   f.native.events.time = 10
   fixture.set(f, 'a', 1)
@@ -89,9 +89,9 @@ test('the history keeps its capacity, and a coalescing key merges records within
 
   expect.equal(fixture.set(f, 'b', 1, 'nudge'), 'recorded')
   f.native.events.time = 10.4
-  expect.equal(fixture.set(f, 'b', 2, 'nudge'), 'merged', 'a record with the key within the interval merges')
+  expect.equal(fixture.set(f, 'b', 2, 'nudge'), 'merged', 'a record with the key within the merge interval merges')
   f.native.events.time = 11
-  expect.equal(fixture.set(f, 'b', 3, 'nudge'), 'recorded', 'a record after the interval does not')
+  expect.equal(fixture.set(f, 'b', 3, 'nudge'), 'recorded', 'a record after the merge interval does not')
   f.service:undo()
   expect.equal(f.values.b, 2, 'undo reverts the last entry')
   f.service:undo()

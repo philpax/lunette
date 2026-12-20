@@ -118,7 +118,7 @@ local function define(): plugin.Definition<Config>
         now = function(): number
           return lovr.timer.getTime()
         end,
-        limits = { capacity = settings.capacity, interval = settings.coalescingInterval },
+        limits = { capacity = settings.capacity, interval = settings.mergeInterval },
         changed = function(): ()
           local refresh = refreshMenu
           if refresh then

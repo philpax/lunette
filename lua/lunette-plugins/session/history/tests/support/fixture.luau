@@ -30,14 +30,14 @@ export type Fixture = {
 }
 
 export type Options = {
-  read config: { read capacity: number?, read coalescingInterval: number? }?,
+  read config: { read capacity: number?, read mergeInterval: number? }?,
   -- Entries started before the history, such as bindings or menu.
   read before: { testing.ComposeEntry | string }?,
   -- Binds LÖVR's callbacks, so key presses reach the frame provider.
   read boot: boolean?,
 }
 
-function fixture.entry(config: { read capacity: number?, read coalescingInterval: number? }?): testing.ComposeEntry
+function fixture.entry(config: { read capacity: number?, read mergeInterval: number? }?): testing.ComposeEntry
   return { id = 'history', definition = historyPlugin.definition, config = config }
 end
 
