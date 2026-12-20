@@ -1,5 +1,5 @@
--- Covers sessions on panels: a closed panel or a transform lock ends its session at once, replacing the panels
--- provider ends it with the target reason, and the target cache does not keep a surface alive.
+-- Covers sessions on panels: a closed or hidden panel or a transform lock ends its session at once, replacing the
+-- panels provider ends it with the target reason, and the target cache does not keep a surface alive.
 local testing = require '@testing'
 local lunette = require '@lunette'
 local panelsContract = require '@lunette-contracts/panels'
@@ -67,6 +67,25 @@ test('a closed panel cancels its session at once, and a transform lock commits i
   expect.falsy(control.session.live, 'the lock ends the session without another frame')
   expect.equal(endings[2], 'commit', 'as a commit')
   expect.near((locking.pose:getPosition()), 1, 1e-6, 'where the lock found the panel')
+  env.session:close()
+end)
+
+test('hiding a panel cancels its session at once with the hidden reason and reverts it', function()
+  local env = start()
+  local endings: { string } = {}
+  local hiding = env:panel()
+  local control = begin(env, hiding, endings)
+  control:propose { pose = lovr.math.newMat4():translate(1, 0, -2) }
+  local hidden = hiding:setHidden(assert(env.panels.context), true)
+  expect.falsy(control.session.live, 'hiding ends the session without another frame')
+  expect.equal(endings[1], 'hidden', 'with the hidden reason')
+  expect.near((hiding.pose:getPosition()), 0, 1e-6, 'and reverts the move')
+  expect.equal(
+    env.service:begin(env.owner, { target = assert(env.service:targetFor(hiding :: any)) }),
+    nil,
+    'a hidden panel refuses a session'
+  )
+  hidden:dispose()
   env.session:close()
 end)
 

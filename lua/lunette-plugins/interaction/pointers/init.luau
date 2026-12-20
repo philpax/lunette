@@ -9,6 +9,7 @@ local panelsContract = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local picking = require '@lunette-plugins/interaction/picking'
 local input = require '@self/private/input'
+local capture = require '@self/private/capture'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local nativeFocus = require '@self/private/native-focus'
 local sessions = require '@self/private/sessions'
@@ -20,6 +21,8 @@ local protected = require '@lunette-plugins/diagnostics/protected-call'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 
 local CLEANUP = 'interaction: pointer cleanup'
+-- The order of key routing within the binding phase: before the bindings broker, which takes the default order.
+local KEY_ROUTING_ORDER = -100
 
 type Service = contracts.Service
 type Pointer = contracts.Pointer
@@ -141,7 +144,21 @@ local function build(context: plugin.Context, settings: Settings): Service
     ): ()
       producer.committed(target, ending)
     end,
+    isDown = function(key: KeyCode): boolean
+      return lovr.system.isKeyDown(key)
+    end,
+    grace = settings.trackingGrace,
+    coalescing = settings.coalescingInterval,
   }
+  -- Host input capture that ends hands the mouse and the keyboard back to the host desktop, so the sessions they drive
+  -- cancel.
+  context:acquire(context, function(): () -> ()
+    return capture.onEnded(function(): ()
+      if active then
+        manipulation.sourceEnded()
+      end
+    end)
+  end)
   -- A target holds its surface, and a weak-keyed table marks its values strongly, so a cache weak only in its keys
   -- would keep every surface it ever saw. A target that nothing else holds is rebuilt on the next request.
   local targets: { [Surface]: contracts.Target } = setmetatable({}, { __mode = 'kv' }) :: any
@@ -170,6 +187,11 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     panels = function(): panelsContract.Service?
       return panelService
+    end,
+    settle = function(): ()
+      if active then
+        manipulation.settleCoalescing()
+      end
     end,
   }
   context:child(producer.definition)
@@ -230,8 +252,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     local inverses = input.detach(state, pointer, nil, reason)
     local session = state.session
     if session and interactorLost then
+      -- A destroyed pointer cannot return within the grace period.
+      local immediate = state.dead
       inverses[#inverses + 1] = function(): ()
-        manipulation.lose(session, pointer)
+        manipulation.lose(session, pointer, immediate)
       end
     end
     for _, inverse in ipairs(input.clearHover(state, pointer, host(state))) do
@@ -315,7 +339,11 @@ local function build(context: plugin.Context, settings: Settings): Service
     local gripDown = gripped and not state.gripped
     state.gripped = gripped
     local primaryDown = sample.down.left == true
-    if hit and (gripDown or primaryDown) then
+    local secondaryDown = sample.down.right == true
+    local deadZone = state.tuning.scrollDeadZone
+    local scrolled = math.abs(frame.scrollX or 0) > deadZone or math.abs(frame.scrollY or 0) > deadZone
+    local consumed = false
+    if hit and (gripDown or primaryDown or secondaryDown or scrolled) then
       local edge: contracts.Edge = table.freeze {
         surface = hit,
         x = x,
@@ -323,12 +351,17 @@ local function build(context: plugin.Context, settings: Settings): Service
         distance = distance,
         grip = gripDown,
         primary = primaryDown,
+        secondary = secondaryDown,
+        scroll = scrolled,
         offered = function(candidate: Surface): boolean
           return offeredSet[candidate] == true
         end,
+        consume = function(): ()
+          consumed = true
+        end,
       }
       for _, entry in edges:list() do
-        if state.session or not current() then
+        if state.session or consumed or not current() then
           break
         end
         if entry.active and context:owns(entry.owner) then
@@ -338,11 +371,14 @@ local function build(context: plugin.Context, settings: Settings): Service
           end)
         end
       end
-      -- A pointer that joined a session delivers nothing this frame, and the edge it pressed waits for a release.
-      if state.session then
+      -- A pointer that joined a session delivers nothing this frame, and the edge it pressed waits for a release, as a
+      -- consumed press does.
+      if state.session or consumed then
         for button in sample.down do
           state.blocked[button] = true
         end
+      end
+      if state.session then
         return
       end
       if not current() or hit.dead then
@@ -354,8 +390,8 @@ local function build(context: plugin.Context, settings: Settings): Service
       return
     end
     local dx, dy = picking.scrollDelta {
-      x = frame.scrollX or 0,
-      y = frame.scrollY or 0,
+      x = if consumed then 0 else frame.scrollX or 0,
+      y = if consumed then 0 else frame.scrollY or 0,
       dt = frame.dt,
       tuning = state.tuning,
     }
@@ -412,7 +448,8 @@ local function build(context: plugin.Context, settings: Settings): Service
             revoke()
           end,
         })
-        -- A closed panel cancels its session at once, and a transform lock commits it where the user stopped it.
+        -- A closed or hidden panel cancels its session at once, and a transform lock commits it where the user stopped
+        -- it.
         panels:onRemoved(child, {
           run = function(removed: panelsContract.Panel): ()
             manipulation.surfaceRemoved(removed :: any)
@@ -421,7 +458,12 @@ local function build(context: plugin.Context, settings: Settings): Service
         })
         panels:onTransformLockChanged(child, {
           run = function(changed: panelsContract.Panel): ()
-            manipulation.surfaceLocked(changed :: any)
+            manipulation.surfaceChanged(changed :: any)
+          end,
+        })
+        panels:onHiddenChanged(child, {
+          run = function(changed: panelsContract.Panel): ()
+            manipulation.surfaceChanged(changed :: any)
           end,
         })
       end
@@ -437,10 +479,11 @@ local function build(context: plugin.Context, settings: Settings): Service
       manipulation.cancelAll 'frame'
     end
   )
-  -- The frame provider reports origin changes made outside lunette as changes, and leaves out the reports of its own
-  -- runtime recenters; while none runs, every origin change the runtime reports cancels the sessions here.
+  -- The frame provider drives the session clock and key routing. It reports origin changes made outside lunette as
+  -- changes, and leaves out the reports of its own runtime recenters; while none runs, every origin change the runtime
+  -- reports cancels the sessions here.
   context:child(plugin.consumer<<{}, {}>>({
-    name = 'interaction/origin-changes',
+    name = 'interaction/frame',
     requires = { frameContract.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local frames: frameContract.Service = child:require(frameContract.capability)
@@ -449,6 +492,30 @@ local function build(context: plugin.Context, settings: Settings): Service
           if active and not workspace:connected() then
             manipulation.cancelAll 'frame'
           end
+        end,
+      })
+      -- Before pointing, so a lost interactor's grace runs out before its pointer would drive the session again.
+      frames:onUpdate(child, {
+        phase = 'input',
+        run = function(dt: number): ()
+          if active then
+            manipulation.tick(dt)
+          end
+        end,
+      })
+      -- Key routing precedes the bindings broker in the binding phase, and mirror passthrough precedes key routing.
+      frames:onKey(child, {
+        phase = 'binding',
+        order = KEY_ROUTING_ORDER,
+        run = function(event: frameContract.HostKeyEvent): boolean?
+          return active and manipulation.key(event)
+        end,
+      })
+      frames:onText(child, {
+        phase = 'binding',
+        order = KEY_ROUTING_ORDER,
+        run = function(event: frameContract.HostTextEvent): boolean?
+          return active and manipulation.text(event)
         end,
       })
     end,

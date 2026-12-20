@@ -1,10 +1,12 @@
--- Starts the interaction provider with two owners in composition order, records drops, and makes posed surfaces.
+-- Starts the interaction provider and the frame provider that drives its clock and key routing, with two owners in
+-- composition order, records drops, and makes posed surfaces.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local drops = require '@lunette-contracts/drops'
 
 export type Surface = {
   dead: boolean,
+  hidden: boolean?,
   transformLocked: boolean?,
   pose: Mat4,
   width: number,
@@ -35,14 +37,18 @@ export type Fixture = {
   close: (Fixture) -> (),
 }
 
-return function(): Fixture
+-- `prepare` runs after the fake native API is installed and before the providers start, so it can add to that API.
+return function(prepare: (() -> ())?): Fixture
   local native = testing.native()
   local lunette = require '@lunette'
   local seat = lunette.newSeat { name = 'sessions-fixture' }
   lunette.defaultSeat = function(): typeof(seat)
     return seat
   end
-  local session = testing.start { 'drops', 'focus', 'interaction' }
+  if prepare then
+    prepare()
+  end
+  local session = testing.boot({ 'frame', 'drops', 'focus', 'interaction' }, { native = native })
   local observed = session:observe(interaction.capability)
   local later = session:observe(interaction.capability)
   local dropped = session:observe(drops.capability)
@@ -98,7 +104,11 @@ return function(): Fixture
     table.clear(self.native.events.reported)
     return messages
   end
+  -- The fixture's default seat goes first, because closing the session checks that every native resource is gone.
   function f:close()
+    if not seat.dead then
+      seat:destroy()
+    end
     self.session:close()
   end
   return f

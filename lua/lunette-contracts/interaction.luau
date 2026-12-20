@@ -3,6 +3,7 @@
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local frame = require '@lunette-contracts/frame'
 local vocabulary = require '@lunette-contracts/vocabulary'
 
 local interaction = {}
@@ -52,8 +53,9 @@ export type Hand = 'left' | 'right'
 -- window's client. An overlay closes on an outside press through it.
 export type PressObserver = { read run: (Surface?) -> () }
 
--- A grip or primary edge of a pointer without a session on the surface it hits, before the press reaches the surface.
--- `offered` answers whether a surface is offered to the pointer this frame.
+-- A grip, primary, or secondary press, or a scroll beyond the pointer's scroll dead zone, of a pointer without a
+-- session on the surface it hits, before the press or the scroll reaches the surface. The scroll is the input's
+-- `scrollX` and `scrollY`. `offered` answers whether a surface is offered to the pointer this frame.
 export type Edge = {
   read surface: Surface,
   read x: number?,
@@ -61,7 +63,12 @@ export type Edge = {
   read distance: number?,
   read grip: boolean,
   read primary: boolean,
+  read secondary: boolean,
+  read scroll: boolean,
   read offered: (Surface) -> boolean,
+  -- Withholds the edge from the remaining observers and the surface: a consumed press waits for its release, and a
+  -- consumed scroll scrolls nothing. Hover and motion still reach the surface.
+  read consume: () -> (),
 }
 
 -- Observers run in the composition order of their owners' entries, then in registration order. A pointer that an
@@ -122,6 +129,17 @@ export type SessionRequest = {
   read onDetached: ((SessionControl, Pointer) -> ())?,
   -- Runs once after the session ends, while the owner that began it lives.
   read onEnded: ((SessionControl, Ending) -> ())?,
+  -- Requests key routing, which a session whose first interactor is the mouse holds whatever this says. The service
+  -- refuses the session while another session holds key routing, after committing that session when it coalesces.
+  read keyRouting: boolean?,
+  -- Receive each key press and text event while the session holds key routing. The session consumes every one,
+  -- whether or not it handles it.
+  read onKey: ((SessionControl, frame.HostKeyEvent) -> ())?,
+  read onText: ((SessionControl, frame.HostTextEvent) -> ())?,
+  -- Coalesces steps: the session commits once the coalescing interval passes without a proposal, and a request for
+  -- another session on its target, for key routing while it holds key routing, or for an undo or a redo commits it
+  -- first.
+  read coalesce: boolean?,
 }
 
 export type Service = {
@@ -137,9 +155,10 @@ export type Service = {
   -- that cannot be posed.
   read targetFor: (Service, Surface) -> Target?,
   read sessionOf: (Service, Target) -> Session?,
-  -- Answers nil when the target is dead, transform-locked, or already in a live session, or the interactor cannot be
-  -- attached. A target is identified by its surface where it has one, so two targets for one surface share one
-  -- session. The session cancels with the owner reason when its owner ends.
+  -- Answers nil when the target is dead, hidden, transform-locked, or already in a live session that does not
+  -- coalesce, when the interactor cannot be attached, or when the request needs key routing that another session holds.
+  -- A target is identified by its surface where it has one, so two targets for one surface share one session. The
+  -- session cancels with the owner reason when its owner ends.
   read begin: (Service, Owner, SessionRequest) -> SessionControl?,
   -- Registered stages run in composition order of their owners' entries, then in registration order.
   read addStage: (Service, Owner, Stage) -> plugin.Effect,
@@ -147,7 +166,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 5 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 6 }
 
 interaction.capability = capability
 

@@ -95,13 +95,15 @@ export type Service = {
   read onLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onCurveChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onTransformLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
+  -- Runs when a panel is hidden or shown again, such as by a workspace switch or the hide panels action.
+  read onHiddenChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onAdded: (Service, Owner, AddedListener) -> plugin.Effect,
   read onRemoved: (Service, Owner, RemovedListener) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 6 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 7 }
 
 panels.capability = capability
 

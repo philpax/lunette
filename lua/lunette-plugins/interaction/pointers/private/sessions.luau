@@ -1,10 +1,14 @@
 -- Owns the manipulation sessions of one interaction provider activation: their start, live application, the commit
--- with its drop, and the cancellation that restores the components a session changed. The owner that began a session
--- changes it through its control; every other plugin sees a read-only view.
+-- with its drop, and the cancellation that restores the components a session changed. It also routes keys to the
+-- session that holds key routing, and its clock ends sessions whose interactors stayed lost past the grace period,
+-- whose coalescing interval passed, or whose targets were hidden. The owner that began a session changes it through
+-- its control; every other plugin sees a read-only view.
 local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/interaction'
+local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local keyRouting = require './key-routing'
 local pipeline = require './pipeline'
 local requests = require './requests'
 local targetState = require './target-state'
@@ -32,6 +36,10 @@ export type Host = {
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
   -- the commit.
   read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  read isDown: (KeyCode) -> boolean,
+  -- How long, in seconds, a lost interactor stays attached, and how long a coalescing session waits for a step.
+  read grace: number,
+  read coalescing: number,
 }
 
 export type Sessions = {
@@ -41,12 +49,23 @@ export type Sessions = {
   -- Delivers an attached pointer's update: a dead target cancels, a transform-locked target commits, and otherwise the
   -- mechanism receives the input.
   read drive: (Session, Pointer, contracts.Input, { read [number]: contracts.Surface }) -> (),
-  -- An interactor that stops: the last one commits the session where it is, and another detaches.
-  read lose: (Session, Pointer) -> (),
+  -- An interactor that stops: after the grace period, or at once when it cannot return, the last one commits the
+  -- session where it is, and another detaches. An interactor that drives the session again within the grace period
+  -- stays attached.
+  read lose: (Session, Pointer, boolean) -> (),
+  -- Advances the clock by seconds, and cancels the sessions of hidden targets.
+  read tick: (number) -> (),
+  -- Answer whether the session that holds key routing, or an earlier one, consumes the event.
+  read key: (frame.HostKeyEvent) -> boolean,
+  read text: (frame.HostTextEvent) -> boolean,
+  -- The mouse and the keyboard stopped reaching lunette, so every session they drive cancels with the source reason.
+  read sourceEnded: () -> (),
+  -- Commits every coalescing session, so the history sees its change before an undo or a redo.
+  read settleCoalescing: () -> (),
   -- The surface was closed or destroyed, so its session cancels with the target reason.
   read surfaceRemoved: (contracts.Surface) -> (),
-  -- The surface's transform lock changed; a lock commits its session.
-  read surfaceLocked: (contracts.Surface) -> (),
+  -- The surface's transform lock or visibility changed: hiding cancels its session, and a lock commits it.
+  read surfaceChanged: (contracts.Surface) -> (),
   read cancelAll: (contracts.SessionCancelReason) -> (),
   read inspect: () -> { inspection.Registration },
 }
@@ -70,6 +89,12 @@ type Record = {
   interactorView: { read [number]: Pointer },
   constraints: { Constraint },
   effect: plugin.Effect?,
+  keyRouting: boolean,
+  coalesce: boolean,
+  -- Seconds since the last proposal of a coalescing session.
+  idle: number,
+  -- Seconds since each lost interactor last drove the session.
+  lost: { [Pointer]: number },
 }
 
 local EMPTY: { read [number]: Pointer } = table.freeze({} :: { Pointer })
@@ -94,11 +119,18 @@ function sessions.new(host: Host): Sessions
   local byKey: { [unknown]: Record } = {}
   local byView: { [Session]: Record } = {}
   local stages = plugin.ordered<<contracts.Stage>>(context)
+  local routing = keyRouting.new()
+  -- The session that holds key routing.
+  local routed: Record? = nil
 
   local function finish(record: Record): ()
     record.live = false
     byKey[record.key] = nil
     byView[record.view] = nil
+    if routed == record then
+      routed, routing.holder = nil, nil
+    end
+    table.clear(record.lost)
     local index = table.find(records, record)
     if index then
       table.remove(records, index)
@@ -198,10 +230,14 @@ function sessions.new(host: Host): Sessions
     return true
   end
 
-  -- Answers whether the session survives its target's state: a dead target cancels it, and a transform lock commits
-  -- it where the user stopped it.
+  -- Answers whether the session survives its target's state: a hidden target cancels it with the hidden reason, a dead
+  -- one with the target reason, and a transform lock commits it where the user stopped it. A toolkit surface is dead
+  -- while it is hidden, so hiding is checked first.
   local function settle(record: Record): boolean
     if not record.live or record.ending then
+      return false
+    elseif record.target.hidden then
+      cancel(record, 'hidden')
       return false
     elseif record.target.dead then
       cancel(record, 'target')
@@ -238,6 +274,7 @@ function sessions.new(host: Host): Sessions
         live = live,
       }, proposal)
       record.proposing = false
+      record.idle = 0
       if not ok then
         error(result, 0)
       elseif result then
@@ -245,6 +282,42 @@ function sessions.new(host: Host): Sessions
       end
     end
     return targetState.pick(record.last, targetState.ALL)
+  end
+
+  local function holderOf(record: Record): keyRouting.Holder
+    return table.freeze {
+      key = function(event: frame.HostKeyEvent): ()
+        local onKey = record.request.onKey
+        if onKey and context:owns(record.owner) then
+          protected.call('interaction: session key', function(): ()
+            onKey(record.control, event)
+          end)
+        end
+      end,
+      text = function(event: frame.HostTextEvent): ()
+        local onText = record.request.onText
+        if onText and context:owns(record.owner) then
+          protected.call('interaction: session text', function(): ()
+            onText(record.control, event)
+          end)
+        end
+      end,
+    }
+  end
+
+  -- Answers whether key routing is free, after committing a coalescing session that holds it.
+  local function keysFree(): boolean
+    local holder = routed
+    if holder and holder.live and holder.coalesce and not holder.ending then
+      commit(holder)
+    end
+    return routed == nil
+  end
+
+  local function route(record: Record): ()
+    record.keyRouting = true
+    routed = record
+    routing.holder = holderOf(record)
   end
 
   local function refresh(record: Record): ()
@@ -256,6 +329,7 @@ function sessions.new(host: Host): Sessions
     if not record.live or index == nil then
       return false
     end
+    record.lost[pointer] = nil
     table.remove(record.interactors, index)
     refresh(record)
     host.unbind(pointer)
@@ -269,6 +343,13 @@ function sessions.new(host: Host): Sessions
     local kind = host.kindOf(pointer)
     if kind == nil or (record.kind ~= nil and record.kind ~= kind) then
       return false
+    end
+    -- Every session that the mouse drives holds key routing, so the modifiers of its gesture reach it.
+    if kind == 'mouse' and not record.keyRouting then
+      if not keysFree() or not record.live or record.ending or host.kindOf(pointer) == nil then
+        return false
+      end
+      route(record)
     end
     local first = record.kind == nil
     record.kind = kind
@@ -287,11 +368,11 @@ function sessions.new(host: Host): Sessions
     return false
   end
 
-  local function lose(record: Record, pointer: Pointer): ()
+  -- Tracking loss commits rather than cancels, so the target stays where the user last placed it.
+  local function expire(record: Record, pointer: Pointer): ()
     if not record.live or record.ending or not table.find(record.interactors, pointer) then
       return
     end
-    -- Tracking loss commits rather than cancels, so the target stays where the user last placed it.
     if #record.interactors <= 1 then
       commit(record)
       return
@@ -302,6 +383,45 @@ function sessions.new(host: Host): Sessions
       protected.call('interaction: session interactor detached', function(): ()
         onDetached(record.control, pointer)
       end)
+    end
+  end
+
+  local function lose(record: Record, pointer: Pointer, immediate: boolean): ()
+    if not record.live or record.ending or not table.find(record.interactors, pointer) then
+      return
+    end
+    if immediate then
+      expire(record, pointer)
+    elseif record.lost[pointer] == nil then
+      record.lost[pointer] = 0
+    end
+  end
+
+  -- Advances one live session by seconds: its lost interactors past the grace period expire, and a coalescing session
+  -- without a step for the coalescing interval commits.
+  local function advance(record: Record, dt: number): ()
+    if not settle(record) then
+      return
+    end
+    for pointer, elapsed in table.clone(record.lost) do
+      if record.lost[pointer] ~= nil then
+        local total = elapsed + dt
+        if total >= host.grace then
+          record.lost[pointer] = nil
+          expire(record, pointer)
+          if not record.live then
+            return
+          end
+        else
+          record.lost[pointer] = total
+        end
+      end
+    end
+    if record.coalesce and record.live and not record.ending then
+      record.idle += dt
+      if record.idle >= host.coalescing then
+        commit(record)
+      end
     end
   end
 
@@ -322,6 +442,9 @@ function sessions.new(host: Host): Sessions
       end,
       interactors = function(current: Record): unknown
         return current.interactorView
+      end,
+      keyRouting = function(current: Record): unknown
+        return current.keyRouting
       end,
     }
     local view = setmetatable({}, {
@@ -359,13 +482,24 @@ function sessions.new(host: Host): Sessions
   end
 
   -- The live session of a target, after cancelling one whose target has died.
+  -- The live session of a target, after ending one whose target has been hidden or has died.
   local function current(key: unknown): Record?
     local record = byKey[key]
-    if record and record.target.dead then
-      cancel(record, 'target')
+    if record and (record.target.hidden or record.target.dead) then
+      settle(record)
       return nil
     end
     return record
+  end
+
+  -- Answers whether a target is free for a new session, after committing a coalescing session on it.
+  local function free(key: unknown): boolean
+    local record = current(key)
+    if record and record.coalesce and not record.ending then
+      commit(record)
+      record = current(key)
+    end
+    return record == nil
   end
 
   local function begin(owner: Owner, given: contracts.SessionRequest): Control?
@@ -378,14 +512,22 @@ function sessions.new(host: Host): Sessions
     local constraints = if request.constraints == nil then {} else requests.constraints(request.constraints, 'begin')
     local interactor = request.interactor
     local key = keyOf(target)
-    if target.dead or target.transformLocked or current(key) then
+    local function refused(): boolean
+      return target.dead or target.hidden or target.transformLocked
+    end
+    if refused() or not free(key) then
       return nil
     end
-    if interactor ~= nil and host.kindOf(interactor) == nil then
+    local kind = if interactor ~= nil then host.kindOf(interactor) else nil
+    if interactor ~= nil and kind == nil then
+      return nil
+    end
+    local wantsKeys = request.keyRouting == true or kind == 'mouse'
+    if wantsKeys and not keysFree() then
       return nil
     end
     local start = targetState.pick(targetState.checked(target:state(), "a target's state"), targetState.ALL)
-    if target.dead or target.transformLocked or current(key) then
+    if refused() or current(key) or (wantsKeys and routed ~= nil) then
       return nil
     end
     local record: Record = {
@@ -406,11 +548,18 @@ function sessions.new(host: Host): Sessions
       interactorView = EMPTY,
       constraints = constraints,
       effect = nil,
+      keyRouting = false,
+      coalesce = request.coalesce == true,
+      idle = 0,
+      lost = {},
     }
     record.view, record.control = handles(record)
     byKey[key] = record
     byView[record.view] = record
     records[#records + 1] = record
+    if wantsKeys then
+      route(record)
+    end
     local effect = context:acquire(owner, function(): () -> ()
       return function(): ()
         record.effect = nil
@@ -463,6 +612,7 @@ function sessions.new(host: Host): Sessions
       if not record or not settle(record) then
         return
       end
+      record.lost[pointer] = nil
       local onInput = record.request.onInput
       if onInput then
         protected.call('interaction: session input', function(): ()
@@ -470,10 +620,36 @@ function sessions.new(host: Host): Sessions
         end)
       end
     end,
-    lose = function(session: Session, pointer: Pointer): ()
+    lose = function(session: Session, pointer: Pointer, immediate: boolean): ()
       local record = byView[session]
       if record then
-        lose(record, pointer)
+        lose(record, pointer, immediate)
+      end
+    end,
+    tick = function(dt: number): ()
+      keyRouting.released(routing, host.isDown)
+      for _, record in table.clone(records) do
+        advance(record, dt)
+      end
+    end,
+    key = function(event: frame.HostKeyEvent): boolean
+      return keyRouting.key(routing, event)
+    end,
+    text = function(event: frame.HostTextEvent): boolean
+      return keyRouting.text(routing, event)
+    end,
+    sourceEnded = function(): ()
+      for _, record in table.clone(records) do
+        if record.kind == 'mouse' or record.keyRouting then
+          cancel(record, 'source')
+        end
+      end
+    end,
+    settleCoalescing = function(): ()
+      for _, record in table.clone(records) do
+        if record.coalesce and record.live and not record.ending then
+          commit(record)
+        end
       end
     end,
     surfaceRemoved = function(surface: contracts.Surface): ()
@@ -482,7 +658,7 @@ function sessions.new(host: Host): Sessions
         cancel(record, 'target')
       end
     end,
-    surfaceLocked = function(surface: contracts.Surface): ()
+    surfaceChanged = function(surface: contracts.Surface): ()
       local record = byKey[surface]
       if record then
         settle(record)
@@ -496,7 +672,11 @@ function sessions.new(host: Host): Sessions
     inspect = function(): { inspection.Registration }
       local result: { inspection.Registration } = {}
       for _, record in records do
-        local details: { [string]: string | number | boolean } = { interactors = #record.interactors }
+        local details: { [string]: string | number | boolean } = {
+          interactors = #record.interactors,
+          keyRouting = record.keyRouting,
+          coalesce = record.coalesce,
+        }
         if record.kind then
           details.kind = record.kind
         end

@@ -43,6 +43,8 @@ export type Host = {
   read begin: (plugin.Owner, Target) -> contracts.SessionControl?,
   -- The panels service while one is connected.
   read panels: () -> panelsContract.Service?,
+  -- Commits the coalescing sessions, so an undo or a redo sees their changes in the history first.
+  read settle: () -> (),
 }
 
 export type Producer = {
@@ -242,7 +244,7 @@ function manipulationHistory.new(host: Host): Producer
     requires = { history.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local service: history.Service = child:require(history.capability)
-      service:handle(child, KIND, { check = check, apply = apply })
+      service:handle(child, KIND, { check = check, apply = apply, settle = host.settle })
       child:effect(function(): () -> ()
         local connected: Connection = table.freeze { service = service, owner = child }
         connection = connected

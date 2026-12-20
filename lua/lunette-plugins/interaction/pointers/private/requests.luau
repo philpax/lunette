@@ -32,7 +32,7 @@ function requests.target(target: unknown): Target
       error('interaction: a target has a ' .. method .. ' function', 3)
     end
   end
-  for _, flag in { 'dead', 'transformLocked' } do
+  for _, flag in { 'dead', 'hidden', 'transformLocked' } do
     if type(fields[flag]) ~= 'boolean' then
       error('interaction: a target has a boolean ' .. flag .. ', not a ' .. type(fields[flag]), 3)
     end
@@ -50,16 +50,27 @@ function requests.request(request: unknown): contracts.SessionRequest
   if type(request) ~= 'table' then
     error('interaction: begin takes a request table, not a ' .. type(request), 3)
   end
-  plugin.rejectUnknownFields(
-    'interaction: begin',
-    request,
-    { 'target', 'interactor', 'constraints', 'onInput', 'onDetached', 'onEnded' },
-    3
-  )
+  plugin.rejectUnknownFields('interaction: begin', request, {
+    'target',
+    'interactor',
+    'constraints',
+    'onInput',
+    'onDetached',
+    'onEnded',
+    'keyRouting',
+    'onKey',
+    'onText',
+    'coalesce',
+  }, 3)
   local fields = request :: { [string]: unknown }
-  for _, callback in { 'onInput', 'onDetached', 'onEnded' } do
+  for _, callback in { 'onInput', 'onDetached', 'onEnded', 'onKey', 'onText' } do
     if fields[callback] ~= nil and type(fields[callback]) ~= 'function' then
       error('interaction: a request ' .. callback .. ' is a function, not a ' .. type(fields[callback]), 3)
+    end
+  end
+  for _, flag in { 'keyRouting', 'coalesce' } do
+    if fields[flag] ~= nil and type(fields[flag]) ~= 'boolean' then
+      error('interaction: a request ' .. flag .. ' is a boolean, not a ' .. type(fields[flag]), 3)
     end
   end
   return request :: contracts.SessionRequest

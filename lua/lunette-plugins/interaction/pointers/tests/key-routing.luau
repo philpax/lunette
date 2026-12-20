@@ -1,0 +1,123 @@
+-- Covers key routing: the holding session receives keys and text before the bindings broker and consumes them, at most
+-- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request, and a consumed
+-- key stays consumed until it is released.
+local testing = require '@testing'
+local interaction = require '@lunette-contracts/interaction'
+local frame = require '@lunette-contracts/frame'
+local fixture = require './support/sessions'
+local expect = testing.expect
+local test = testing.suite()
+
+type Seen = { keys: { string }, texts: { string } }
+
+-- Records what a binding-phase handler at the broker's order receives.
+local function broker(f: fixture.Fixture): Seen
+  local seen: Seen = { keys = {}, texts = {} }
+  local observed = f.session:observe(frame.capability)
+  local service, owner = assert(observed.service), assert(observed.context)
+  service:onKey(owner, {
+    phase = 'binding',
+    run = function(event: frame.HostKeyEvent): boolean?
+      seen.keys[#seen.keys + 1] = event.key .. (if event.isRepeat then '+' else '')
+      return nil
+    end,
+  })
+  service:onText(owner, {
+    phase = 'binding',
+    run = function(event: frame.HostTextEvent): boolean?
+      seen.texts[#seen.texts + 1] = event.text
+      return nil
+    end,
+  })
+  return seen
+end
+
+test('a session that holds key routing receives keys and text before the broker and consumes them', function()
+  local f = fixture()
+  local seen = broker(f)
+  local keys: { string } = {}
+  local texts: { string } = {}
+  local control = assert(f.service:begin(f.owner, {
+    target = f:target(f:surface()),
+    keyRouting = true,
+    onKey = function(_control: interaction.SessionControl, event: frame.HostKeyEvent)
+      keys[#keys + 1] = event.key
+    end,
+    onText = function(_control: interaction.SessionControl, event: frame.HostTextEvent)
+      texts[#texts + 1] = event.text
+    end,
+  }))
+  expect.truthy(control.session.keyRouting, 'the session holds key routing')
+  lovr.keypressed('x', 27, false)
+  lovr.textinput('x', 120)
+  expect.equal(table.concat(keys, ','), 'x', 'the session receives the key')
+  expect.equal(table.concat(texts, ','), 'x', 'and the text')
+  expect.equal(#seen.keys + #seen.texts, 0, 'nothing reaches the broker')
+  control:commit()
+  lovr.keypressed('y', 28, false)
+  lovr.textinput('y', 121)
+  expect.equal(table.concat(seen.keys, ','), 'y', 'keys reach the broker once the session ends')
+  expect.equal(table.concat(seen.texts, ','), 'y', 'and text')
+  f:close()
+end)
+
+test('one session holds key routing, every mouse session holds it, and a coalescing holder gives way', function()
+  local f = fixture()
+  local first = assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }))
+  expect.equal(
+    f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }),
+    nil,
+    'a second request for key routing is refused'
+  )
+  local mouse = f:pointer 'mouse'
+  expect.equal(
+    f.service:begin(f.owner, { target = f:target(f:surface()), interactor = mouse }),
+    nil,
+    'a mouse session needs key routing too'
+  )
+  local controller = assert(
+    f.service:begin(f.owner, { target = f:target(f:surface()), interactor = f:pointer() }),
+    'a controller session does not need it'
+  )
+  expect.falsy(controller.session.keyRouting, 'and does not hold it')
+  first:cancel 'user'
+  local driven = assert(f.service:begin(f.owner, { target = f:target(f:surface()), interactor = mouse }))
+  expect.truthy(driven.session.keyRouting, 'a mouse session holds key routing')
+  driven:commit()
+  local coalescing =
+    assert(f.service:begin(f.owner, { target = f:target(f:surface()), coalesce = true, keyRouting = true }))
+  local next = f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true })
+  expect.truthy(next, 'a request for key routing commits a coalescing holder first')
+  expect.falsy(coalescing.session.live, 'which has ended')
+  f:close()
+end)
+
+test('a key the session consumed stays consumed until it is released', function()
+  local f = fixture()
+  local seen = broker(f)
+  local control = assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true }))
+  f.native.events.held.x = true
+  lovr.keypressed('x', 27, false)
+  control:commit()
+  lovr.keypressed('x', 27, true)
+  expect.equal(#seen.keys, 0, 'the repeat of a consumed key that is still held is consumed')
+  f.native.events.held.x = nil
+  f.session:update(0.01)
+  lovr.keypressed('x', 27, false)
+  expect.equal(table.concat(seen.keys, ','), 'x', 'a new press after the release reaches the broker')
+  f:close()
+end)
+
+test('a session request rejects malformed key routing fields', function()
+  local f = fixture()
+  local target = f:target(f:surface())
+  expect.raises(function()
+    f.service:begin(f.owner, { target = target, keyRouting = 'yes' } :: any)
+  end, 'keyRouting is a boolean')
+  expect.raises(function()
+    f.service:begin(f.owner, { target = target, onKey = true } :: any)
+  end, 'onKey is a function')
+  f:close()
+end)
+
+return test

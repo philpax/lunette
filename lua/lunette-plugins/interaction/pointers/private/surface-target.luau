@@ -69,6 +69,8 @@ function surfaceTarget.new(surface: Surface): Target?
     __index = function(_view: unknown, key: unknown): unknown
       if key == 'dead' then
         return surface.dead
+      elseif key == 'hidden' then
+        return surface.hidden == true
       elseif key == 'transformLocked' then
         return surface.transformLocked == true
       elseif key == 'surface' then

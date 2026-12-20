@@ -1,6 +1,7 @@
 -- Covers the interaction service as a history producer: a commit records only the changed components, undo and redo
 -- apply as sessions that commit at once and record nothing, the check refuses a hidden, locked, busy, or changed panel,
--- a closed panel leaves the history, and entries wait for the producer through its restart.
+-- a closed panel leaves the history, entries wait for the producer through its restart, and an undo commits a
+-- coalescing session first.
 local testing = require '@testing'
 local lunette = require '@lunette'
 local panelsContract = require '@lunette-contracts/panels'
@@ -187,6 +188,22 @@ test('a toolkit surface is a subject by its placement key, and leaves the histor
   surface.hidden = false
   expect.equal(env.history:undo().kind, 'empty', 'a closed one leaves the history and blocks nothing')
   expect.equal(#env.history:view().entries, 0)
+  env.session:close()
+end)
+
+test('an undo commits a coalescing session first and then reverts its change', function()
+  local env = start()
+  local moved = panel(env)
+  local service = assert(env.interaction.service)
+  local control = assert(service:begin(assert(env.interaction.context), {
+    target = assert(service:targetFor(moved :: any)),
+    coalesce = true,
+  }))
+  control:propose { pose = lovr.math.newMat4():translate(1, 0, -2) }
+  local outcome = env.history:undo()
+  expect.equal(outcome.kind, 'applied', 'the undo applies the coalesced change')
+  expect.falsy(control.session.live, 'the coalescing session committed first')
+  expect.near((moved.pose:getPosition()), 0, 1e-6, 'and the undo reverted it')
   env.session:close()
 end)
 

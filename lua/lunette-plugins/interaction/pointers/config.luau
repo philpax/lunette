@@ -30,6 +30,8 @@ end
 type ConfigurationShape<D> = {
   tuning: schema.Schema<schema.Input<typeof(TUNING)>?, schema.Output<typeof(TUNING)>>,
   focusOnPress: schema.Schema<boolean?, boolean>,
+  trackingGrace: schema.Schema<number?, number>,
+  coalescingInterval: schema.Schema<number?, number>,
   drive: schema.Schema<D?, D>,
 }
 local function configuration<D>(driveHook: D): schema.Schema<
@@ -39,6 +41,11 @@ local function configuration<D>(driveHook: D): schema.Schema<
   return schema.object {
     tuning = schema.default(TUNING)(TUNING.parse {}),
     focusOnPress = schema.default(schema.boolean())(true),
+    -- How long, in seconds, an interactor that lost tracking stays attached to its session before the session goes on
+    -- without it, or commits when it was the last.
+    trackingGrace = schema.default(schema.number { minimum = 0 })(0.3),
+    -- How long, in seconds, a coalescing session waits for another step before it commits.
+    coalescingInterval = schema.default(schema.number { minimum = 0 })(0.5),
     drive = defaultCallback(driveHook),
   }
 end

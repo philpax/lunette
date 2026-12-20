@@ -1,5 +1,5 @@
--- Covers edge observers and session input: composition order, a pointer that joins a session on its edge, and the
--- protected boundary around observers and mechanism input.
+-- Covers edge observers and session input: composition order, a pointer that joins a session on its edge, secondary
+-- and scroll edges with their consumption, and the protected boundary around observers and mechanism input.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local fixture = require './support/sessions'
@@ -122,5 +122,55 @@ test('a raising mechanism input is reported, and the session and its pointer go 
   expect.equal(count(f.events, 'press'), 1, 'the pointer presses again after the session')
   f:close()
 end)
+
+test(
+  'a secondary press and a scroll are edges, and a consumed edge reaches neither later observers nor the surface',
+  function()
+    local f = fixture()
+    local surface = f:surface()
+    local pointer = f:pointer 'mouse'
+    local seen: { string } = {}
+    local consume = true
+    f.service:onEdge(f.owner, {
+      run = function(_pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge)
+        seen[#seen + 1] = if edge.secondary then 'secondary' elseif edge.scroll then 'scroll' else 'other'
+        if consume then
+          edge.consume()
+        end
+      end,
+    })
+    f.service:onEdge(f.other, {
+      run = function()
+        seen[#seen + 1] = 'late'
+      end,
+    })
+    local scrolling = frame()
+    pointer:update({
+      origin = scrolling.origin,
+      direction = scrolling.direction,
+      pose = scrolling.pose,
+      buttons = {},
+      grip = false,
+      scrollY = 2,
+      dt = 0.5,
+    }, { surface :: any })
+    expect.equal(table.concat(seen, ' '), 'scroll', 'a consumed scroll edge skips the later observer')
+    expect.equal(count(f.events, 'scroll'), 0, 'and scrolls nothing')
+    expect.equal(count(f.events, 'enter'), 1, 'while hover still reaches the surface')
+    table.clear(seen)
+    pointer:update(frame { right = true }, { surface :: any })
+    expect.equal(table.concat(seen, ' '), 'secondary', 'a secondary press is an edge')
+    expect.equal(count(f.events, 'press'), 0, 'a consumed press does not reach the surface')
+    pointer:update(frame { right = true }, { surface :: any })
+    expect.equal(count(f.events, 'press'), 0, 'and waits for its release')
+    pointer:update(frame(), { surface :: any })
+    consume = false
+    table.clear(seen)
+    pointer:update(frame { right = true }, { surface :: any })
+    expect.equal(table.concat(seen, ' '), 'secondary late', 'an edge nobody consumes reaches every observer')
+    expect.equal(count(f.events, 'press'), 1, 'and the surface')
+    f:close()
+  end
+)
 
 return test

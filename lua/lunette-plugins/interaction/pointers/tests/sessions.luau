@@ -87,6 +87,7 @@ test('a busy, dead, or locked target refuses a session, and a session takes poin
   expect.equal(f.service:begin(f.other, { target = target }), nil, 'a busy target')
   local adapter: interaction.Target = {
     dead = false,
+    hidden = false,
     transformLocked = false,
     surface = surface :: any,
     supports = { pose = true },
@@ -250,7 +251,7 @@ test('a transform lock that engages mid-session commits it where it is', functio
   f:close()
 end)
 
-test('the last interactor losing tracking commits, and another detaches and tells the mechanism', function()
+test('an interactor lost past the grace period detaches and tells the mechanism, and the last one commits', function()
   local f = fixture()
   local surface = f:surface()
   local first, second = f:pointer(), f:pointer()
@@ -265,6 +266,10 @@ test('the last interactor losing tracking commits, and another detaches and tell
   expect.truthy(control:attach(second), 'the second interactor')
   control:propose { pose = translation(1) }
   second:withdraw()
+  expect.equal(#control.session.interactors, 2, 'a lost interactor stays attached within the grace period')
+  f.session:update(0.1)
+  expect.equal(detached[1], nil, 'the grace period has not passed')
+  f.session:update(0.3)
   expect.truthy(control.session.live, 'the session continues')
   expect.equal(detached[1], second, 'the mechanism hears the detached interactor')
   expect.equal(second.session, nil, 'the lost interactor is free')

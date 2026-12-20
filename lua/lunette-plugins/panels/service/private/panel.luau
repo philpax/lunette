@@ -40,6 +40,7 @@ export type Host = {
   read lockChanged: (State) -> (),
   read curveChanged: (State) -> (),
   read transformLockChanged: (State) -> (),
+  read hiddenChanged: (State) -> (),
   -- Whether the headset composites curved layers, cached once per update.
   read layerCurve: () -> boolean,
   -- A temporary runtime-space pose for a pose in the workspace frame.
@@ -421,6 +422,7 @@ local function settle(target: State): ()
   if hidden then
     layer.release(target)
   end
+  target.host.hiddenChanged(target)
 end
 
 function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.Effect

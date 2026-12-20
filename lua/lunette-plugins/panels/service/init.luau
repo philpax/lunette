@@ -35,6 +35,7 @@ type ProviderState = {
   lockChanged: listeners.Listeners<contracts.PanelCallback>,
   curveChanged: listeners.Listeners<contracts.PanelCallback>,
   transformLockChanged: listeners.Listeners<contracts.PanelCallback>,
+  hiddenChanged: listeners.Listeners<contracts.PanelCallback>,
   removed: listeners.Listeners<RemovedListener>,
   host: panel.Host,
   -- Whether the headset composites curved layers; the service refreshes it once per update.
@@ -142,6 +143,11 @@ local function build(context: plugin.Context, settings: Settings): Service
         callback(target)
       end)
     end,
+    hiddenChanged = function(target: panel.State)
+      state.hiddenChanged:each('panels: hidden listener', function(callback: contracts.PanelCallback)
+        callback(target)
+      end)
+    end,
     layerCurve = function(): boolean
       return state.layerCurve
     end,
@@ -171,6 +177,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     lockChanged = listeners.new<<contracts.PanelCallback>>(context),
     curveChanged = listeners.new<<contracts.PanelCallback>>(context),
     transformLockChanged = listeners.new<<contracts.PanelCallback>>(context),
+    hiddenChanged = listeners.new<<contracts.PanelCallback>>(context),
     removed = listeners.new<<RemovedListener>>(context),
     host = host,
     layerCurve = supportsLayerCurve(),
@@ -187,6 +194,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       state.lockChanged:clear()
       state.curveChanged:clear()
       state.transformLockChanged:clear()
+      state.hiddenChanged:clear()
       state.removed:clear()
     end
   end)
@@ -201,6 +209,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         result[#result + 1] = entry
       end
       for _, entry in ipairs(state.transformLockChanged:inspect 'panels.onTransformLockChanged') do
+        result[#result + 1] = entry
+      end
+      for _, entry in ipairs(state.hiddenChanged:inspect 'panels.onHiddenChanged') do
         result[#result + 1] = entry
       end
       local claims, meshes = 0, 0
@@ -337,6 +348,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     onTransformLockChanged = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
       listeners.check('panels onTransformLockChanged', listener)
       return state.transformLockChanged:add(owner, listener.run)
+    end,
+    onHiddenChanged = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
+      listeners.check('panels onHiddenChanged', listener)
+      return state.hiddenChanged:add(owner, listener.run)
     end,
     onAdded = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
       listeners.check('panels onAdded', listener)

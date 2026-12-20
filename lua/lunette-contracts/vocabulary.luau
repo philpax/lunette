@@ -166,6 +166,9 @@ export type TargetState = {
 -- Anything a session moves or shapes. A session acts on a target only through these fields.
 export type Target = {
   read dead: boolean,
+  -- Hidden, such as by a workspace switch or the hide panels action, rather than closed. A hidden target's live
+  -- session cancels with the hidden reason.
+  read hidden: boolean,
   read transformLocked: boolean,
   -- The surface that the target moves, which a drop names. A target without one publishes no drop.
   read surface: Surface?,
@@ -194,6 +197,8 @@ export type Session = {
   -- A copy of the target's state when the session started, which a cancellation restores.
   read start: TargetState,
   read interactors: { read [number]: Pointer },
+  -- Whether the session holds key routing, and so receives every key press and text event before the bindings broker.
+  read keyRouting: boolean,
 }
 
 -- Press bookkeeping remains private to the interaction provider.
