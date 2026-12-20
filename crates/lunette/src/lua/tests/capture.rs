@@ -422,6 +422,41 @@ fn the_native_bindings_report_the_configured_toggle_and_safe_mode() {
 }
 
 #[test]
+fn the_toggle_is_read_once_per_state_and_not_again_on_reload() {
+    let capture = ScriptedCapture::evdev();
+    let harness = Harness::configured(
+        Rc::clone(&capture) as Rc<_>,
+        Some("return { lunette = { capture = { toggle = 'scrolllock' } } }"),
+    );
+
+    // Lua changes the resolved configuration, and a source reload requires
+    // the module again in the same state.
+    let changed: Table = harness
+        .lua
+        .load("return { lunette = { capture = { toggle = 'f1' } } }")
+        .eval()
+        .expect("a configuration table");
+    harness
+        .lua
+        .set_named_registry_value("_lovrconf", changed)
+        .expect("the registry entry");
+    run::<()>(
+        &harness.lua,
+        "package.loaded['@lunette'] = nil lunette = require '@lunette'",
+    );
+
+    assert_eq!(
+        *capture.toggles.borrow(),
+        [Some(Toggle::new(KeyCode::new(70)))]
+    );
+    let key: String = run(
+        &harness.lua,
+        "return lunette.nativeBindings()[1].keyboard.key",
+    );
+    assert_eq!(key, "scrolllock");
+}
+
+#[test]
 fn a_disabled_toggle_is_reported_disabled_with_its_input_reserved() {
     let capture = ScriptedCapture::evdev();
     let harness = Harness::configured(

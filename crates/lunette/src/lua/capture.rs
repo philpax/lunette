@@ -31,12 +31,22 @@ use crate::{
 /// The source a captured callback names.
 const SOURCE: &str = "capture";
 
-/// Installs the dispatcher for captured input and applies the toggle that
-/// `conf.luau` set.
+/// Marks a Lua state whose configuration the capture toggle was read from.
+///
+/// A source reload requires the module again in the same state, and Lua can
+/// change LÖVR's resolved configuration table after startup, so the toggle is
+/// read once per state: when the module first loads, after `conf.luau` ran.
+struct ToggleRead;
+
+/// Installs the dispatcher for captured input and, on the state's first load
+/// of the module, applies the toggle that `conf.luau` set.
 pub(crate) fn install<T: LuaTexture>(lua: &Lua, session: &Rc<Session<T>>) -> mlua::Result<()> {
-    match read_toggle(lua) {
-        Ok(setting) => session.capture().configure(setting),
-        Err(error) => error!("{error}; the capture toggle stays on its default key"),
+    if lua.app_data_ref::<ToggleRead>().is_none() {
+        lua.set_app_data(ToggleRead);
+        match read_toggle(lua) {
+            Ok(setting) => session.capture().configure(setting),
+            Err(error) => error!("{error}; the capture toggle stays on its default key"),
+        }
     }
 
     let handlers = handlers_table(lua)?;
