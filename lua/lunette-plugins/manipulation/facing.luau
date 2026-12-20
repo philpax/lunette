@@ -1,7 +1,9 @@
--- Facing and constraint geometry for manipulation mechanisms. Every function takes poses, positions, and directions in
--- one frame, which a mechanism chooses to be the workspace frame, and answers new values that the caller owns. A
--- direction such as `up` or an axis is a unit vector. The library reads no device, caches nothing, and acquires no
--- resources. docs/development/ui/manipulation.md#direct-grab specifies the facing policy.
+-- Facing and constraint geometry for manipulation mechanisms: the facing orientation, projections onto the axis, plane,
+-- or rotation axis that a constraint keeps, yaw, pitch, and roll, and moves within a free subspace. Every function
+-- takes poses, positions, and directions in one frame, which a mechanism chooses to be the workspace frame, and answers
+-- new values that the caller owns. A direction such as `up` or an axis is a unit vector. The library reads no device,
+-- caches nothing, and acquires no resources. docs/development/ui/manipulation.md#direct-grab specifies the facing
+-- policy.
 local facing = {}
 
 -- The half-angle, in radians, of the cone around the up and down axes as seen from the head, within which facing has
@@ -10,6 +12,9 @@ facing.CONE = math.rad(10)
 
 -- Below this distance a target is at the head, and has no direction to face.
 local NEAR = 1e-6
+
+-- A span that reaches along a direction by less than this fraction of a move reaches nowhere along it.
+local REACH = 1e-3
 
 local function direction(pose: Mat4, x: number, y: number, z: number): vector
   local dx, dy, dz = pose:mul(x, y, z, 0)
@@ -94,14 +99,78 @@ function facing.onPlane(start: Mat4, proposed: Mat4, normal: vector): Mat4
   return facing.place(origin + flat, facing.orientation(start), facing.scale(start))
 end
 
+-- The angle in radians by which `to` is turned from `from` about the unit axis, counting only the twist about it.
+function facing.twist(from: Mat4, to: Mat4, axis: vector): number
+  local before = facing.orientation(from):invert()
+  local angle, ax, ay, az = facing.orientation(to):mul(before):getOrientation()
+  return 2 * math.atan2(math.sin(angle / 2) * vector.dot(vector.pack(ax, ay, az), axis), math.cos(angle / 2))
+end
+
 -- The proposed pose's turn from the start restricted to its twist about `axis`, at the start's position and scale.
 function facing.aboutAxis(start: Mat4, proposed: Mat4, axis: vector): Mat4
-  local before = facing.orientation(start)
-  local change = facing.orientation(proposed):mul(lovr.math.newMat4(before):invert())
-  local angle, ax, ay, az = change:getOrientation()
-  local twist = 2 * math.atan2(math.sin(angle / 2) * vector.dot(vector.pack(ax, ay, az), axis), math.cos(angle / 2))
-  local turned = lovr.math.newMat4():rotate(twist, vector.unpack(axis)):mul(before)
+  local twist = facing.twist(start, proposed, axis)
+  local turned = lovr.math.newMat4():rotate(twist, vector.unpack(axis)):mul(facing.orientation(start))
   return facing.place(facing.position(start), turned, facing.scale(start))
+end
+
+-- The yaw about the workspace frame's up, +Y, the pitch about the turned right, and the roll about the front, in
+-- radians, applied in that order. An upright orientation has zero pitch and roll, and a positive pitch tilts the front
+-- down. An orientation whose front points straight up or down has no defined roll, so its turn is all yaw.
+function facing.angles(orientation: Mat4): (number, number, number)
+  local front = vector.normalize(direction(orientation, 0, 0, 1))
+  local right = vector.normalize(direction(orientation, 1, 0, 0))
+  -- An arc tangent keeps its precision near a quarter turn, where an arc sine of a single-precision component does not.
+  local pitch = math.atan2(-front.y, vector.magnitude(vector.pack(front.x, 0, front.z)))
+  if math.abs(front.y) > 1 - 1e-9 then
+    return math.atan2(-right.z, right.x), pitch, 0
+  end
+  local up = vector.normalize(direction(orientation, 0, 1, 0))
+  return math.atan2(front.x, front.z), pitch, math.atan2(right.y, up.y)
+end
+
+-- The orientation with the yaw, pitch, and roll that `angles` answers.
+function facing.fromAngles(yaw: number, pitch: number, roll: number): Mat4
+  return lovr.math.newMat4():rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0):rotate(roll, 0, 0, 1)
+end
+
+-- The shortest move within the span of an orthonormal basis whose component along the unit normal is the offset, or
+-- nil when the span barely reaches along the normal, where a move would be large and unstable.
+function facing.within(basis: { read [number]: vector }, normal: vector, offset: number): vector?
+  local projected = vector.zero
+  for _, unit in basis do
+    projected += unit * vector.dot(unit, normal)
+  end
+  local reach = vector.dot(projected, normal)
+  if reach < REACH then
+    return nil
+  end
+  return projected * (offset / reach)
+end
+
+-- An orthonormal basis of the part of a basis's span that moves nothing along the unit normal, so a later move keeps
+-- what an earlier one met.
+function facing.without(basis: { read [number]: vector }, normal: vector): { vector }
+  local projected = vector.zero
+  for _, unit in basis do
+    projected += unit * vector.dot(unit, normal)
+  end
+  local length = vector.magnitude(projected)
+  if length < 1e-9 then
+    return table.clone(basis) :: { vector }
+  end
+  local removed = projected / length
+  local result: { vector } = {}
+  for _, unit in basis do
+    local rest = unit - removed * vector.dot(unit, removed)
+    for _, kept in result do
+      rest -= kept * vector.dot(rest, kept)
+    end
+    local restLength = vector.magnitude(rest)
+    if restLength > 1e-6 then
+      result[#result + 1] = rest / restLength
+    end
+  end
+  return result
 end
 
 return table.freeze(facing)

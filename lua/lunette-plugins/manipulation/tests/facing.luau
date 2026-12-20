@@ -82,4 +82,38 @@ test('a turn keeps the position, and the projections restrict a proposal to an a
   expect.truthy(vector.dot(axis(yawOnly, 0, 0, 1), vector.pack(1, 0, 0)) > 0.3, 'and keeps the yaw')
 end)
 
+test('yaw, pitch, and roll compose back to the orientation, and a twist measures the turn about one axis', function()
+  for _, angles in { { 0.4, -0.3, 0.2 }, { -2.5, 1.2, -0.7 }, { 1, 0, 0 } } do
+    local orientation = facing.fromAngles(angles[1], angles[2], angles[3])
+    local yaw, pitch, roll = facing.angles(orientation)
+    expect.near(yaw, angles[1], 1e-5, 'the yaw')
+    expect.near(pitch, angles[2], 1e-5, 'the pitch')
+    expect.near(roll, angles[3], 1e-5, 'the roll')
+  end
+  local _, upright, level = facing.angles(lovr.math.newMat4():rotate(0.8, 0, 1, 0))
+  expect.near(upright, 0, 1e-6, 'a turn about the up keeps the pitch level')
+  expect.near(level, 0, 1e-6, 'and the roll')
+  local front = axis(facing.fromAngles(0, 0.3, 0), 0, 0, 1)
+  expect.truthy(front.y < 0, 'a positive pitch tilts the front down')
+  local _, flat = facing.angles(facing.fromAngles(0.3, math.pi / 2, 0))
+  expect.near(flat, math.pi / 2, 1e-6, 'a panel lying flat reads a quarter turn of pitch')
+  local start = lovr.math.newMat4():rotate(0.3, 1, 0, 0)
+  local turned = lovr.math.newMat4():rotate(0.7, 0, 1, 0):mul(start)
+  expect.near(facing.twist(start, turned, UP), 0.7, 1e-5, 'a twist reads the turn about the axis')
+  expect.near(facing.twist(start, turned, vector.pack(1, 0, 0)), 0, 1e-5, 'and none about another axis')
+end)
+
+test('a move within a subspace meets an offset along a normal, and removing the normal keeps the rest', function()
+  local plane = { vector.pack(1, 0, 0), vector.pack(0, 1, 0) }
+  local slanted = vector.normalize(vector.pack(1, 0, 1))
+  local move = assert(facing.within(plane, slanted, 0.1), 'the plane reaches along the slanted normal')
+  expect.near(vector.dot(move, slanted), 0.1, 1e-6, 'the move meets the offset')
+  expect.near(move.z, 0, 1e-6, 'within the plane')
+  expect.equal(facing.within(plane, vector.pack(0, 0, 1), 0.1), nil, 'the plane does not reach along its normal')
+  local rest = facing.without(plane, slanted)
+  expect.equal(#rest, 1, 'one direction remains')
+  expect.near(math.abs(rest[1].y), 1, 1e-6, 'the one the normal does not move along')
+  expect.equal(#facing.without(plane, vector.pack(0, 0, 1)), 2, 'a normal the plane does not reach removes nothing')
+end)
+
 return test
