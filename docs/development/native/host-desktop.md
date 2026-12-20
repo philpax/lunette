@@ -50,7 +50,7 @@ Host input capture takes the physical mouse and keyboard from the host desktop a
 
 ### Sources
 
-Capture tries evdev first, then the InputCapture portal. On Windows it uses Raw Input with low-level hooks. On a host with no usable source, the capture API reports the reason for each source, such as missing device access or a portal backend without InputCapture, and the toggle reports that capture is unavailable.
+Capture tries evdev first, then the InputCapture portal. On Windows it uses Raw Input with low-level hooks. Capture opens its sources on a thread of its own when the session first presents a frame in the desktop window or an XR session, so the portal's permission dialog never holds the frame, and a session that presents nothing, such as the headless run that generates the bindings reference, opens no device and no portal session. Until the sources open, capture reports no source and refuses a start. On a host with no usable source, the capture API reports the reason for each source, such as missing device access or a portal backend without InputCapture, and the toggle reports that capture is unavailable.
 
 The evdev source reads the event devices under `/dev/input` and grabs each one exclusively, so the host compositor receives nothing from a grabbed device. It needs read access to those devices, which membership of the input group grants; [Input injection](#input-injection) records what else that membership grants. The source works on any Wayland or X11 host because it bypasses the host compositor.
 

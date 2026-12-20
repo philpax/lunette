@@ -14,6 +14,7 @@ use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use clap::Parser;
 use lunette::{
     audio::{AudioRegistry, NativeAudioRegistry, NoAudioRegistry},
+    capture::{self, CaptureConfig, LazyCapture, ToggleSetting},
     control::{self, ControlSwitch},
     events::LovrEventSink,
     frame::{HostDesktop, Startup},
@@ -250,7 +251,14 @@ pub(super) fn run() -> ExitCode {
         mirrors,
         sinks,
         audio,
-        Rc::new(lunette::capture::NoCapture::new(Vec::new())),
+        Rc::new(LazyCapture::new(
+            capture::opener(CaptureConfig {
+                session_id: env::var(XDG_SESSION_ID)
+                    .ok()
+                    .filter(|session| !session.is_empty()),
+            }),
+            ToggleSetting::DEFAULT.toggle(),
+        )),
     );
     boot::run(
         SessionPaths {
@@ -642,6 +650,9 @@ const PIPEWIRE_REMOTE: &str = "PIPEWIRE_REMOTE";
 const APPDIR: &str = "APPDIR";
 
 const XDG_RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
+
+/// logind's identifier for the session, which host input capture watches.
+const XDG_SESSION_ID: &str = "XDG_SESSION_ID";
 
 /// Disables the control socket when set to `off`. The socket evaluates Lua with session access.
 const LUNETTE_CONTROL: &str = "LUNETTE_CONTROL";

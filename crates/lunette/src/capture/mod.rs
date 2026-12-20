@@ -13,6 +13,9 @@ pub mod conf;
 mod keys;
 pub(crate) mod translate;
 
+mod lazy;
+mod open;
+
 use std::{cell::RefCell, collections::VecDeque, fmt, ptr, rc::Rc};
 
 use lunette_capture::input_capture::{
@@ -21,8 +24,12 @@ use lunette_capture::input_capture::{
 };
 use lunette_lovr::raw;
 
-pub use crate::capture::conf::ToggleSetting;
 use crate::capture::translate::{CaptureKeyboard, CapturedInput};
+pub use crate::capture::{
+    conf::ToggleSetting,
+    lazy::{CaptureOpener, LazyCapture, OpenedCapture},
+    open::{CaptureConfig, opener},
+};
 
 /// What the frame thread asks of capture, so tests can stand in for the worker.
 pub trait CaptureControl: fmt::Debug {
@@ -62,14 +69,16 @@ impl CaptureControl for CaptureHandle {
     }
 }
 
-/// Capture on a host where no worker runs, because no source could open or
-/// the worker thread could not start. Every start is refused as unavailable.
+/// Capture with no worker, for tests that do not exercise capture. Every start
+/// is refused as unavailable.
+#[cfg(test)]
 #[derive(Debug)]
 pub struct NoCapture {
     availability: Availability,
     refused: RefCell<Vec<Delivery>>,
 }
 
+#[cfg(test)]
 impl NoCapture {
     #[must_use]
     pub fn new(unavailable: Vec<Unavailable>) -> Self {
@@ -83,6 +92,7 @@ impl NoCapture {
     }
 }
 
+#[cfg(test)]
 impl CaptureControl for NoCapture {
     fn availability(&self) -> Availability {
         self.availability.clone()
@@ -118,9 +128,9 @@ pub struct CaptureSession {
 #[derive(Debug)]
 struct View {
     state: CaptureState,
-    /// The source in use, from the availability until a change names one.
+    /// The source the last change named, which the availability supplies
+    /// until one does.
     source: Option<SourceKind>,
-    activation: Option<Activation>,
     toggle: ToggleSetting,
     keyboard: CaptureKeyboard,
     inputs: VecDeque<CapturedInput>,
@@ -138,12 +148,10 @@ pub(crate) struct Status {
 impl CaptureSession {
     #[must_use]
     pub fn new(control: Rc<dyn CaptureControl>) -> Self {
-        let availability = control.availability();
         Self {
             view: RefCell::new(View {
                 state: CaptureState::Inactive,
-                source: availability.source.map(|(kind, _)| kind),
-                activation: availability.source.map(|(_, activation)| activation),
+                source: None,
                 toggle: ToggleSetting::DEFAULT,
                 keyboard: CaptureKeyboard::default(),
                 inputs: VecDeque::new(),
@@ -152,13 +160,18 @@ impl CaptureSession {
         }
     }
 
+    /// The state, and the availability as of now, because capture opens its
+    /// sources only once the session presents its first frame.
     pub(crate) fn status(&self) -> Status {
         let view = self.view.borrow();
+        let availability = self.control.availability();
         Status {
             state: view.state,
-            source: view.source,
-            activation: view.activation,
-            unavailable: self.control.availability().unavailable,
+            source: view
+                .source
+                .or_else(|| availability.source.map(|(kind, _)| kind)),
+            activation: availability.source.map(|(_, activation)| activation),
+            unavailable: availability.unavailable,
         }
     }
 
@@ -198,9 +211,12 @@ impl CaptureSession {
         self.view.borrow_mut().inputs.clear();
     }
 
-    /// Reports the frame and takes what capture delivered.
-    pub(crate) fn pump(&self, presence: Presence) -> Vec<Delivery> {
-        self.control.frame(presence);
+    /// Reports the frame and takes what capture delivered. A frame with no
+    /// presence reports nothing, so a headless session never opens capture.
+    pub(crate) fn pump(&self, presence: Option<Presence>) -> Vec<Delivery> {
+        if let Some(presence) = presence {
+            self.control.frame(presence);
+        }
         self.control.drain()
     }
 
@@ -243,20 +259,27 @@ impl CaptureSession {
     }
 }
 
-/// The XR session's presence this frame. With no session, lunette runs in the
-/// desktop simulator, where capture neither refuses nor releases on visibility.
+/// The XR session's presence this frame, or `None` for a session with
+/// neither an XR session nor a desktop window, which has no user to capture
+/// input for. With a window and no XR session, lunette runs in the desktop
+/// simulator, where capture neither refuses nor releases on visibility.
 #[must_use]
-pub fn presence() -> Presence {
-    // SAFETY: both calls read the headset module's state on the frame thread,
-    // and its operations table is never null; `lovrHeadsetIsVisible` accepts a
-    // null pointer for the main session's visibility it would otherwise write.
+pub fn presence() -> Option<Presence> {
+    // SAFETY: the calls read the headset module's and the window's state on
+    // the frame thread, and the headset's operations table is never null;
+    // `lovrHeadsetIsVisible` accepts a null pointer for the main session's
+    // visibility it would otherwise write.
     unsafe {
-        if raw::lovrHeadsetGetSessionGeneration() == 0 {
-            Presence::Simulator
-        } else if raw::lovrHeadsetIsVisible(ptr::null_mut()) {
-            Presence::Visible
+        if raw::lovrHeadsetGetSessionGeneration() != 0 {
+            Some(if raw::lovrHeadsetIsVisible(ptr::null_mut()) {
+                Presence::Visible
+            } else {
+                Presence::Hidden
+            })
+        } else if raw::os_window_is_open() {
+            Some(Presence::Simulator)
         } else {
-            Presence::Hidden
+            None
         }
     }
 }

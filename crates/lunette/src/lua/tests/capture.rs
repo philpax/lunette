@@ -149,7 +149,7 @@ impl Harness {
     /// Runs one frame boundary and dispatches what it queued.
     fn frame(&self, presence: Presence) {
         self.session.begin(snapshot(Vec::new(), Vec::new()));
-        self.session.pump_capture(presence);
+        self.session.pump_capture(Some(presence));
         poll(&self.lua, &self.sink);
     }
 }
@@ -366,7 +366,7 @@ fn a_frame_boundary_discards_captured_input_left_undispatched() {
     capture.deliver(started());
     capture.deliver(Delivery::Input(CapturedEvent::Motion { dx: 1.0, dy: 0.0 }));
     harness.session.begin(snapshot(Vec::new(), Vec::new()));
-    harness.session.pump_capture(Presence::Visible);
+    harness.session.pump_capture(Some(Presence::Visible));
     harness.sink.take();
 
     harness.frame(Presence::Visible);

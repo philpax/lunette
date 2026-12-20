@@ -327,8 +327,9 @@ impl<T> Session<T> {
     /// each callback after the ones before it. Answers whether capture ended,
     /// after releasing what host injection holds.
     ///
-    /// Call after [`Session::begin`], as for [`Session::push_event`].
-    pub fn pump_capture(&self, presence: lunette_capture::input_capture::Presence) -> bool {
+    /// Call after [`Session::begin`], as for [`Session::push_event`]. A frame
+    /// with no presence has no user to capture input for and opens nothing.
+    pub fn pump_capture(&self, presence: Option<lunette_capture::input_capture::Presence>) -> bool {
         let mut ended = false;
         for delivery in self.capture.pump(presence) {
             match delivery {
