@@ -37,6 +37,8 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/simulator.rise'] = { 'Q, with no modifier held other than Shift or Ctrl', 'None', 'None' },
   ['desktop/simulator.slower'] = { 'Hold Ctrl', 'None', 'None' },
+  ['history.redo'] = { 'Super+Shift+Z', 'None', 'None' },
+  ['history.undo'] = { 'Super+Z', 'None', 'None' },
   ['laser.press'] = { 'None', 'Trigger on content', 'None' },
   ['laser.scroll'] = { 'None', 'Thumbstick on content', 'None' },
   ['ui-host.activate'] = { 'Enter, Space, or keypad Enter', 'Lower face button', 'None' },

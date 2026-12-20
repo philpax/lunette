@@ -19,6 +19,7 @@ local notifications = require '@lunette-plugins/ui/notifications'
 local accessibilityProvider = require '@lunette-plugins/ui/accessibility'
 local accessibilitySettings = require '@lunette-plugins/ui/accessibility-settings'
 local menu = require '@lunette-plugins/menu/action-registry'
+local history = require '@lunette-plugins/session/history'
 local tags = require '@lunette-plugins/workspace/tags'
 local rules = require '@lunette-plugins/window/rule-resolver'
 local placement = require '@lunette-plugins/window/placement'
@@ -66,7 +67,7 @@ type Options = {
 
 local OPTION_KEYS: { string } = { 'patches', 'settings' }
 
--- Persistence and arrangement use factories to preserve state across activations. Rule sources precede adoption so they resolve the first window.
+-- Persistence, arrangement, and the history use factories to preserve state across activations. Rule sources precede adoption so they resolve the first window.
 local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'frame', definition = frame.definition },
   { id = 'workspace-frame', definition = workspaceFrame.definition },
@@ -84,6 +85,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'notifications', definition = notifications.definition },
   { id = 'accessibility', definition = accessibilityProvider.definition },
   { id = 'menu', definition = menu.definition },
+  { id = 'history', definition = history.definition },
   { id = 'tags', definition = tags.definition },
   { id = 'rules', definition = rules.definition },
   { id = 'placement', definition = placement.definition },

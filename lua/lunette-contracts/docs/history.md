@@ -24,7 +24,7 @@ The service validates an entry's values against the kind's schema when the entry
 
 The owner of a kind registers one handler for it. The handler has two operations:
 
-- Check reports whether an entry can be applied now. It answers ready, or a refusal with a reason, such as the subject being hidden or locked, or the subject's values having changed since the entry was recorded.
+- Check reports whether an entry can be applied now. It answers ready, a refusal with a reason, such as the subject being hidden or locked, or the subject's values having changed since the entry was recorded, or that the subject has closed. A closed answer is a closure report, as [Closed subjects](#closed-subjects) describes, and the undo or the redo continues with the next entry.
 - Apply applies the entry's before or after values through the producer's normal path. A manipulation entry applies as a session that commits at once.
 
 The service calls each handler operation under a protected call. An error in check or apply becomes a refusal with the error as its reason, and the service reports the error.
@@ -33,11 +33,11 @@ When the owner of a handler ends, the kind becomes unavailable. The service keep
 
 ## Recording
 
-A producer records an entry after its change commits, never while the change is in progress. Grouping makes one entry from several changes, such as a layout change that moves several panels or a group move in [#98](https://github.com/philpax/lunette/issues/98), so one undo reverts them together and the group applies only when every change in it is ready.
+A producer records an entry after its change commits, never while the change is in progress. Grouping makes one entry from several changes, such as a layout change that moves several panels or a group move in [#98](https://github.com/philpax/lunette/issues/98), so one undo reverts them together and the group applies only when every change in it is ready. A group changes each subject of a kind once. When one change of a group raises while it applies, the service applies the changes that already applied back in the other direction, newest first, and refuses the entry, so a group never stays half applied.
 
-A record whose coalescing key equals the key of the newest entry, within a short interval, merges into that entry: the entry keeps its before values and takes the new after values. The key serves a producer whose changes are separate commits. Consecutive nudges and wheel notches on one target do not use it, because they extend one live manipulation session that records one entry, as [Coalescing](manipulation.md#coalescing) states.
+A record whose coalescing key equals the key of the newest entry, within a short interval of that entry's last record, merges into that entry: the entry keeps its before values, takes the new after values and the new label, and adds the changes of subjects that it did not hold. An undo or a redo ends the merging, so the next record makes a new entry. The key serves a producer whose changes are separate commits. Consecutive nudges and wheel notches on one target do not use it, because they extend one live manipulation session that records one entry, as [Coalescing](manipulation.md#coalescing) states.
 
-While an undo or a redo applies, the service records nothing. The producer's normal path records its own changes, so this rule keeps an applied entry from adding an entry.
+While an undo or a redo applies, the service records nothing, and it refuses another undo or redo. The producer's normal path records its own changes, so this rule keeps an applied entry from adding an entry.
 
 ## Undo and redo
 
@@ -49,7 +49,7 @@ A new record discards the entries after the position. When the history is full, 
 
 ## Closed subjects
 
-When a subject closes or is destroyed, its producer reports the closure to the history service, and the service drops every entry for that subject. The remaining entries keep their order and their places on either side of the position. A closed panel therefore never blocks undo. A hidden subject is not closed: its entries stay, and the check refuses them with a reason while the subject stays hidden.
+When a subject closes or is destroyed, its producer reports the closure to the history service, and the service drops that subject's changes from every entry and every entry left without a change. The remaining entries keep their order and their places on either side of the position. A producer that learns of a closure only when it checks an entry, such as a producer that was stopped when the subject closed, reports it by answering that the subject has closed. A closed panel therefore never blocks undo. A hidden subject is not closed: its entries stay, and the check refuses them with a reason while the subject stays hidden.
 
 ## Lifetime
 

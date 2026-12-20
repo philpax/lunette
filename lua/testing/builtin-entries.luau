@@ -21,6 +21,7 @@ local modules: { [string]: string } = {
   accessibility = '@lunette-plugins/ui/accessibility',
   ['desktop/accessibility'] = '@lunette-plugins/ui/accessibility-settings',
   menu = '@lunette-plugins/menu/action-registry',
+  history = '@lunette-plugins/session/history',
   tags = '@lunette-plugins/workspace/tags',
   rules = '@lunette-plugins/window/rule-resolver',
   placement = '@lunette-plugins/window/placement',

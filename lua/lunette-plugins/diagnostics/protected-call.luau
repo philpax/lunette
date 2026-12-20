@@ -4,8 +4,8 @@ local lunette = require '@lunette'
 
 local protected = {}
 
--- Calls run, answering whether it returned; when it raised, its error is reported under context.
-function protected.call(context: string, run: () -> ()): boolean
+-- Calls run as `call` does, and answers the reported message as well when it raised.
+function protected.attempt(context: string, run: () -> ()): (boolean, string?)
   local message: string? = nil
   local traceback = ''
   local ok = xpcall(run, function(raised: unknown)
@@ -13,14 +13,20 @@ function protected.call(context: string, run: () -> ()): boolean
     traceback = debug.traceback('', 2)
   end)
   if ok then
-    return true
+    return true, nil
   end
+  local reported = message or 'the callback raised nothing describable'
   lunette.reportError {
     context = context,
-    message = message or 'the callback raised nothing describable',
+    message = reported,
     traceback = traceback,
   }
-  return false
+  return false, reported
+end
+
+-- Calls run, answering whether it returned; when it raised, its error is reported under context.
+function protected.call(context: string, run: () -> ()): boolean
+  return (protected.attempt(context, run))
 end
 
 return protected
