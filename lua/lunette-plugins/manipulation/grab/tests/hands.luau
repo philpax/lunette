@@ -1,7 +1,7 @@
 -- Covers tracked hands: a pinch on a titlebar grabs, a grasp grabs nothing until the grab sphere exists, a pinch
--- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER while one within
--- reach does not, two pinching hands scale the panel and turn it about the workspace frame's up, and a bare hand grabs
--- through the laser.
+-- beyond reach moves the panel's depth with the hand's distance from the head in the manner of HOMER, from the pose
+-- that the hold follows, while one within reach does not, two pinching hands scale the panel and turn it about the
+-- workspace frame's up, and a bare hand grabs through the laser.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local laser = require '@lunette-contracts/laser'
@@ -89,6 +89,25 @@ test("two pinching hands scale the panel and turn it about the frame's up by the
   f:update(second, { panel }, {})
   f:close()
 end)
+
+test(
+  'a pinch beyond reach takes the ratio of distances from the pose it follows, so the panel does not jump',
+  function()
+    local f = fixture()
+    local hand = f:pointer 'hand'
+    local panel = titlebar(f)
+    -- The effective pose lies farther from the head than the direct pose, as the gain pipeline can leave it.
+    local effective, direct = at(0.2, -0.3, -0.3), at(0.2, -0.3, -0.15)
+    f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = effective, directPose = direct })
+    expect.truthy(hand.session, 'the pinch grabs')
+    -- The hand swings across the view at the same distance from the head.
+    local swung = lovr.math.newMat4():rotate(0.05, 0, 1, 0):mul(effective)
+    f:update(hand, { panel }, { x = 0.2, y = -0.3, buttons = { left = true }, pose = swung, directPose = direct })
+    expect.near(vector.magnitude(facing.position(panel.pose)), 2, 1e-4, 'the panel keeps its distance from the head')
+    f:update(hand, { panel }, {})
+    f:close()
+  end
+)
 
 test('a tracked bare hand grabs a titlebar by pinching through the laser', function()
   local f = fixture { entries = { 'theme', 'laser' } }

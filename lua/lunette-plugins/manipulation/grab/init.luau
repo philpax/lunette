@@ -351,8 +351,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     local seen = view()
     local homer: number? = nil
     local eyes = seen.head
+    -- The hold places a pinched target from the pose it follows, so the ratio is taken from that pose, not from the
+    -- direct pose that decided reach.
     if pointer.kind == 'hand' and reach == 'beyond' and eyes and startPose then
-      local hand = vector.magnitude(position - eyes)
+      local hand = vector.magnitude(facing.position(pose) - eyes)
       if hand > 1e-3 then
         homer = vector.magnitude(facing.position(startPose) - eyes) / hand
       end
