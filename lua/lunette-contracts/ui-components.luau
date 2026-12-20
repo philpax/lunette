@@ -11,27 +11,36 @@ local uiComponents = {}
 
 export type Constructor = uiHost.Constructor
 
--- A surface checked only for being a table: the outlet's props type names the surface, which is too large a type for
--- a schema's inference.
-local function surfaceOf(value: unknown): { [any]: any }
+-- The props that a Settings section receives: the surface of the panel that the popup edits, the panel itself or the
+-- surface that an attached panel, such as a window's titlebar, stands for.
+export type SettingsSectionProps = { read surface: vocabulary.Surface }
+
+-- Checks a section's props, and the surface only for being a table: the plugins that place and contribute a section
+-- exchange the surface as it is, and a schema of the whole surface type is too large for the checker's inference, so
+-- the schema's type is the props type itself.
+local function sectionProps(value: unknown): SettingsSectionProps
   if type(value) ~= 'table' then
-    error('ui components: a Settings section edits a surface, not a ' .. type(value))
+    error('ui components: a Settings section takes a table of props, not a ' .. type(value))
+  end
+  local given = value :: { [unknown]: unknown }
+  for key in given do
+    if key ~= 'surface' then
+      error('ui components: a Settings section takes no prop ' .. tostring(key))
+    end
+  end
+  if type(given.surface) ~= 'table' then
+    error('ui components: a Settings section edits a surface, not a ' .. type(given.surface))
   end
   return value :: any
 end
 
 -- The sections that other plugins contribute to a panel's Settings popup, which the popup places beside its own
--- controls. `surface` is the surface of the panel that the popup edits: the panel itself, or the surface that an
--- attached panel, such as a window's titlebar, stands for.
+-- controls.
 uiComponents.settingsSections = uiHost.outlet {
   name = 'lunette/ui-components/settings-sections',
   version = { major = 1, minor = 0 },
-  props = schema.object {
-    surface = schema.custom<<{ [any]: any }>> { runtimeType = 'table', validate = surfaceOf },
-  },
+  props = schema.custom<<SettingsSectionProps>> { runtimeType = 'table', validate = sectionProps },
 }
-
-export type SettingsSectionProps = { read surface: vocabulary.Surface }
 
 -- A choice among options, as a segmented control, a radio group, a dropdown, or tabs shows it.
 export type Option = {
