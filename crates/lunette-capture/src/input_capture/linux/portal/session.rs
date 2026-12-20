@@ -15,10 +15,17 @@
 //! still captures, so the session asks again, then disables and enables
 //! capture, and closes the session as the last resort, so the host never
 //! keeps input that lunette no longer reads.
+//!
+//! A worker that stops responding cannot hold the user's input either. The
+//! thread watches the worker's heartbeat, including while it waits for room in
+//! a full inbox, and releases an active capture once the heartbeat is stale.
+//! The end of capture, which the worker cannot take while it hangs, stays owed
+//! until the worker responds again.
 
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -35,7 +42,7 @@ use crate::input_capture::{
             zones::{Placement, place},
         },
     },
-    source::{Reporter, SourceReport},
+    source::{Reporter, SourceReport, Unsent},
     state::EndReason,
 };
 
@@ -61,15 +68,44 @@ const PENDING_CAPACITY: usize = 1024;
 /// before it let go arrives within milliseconds; input past this is sent after.
 const RELEASE_GRACE: Duration = Duration::from_millis(500);
 
+/// How long the thread waits for room in a full inbox before it checks the
+/// worker's heartbeat again.
+const SEND_RETRY: Duration = Duration::from_millis(5);
+
+/// What the session says when it takes capture back from a worker that stopped
+/// responding.
+const TOOK_BACK: &str =
+    "the capture worker stopped responding, so the portal source released capture";
+
 /// Where the session sends its reports.
 pub(crate) trait Report {
-    /// Answers false once the worker has stopped.
-    fn report(&mut self, report: SourceReport) -> bool;
+    /// Sends a report. While the inbox is full it waits for room only as long
+    /// as the worker responds, and hands the report back as [`Unsent::Full`]
+    /// once the worker is stale, so the thread never waits on a hung worker
+    /// while the compositor holds the user's input. [`Unsent::Stopped`] means
+    /// the worker is gone.
+    fn report(&mut self, report: SourceReport) -> Result<(), Unsent>;
+
+    /// Whether the worker has stopped responding.
+    fn worker_stale(&self) -> bool;
 }
 
 impl Report for Reporter {
-    fn report(&mut self, report: SourceReport) -> bool {
-        self.source(report)
+    fn report(&mut self, mut report: SourceReport) -> Result<(), Unsent> {
+        loop {
+            match self.try_source(report) {
+                Ok(()) => return Ok(()),
+                Err(Unsent::Full(unsent)) if !Reporter::worker_stale(self) => {
+                    report = unsent;
+                    thread::sleep(SEND_RETRY);
+                }
+                Err(unsent) => return Err(unsent),
+            }
+        }
+    }
+
+    fn worker_stale(&self) -> bool {
+        Reporter::worker_stale(self)
     }
 }
 
@@ -156,6 +192,9 @@ pub(crate) struct Session<B: PortalBus> {
     emulating: BTreeSet<u64>,
     /// Input that arrived before the worker was told about the activation.
     pending: VecDeque<TimedEvent>,
+    /// The end of capture that a stale worker could not take, which the
+    /// session sends once the worker responds.
+    owed: Option<SourceReport>,
     /// False once the portal closed the session.
     open: bool,
 }
@@ -178,6 +217,7 @@ impl<B: PortalBus> Session<B> {
             capture: Capture::Idle,
             emulating: BTreeSet::new(),
             pending: VecDeque::new(),
+            owed: None,
             open: true,
         };
         for (capability, name) in [
@@ -272,11 +312,12 @@ impl<B: PortalBus> Session<B> {
                 };
                 let event = TimedEvent::new(event, clock.instant_of(time));
                 match self.capture {
-                    Capture::Active { .. } => {
-                        if !out.report(SourceReport::Captured(event)) {
-                            return Flow::Stop;
-                        }
-                    }
+                    Capture::Active { .. } => match out.report(SourceReport::Captured(event)) {
+                        Ok(()) => {}
+                        Err(Unsent::Stopped) => return Flow::Stop,
+                        // The pump takes capture back from the stale worker.
+                        Err(Unsent::Full(_)) => {}
+                    },
                     // Nothing reads it, and it must not reach the next
                     // activation.
                     Capture::Releasing {
@@ -328,6 +369,38 @@ impl<B: PortalBus> Session<B> {
         };
         self.pending.clear();
         self.let_go(activation_id, Step::Release, now, out)
+    }
+
+    /// Takes an active capture back from a worker that stopped responding: asks
+    /// the compositor to let go, and reports the end, or owes it while the
+    /// worker cannot take it. Does nothing while capture is idle or releasing.
+    pub(crate) fn take_back(&mut self, now: Instant, out: &mut impl Report) -> Flow {
+        let Capture::Active { activation_id } = self.capture else {
+            return Flow::Continue;
+        };
+        warn!("input capture: {TOOK_BACK}");
+        self.pending.clear();
+        // A session that had to close has already reported its end.
+        if self.let_go(activation_id, Step::Release, now, out) == Flow::Stop {
+            return Flow::Stop;
+        }
+        self.report_ended(EndReason::Failed, Some(TOOK_BACK.to_owned()), out)
+    }
+
+    /// Sends the end of capture that an earlier stale worker could not take.
+    /// While the worker is still stale and its inbox full, it stays owed.
+    pub(crate) fn deliver_owed(&mut self, out: &mut impl Report) -> Flow {
+        let Some(report) = self.owed.take() else {
+            return Flow::Continue;
+        };
+        match out.report(report) {
+            Ok(()) => Flow::Continue,
+            Err(Unsent::Stopped) => Flow::Stop,
+            Err(Unsent::Full(report)) => {
+                self.owed = Some(report);
+                Flow::Continue
+            }
+        }
     }
 
     /// Asks the compositor to let go, starting at `step` and moving on to the
@@ -399,12 +472,18 @@ impl<B: PortalBus> Session<B> {
             self.pending.clear();
         }
         self.capture = Capture::Active { activation_id };
-        if !out.report(SourceReport::Activated) {
-            return Flow::Stop;
+        match out.report(SourceReport::Activated) {
+            Ok(()) => {}
+            Err(Unsent::Stopped) => return Flow::Stop,
+            // The pump takes capture back from the stale worker, which would
+            // end it anyway.
+            Err(Unsent::Full(_)) => return Flow::Continue,
         }
         while let Some(event) = self.pending.pop_front() {
-            if !out.report(SourceReport::Captured(event)) {
-                return Flow::Stop;
+            match out.report(SourceReport::Captured(event)) {
+                Ok(()) => {}
+                Err(Unsent::Stopped) => return Flow::Stop,
+                Err(Unsent::Full(_)) => break,
             }
         }
         Flow::Continue
@@ -537,10 +616,14 @@ impl<B: PortalBus> Session<B> {
         detail: Option<String>,
         out: &mut impl Report,
     ) -> Flow {
-        if out.report(SourceReport::Ended { reason, detail }) {
-            Flow::Continue
-        } else {
-            Flow::Stop
+        match out.report(SourceReport::Ended { reason, detail }) {
+            Ok(()) => Flow::Continue,
+            Err(Unsent::Stopped) => Flow::Stop,
+            // Only the first end is owed: the worker ends capture once.
+            Err(Unsent::Full(report)) => {
+                self.owed.get_or_insert(report);
+                Flow::Continue
+            }
         }
     }
 }
@@ -559,8 +642,9 @@ impl<B: PortalBus> Drop for Session<B> {
     }
 }
 
-/// Handles everything that is ready without blocking: a release the worker
-/// asked for, the portal's signals, and the captured input, until a pass finds
+/// Handles everything that is ready without blocking: an end that a stale
+/// worker could not take, a stale worker's capture, a release the worker asked
+/// for, the portal's signals, and the captured input, until a pass finds
 /// nothing. Signals come before input in each pass, so an activation that
 /// arrived with its input is reported first.
 ///
@@ -578,6 +662,12 @@ pub(crate) fn pump<B: PortalBus>(
 ) -> Flow {
     loop {
         let mut progressed = false;
+        if session.deliver_owed(out) == Flow::Stop {
+            return Flow::Stop;
+        }
+        if out.worker_stale() && session.take_back(clock().instant(), out) == Flow::Stop {
+            return Flow::Stop;
+        }
         if control.take_release() {
             if session.release(clock().instant(), out) == Flow::Stop {
                 return Flow::Stop;

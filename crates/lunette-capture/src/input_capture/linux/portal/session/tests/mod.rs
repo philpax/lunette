@@ -4,6 +4,7 @@ mod opening;
 mod pump;
 mod rearming;
 mod release;
+mod stale_worker;
 
 use std::{
     collections::VecDeque,
@@ -210,20 +211,32 @@ impl PortalBus for FakeBus {
     }
 }
 
-/// The worker's inbox, or a stopped worker.
+/// The worker's inbox, or a stopped or unresponsive worker.
 #[derive(Debug, Default)]
 struct Reports {
     reports: Vec<SourceReport>,
     stopped: bool,
+    /// Whether the worker's heartbeat is stale.
+    stale: bool,
+    /// Whether the worker's inbox is full, which holds a report until the
+    /// worker takes one, or for good while the worker is stale.
+    full: bool,
 }
 
 impl Report for Reports {
-    fn report(&mut self, report: SourceReport) -> bool {
+    fn report(&mut self, report: SourceReport) -> Result<(), Unsent> {
         if self.stopped {
-            return false;
+            return Err(Unsent::Stopped);
+        }
+        if self.stale && self.full {
+            return Err(Unsent::Full(report));
         }
         self.reports.push(report);
-        true
+        Ok(())
+    }
+
+    fn worker_stale(&self) -> bool {
+        self.stale
     }
 }
 
