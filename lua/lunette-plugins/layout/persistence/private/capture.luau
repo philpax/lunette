@@ -69,6 +69,21 @@ function arrangement.slotOf(held: slots.Slots, panels: panelsContract.Service, t
   return nil
 end
 
+-- A panel's content size in logical pixels: a window's committed surface size, or a monitor's logical size. Nil while
+-- the source reports none.
+local function contentSize(target: panelsContract.Panel): (number?, number?)
+  local width, height
+  if target.kind == 'window' then
+    width, height = target.source.width, target.source.height
+  else
+    width, height = target.source.logicalWidth, target.source.logicalHeight
+  end
+  if width and height and width > 0 and height > 0 and width < math.huge and height < math.huge then
+    return width, height
+  end
+  return nil, nil
+end
+
 function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, tags: tagsContract.Service): format.File
   local entries: { Entry } = {}
   for _, target in ipairs(panels:all()) do
@@ -82,6 +97,7 @@ function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, 
             names[#names + 1] = existing.name
           end
         end
+        local contentWidth, contentHeight = contentSize(target)
         entries[#entries + 1] = {
           kind = target.kind,
           key = key,
@@ -89,6 +105,9 @@ function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, 
           pose = vocabulary.encodePose(target.pose),
           width = target.width,
           height = target.height,
+          contentWidth = contentWidth,
+          contentHeight = contentHeight,
+          density = if contentWidth and target.width > 0 then contentWidth / target.width else nil,
           tags = names,
         }
       else

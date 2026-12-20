@@ -1,4 +1,6 @@
--- Reads and writes versioned arrangement files. File chunks run in an empty environment.
+-- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 poses are relative to
+-- the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity, migrates them
+-- unchanged.
 
 local vocabulary = require '@lunette-contracts/vocabulary'
 
@@ -11,6 +13,11 @@ export type Entry = {
   pose: string,
   width: number?,
   height: number?,
+  -- The content size in logical pixels and the logical pixels per metre across, which version 4 writes beside the
+  -- size in metres. Restore does not read them yet.
+  contentWidth: number?,
+  contentHeight: number?,
+  density: number?,
   tags: { string },
   -- A version 1 or 2 input lock, read only to migrate it into the properties store. Never written.
   locked: boolean?,
@@ -25,7 +32,7 @@ local quote: (string | number) -> string
 local renderEntry: (Entry) -> string
 local readEntry: (any, number) -> (Entry?, string?)
 
-format.VERSION = 3
+format.VERSION = 4
 
 -- Malformed entries are refused and named in `skipped`; the rest load.
 function format.read(text: string): Loaded
@@ -105,6 +112,15 @@ renderEntry = function(entry: Entry): string
   if entry.height then
     fields[#fields + 1] = 'height = ' .. quote(entry.height)
   end
+  if entry.contentWidth then
+    fields[#fields + 1] = 'contentWidth = ' .. quote(entry.contentWidth)
+  end
+  if entry.contentHeight then
+    fields[#fields + 1] = 'contentHeight = ' .. quote(entry.contentHeight)
+  end
+  if entry.density then
+    fields[#fields + 1] = 'density = ' .. quote(entry.density)
+  end
   local tags: { string } = {}
   for index, name in ipairs(entry.tags) do
     tags[index] = quote(name)
@@ -143,6 +159,10 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   if not size(stored.width) or not size(stored.height) then
     return refuse 'has a size that is not a positive number'
   end
+  local current = version >= 4
+  if current and (not size(stored.contentWidth) or not size(stored.contentHeight) or not size(stored.density)) then
+    return refuse 'has a content size or density that is not a positive number'
+  end
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'
   end
@@ -163,6 +183,9 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     pose = stored.pose,
     width = stored.width,
     height = stored.height,
+    contentWidth = if current then stored.contentWidth else nil,
+    contentHeight = if current then stored.contentHeight else nil,
+    density = if current then stored.density else nil,
     tags = tags,
     -- Only the versions that had an input lock carry one for the migration.
     locked = if version < 3 then version >= 2 and stored.locked == true else nil,

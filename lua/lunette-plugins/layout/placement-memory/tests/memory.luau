@@ -28,10 +28,22 @@ local function keyed(key: string?): any
   return surface
 end
 
--- Starts placement memory with a saved store and offers the surfaces to it.
-local function start(placed: { [string]: any }, offered: { any }): testing.Session
-  local session = testing.boot { 'frame', 'surfaces', 'drops' }
-  session:use(definition, { placed = placed })
+-- Starts placement memory with saved placements, in the current format unless `config` gives the whole configuration,
+-- and offers the surfaces to it. `saves` receives what it saves.
+local function start(
+  placed: { [string]: any },
+  offered: { any },
+  config: any?,
+  saves: { { [string]: unknown } }?
+): testing.Session
+  local session = testing.boot({ 'frame', 'surfaces', 'drops' }, {
+    save = function(_id: string, changes: { [string]: unknown }): ()
+      if saves then
+        table.insert(saves, changes)
+      end
+    end,
+  })
+  session:use(definition, config or { placements = { format = 1, entries = placed } })
   local observed = session:observe(surfaces.capability)
   observed.service:offer(observed.context, {
     name = 'test',
@@ -79,6 +91,60 @@ test('an offered keyed surface returns to its saved placement once, and an unkey
   session:update()
   expect.near(vector.pack(remembered.pose:getPosition()).x, 2, 1e-6, 'a restored surface is not placed again')
   expect.equal(remembered.sized, 1, 'or sized again')
+  session:close()
+end)
+
+test(
+  'a placement saved before the workspace frame applies unchanged where no current placement holds its key',
+  function()
+    local legacy, both = keyed 'legacy', keyed 'both'
+    local session = start({}, { legacy, both }, {
+      placements = {
+        format = 1,
+        entries = { both = { position = vector.create(0.2, 1, -1), rotation = { 0, 0, 1, 0 } } },
+      },
+      placed = {
+        legacy = { position = vector.create(0.4, 1.1, -2), rotation = { 0.5, 0, 1, 0 } },
+        both = { position = vector.create(8, 8, 8), rotation = { 0, 0, 1, 0 } },
+      },
+    })
+    session:update()
+    local x, y, z, angle = legacy.pose:getPose()
+    expect.near(x, 0.4, 1e-6, 'a runtime-space position is its position in the default frame')
+    expect.near(y, 1.1, 1e-6, 'its height')
+    expect.near(z, -2, 1e-6, 'its depth')
+    expect.near(angle, 0.5, 1e-6, 'and its rotation')
+    expect.near(vector.pack(both.pose:getPosition()).x, 0.2, 1e-6, 'the current placement wins over the earlier one')
+    session:close()
+  end
+)
+
+test('a drop saves the current format, and a later format is neither applied nor overwritten', function()
+  local saves: { { [string]: unknown } } = {}
+  local dropped = keyed 'dropped'
+  local session = start({}, { dropped }, nil, saves)
+  session:update()
+  dropped.pose:set(lovr.math.mat4():translate(0.3, 1.4, -0.9))
+  session:drop(dropped)
+  expect.equal(#saves, 1, 'a drop saves')
+  local saved = saves[1].placements :: any
+  expect.equal(saved.format, 1, 'in the current format')
+  expect.near(saved.entries.dropped.position.x, 0.3, 1e-6, 'with the dropped placement')
+  expect.equal(saves[1].placed, nil, 'and never writes the earlier key')
+  session:close()
+
+  table.clear(saves)
+  local later = keyed 'later'
+  session = start({}, { later }, {
+    placements = { format = 2, entries = { later = { anchor = 'unknown to this version' } } },
+    placed = { later = { position = vector.create(5, 5, 5), rotation = { 0, 0, 1, 0 } } },
+  }, saves)
+  local logs = (session.native :: any).events.logs
+  expect.truthy(string.find(logs[#logs][1], 'format 2', 1, true), 'the later format is reported')
+  session:update()
+  expect.near(vector.pack(later.pose:getPosition()).x, 0, 1e-6, 'a later format places nothing')
+  session:drop(later)
+  expect.equal(#saves, 0, 'and a drop does not overwrite it')
   session:close()
 end)
 

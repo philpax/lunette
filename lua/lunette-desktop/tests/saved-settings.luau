@@ -129,7 +129,9 @@ test('a theme mode and where a grab drops a panel are saved in the save director
   controls:step(1)
   local moved = vector.pack(panel:pose():getPosition())
   expect.near(moved.x, 0.5, 0.02, 'the grip carried the panel')
-  local placement = saved(native)['desktop/placement-memory'].placed['saved-settings-panel']
+  local placements = saved(native)['desktop/placement-memory'].placements
+  expect.equal(placements.format, 1, 'the file holds the placements format')
+  local placement = placements.entries['saved-settings-panel']
   expect.near(placement.position.x, moved.x, 1e-6, 'the file holds where the panel was dropped')
   expect.near(placement.width, 0.3, 1e-6, 'and its width')
 end)

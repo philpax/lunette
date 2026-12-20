@@ -206,7 +206,7 @@ test('a malformed entry is refused and named while the rest loads', function()
 end)
 
 test('the input lock lives only in versions one and two and migrates into the store', function()
-  expect.equal(format.VERSION, 3, 'placement data alone is version three')
+  expect.equal(format.VERSION, 4, 'frame-relative placement data is version four')
   local function text(version: number, lock: string): string
     return 'return { version = '
       .. version
@@ -225,14 +225,43 @@ test('the input lock lives only in versions one and two and migrates into the st
     expect.equal(#invalid.file.entries, 0, 'a missing or nonboolean v2 lock is refused')
     expect.equal(#invalid.skipped, 1, 'the malformed lock is reported')
   end
-  local current = format.read(text(3, 'locked = true,'))
-  expect.equal(current.file.entries[1].locked, nil, 'version three has no lock to migrate')
+  for version = 3, 4 do
+    local current = format.read(text(version, 'locked = true,'))
+    expect.equal(current.file.entries[1].locked, nil, `version {version} has no lock to migrate`)
+  end
 end)
 
-test('a version four file is refused as from the future', function()
-  local loaded = format.read 'return { version = 4, entries = {} }'
+test('a version five file is refused as from the future', function()
+  local loaded = format.read 'return { version = 5, entries = {} }'
   expect.equal(loaded.kind, 'fromTheFuture', 'the kind')
-  expect.equal(loaded.found, 4, 'the version')
+  expect.equal(loaded.found, 5, 'the version')
+end)
+
+test('version four keeps content size and density, and earlier poses read unchanged in the default frame', function()
+  local function text(version: number, extra: string): string
+    return 'return { version = '
+      .. version
+      .. ", entries = { { kind = 'window', key = 'terminal', slot = 1, pose = '"
+      .. POSE
+      .. "', width = 0.8, tags = {}, "
+      .. extra
+      .. ' } } }'
+  end
+  local content = 'contentWidth = 1280, contentHeight = 720, density = 1600,'
+  local older = format.read(text(3, content))
+  local entry = older.file.entries[1]
+  expect.equal(entry.pose, POSE, 'a runtime-space pose is its frame-relative pose in the default frame')
+  expect.equal(entry.contentWidth, nil, 'version three holds no content size')
+  expect.equal(entry.density, nil, 'or density')
+  local current = format.read(text(4, content))
+  entry = current.file.entries[1]
+  expect.equal(entry.contentWidth, 1280, 'the content width')
+  expect.equal(entry.contentHeight, 720, 'the content height')
+  expect.equal(entry.density, 1600, 'the density')
+  local again = format.read(format.render(current.file))
+  expect.equal(again.file.entries[1].density, 1600, 'a render writes them back')
+  local refused = format.read(text(4, 'density = 0,'))
+  expect.equal(#refused.skipped, 1, 'a density that is not positive refuses the entry')
 end)
 
 test('lock toggles save the properties store, not the arrangement', function()
@@ -266,7 +295,7 @@ test('a v2 input lock migrates into the store on first bind', function()
     expect.truthy(stored:find('inputLocked = true', 1, true), 'the true lock is stored')
     expect.truthy(stored:find('curveAxis = 0', 1, true), 'the migrated axis is zero')
     expect.equal(binding:save(), true, 'the arrangement saves after the migration')
-    expect.truthy(native.events.saved:find('version = 3', 1, true), 'the arrangement then writes version three')
+    expect.truthy(native.events.saved:find('version = 4', 1, true), 'the arrangement then writes version four')
   end)
 end)
 
