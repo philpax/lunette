@@ -105,4 +105,36 @@ test('a manipulation in the simulator holds relative mode, Shift slows it, and i
   scene.state.fixture:close()
 end)
 
+test('a head turn or captured motion in the simulator leaves the cursor where it is at the next window move', function()
+  local scene = toolkit.boot()
+  local events = scene.state.fixture.native.events
+  events.headsetActive = false
+  local x, y = windowPoint(scene, 'go')
+  lovr.mousemoved(x, y, 0, 0)
+  frame(scene)
+  local before = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+
+  -- The simulator's own controls turn the head without the mouse.
+  events.headPose:set(lovr.math.newMat4():rotate(0.2, 0, 1, 0))
+  frame(scene)
+  local turned = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+  expect.near(vector.magnitude(turned - before), 0, 1e-6, 'the head turn leaves the cursor in the world')
+  lovr.mousemoved(x + 1, y, 1, 0)
+  frame(scene)
+  local moved = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+  expect.near(vector.magnitude(moved - turned), 0, 1e-4, 'and so does the next window move')
+
+  local native = scene.state.fixture.native
+  native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  native.captureMouse { kind = 'move', x = 0, y = 0, dx = 30, dy = 0 }
+  frame(scene)
+  local captured = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+  expect.truthy(vector.magnitude(captured - moved) > 0.01, 'captured motion moves the cursor')
+  lovr.mousemoved(x + 2, y, 1, 0)
+  frame(scene)
+  local after = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+  expect.near(vector.magnitude(after - captured), 0, 1e-4, 'the window move keeps the cursor where capture left it')
+  scene.state.fixture:close()
+end)
+
 return test

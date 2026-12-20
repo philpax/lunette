@@ -35,7 +35,8 @@ projection.LAYOUT_PIXEL = 0.001
 -- The size of a pixel on a surface that reports no content size, in metres.
 projection.SURFACE_PIXEL = 0.001
 
--- The steepest pitch a direction takes, short of the frame's up and down, where yaw has no meaning.
+-- The steepest pitch that turning reaches, short of the frame's up and down, where yaw has no meaning. A direction
+-- taken from a vector keeps its exact pitch, so a cursor that leaves a panel steeper than this stays where it left.
 projection.PITCH_LIMIT = 1.5
 
 -- The panel geometry of a surface, in runtime space through the workspace frame that its pose is given in, or nil for
@@ -113,13 +114,12 @@ function projection.vectorOf(direction: Direction): vector
   return vector.pack(math.sin(direction.yaw) * cosine, math.sin(direction.pitch), -math.cos(direction.yaw) * cosine)
 end
 
--- The direction of a nonzero vector in the workspace frame, its pitch within the limit.
+-- The direction of a nonzero vector in the workspace frame.
 function projection.directionOf(along: vector): Direction
   local length = vector.magnitude(along)
-  local pitch = math.asin(math.clamp(along.y / length, -1, 1))
   return table.freeze {
     yaw = math.atan2(along.x, -along.z),
-    pitch = math.clamp(pitch, -projection.PITCH_LIMIT, projection.PITCH_LIMIT),
+    pitch = math.asin(math.clamp(along.y / length, -1, 1)),
   }
 end
 
@@ -136,11 +136,13 @@ function projection.fromRuntime(frame: Mat4, along: vector): Direction
   return projection.directionOf(vector.pack(x, y, z))
 end
 
--- Turns a direction by a yaw and a pitch in radians, holding its pitch within the limit.
+-- Turns a direction by a yaw and a pitch in radians. The turn holds the pitch within the limit, and a direction already
+-- steeper turns only towards the level, so the turn never moves it with a jump.
 function projection.turn(direction: Direction, yaw: number, pitch: number): Direction
+  local limit = projection.PITCH_LIMIT
   return table.freeze {
     yaw = direction.yaw + yaw,
-    pitch = math.clamp(direction.pitch + pitch, -projection.PITCH_LIMIT, projection.PITCH_LIMIT),
+    pitch = math.clamp(direction.pitch + pitch, math.min(-limit, direction.pitch), math.max(limit, direction.pitch)),
   }
 end
 

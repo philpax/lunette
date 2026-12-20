@@ -118,7 +118,12 @@ test('a direction maps between runtime space and the workspace frame, and turns 
   local steep = projection.turn({ yaw = 0, pitch = 1.4 }, 0, 1)
   expect.equal(steep.pitch, projection.PITCH_LIMIT, 'the pitch stops short of the up')
   local straightUp = projection.directionOf(vector.pack(0, 1, 0))
-  expect.equal(straightUp.pitch, projection.PITCH_LIMIT, 'the up itself reads as the limit')
+  expect.near(straightUp.pitch, math.pi / 2, 1e-12, 'a direction keeps its exact pitch, the up included')
+  local past = projection.turn({ yaw = 0, pitch = 1.55 }, 0.2, 0.1)
+  expect.equal(past.pitch, 1.55, 'a steeper direction turns no further')
+  expect.near(past.yaw, 0.2, 1e-12, 'and still turns in yaw')
+  expect.near(projection.turn(past, 0, -0.1).pitch, 1.45, 1e-12, 'but turns towards the level')
+  expect.equal(projection.turn({ yaw = 0, pitch = -1.55 }, 0, -0.1).pitch, -1.55, 'below as above')
 end)
 
 test('the ray pose points its -Z along the direction with its right axis level in the frame', function()

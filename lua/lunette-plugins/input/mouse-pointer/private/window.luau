@@ -65,14 +65,30 @@ function window.aimOf(head: Mat4, direction: vector): Aim
   }
 end
 
--- The offset of one aim from another.
+-- The offset of one aim from another, its yaw the shorter way round, so converging never sweeps the cursor round the
+-- long way.
 function window.offset(from: Aim, to: Aim): Aim
-  return table.freeze { yaw = to.yaw - from.yaw, pitch = to.pitch - from.pitch }
+  local yaw = (to.yaw - from.yaw) % (2 * math.pi)
+  if yaw > math.pi then
+    yaw -= 2 * math.pi
+  end
+  return table.freeze { yaw = yaw, pitch = to.pitch - from.pitch }
 end
 
 -- An aim moved by an offset.
 function window.add(aim: Aim, offset: Aim): Aim
   return table.freeze { yaw = aim.yaw + offset.yaw, pitch = aim.pitch + offset.pitch }
+end
+
+-- Whether two head poses are the same, so an aim from one still holds from the other.
+function window.samePose(first: Mat4, second: Mat4): boolean
+  local a, b = { first:unpack(true) }, { second:unpack(true) }
+  for index = 1, #a do
+    if math.abs(a[index] - b[index]) > 1e-9 then
+      return false
+    end
+  end
+  return true
 end
 
 -- The offset after the window's cursor moved from one aim to another: shorter by the movement's share, and nil once

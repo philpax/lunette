@@ -114,9 +114,11 @@ local function init(context: plugin.Context, settings: Settings): ()
   local idle = 0
   -- The source of the latest mouse input.
   local latest: frame.InputSource = 'window'
-  -- The simulator's window cursor: its aim at the last movement, the cursor's offset from it after a manipulation,
-  -- whether the plugin holds the window in relative mode for a manipulation, and whether one just ended.
+  -- The simulator's window cursor: its aim at the last movement and the head pose it was aimed from, the cursor's
+  -- offset from it after the two part, whether the plugin holds the window in relative mode for a manipulation, and
+  -- whether the cursor has moved away from the window's cursor since its last movement.
   local windowAim: window.Aim? = nil
+  local aimHead: Mat4? = nil
   local offset: window.Aim? = nil
   local relative = false
   local diverged = false
@@ -243,6 +245,12 @@ local function init(context: plugin.Context, settings: Settings): ()
     local through = window.aimAt(event.x, event.y, width, height, view)
     local origin = vector.pack(head:getPosition())
     local current = scene(origin)
+    -- The offset is relative to the head, so after the head moves without the mouse, as the simulator's own controls
+    -- move it, the cursor keeps its place in the world and takes a new offset.
+    local aimedFrom = aimHead
+    if aimedFrom and not window.samePose(aimedFrom, head) then
+      diverged = true
+    end
     if diverged then
       local here = model.point(cursor, current) - origin
       offset = if vector.magnitude(here) > 1e-9 then window.offset(through, window.aimOf(head, here)) else nil
@@ -253,7 +261,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         offset = window.converge(shift, last, through)
       end
     end
-    windowAim = through
+    windowAim, aimHead = through, head
     local shift = offset
     model.aim(cursor, current, window.directionOf(head, if shift then window.add(through, shift) else through))
   end
@@ -274,10 +282,12 @@ local function init(context: plugin.Context, settings: Settings): ()
         if event.source == 'window' and view then
           simulatorMove(event, view)
         else
-          -- Captured positions are motion summed since capture started, so only the movement counts.
+          -- Captured positions are motion summed since capture started, so only the movement counts. The motion moves
+          -- the cursor away from the simulator window's cursor.
           local fraction = gain()
           pendingX += event.dx * fraction
           pendingY += event.dy * fraction
+          diverged = true
         end
       elseif event.kind == 'press' then
         -- A button before the first movement reaches no pointer, and its latched press would otherwise click at the

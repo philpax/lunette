@@ -103,6 +103,23 @@ test('a motion across a panel edge leaves at the edge and turns by the rest, so 
   expect.near(turned.yaw - leftAt.yaw, 100 * GAINS.angular, 1e-6, 'the rest of the motion turns at the angular gain')
 end)
 
+test('a motion across the edge of a panel overhead stays continuous past the turning limit', function()
+  local world = sceneWith()
+  -- A panel three metres up, facing down at the head, whose top edge lies behind the head's vertical.
+  local target = surface(vector.pack(0, 3, -0.1))
+  target.pose = lovr.math.newMat4():translate(0, 3, -0.1):rotate(math.pi / 2, 1, 0, 0)
+  local edge = projection.pointOf(assert(projection.panelOf(target, world.frame)), 500, 0)
+  local edgePitch = math.asin(edge.y / vector.magnitude(edge))
+  expect.truthy(edgePitch > projection.PITCH_LIMIT, 'the edge is steeper than the limit')
+  local cursor = onPanel(target, 500, 10)
+  model.move(cursor, 0, -10.001, GAINS, world)
+  expect.equal(cursor.anchor.kind, 'space', 'the cursor leaves the panel')
+  near(model.point(cursor, world), edge, 1e-4, 'next to the edge it left')
+  model.move(cursor, 0, 20, GAINS, world)
+  local turned = projection.directionOf(model.point(cursor, world))
+  expect.near(turned.pitch, edgePitch - 20 * GAINS.angular, 1e-4, 'and turns down from there')
+end)
+
 test('re-anchoring takes the first surface hit, keeps a pixel on the same panel, and holds depth off panels', function()
   local world = sceneWith()
   local back = surface(vector.pack(0, 0, -3))
