@@ -17,6 +17,12 @@ function doubleTap.new(): DoubleTap
   return { down = true, sinceTap = nil }
 end
 
+-- Forgets an unpaired tap and follows the button without counting a tap, for a frame on which the binding does not
+-- apply. Neither a tap before that time nor a press held across it pairs with a tap after it.
+function doubleTap.reset(state: DoubleTap, down: boolean): ()
+  state.down, state.sinceTap = down, nil
+end
+
 -- Advances the gesture by a frame and answers whether the second tap started on this frame.
 function doubleTap.step(state: DoubleTap, down: boolean, dt: number): boolean
   local sinceTap = state.sinceTap

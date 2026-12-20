@@ -151,7 +151,11 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
       run = function(dt: number): ()
         local connection = laserService()
         local down = connection ~= nil and connection.service:faceButton('left', 'upper')
-        if doubleTap.step(taps, down, dt) and bound:applies('hide-panels', 'controllers') then
+        -- While a more specific binding shadows the double-tap, such as the increment hold during a controller grab,
+        -- its taps do not count, so a tap during the grab never pairs with one after it.
+        if not bound:applies('hide-panels', 'controllers') then
+          doubleTap.reset(taps, down)
+        elseif doubleTap.step(taps, down, dt) then
           choose()
         end
       end,
