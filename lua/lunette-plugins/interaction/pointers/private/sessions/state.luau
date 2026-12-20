@@ -1,0 +1,127 @@
+-- The state that the parts of one activation's sessions share: the live records and their indexes, the registered
+-- stages, the session that holds key routing, and the input methods last reported to the host as driving sessions.
+local plugin = require '@lunette-plugin'
+local bindings = require '@lunette-contracts/bindings'
+local contracts = require '@lunette-contracts/interaction'
+local keyRouting = require '../key-routing'
+
+local state = {}
+
+type Owner = contracts.Owner
+type Pointer = contracts.Pointer
+type Session = contracts.Session
+type Control = contracts.SessionControl
+type Target = contracts.Target
+type TargetState = contracts.TargetState
+type Component = contracts.Component
+type Constraint = contracts.Constraint
+
+-- What sessions need from the pointers of the same activation.
+export type Host = {
+  read context: plugin.Context,
+  -- The kind of a live pointer of this activation that has no session, or nil for any other pointer.
+  read kindOf: (Pointer) -> contracts.InteractorKind?,
+  -- Binds a pointer to the session and cancels its gestures, answering whether the pointer stayed live and bound.
+  read bind: (Pointer, Session) -> boolean,
+  read unbind: (Pointer) -> (),
+  read dropped: (contracts.Surface) -> (),
+  -- Runs after a session that changed its target commits, with the changed components' values at its start and at
+  -- the commit.
+  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
+  -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
+  read driven: ({ bindings.Method }, boolean) -> (),
+  -- How long, in seconds, a lost interactor stays attached, and how long a coalescing session waits for a step.
+  read grace: number,
+  read coalescing: number,
+}
+
+export type Record = {
+  control: Control,
+  view: Session,
+  owner: Owner,
+  target: Target,
+  -- What identifies the target: its surface where it has one.
+  key: unknown,
+  request: contracts.SessionRequest,
+  live: boolean,
+  ending: boolean,
+  proposing: boolean,
+  kind: contracts.InteractorKind?,
+  start: TargetState,
+  last: TargetState,
+  touched: { [Component]: boolean },
+  interactors: { Pointer },
+  interactorView: { read [number]: Pointer },
+  constraints: { Constraint },
+  subspace: contracts.Subspace,
+  effect: plugin.Effect?,
+  keyRouting: boolean,
+  coalesce: boolean,
+  -- Seconds since the last proposal of a coalescing session.
+  idle: number,
+  -- Seconds since each lost interactor last drove the session.
+  lost: { [Pointer]: number },
+}
+
+export type State = {
+  read host: Host,
+  read context: plugin.Context,
+  read records: { Record },
+  read byKey: { [unknown]: Record },
+  read byView: { [Session]: Record },
+  read stages: plugin.Ordered<contracts.Stage>,
+  read routing: keyRouting.State,
+  -- The session that holds key routing.
+  routed: Record?,
+  -- What `driven` last reported, so a change is reported once.
+  reported: string,
+}
+
+local METHODS: { [contracts.InteractorKind]: bindings.Method } = {
+  controller = 'controllers',
+  hand = 'hands',
+  mouse = 'keyboardMouse',
+}
+
+function state.new(host: Host): State
+  return {
+    host = host,
+    context = host.context,
+    records = {},
+    byKey = {},
+    byView = {},
+    stages = plugin.ordered<<contracts.Stage>>(host.context),
+    routing = keyRouting.new(),
+    routed = nil,
+    reported = '',
+  }
+end
+
+-- Every target of one surface is identified by that surface, so two adapters of it share one session.
+function state.keyOf(target: Target): unknown
+  return target.surface or target
+end
+
+-- Reports the input methods that drive live sessions, and whether a session holds key routing, when either changed.
+function state.report(current: State): ()
+  local methods: { bindings.Method } = {}
+  for _, record in current.records do
+    local method: bindings.Method? = if record.kind
+      then METHODS[record.kind]
+      elseif record.keyRouting then 'keyboardMouse'
+      else nil
+    if record.live and method and not table.find(methods, method) then
+      methods[#methods + 1] = method
+    end
+  end
+  table.sort(methods)
+  local routed = current.routed ~= nil
+  local summary = table.concat(methods, ' ') .. (if routed then ' routed' else '')
+  if summary ~= current.reported then
+    current.reported = summary
+    current.host.driven(methods, routed)
+  end
+end
+
+return state
