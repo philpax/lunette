@@ -34,10 +34,14 @@ presentation.ICONS = table.freeze {
   unavailable = `{SVG}<g opacity="0.5">{MOUSE}</g><path d="M3 3l18 18"/></svg>`,
 }
 
+-- The capture sources and the reasons a change gives, as the native capture API names them.
+type Source = index<lunette.InputCaptureUnavailable, 'source'>
+type Reason = index<lunette.InputCaptureChangedEvent, 'reason'>
+
 local OPENING = 'Capture is still opening its input sources.'
 local BARRIER = 'Capture starts when the host pointer crosses the right edge of the rightmost screen.'
 
-local SOURCE_NAMES: { [string]: string } = {
+local SOURCE_NAMES: { [Source]: string } = {
   evdev = 'Input devices',
   portal = 'Desktop portal',
   windows = 'Windows input hooks',
@@ -79,7 +83,7 @@ function presentation.action(status: lunette.InputCaptureStatus): ActionState
 end
 
 -- What each automatic release says happened.
-local RELEASES: { [string]: string } = {
+local RELEASES: { [Reason]: string } = {
   stall = 'lunette stopped responding.',
   hidden = 'The headset runtime stopped showing lunette.',
   locked = 'The host locked its screen.',
