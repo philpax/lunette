@@ -180,6 +180,9 @@ impl FrameDriver {
 
         self.drain_events();
 
+        // Every frame, including one with no compositor, so the stall watchdog sees the frame run.
+        self.session.pump_capture(crate::capture::presence());
+
         // Audio has no graphics dependency. Lifecycle reports precede the immutable PCM publication.
         self.session.audio().begin_frame(&self.session.snapshot());
         for request in self.session.audio().take_requests() {

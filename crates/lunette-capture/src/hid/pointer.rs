@@ -140,6 +140,8 @@ impl fmt::Display for WheelDelta {
 /// they do with what it yields.
 #[derive(Clone, Debug, Default)]
 pub struct PendingPointer {
+    /// Relative motion requested this frame, summed.
+    relative: RelativeMotion,
     /// Where the last call requested the cursor to be, whether or not that
     /// position is still going to be sent. A click lands here, and it
     /// survives a commit so that a click in a frame with no motion lands
@@ -154,11 +156,21 @@ impl PendingPointer {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            relative: RelativeMotion::ZERO,
             last_requested: None,
             position: None,
             button: None,
             wheel: None,
         }
+    }
+
+    /// Requests relative motion, which mirror passthrough sends. Every motion
+    /// of a frame counts, so the frame's motion is their sum.
+    pub fn move_by(&mut self, delta: RelativeMotion) {
+        self.relative = RelativeMotion {
+            dx: self.relative.dx + delta.dx,
+            dy: self.relative.dy + delta.dy,
+        };
     }
 
     /// Requests an absolute position.
@@ -211,7 +223,9 @@ impl PendingPointer {
     /// Takes what accumulated, and keeps the last requested position.
     #[must_use]
     pub fn take(&mut self) -> PointerBatch {
+        let relative = std::mem::replace(&mut self.relative, RelativeMotion::ZERO);
         PointerBatch {
+            relative: (!relative.is_zero()).then_some(relative),
             position: self.position.take(),
             button: self.button.take(),
             wheel: self.wheel.take(),
@@ -222,9 +236,42 @@ impl PendingPointer {
 /// One frame's worth of pointer activity, ready to be sent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PointerBatch {
+    pub relative: Option<RelativeMotion>,
     pub position: Option<DesktopPoint>,
     pub button: Option<(PointerButton, bool)>,
     pub wheel: Option<WheelDelta>,
+}
+
+/// Relative pointer motion in device units, x rightward and y downward, as
+/// mirror passthrough sends it to an application that locks the host pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RelativeMotion {
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl RelativeMotion {
+    pub const ZERO: Self = Self { dx: 0.0, dy: 0.0 };
+
+    /// Motion with finite components, or `None`.
+    #[must_use]
+    pub fn new(dx: f64, dy: f64) -> Option<Self> {
+        (dx.is_finite() && dy.is_finite()).then_some(Self { dx, dy })
+    }
+
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        self.dx == 0.0 && self.dy == 0.0
+    }
+}
+
+/// Whether relative motion reaches the host desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelativeSupport {
+    Available,
+    /// Neither a relative uinput device nor a Wayland virtual pointer is open,
+    /// for the reason given.
+    Unavailable(String),
 }
 
 #[cfg(test)]
@@ -232,6 +279,37 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn relative_motion_in_one_frame_is_summed_and_sent_once() {
+        let mut pending = PendingPointer::new();
+        pending.move_by(RelativeMotion { dx: 3.0, dy: -1.0 });
+        pending.move_by(RelativeMotion { dx: 0.5, dy: 2.0 });
+
+        assert_eq!(
+            pending.take().relative,
+            Some(RelativeMotion { dx: 3.5, dy: 1.0 })
+        );
+        assert_eq!(pending.take().relative, None);
+    }
+
+    #[test]
+    fn relative_motion_survives_a_scroll_in_the_same_frame() {
+        let mut pending = PendingPointer::new();
+        pending.move_by(RelativeMotion { dx: 1.0, dy: 0.0 });
+        pending.scroll(WheelDelta::new(0.0, 1.0));
+
+        let batch = pending.take();
+        assert_eq!(batch.relative, Some(RelativeMotion { dx: 1.0, dy: 0.0 }));
+        assert_eq!(batch.wheel, Some(WheelDelta::new(0.0, 1.0)));
+    }
+
+    #[test]
+    fn non_finite_relative_motion_is_refused() {
+        assert_eq!(RelativeMotion::new(f64::NAN, 0.0), None);
+        assert_eq!(RelativeMotion::new(0.0, f64::INFINITY), None);
+        assert!(RelativeMotion::new(-2.0, 3.0).is_some());
+    }
 
     #[test]
     fn an_extent_that_cannot_be_divided_through_is_rejected() {

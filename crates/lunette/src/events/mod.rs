@@ -8,7 +8,7 @@ mod macros;
 use std::cell::RefCell;
 use std::{collections::VecDeque, ffi::c_char, fmt, mem, ptr, rc::Rc};
 
-use lunette_capture::monitor::MonitorKey;
+use lunette_capture::{input_capture::CaptureChange, monitor::MonitorKey};
 use lunette_compositor::protocol::{
     Event as CompositorEvent, ProcessId, ProcessOutcome, SignalNumber, Stream, WindowId,
 };
@@ -21,6 +21,10 @@ use crate::{
     events::macros::events,
     lua::{
         LuaTexture, Monitor, Process, Session, Window,
+        capture::{
+            CaptureSourceName, CaptureStateName, ChangeName, ReasonName, change_detail,
+            change_source,
+        },
         declarations::NullTexture,
         values::{OutcomeName, StreamName},
     },
@@ -49,6 +53,8 @@ pub enum LuaEvent {
         stream: Stream,
         bytes: Vec<u8>,
     },
+    /// `lovr.luninputcapturechanged{ change = …, state = …, … }`.
+    InputCaptureChanged(CaptureChange),
 }
 
 impl LuaEvent {
@@ -61,6 +67,7 @@ impl LuaEvent {
             Self::MonitorAdded { .. } => MONITOR_ADDED,
             Self::ProcessExited { .. } => PROCESS_EXITED,
             Self::ProcessOutput { .. } => PROCESS_OUTPUT,
+            Self::InputCaptureChanged(_) => INPUT_CAPTURE_CHANGED,
         }
     }
 
@@ -224,6 +231,10 @@ pub(crate) fn install_dispatchers<T: LuaTexture>(
 /// The event name used to notify listeners about callback errors, which bypass LÖVR's event queue.
 pub const ERROR: EventName = event_name("lunerror");
 
+/// The event name each captured input is queued under. Its dispatcher calls
+/// LÖVR's own key, text, or mouse callback rather than a `lunette` listener.
+pub const CAPTURED_INPUT: EventName = event_name("luncapturedinput");
+
 events! {
     /// A toplevel maps, and this frame's snapshot includes it.
     WINDOW_OPENED = lunwindowopened(_lua, session) as WindowOpenedEvent via onWindowOpened
@@ -279,6 +290,22 @@ events! {
         stream: StreamName = StreamName(*stream),
         /// The bytes written. A Lua string is a byte string, so non-UTF-8 output arrives intact.
         text: String = lua.create_string(bytes)?,
+    }
+
+    /// Host input capture changes state or refuses a start, whether Lua asked, the native toggle acted, or the native layer released capture on its own.
+    INPUT_CAPTURE_CHANGED = luninputcapturechanged(_lua, _session) as InputCaptureChangedEvent via onInputCaptureChanged
+        from LuaEvent::InputCaptureChanged(change) =>
+    {
+        /// What happened: `pending` when a start waits until no key or button is held, `started`, `ended`, or `refused`.
+        change: ChangeName = ChangeName::of(change),
+        /// The state capture is in now.
+        state: CaptureStateName = CaptureStateName(change.state()),
+        /// The source, which a refusal does not name.
+        source: Option<CaptureSourceName> = change_source(change),
+        /// Why capture ended or a start was refused. Every reason but `toggle` and `request` is an automatic release or a refusal.
+        reason: Option<ReasonName> = ReasonName::of(change),
+        /// What failed, when the reason is `failed`.
+        detail: Option<String> = change_detail(change),
     }
 }
 
@@ -349,12 +376,13 @@ fn deliverable<T>(session: &Session<T>, event: &LuaEvent) -> bool {
         LuaEvent::WindowOpened { .. }
         | LuaEvent::WindowClosed { .. }
         | LuaEvent::ProcessExited { .. }
-        | LuaEvent::ProcessOutput { .. } => true,
+        | LuaEvent::ProcessOutput { .. }
+        | LuaEvent::InputCaptureChanged(_) => true,
     }
 }
 
 /// The `lovr.handlers` table `boot.lua` installs.
-fn handlers_table(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn handlers_table(lua: &Lua) -> mlua::Result<Table> {
     let lovr = lua.globals().get::<Option<Table>>("lovr")?.ok_or_else(|| {
         mlua::Error::runtime(
             "lunette: the lovr global is missing, so lun* callbacks have nowhere to be delivered; \

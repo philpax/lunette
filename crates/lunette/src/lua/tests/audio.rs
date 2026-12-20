@@ -18,6 +18,7 @@ use pretty_assertions::assert_eq;
 
 use crate::{
     audio::{AudioCaptureId, AudioRegistry, AudioSnapshot, NativeAudioRegistry},
+    capture::NoCapture,
     control::{
         serialise::results,
         wire::{HandleId, HandleKind, Value as WireValue},
@@ -472,6 +473,7 @@ fn audio_session() -> (
         Rc::new(NoMonitors),
         Rc::new(NoHostSinks),
         Rc::clone(&registry) as Rc<_>,
+        Rc::new(NoCapture::new(Vec::new())),
     );
     let session = AudioTestSession(session);
     session.begin(snapshot(Vec::new(), Vec::new()));

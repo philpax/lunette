@@ -117,6 +117,12 @@ export type Sink = {
   read leave: (self: Sink, seat: Seat?) -> boolean,
   -- Scrolls by a distance in surface pixels.
   read scroll: (self: Sink, dx: number, dy: number, seat: Seat?) -> boolean,
+  -- Moves the host cursor by raw relative motion in device units, x rightward
+  -- and y downward, which mirror passthrough sends so that an application
+  -- locking the host pointer reads it. Only a host sink takes it, and a window
+  -- sink answers false. Answers false as well when relative motion has no path
+  -- to the host, which `lunette.relativeMotion()` explains.
+  read moveRelative: (self: Sink, dx: number, dy: number) -> boolean,
   -- Presses or releases an evdev keycode on the seat's keyboard.
   read key: (self: Sink, key: number, pressed: boolean, seat: Seat?) -> boolean,
   -- Enters text, which the seat resolves to the strokes that produce it.
@@ -608,6 +614,70 @@ export type ReportErrorOptions = {
   traceback: string?,
 }
 
+-- One capture source that cannot capture on this host.
+export type InputCaptureUnavailable = {
+  source: 'evdev' | 'portal' | 'windows',
+  -- What is missing, such as device access or a portal backend without
+  -- InputCapture.
+  reason: string,
+}
+
+-- Host input capture's state and source.
+export type InputCaptureStatus = {
+  state: 'inactive' | 'pending' | 'active',
+  -- The source capture uses, or nil on a host where no source works.
+  source: ('evdev' | 'portal' | 'windows')?,
+  -- How the source starts capture: `request` when the toggle and
+  -- `lunette.startInputCapture` start it, and `barrier` when only the host
+  -- pointer crossing the portal's barrier does. Nil without a source.
+  activation: ('request' | 'barrier')?,
+  -- Whether a source works on this host.
+  available: boolean,
+  -- Why each source tried before the one in use, or every source when none
+  -- works, cannot capture.
+  unavailable: { InputCaptureUnavailable },
+}
+
+-- A key that triggers a native binding.
+export type NativeKeyInput = {
+  key: KeyCode,
+  -- `tap` for a lone press and release with nothing else between, and `press`
+  -- for a press.
+  gesture: 'tap' | 'press',
+}
+
+-- A controller button held on both hands together.
+export type NativeControllerInput = {
+  -- LÖVR's name for the button.
+  button: string,
+  -- How long both are held, in seconds.
+  hold: number,
+}
+
+-- A native binding, which no plugin registers and none can rebind.
+export type NativeBinding = {
+  -- The pseudo-entry id binding inspection lists it under: `native/capture` or
+  -- `native/safe-mode`.
+  entry: string,
+  id: string,
+  -- What the binding does, as the bindings reference states it.
+  description: string,
+  -- `always` for a binding reserved in every context, and `safe-mode` for one
+  -- reserved only within safe mode.
+  context: 'always' | 'safe-mode',
+  -- False when configuration disables the binding. Its input stays reserved.
+  enabled: boolean,
+  keyboard: NativeKeyInput?,
+  controllers: NativeControllerInput?,
+}
+
+-- Whether raw relative motion reaches the host desktop.
+export type RelativeMotionSupport = {
+  available: boolean,
+  -- Why not, when it does not.
+  reason: string?,
+}
+
 -- A toplevel maps, and this frame's snapshot includes it.
 export type WindowOpenedEvent = {
   -- The window that opened.
@@ -651,6 +721,23 @@ export type ProcessOutputEvent = {
   -- The bytes written. A Lua string is a byte string, so non-UTF-8 output
   -- arrives intact.
   text: string,
+}
+
+-- Host input capture changes state or refuses a start, whether Lua asked, the
+-- native toggle acted, or the native layer released capture on its own.
+export type InputCaptureChangedEvent = {
+  -- What happened: `pending` when a start waits until no key or button is held,
+  -- `started`, `ended`, or `refused`.
+  change: 'pending' | 'started' | 'ended' | 'refused',
+  -- The state capture is in now.
+  state: 'inactive' | 'pending' | 'active',
+  -- The source, which a refusal does not name.
+  source: ('evdev' | 'portal' | 'windows')?,
+  -- Why capture ended or a start was refused. Every reason but `toggle` and
+  -- `request` is an automatic release or a refusal.
+  reason: ('toggle' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'unavailable' | 'barrier')?,
+  -- What failed, when the reason is `failed`.
+  detail: string?,
 }
 
 -- The lifecycle state of a plugin instance.
@@ -908,6 +995,28 @@ export type Lunette = {
   -- dispatcher that protects each of several handlers reports one handler's
   -- error with it and continues with the next.
   read reportError: (options: ReportErrorOptions) -> (),
+  -- Host input capture's state, its source, and why each source that could not
+  -- open is unavailable. The state is the one the last delivered
+  -- `lunette.onInputCaptureChanged` event reported.
+  read inputCapture: () -> InputCaptureStatus,
+  -- Asks host input capture to start. A start takes effect once no key or
+  -- button is held, and the native layer refuses it while the XR session is not
+  -- visible, while no source is available, and with the portal source, which
+  -- only the host pointer crossing its barrier starts.
+  -- `lunette.onInputCaptureChanged` reports the outcome.
+  read startInputCapture: () -> (),
+  -- Asks host input capture to end. `lunette.onInputCaptureChanged` reports the
+  -- outcome.
+  read stopInputCapture: () -> (),
+  -- The native bindings, the capture toggle that `conf.luau` sets and the safe
+  -- mode bindings, for binding inspection under the pseudo-entry ids
+  -- `native/capture` and `native/safe-mode`. A plugin can neither rebind nor
+  -- consume them, and their inputs stay reserved while disabled. The table is
+  -- fresh on each call.
+  read nativeBindings: () -> { NativeBinding },
+  -- Whether host injection takes the raw relative motion `sink:moveRelative`
+  -- sends for mirror passthrough, and why not when it does not.
+  read relativeMotion: () -> RelativeMotionSupport,
   -- Every modifier name a seat accepts, in the order a keymap numbers them.
   -- `sink:setModifiers` takes these names.
   read modifierNames: () -> { ModifierName },
@@ -987,6 +1096,10 @@ export type Lunette = {
   -- that stops it. Every listener is called, in the order they subscribed, and
   -- a soft reload forgets all of them.
   read onProcessOutput: (handler: (event: ProcessOutputEvent) -> ()) -> () -> (),
+  -- Calls `handler` whenever this event is delivered, and answers the function
+  -- that stops it. Every listener is called, in the order they subscribed, and
+  -- a soft reload forgets all of them.
+  read onInputCaptureChanged: (handler: (event: InputCaptureChangedEvent) -> ()) -> () -> (),
   -- The native plugin facade.
   read plugin: PluginApi,
 }

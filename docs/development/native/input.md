@@ -26,7 +26,7 @@ Native sinks accept keycodes and explicit modifiers. Modifier changes do not syn
 
 Host keyboard delivery uploads the seat layout before keys and refuses missing seats or failed uploads. [Host input](host-desktop.md#input-injection) differs for uinput, which uses the host layout.
 
-Physical keys reach Lua from the desktop window and from [host input capture](host-desktop.md#input-capture). The frame dispatch tags each event with its source, as [the input protocol](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) specifies, and the same routing serves both sources.
+Physical keys reach Lua from the desktop window and from [host input capture](host-desktop.md#input-capture). The frame dispatch tags each event with its source, as [the input protocol](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) specifies, and the same routing serves both sources. The desktop window's text comes from the host's input method, which captured keys never reach, so the native layer produces captured text from the default seat's keymap with the modifiers capture holds. A command chord with Control, left Alt, or Super produces no text, Right Alt selects the third level, and control characters are not text, as with the window. Capture cannot read the host's lock state, so Caps Lock and Num Lock start off with each capture.
 
 `sink:typeText` can temporarily upload a keymap for UTF-8 that the current map cannot express. It must not interleave with manual key events; clients process keymap changes asynchronously. Shared physical input routing instead refuses unrepresentable characters. [Shared input guarantees](../../../lua/lunette-contracts/README.md) own Lua delivery policy.
 

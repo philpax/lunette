@@ -16,7 +16,7 @@ pub use self::{
     },
     input::{
         Button, PointerInput, ScanCode, character, close, focus, is_foreground, monitor_focused,
-        monitor_pointer, pointer, release_button, type_text,
+        monitor_pointer, pointer, relative_motion, release_button, type_text,
     },
     process::{WindowsProcess, configure_child, read_child_pipe},
     stream::{CaptureStream, CaptureUpdate},

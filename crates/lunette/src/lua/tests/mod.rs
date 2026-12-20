@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "linux")]
 mod audio;
+mod capture;
 mod children;
 mod drags;
 mod events;
@@ -42,6 +43,7 @@ use pretty_assertions::assert_eq;
 
 use crate::{
     audio::NoAudioRegistry,
+    capture::NoCapture,
     events::{EventSink, RecordingEventSink},
     host::{HostSinks, NoHostSinks},
     layers::LayerPool,
@@ -191,6 +193,7 @@ fn session_without_audio(
         Rc::new(NoAudioRegistry::new(
             "audio capture has no backend in this test",
         )),
+        Rc::new(NoCapture::new(Vec::new())),
     )
 }
 

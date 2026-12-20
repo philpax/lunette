@@ -1,0 +1,613 @@
+use std::time::{Duration, Instant};
+
+use pretty_assertions::assert_eq;
+
+use super::*;
+use crate::input_capture::event::{ButtonCode, KeyAction, KeyCode};
+
+const EVDEV: SourceInfo = SourceInfo {
+    kind: SourceKind::Evdev,
+    activation: Activation::Request,
+};
+
+const PORTAL: SourceInfo = SourceInfo {
+    kind: SourceKind::Portal,
+    activation: Activation::Barrier,
+};
+
+const TOGGLE: Toggle = Toggle::new(KeyCode::RIGHT_CTRL);
+
+struct Harness {
+    controller: Controller,
+    now: Instant,
+}
+
+impl Harness {
+    fn new(source: Option<SourceInfo>) -> Self {
+        let now = Instant::now();
+        Self {
+            controller: Controller::new(source, Some(TOGGLE), now),
+            now,
+        }
+    }
+
+    /// A controller whose frame has reported a presence.
+    fn presenting(source: Option<SourceInfo>, presence: Presence) -> Self {
+        let mut harness = Self::new(source);
+        harness.step(Input::Frame(presence));
+        harness
+    }
+
+    fn step(&mut self, input: Input) -> Vec<Effect> {
+        self.controller.step(input, self.now)
+    }
+
+    fn advance(&mut self, by: Duration) {
+        self.now += by;
+    }
+
+    /// Starts capture through a request and a successful grab.
+    fn started(source: SourceInfo) -> Self {
+        let mut harness = Self::presenting(Some(source), Presence::Visible);
+        harness.step(Input::Start);
+        harness.step(Input::Grabbed(Ok(Grab::Grabbed)));
+        assert_eq!(harness.controller.state(), CaptureState::Active);
+        harness
+    }
+}
+
+fn changed(change: CaptureChange) -> Effect {
+    Effect::Deliver(Delivery::Changed(change))
+}
+
+fn delivered(event: CapturedEvent) -> Effect {
+    Effect::Deliver(Delivery::Input(event))
+}
+
+fn ended(reason: EndReason) -> Effect {
+    changed(CaptureChange::Ended {
+        source: SourceKind::Evdev,
+        reason,
+        detail: None,
+    })
+}
+
+fn key(code: u16, action: KeyAction) -> CapturedEvent {
+    CapturedEvent::Key {
+        key: KeyCode::new(code),
+        action,
+    }
+}
+
+fn toggle(action: KeyAction) -> CapturedEvent {
+    CapturedEvent::Key {
+        key: KeyCode::RIGHT_CTRL,
+        action,
+    }
+}
+
+const A: u16 = 30;
+
+#[test]
+fn a_request_with_nothing_held_grabs_and_starts() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [
+            changed(CaptureChange::Pending {
+                source: SourceKind::Evdev
+            }),
+            Effect::Grab,
+        ]
+    );
+    assert_eq!(
+        harness.step(Input::Grabbed(Ok(Grab::Grabbed))),
+        [
+            Effect::Inhibit(true),
+            changed(CaptureChange::Started {
+                source: SourceKind::Evdev
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_start_while_the_xr_session_is_hidden_is_refused() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Hidden);
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Refused {
+            reason: Refusal::Hidden
+        })]
+    );
+    assert_eq!(harness.controller.state(), CaptureState::Inactive);
+}
+
+#[test]
+fn a_start_before_any_frame_reports_is_refused() {
+    let mut harness = Harness::new(Some(EVDEV));
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Refused {
+            reason: Refusal::Hidden
+        })]
+    );
+}
+
+#[test]
+fn the_simulator_starts_capture_without_an_xr_session() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Simulator);
+
+    assert_eq!(harness.step(Input::Start).last(), Some(&Effect::Grab));
+}
+
+#[test]
+fn a_host_without_a_source_refuses_as_unavailable() {
+    let mut harness = Harness::presenting(None, Presence::Visible);
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Refused {
+            reason: Refusal::Unavailable
+        })]
+    );
+}
+
+#[test]
+fn the_portal_source_refuses_a_request_because_only_its_barrier_starts_capture() {
+    let mut harness = Harness::presenting(Some(PORTAL), Presence::Visible);
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Refused {
+            reason: Refusal::Barrier
+        })]
+    );
+}
+
+#[test]
+fn a_start_waits_until_no_key_or_button_is_held() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Source(SourceReport::Observed(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Source(SourceReport::Observed(
+        CapturedEvent::Button {
+            button: ButtonCode::LEFT,
+            pressed: true,
+        },
+    )));
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Pending {
+            source: SourceKind::Evdev
+        })]
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(key(
+            A,
+            KeyAction::Release
+        )))),
+        []
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(
+            CapturedEvent::Button {
+                button: ButtonCode::LEFT,
+                pressed: false,
+            }
+        ))),
+        [Effect::Grab]
+    );
+}
+
+#[test]
+fn a_grab_that_finds_a_key_held_stays_pending_and_retries_on_the_next_release() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Start);
+
+    assert_eq!(harness.step(Input::Grabbed(Ok(Grab::Held))), []);
+    assert_eq!(harness.controller.state(), CaptureState::Pending);
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(key(
+            A,
+            KeyAction::Release
+        )))),
+        [Effect::Grab]
+    );
+}
+
+#[test]
+fn a_failed_grab_ends_with_its_message() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Start);
+
+    assert_eq!(
+        harness.step(Input::Grabbed(Err(SourceError::new("no device")))),
+        [changed(CaptureChange::Ended {
+            source: SourceKind::Evdev,
+            reason: EndReason::Failed,
+            detail: Some("no device".to_owned()),
+        })]
+    );
+}
+
+#[test]
+fn an_observed_toggle_tap_starts_and_a_captured_one_ends() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Source(SourceReport::Observed(toggle(
+        KeyAction::Press,
+    ))));
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(toggle(
+            KeyAction::Release
+        )))),
+        [
+            changed(CaptureChange::Pending {
+                source: SourceKind::Evdev
+            }),
+            Effect::Grab,
+        ]
+    );
+    harness.step(Input::Grabbed(Ok(Grab::Grabbed)));
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(toggle(
+            KeyAction::Press
+        )))),
+        [delivered(toggle(KeyAction::Press))]
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(toggle(
+            KeyAction::Release
+        )))),
+        [
+            delivered(toggle(KeyAction::Release)),
+            Effect::Release,
+            Effect::Inhibit(false),
+            ended(EndReason::Toggle),
+        ]
+    );
+}
+
+#[test]
+fn a_toggle_tap_while_pending_cancels_the_start() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Source(SourceReport::Observed(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Start);
+    harness.step(Input::Source(SourceReport::Observed(key(
+        A,
+        KeyAction::Release,
+    ))));
+    harness.step(Input::Grabbed(Ok(Grab::Held)));
+    harness.step(Input::Source(SourceReport::Observed(toggle(
+        KeyAction::Press,
+    ))));
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(toggle(
+            KeyAction::Release
+        )))),
+        [ended(EndReason::Toggle)]
+    );
+}
+
+#[test]
+fn a_release_delivers_the_releases_of_every_held_key_and_button() {
+    let mut harness = Harness::started(EVDEV);
+    harness.step(Input::Source(SourceReport::Captured(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Source(SourceReport::Captured(
+        CapturedEvent::Button {
+            button: ButtonCode::RIGHT,
+            pressed: true,
+        },
+    )));
+
+    assert_eq!(
+        harness.step(Input::Stop),
+        [
+            Effect::Release,
+            delivered(key(A, KeyAction::Release)),
+            delivered(CapturedEvent::Button {
+                button: ButtonCode::RIGHT,
+                pressed: false,
+            }),
+            Effect::Inhibit(false),
+            ended(EndReason::Request),
+        ]
+    );
+}
+
+#[test]
+fn a_key_still_held_after_a_release_delays_the_next_start() {
+    let mut harness = Harness::started(EVDEV);
+    harness.step(Input::Source(SourceReport::Captured(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Stop);
+
+    assert_eq!(
+        harness.step(Input::Start),
+        [changed(CaptureChange::Pending {
+            source: SourceKind::Evdev
+        })]
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(key(
+            A,
+            KeyAction::Release
+        )))),
+        [Effect::Grab]
+    );
+}
+
+#[test]
+fn a_captured_release_without_a_delivered_press_goes_no_further() {
+    let mut harness = Harness::started(EVDEV);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(key(
+            A,
+            KeyAction::Release
+        )))),
+        []
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(key(
+            A,
+            KeyAction::Repeat
+        )))),
+        []
+    );
+}
+
+#[test]
+fn captured_input_after_a_release_is_not_delivered() {
+    let mut harness = Harness::started(EVDEV);
+    harness.step(Input::Stop);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Captured(
+            CapturedEvent::Motion { dx: 3.0, dy: 0.0 }
+        ))),
+        []
+    );
+}
+
+#[test]
+fn a_stalled_frame_releases_capture_after_the_timeout() {
+    let mut harness = Harness::started(EVDEV);
+
+    harness.advance(STALL_TIMEOUT - Duration::from_millis(1));
+    assert_eq!(harness.step(Input::Tick), []);
+
+    harness.advance(Duration::from_millis(1));
+    assert_eq!(
+        harness.step(Input::Tick),
+        [
+            Effect::Release,
+            Effect::Inhibit(false),
+            ended(EndReason::Stall),
+        ]
+    );
+}
+
+#[test]
+fn frames_keep_the_watchdog_from_releasing() {
+    let mut harness = Harness::started(EVDEV);
+    for _ in 0..10 {
+        harness.advance(STALL_TIMEOUT / 2);
+        harness.step(Input::Frame(Presence::Visible));
+        assert_eq!(harness.step(Input::Tick), []);
+    }
+    assert_eq!(harness.controller.state(), CaptureState::Active);
+}
+
+#[test]
+fn a_stall_also_cancels_a_pending_start() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Source(SourceReport::Observed(key(
+        A,
+        KeyAction::Press,
+    ))));
+    harness.step(Input::Start);
+    harness.advance(STALL_TIMEOUT);
+
+    assert_eq!(harness.step(Input::Tick), [ended(EndReason::Stall)]);
+}
+
+#[test]
+fn an_xr_session_that_stops_being_visible_releases_capture() {
+    let mut harness = Harness::started(EVDEV);
+
+    assert_eq!(
+        harness.step(Input::Frame(Presence::Hidden)),
+        [
+            Effect::Release,
+            Effect::Inhibit(false),
+            ended(EndReason::Hidden),
+        ]
+    );
+}
+
+#[test]
+fn an_xr_session_that_ends_releases_capture() {
+    let mut harness = Harness::started(EVDEV);
+
+    assert_eq!(
+        harness.step(Input::Frame(Presence::Simulator)).last(),
+        Some(&ended(EndReason::Hidden))
+    );
+}
+
+#[test]
+fn a_visible_session_keeps_capture() {
+    let mut harness = Harness::started(EVDEV);
+
+    assert_eq!(harness.step(Input::Frame(Presence::Visible)), []);
+    assert_eq!(harness.controller.state(), CaptureState::Active);
+}
+
+#[test]
+fn a_simulator_frame_keeps_capture_that_started_in_the_simulator() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Simulator);
+    harness.step(Input::Start);
+    harness.step(Input::Grabbed(Ok(Grab::Grabbed)));
+
+    assert_eq!(harness.step(Input::Frame(Presence::Simulator)), []);
+    assert_eq!(harness.controller.state(), CaptureState::Active);
+}
+
+#[test]
+fn host_lock_session_switch_and_sleep_each_release_with_their_reason() {
+    for (report, reason) in [
+        (HostReport::Locked, EndReason::Locked),
+        (HostReport::SessionInactive, EndReason::Inactive),
+        (HostReport::Sleeping, EndReason::Sleep),
+    ] {
+        let mut harness = Harness::started(EVDEV);
+        assert_eq!(
+            harness.step(Input::Host(report)),
+            [Effect::Release, Effect::Inhibit(false), ended(reason)],
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_host_report_while_inactive_does_nothing() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+
+    assert_eq!(harness.step(Input::Host(HostReport::Locked)), []);
+}
+
+#[test]
+fn a_full_delivery_queue_releases_as_a_stall() {
+    let mut harness = Harness::started(EVDEV);
+
+    assert_eq!(
+        harness.step(Input::Overflow).last(),
+        Some(&ended(EndReason::Stall))
+    );
+}
+
+#[test]
+fn the_portal_starts_at_its_barrier_and_ends_on_deactivation() {
+    let mut harness = Harness::presenting(Some(PORTAL), Presence::Visible);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Activated)),
+        [
+            Effect::Inhibit(true),
+            changed(CaptureChange::Started {
+                source: SourceKind::Portal
+            }),
+        ]
+    );
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Ended {
+            reason: EndReason::Deactivated,
+            detail: None,
+        })),
+        [
+            Effect::Release,
+            Effect::Inhibit(false),
+            changed(CaptureChange::Ended {
+                source: SourceKind::Portal,
+                reason: EndReason::Deactivated,
+                detail: None,
+            }),
+        ]
+    );
+}
+
+#[test]
+fn the_portal_toggle_ends_capture() {
+    let mut harness = Harness::presenting(Some(PORTAL), Presence::Visible);
+    harness.step(Input::Source(SourceReport::Activated));
+    harness.step(Input::Source(SourceReport::Captured(toggle(
+        KeyAction::Press,
+    ))));
+
+    let effects = harness.step(Input::Source(SourceReport::Captured(toggle(
+        KeyAction::Release,
+    ))));
+    assert!(effects.contains(&Effect::Release), "{effects:?}");
+    assert_eq!(
+        effects.last(),
+        Some(&changed(CaptureChange::Ended {
+            source: SourceKind::Portal,
+            reason: EndReason::Toggle,
+            detail: None,
+        }))
+    );
+}
+
+#[test]
+fn a_portal_activation_while_hidden_is_released_and_refused() {
+    let mut harness = Harness::presenting(Some(PORTAL), Presence::Hidden);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Activated)),
+        [
+            Effect::Release,
+            changed(CaptureChange::Refused {
+                reason: Refusal::Hidden
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_source_ending_while_inactive_is_ignored() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Ended {
+            reason: EndReason::HookRemoved,
+            detail: None,
+        })),
+        []
+    );
+}
+
+#[test]
+fn without_a_toggle_taps_do_nothing() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::SetToggle(None));
+    harness.step(Input::Source(SourceReport::Observed(toggle(
+        KeyAction::Press,
+    ))));
+
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Observed(toggle(
+            KeyAction::Release
+        )))),
+        []
+    );
+}
+
+#[test]
+fn a_stop_after_a_grab_was_requested_releases_the_late_grab() {
+    let mut harness = Harness::presenting(Some(EVDEV), Presence::Visible);
+    harness.step(Input::Start);
+    harness.step(Input::Stop);
+
+    assert_eq!(
+        harness.step(Input::Grabbed(Ok(Grab::Grabbed))),
+        [Effect::Release]
+    );
+}

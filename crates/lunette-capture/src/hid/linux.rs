@@ -16,6 +16,13 @@ pub trait HidProvider {
     /// Moves the cursor to a position on the host desktop.
     fn mouse_move(&mut self, position: DesktopPoint);
 
+    /// Moves the cursor by relative motion, which an application that locks
+    /// the host pointer reads. Accumulates until [`Self::commit`].
+    fn move_by(&mut self, delta: RelativeMotion);
+
+    /// Whether [`Self::move_by`] reaches the host.
+    fn relative_support(&self) -> RelativeSupport;
+
     fn send_button(&mut self, button: PointerButton, down: bool);
 
     fn wheel(&mut self, delta: WheelDelta);
@@ -136,6 +143,18 @@ impl HostInput {
     pub fn set_desktop(&mut self, layout: &DesktopLayout) {
         self.provider.set_desktop_origin(layout.origin());
         self.provider.set_desktop_extent(layout.extent());
+    }
+
+    /// Whether relative motion reaches the host. When the chain fell through
+    /// to the dummy, the reason names why each provider did not open.
+    #[must_use]
+    pub fn relative_support(&self) -> RelativeSupport {
+        match (self.kind, self.unreachable()) {
+            (ProviderKind::Dummy, Some(unreachable)) => RelativeSupport::Unavailable(format!(
+                "neither a relative uinput device nor a Wayland virtual pointer is available: {unreachable}"
+            )),
+            _ => self.provider.relative_support(),
+        }
     }
 
     /// The provider, for the calls that only accumulate.
@@ -556,6 +575,46 @@ mod tests {
             input.unreachable().is_none(),
             "a provider lost mid-session is logged, not reported as never reached",
         );
+    }
+
+    #[test]
+    fn relative_motion_reaches_the_provider_at_commit() {
+        let recording = Recording::new();
+        let mut input = host(Box::new(recording.provider()), ProviderKind::WlVirtual);
+
+        input
+            .provider()
+            .move_by(RelativeMotion { dx: 2.0, dy: -3.0 });
+        input.commit();
+
+        assert_eq!(input.relative_support(), RelativeSupport::Available);
+        assert_eq!(
+            recording.events(),
+            vec![
+                HidEvent::MoveBy(RelativeMotion { dx: 2.0, dy: -3.0 }),
+                HidEvent::Commit,
+            ],
+        );
+    }
+
+    #[test]
+    fn a_host_with_neither_relative_path_reports_relative_injection_unavailable() {
+        let recording = Recording::new();
+        let input = open_without_uinput(&configured(None), &recording);
+
+        let reason = match input.relative_support() {
+            RelativeSupport::Unavailable(reason) => reason,
+            RelativeSupport::Available => String::new(),
+        };
+        assert!(
+            reason.contains("neither a relative uinput device nor a Wayland virtual pointer"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("uinput: could not open /dev/uinput"),
+            "{reason}"
+        );
+        assert!(reason.contains("wl_virtual:"), "{reason}");
     }
 
     #[test]

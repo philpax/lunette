@@ -5,6 +5,7 @@
 //! [The Lua API](../../../docs/development/native/lua-api.md#errors) states the error boundaries.
 
 mod audio;
+pub(crate) mod capture;
 mod capture_window;
 mod claim;
 pub mod declarations;
@@ -64,13 +65,18 @@ pub use crate::lua::{
 use crate::{
     audio::AudioRegistry,
     callback_error::{self, TracedError},
+    capture::{CaptureControl, CaptureSession},
     events::{
-        ERROR, EventName, EventQueue, EventSink, LuaEvent, install_dispatchers,
+        CAPTURED_INPUT, ERROR, EventName, EventQueue, EventSink, LuaEvent, install_dispatchers,
         subscription_functions,
     },
     host::HostSinks,
     lua::{
         audio::{AudioCapture, AudioSource, open_audio},
+        capture::{
+            InputCaptureStatus, NativeBinding, RelativeMotionSupport, input_capture_status,
+            native_bindings, relative_motion_support,
+        },
         claim::{ClaimLayer, claim_layer},
         declarations::{FunctionSpec, NullTexture, Options, Record, Type, module, record},
         keys::{KeyCodes, ModifierName, locking_modifier_names, modifier_names},
@@ -164,6 +170,9 @@ pub struct Session<T> {
     host: Rc<dyn HostSinks>,
     /// Audio reader ownership and frame publications, independent of graphics.
     audio: Rc<dyn AudioRegistry>,
+    /// Host input capture as the main state sees it. It outlives Lua states,
+    /// so a reload keeps capture.
+    capture: CaptureSession,
     /// Each seat's published layout, compiled on this thread; [`crate::keymaps`] states why.
     #[cfg(target_os = "linux")]
     keymaps: RefCell<KeymapCache>,
@@ -191,6 +200,7 @@ impl<T> Session<T> {
         mirrors: Rc<dyn MirrorRegistry>,
         host: Rc<dyn HostSinks>,
         audio: Rc<dyn AudioRegistry>,
+        capture: Rc<dyn CaptureControl>,
     ) -> Rc<Self> {
         let empty = Arc::new(Snapshot::default());
         Rc::new(Self {
@@ -215,6 +225,7 @@ impl<T> Session<T> {
             mirrors,
             host,
             audio,
+            capture: CaptureSession::new(capture),
             #[cfg(target_os = "linux")]
             keymaps: RefCell::new(KeymapCache::default()),
             seat_names: RefCell::new(seat::SeatNames::default()),
@@ -260,6 +271,10 @@ impl<T> Session<T> {
     }
 
     #[must_use]
+    pub fn capture(&self) -> &CaptureSession {
+        &self.capture
+    }
+
     pub fn audio(&self) -> &dyn AudioRegistry {
         self.audio.as_ref()
     }
@@ -280,6 +295,7 @@ impl<T> Session<T> {
     /// each event.
     pub fn begin(&self, snapshot: Arc<Snapshot>) {
         self.events.borrow_mut().clear();
+        self.capture.clear_inputs();
 
         #[cfg(target_os = "linux")]
         {
@@ -305,6 +321,68 @@ impl<T> Session<T> {
             .map(|window| window.window)
             .collect();
         self.properties.borrow_mut().retain(&live);
+    }
+
+    /// Reports the frame to host input capture and queues what it delivered,
+    /// each callback after the ones before it. Answers whether capture ended,
+    /// after releasing what host injection holds.
+    ///
+    /// Call after [`Session::begin`], as for [`Session::push_event`]. A frame
+    /// with no presence has no user to capture input for and opens nothing.
+    pub fn pump_capture(&self, presence: Option<lunette_capture::input_capture::Presence>) -> bool {
+        let mut ended = false;
+        for delivery in self.capture.pump(presence) {
+            match delivery {
+                lunette_capture::input_capture::Delivery::Input(event) => {
+                    let queued = self
+                        .capture
+                        .queue_input(event, &|key, modifiers| self.capture_text(key, modifiers));
+                    for _ in 0..queued {
+                        self.sink.push(CAPTURED_INPUT);
+                    }
+                }
+                lunette_capture::input_capture::Delivery::Changed(change) => {
+                    ended |= self.capture.apply(&change);
+                    self.push_event(LuaEvent::InputCaptureChanged(change));
+                }
+            }
+        }
+        if ended {
+            self.host.release_held();
+        }
+        ended
+    }
+
+    /// What a captured key types under the default seat's keymap.
+    #[cfg(target_os = "linux")]
+    fn capture_text(
+        &self,
+        key: lunette_capture::input_capture::KeyCode,
+        modifiers: &lunette_compositor::protocol::ModifierState,
+    ) -> Option<String> {
+        let snapshot = self.snapshot();
+        let seat = snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.seat == DEFAULT_SEAT)?;
+        let keymap = self.with_keymaps(|cache| cache.compiled(DEFAULT_SEAT, &seat.keymap))?;
+        keymap.character(
+            lunette_compositor::protocol::Keycode::from_evdev(u32::from(key.get())),
+            modifiers,
+        )
+    }
+
+    /// What a captured key types under the foreground window's layout.
+    #[cfg(windows)]
+    fn capture_text(
+        &self,
+        key: lunette_capture::input_capture::KeyCode,
+        modifiers: &lunette_compositor::protocol::ModifierState,
+    ) -> Option<String> {
+        lunette_capture::windows::character(
+            lunette_compositor::protocol::Keycode::from_evdev(u32::from(key.get())),
+            modifiers,
+        )
     }
 
     /// Queues an event for `boot.lua`'s poll loop to dispatch this frame.
@@ -571,6 +649,7 @@ fn module<T: LuaTexture>(lua: &Lua, session: &Rc<Session<T>>) -> mlua::Result<Ta
     // Here and not in `install`, because `boot.lua` creates `lovr.handlers` after
     // `package.preload` is populated.
     install_dispatchers(lua, session)?;
+    capture::install(lua, session)?;
     install_plugin(lua, &module)?;
 
     Ok(module)
@@ -687,6 +766,27 @@ module! {
         callback_error::report_traced(lua, &session.listeners(ERROR), &report);
         Ok(())
     }
+
+    /// Host input capture's state, its source, and why each source that could not open is unavailable. The state is the one the last delivered `lunette.onInputCaptureChanged` event reported.
+    fn inputCapture(_lua, session) -> InputCaptureStatus { Ok(input_capture_status(session)) }
+
+    /// Asks host input capture to start. A start takes effect once no key or button is held, and the native layer refuses it while the XR session is not visible, while no source is available, and with the portal source, which only the host pointer crossing its barrier starts. `lunette.onInputCaptureChanged` reports the outcome.
+    fn startInputCapture(_lua, session) -> () {
+        session.capture().request_start();
+        Ok(())
+    }
+
+    /// Asks host input capture to end. `lunette.onInputCaptureChanged` reports the outcome.
+    fn stopInputCapture(_lua, session) -> () {
+        session.capture().request_stop();
+        Ok(())
+    }
+
+    /// The native bindings, the capture toggle that `conf.luau` sets and the safe mode bindings, for binding inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`. A plugin can neither rebind nor consume them, and their inputs stay reserved while disabled. The table is fresh on each call.
+    fn nativeBindings(_lua, session) -> Vec<NativeBinding> { Ok(native_bindings(session)) }
+
+    /// Whether host injection takes the raw relative motion `sink:moveRelative` sends for mirror passthrough, and why not when it does not.
+    fn relativeMotion(_lua, session) -> RelativeMotionSupport { Ok(relative_motion_support(session)) }
 
     /// Every modifier name a seat accepts, in the order a keymap numbers them. `sink:setModifiers` takes these names.
     fn modifierNames(_lua, _session) -> Vec<ModifierName> { Ok(modifier_names()) }

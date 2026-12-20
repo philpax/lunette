@@ -11,7 +11,7 @@ use ::windows::{
                 GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
                 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
                 MAPVK_VSC_TO_VK_EX, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
                 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
                 MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyExW, SendInput, ToUnicodeEx, VK_CAPITAL,
                 VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT,
@@ -29,7 +29,10 @@ use lunette_compositor::protocol::{KeyModifier, Keycode, ModifierState, ScrollAx
 use tracing::debug;
 
 use crate::{
-    hid::PanelPoint,
+    hid::{
+        PanelPoint,
+        scancode::{self, Set1},
+    },
     windows::desktop::{DpiContext, MonitorId, WindowId, window_bounds},
 };
 
@@ -217,6 +220,37 @@ fn deliver_pointer(
     Ok(true)
 }
 
+/// Moves the host pointer by a relative distance, as mirror passthrough does.
+///
+/// The move carries no absolute flag, so Windows treats it as a physical
+/// mouse's motion: it applies the user's pointer speed and acceleration to
+/// the cursor, and an application that reads Raw Input receives the distance
+/// unchanged. `MOUSEEVENTF_MOVE_NOCOALESCE` is left off, as for a physical
+/// mouse: coalescing merges queued `WM_MOUSEMOVE` messages into the newest
+/// position without losing distance, and Raw Input readers receive every move
+/// either way.
+///
+/// # Errors
+///
+/// Returns an error if Windows refuses the input, such as when a window of an
+/// elevated application is in the foreground.
+pub fn relative_motion(dx: i32, dy: i32) -> Result<()> {
+    if dx == 0 && dy == 0 {
+        return Ok(());
+    }
+    send(&[INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..MOUSEINPUT::default()
+            },
+        },
+    }])
+}
+
 /// Releases a button whose press Lunette sent. Release even after occlusion or focus loss.
 ///
 /// # Errors
@@ -259,29 +293,15 @@ pub struct ScanCode {
 
 impl ScanCode {
     pub fn from_evdev(key: Keycode) -> Option<Self> {
-        let (code, extended) = match key.evdev() {
-            // The original PC keyboard block uses the same positions in both numbering schemes.
-            raw @ (1..=83 | 86..=88) => (raw as u16, false),
-            96 => (0x1c, true),  // Keypad Enter.
-            97 => (0x1d, true),  // Right Control.
-            98 => (0x35, true),  // Keypad Divide.
-            100 => (0x38, true), // Right Alt.
-            102 => (0x47, true), // Home.
-            103 => (0x48, true), // Up.
-            104 => (0x49, true), // Page Up.
-            105 => (0x4b, true), // Left.
-            106 => (0x4d, true), // Right.
-            107 => (0x4f, true), // End.
-            108 => (0x50, true), // Down.
-            109 => (0x51, true), // Page Down.
-            110 => (0x52, true), // Insert.
-            111 => (0x53, true), // Delete.
-            125 => (0x5b, true), // Left Windows.
-            126 => (0x5c, true), // Right Windows.
-            127 => (0x5d, true), // Menu.
-            _ => return None,
-        };
+        let Set1 { code, extended } = scancode::from_evdev(key.evdev())?;
         Some(Self { code, extended })
+    }
+
+    /// The scan code GLFW reports for the key: the Set 1 code, with 0x100 for
+    /// an extended key.
+    #[must_use]
+    pub fn glfw_scancode(self) -> u32 {
+        u32::from(self.code) | if self.extended { 0x100 } else { 0 }
     }
 
     /// Presses the key while the requested window has Windows foreground focus.

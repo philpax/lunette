@@ -16,8 +16,9 @@ export type Hooks = {
 type Dispatcher = {
   update: (number) -> (),
   draw: (Pass) -> { Pass }?,
-  key: (KeyCode, number, boolean, translation.LovrModifiers?) -> (),
-  text: (string, number) -> (),
+  key: (KeyCode, number, boolean, translation.LovrModifiers?, contract.InputSource) -> (),
+  release: (KeyCode, contract.InputSource) -> (),
+  text: (string, number, translation.LovrModifiers?, contract.InputSource) -> (),
   mouse: (contract.HostMouseEvent) -> (),
   -- Answers whether any handler took the simulation.
   simulate: (number) -> boolean,
@@ -49,6 +50,11 @@ end
 type Spec = {
   read phases: { read ranks: { [string]: number }, read names: string, read default: string? }?,
 }
+
+-- LÖVR's desktop window passes no source; host input capture passes 'capture' after LÖVR's own arguments.
+local function sourceOf(source: string?): contract.InputSource
+  return if source == 'capture' then 'capture' else 'window'
+end
 
 local INPUT_RANKS = ranks(contract.INPUT_PHASES)
 local UNPHASED: Spec = {}
@@ -136,6 +142,20 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local recenters: { Entry<() -> ()> } = {}
   -- Key events that a binding handler consumed and that can still be forwarded to delivery once.
   local withheld: { [contract.HostKeyEvent]: boolean } = setmetatable({}, { __mode = 'k' }) :: any
+  -- The keys host input capture shows held. `lovr.system.isKeyDown` reports only the desktop window's keys, so the
+  -- modifiers of captured events come from here.
+  local captured: { [KeyCode]: boolean } = {}
+  local function isCapturedDown(...: KeyCode): boolean
+    for index = 1, select('#', ...) do
+      if captured[select(index, ...)] then
+        return true
+      end
+    end
+    return false
+  end
+  local function isDown(source: contract.InputSource): (...KeyCode) -> boolean
+    return if source == 'capture' then isCapturedDown else lovr.system.isKeyDown
+  end
 
   local function register<T>(
     list: { Entry<T> },
@@ -222,7 +242,17 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     draw = function(pass: Pass): { Pass }?
       return drawPasses.dispatch(context, draws, pass)
     end,
-    key = function(key: KeyCode, scancode: number, isRepeat: boolean, host: translation.LovrModifiers?): ()
+    key = function(
+      key: KeyCode,
+      scancode: number,
+      isRepeat: boolean,
+      host: translation.LovrModifiers?,
+      source: contract.InputSource
+    ): ()
+      if source == 'capture' then
+        captured[key] = true
+      end
+      local down = isDown(source)
       local snapshot = if host ~= nil then translation.snapshot(host) else nil
       local batch = currentBatch or openBatch()
       local event: contract.HostKeyEvent = table.freeze {
@@ -232,11 +262,10 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         isRepeat = isRepeat,
         code = translation.FROM_LOVR[key],
         modifiers = table.freeze(
-          if snapshot ~= nil
-            then translation.fromHost(snapshot, lovr.system.isKeyDown)
-            else translation.held(lovr.system.isKeyDown)
+          if snapshot ~= nil then translation.fromHost(snapshot, down) else translation.held(down)
         ),
         physicalModifiers = snapshot,
+        source = source,
       }
       local consumedRank = dispatch(
         'lovr.keypressed',
@@ -254,13 +283,22 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         end
       end
     end,
-    text = function(text: string, code: number): ()
+    release = function(key: KeyCode, source: contract.InputSource): ()
+      if source == 'capture' then
+        captured[key] = nil
+      end
+    end,
+    text = function(text: string, code: number, host: translation.LovrModifiers?, source: contract.InputSource): ()
+      local down = isDown(source)
       local batch = currentBatch or openBatch()
       local event: contract.HostTextEvent = table.freeze {
         batch = batch.id,
         text = text,
         code = code,
-        modifiers = table.freeze(translation.held(lovr.system.isKeyDown)),
+        modifiers = table.freeze(
+          if host ~= nil then translation.fromHost(translation.snapshot(host), down) else translation.held(down)
+        ),
+        source = source,
       }
       dispatch('lovr.textinput', texts, function(run: (contract.HostTextEvent) -> boolean?): boolean?
         return run(event)
@@ -345,6 +383,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         code = event.code,
         modifiers = event.modifiers,
         physicalModifiers = event.physicalModifiers,
+        source = event.source,
       }
       local consumedRank = dispatch(
         'frame.forwardKey',
@@ -481,45 +520,58 @@ function frame.install(hooks: Hooks): ()
     return false, if current then current.draw(pass) else nil
   end
 
-  function lovr.keypressed(key: KeyCode, scancode: number, isrepeat: boolean, modifiers: translation.LovrModifiers?)
+  function lovr.keypressed(
+    key: KeyCode,
+    scancode: number,
+    isrepeat: boolean,
+    modifiers: translation.LovrModifiers?,
+    source: string?
+  )
     local current = bound
     if current then
-      current.key(key, scancode, isrepeat, modifiers)
+      current.key(key, scancode, isrepeat, modifiers, sourceOf(source))
     end
   end
 
-  function lovr.textinput(text: string, code: number)
+  function lovr.keyreleased(key: KeyCode, _scancode: number, _modifiers: translation.LovrModifiers?, source: string?)
     local current = bound
     if current then
-      current.text(text, code)
+      current.release(key, sourceOf(source))
     end
   end
 
-  function lovr.mousemoved(x: number, y: number, dx: number, dy: number)
+  function lovr.textinput(text: string, code: number, modifiers: translation.LovrModifiers?, source: string?)
     local current = bound
     if current then
-      current.mouse { kind = 'move', x = x, y = y, dx = dx, dy = dy }
+      current.text(text, code, modifiers, sourceOf(source))
     end
   end
 
-  function lovr.mousepressed(x: number, y: number, button: number)
+  function lovr.mousemoved(x: number, y: number, dx: number, dy: number, source: string?)
     local current = bound
     if current then
-      current.mouse { kind = 'press', x = x, y = y, button = button }
+      current.mouse { kind = 'move', x = x, y = y, dx = dx, dy = dy, source = sourceOf(source) }
     end
   end
 
-  function lovr.mousereleased(x: number, y: number, button: number)
+  function lovr.mousepressed(x: number, y: number, button: number, source: string?)
     local current = bound
     if current then
-      current.mouse { kind = 'release', x = x, y = y, button = button }
+      current.mouse { kind = 'press', x = x, y = y, button = button, source = sourceOf(source) }
     end
   end
 
-  function lovr.wheelmoved(dx: number, dy: number)
+  function lovr.mousereleased(x: number, y: number, button: number, source: string?)
     local current = bound
     if current then
-      current.mouse { kind = 'wheel', dx = dx, dy = dy }
+      current.mouse { kind = 'release', x = x, y = y, button = button, source = sourceOf(source) }
+    end
+  end
+
+  function lovr.wheelmoved(dx: number, dy: number, source: string?)
+    local current = bound
+    if current then
+      current.mouse { kind = 'wheel', dx = dx, dy = dy, source = sourceOf(source) }
     end
   end
 

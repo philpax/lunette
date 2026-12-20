@@ -1,0 +1,469 @@
+//! The portal session's flow: the steps that arm the barrier, the signals that
+//! activate and end capture, and the gate that holds captured input until the
+//! worker knows capture is active.
+//!
+//! The compositor sends the first captured events over EIS directly, while the
+//! `Activated` signal travels through the portal frontend, so the events
+//! usually arrive first. The session holds what a device sends while it
+//! emulates, and reports it after `Activated`, so the worker sees the
+//! activation before its input. What a device sent after a release and before
+//! it stopped emulating is discarded when it stops.
+
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+use tracing::{debug, info, warn};
+
+use crate::input_capture::{
+    event::CapturedEvent,
+    linux::portal::{
+        bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
+        error::{PortalUnavailable, UnavailableKind},
+        input::{EiInput, EiStream, translate},
+        zones::{Placement, place},
+    },
+    source::{Reporter, SourceReport},
+    state::EndReason,
+};
+
+/// The capabilities the source asks for. Without the keyboard, the native
+/// toggle, which is the emergency release, could not be captured.
+const CAPABILITIES: Capabilities = Capabilities::KEYBOARD.union(Capabilities::POINTER);
+
+/// The bound on each portal response while the source opens. `CreateSession`
+/// usually shows a permission dialog, and the user may take a while to answer.
+pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The bound on each portal response once the source is open. Re-arming the
+/// barrier shows no dialog, and the thread reads no captured input meanwhile.
+pub(crate) const RUNTIME_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How many events the session holds before `Activated` arrives. A thousand
+/// motion events at a 1000 Hz mouse is a second, far longer than the portal
+/// takes to relay the signal.
+const PENDING_CAPACITY: usize = 1024;
+
+/// Where the session sends its reports.
+pub(crate) trait Report {
+    /// Answers false once the worker has stopped.
+    fn report(&mut self, report: SourceReport) -> bool;
+}
+
+impl Report for Reporter {
+    fn report(&mut self, report: SourceReport) -> bool {
+        self.source(report)
+    }
+}
+
+/// Whether the portal thread keeps running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Flow {
+    Continue,
+    Stop,
+}
+
+/// What the worker thread asks of the portal thread.
+#[derive(Debug, Default)]
+pub(crate) struct Control {
+    release: AtomicBool,
+    stop: AtomicBool,
+}
+
+impl Control {
+    pub(crate) fn request_release(&self) {
+        self.release.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn request_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn take_release(&self) -> bool {
+        self.release.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Capture {
+    Idle,
+    Active { activation_id: Option<u32> },
+}
+
+/// An open portal session. Dropping it disables and closes the session.
+pub(crate) struct Session<B: PortalBus> {
+    bus: B,
+    handle: SessionHandle,
+    zone_set: u32,
+    /// The armed barrier and its zone, or `None` while no barrier is armed.
+    placement: Option<Placement>,
+    capture: Capture,
+    /// The EI devices that are emulating.
+    emulating: BTreeSet<u64>,
+    /// Input that arrived before the worker was told about the activation.
+    pending: VecDeque<CapturedEvent>,
+    /// False once the portal closed the session.
+    open: bool,
+}
+
+impl<B: PortalBus> Session<B> {
+    /// Creates the session, arms the barrier, and connects to EIS, without
+    /// enabling capture yet.
+    pub(crate) fn establish(mut bus: B) -> Result<(Self, B::Eis), PortalUnavailable> {
+        let version = bus.version()?;
+        debug!(
+            version,
+            "input capture: the desktop portal implements InputCapture"
+        );
+        let created = bus.create_session(CAPABILITIES, OPEN_TIMEOUT)?;
+        let mut session = Self {
+            bus,
+            handle: created.session,
+            zone_set: 0,
+            placement: None,
+            capture: Capture::Idle,
+            emulating: BTreeSet::new(),
+            pending: VecDeque::new(),
+            open: true,
+        };
+        for (capability, name) in [
+            (Capabilities::POINTER, "pointer"),
+            (Capabilities::KEYBOARD, "keyboard"),
+        ] {
+            if !created.capabilities.contains(capability) {
+                return Err(PortalUnavailable::new(UnavailableKind::Capability(name)));
+            }
+        }
+        let zones = session.bus.get_zones(&session.handle, OPEN_TIMEOUT)?;
+        let placement =
+            place(&zones.zones).ok_or(PortalUnavailable::new(UnavailableKind::NoZones))?;
+        let refused = session.bus.set_pointer_barriers(
+            &session.handle,
+            &[placement.barrier],
+            zones.zone_set,
+            OPEN_TIMEOUT,
+        )?;
+        if refused.contains(&placement.barrier.id) {
+            return Err(PortalUnavailable::new(UnavailableKind::BarrierRejected));
+        }
+        session.zone_set = zones.zone_set;
+        session.placement = Some(placement);
+        let eis = session.bus.connect_to_eis(&session.handle)?;
+        Ok((session, eis))
+    }
+
+    /// Enables capture, so the compositor activates it at the barrier.
+    pub(crate) fn enable(&mut self) -> Result<(), PortalUnavailable> {
+        self.bus.enable(&self.handle)?;
+        Ok(())
+    }
+
+    pub(crate) const fn bus(&self) -> &B {
+        &self.bus
+    }
+
+    pub(crate) const fn placement(&self) -> Option<Placement> {
+        self.placement
+    }
+
+    pub(crate) fn signal(&mut self, signal: PortalSignal, out: &mut impl Report) -> Flow {
+        if *signal.session() != self.handle {
+            return Flow::Continue;
+        }
+        match signal {
+            PortalSignal::Activated { activation_id, .. } => self.activated(activation_id, out),
+            PortalSignal::Deactivated { activation_id, .. } => self.deactivated(activation_id, out),
+            PortalSignal::Disabled { .. } => self.disabled(out),
+            PortalSignal::ZonesChanged { zone_set, .. } => self.zones_changed(zone_set, out),
+            PortalSignal::Closed { .. } => {
+                self.open = false;
+                warn!(
+                    "input capture: the desktop portal closed the session, so the portal source stops"
+                );
+                self.end(
+                    EndReason::Failed,
+                    Some("the desktop portal closed the input capture session".to_owned()),
+                    out,
+                );
+                Flow::Stop
+            }
+        }
+    }
+
+    pub(crate) fn ei(&mut self, input: EiInput, out: &mut impl Report) -> Flow {
+        match input {
+            EiInput::StartEmulating { device } => {
+                self.emulating.insert(device);
+            }
+            EiInput::StopEmulating { device } | EiInput::DeviceRemoved { device } => {
+                self.emulating.remove(&device);
+                if self.emulating.is_empty() && self.capture == Capture::Idle {
+                    self.pending.clear();
+                }
+            }
+            EiInput::Input(raw) => {
+                let Some(event) = translate(raw) else {
+                    return Flow::Continue;
+                };
+                match self.capture {
+                    Capture::Active { .. } => {
+                        if !out.report(SourceReport::Captured(event)) {
+                            return Flow::Stop;
+                        }
+                    }
+                    Capture::Idle if !self.emulating.is_empty() => {
+                        if self.pending.len() >= PENDING_CAPACITY {
+                            // Releases whose presses go with the rest reach the
+                            // worker alone, and it drops them.
+                            debug!("input capture: discarding input that preceded an activation");
+                            self.pending.clear();
+                        }
+                        self.pending.push_back(event);
+                    }
+                    Capture::Idle => {}
+                }
+            }
+            EiInput::Disconnected { detail } => {
+                warn!(
+                    detail,
+                    "input capture: the EIS connection ended, so the portal source stops"
+                );
+                self.end(
+                    EndReason::Failed,
+                    Some(format!("the compositor's EIS connection ended: {detail}")),
+                    out,
+                );
+                return Flow::Stop;
+            }
+        }
+        Flow::Continue
+    }
+
+    /// Releases the active capture, with the cursor at the centre of the zone
+    /// that carries the barrier. Does nothing while capture is idle.
+    pub(crate) fn release(&mut self) {
+        let Capture::Active { activation_id } = self.capture else {
+            return;
+        };
+        self.capture = Capture::Idle;
+        self.pending.clear();
+        let cursor = self.placement.map(|placement| placement.zone.centre());
+        if let Err(error) = self.bus.release(&self.handle, activation_id, cursor) {
+            warn!("input capture: {error}; the host compositor may keep the input");
+        }
+    }
+
+    /// Ends capture because the session bus failed.
+    pub(crate) fn lost(&mut self, error: &BusError, out: &mut impl Report) -> Flow {
+        warn!("input capture: {error}; the portal source stops");
+        self.end(EndReason::Failed, Some(error.to_string()), out);
+        Flow::Stop
+    }
+
+    fn activated(&mut self, activation_id: Option<u32>, out: &mut impl Report) -> Flow {
+        self.capture = Capture::Active { activation_id };
+        if !out.report(SourceReport::Activated) {
+            return Flow::Stop;
+        }
+        while let Some(event) = self.pending.pop_front() {
+            if !out.report(SourceReport::Captured(event)) {
+                return Flow::Stop;
+            }
+        }
+        Flow::Continue
+    }
+
+    fn deactivated(&mut self, activation_id: Option<u32>, out: &mut impl Report) -> Flow {
+        if let Capture::Active {
+            activation_id: Some(current),
+        } = self.capture
+            && let Some(ended) = activation_id
+            && ended != current
+        {
+            debug!(
+                ended,
+                current, "input capture: ignoring the end of an earlier activation"
+            );
+            return Flow::Continue;
+        }
+        self.end(EndReason::Deactivated, None, out)
+    }
+
+    fn disabled(&mut self, out: &mut impl Report) -> Flow {
+        info!(
+            "input capture: the host compositor disabled portal capture, so lunette enables it again"
+        );
+        let flow = self.end(EndReason::Deactivated, None, out);
+        if let Err(error) = self.bus.enable(&self.handle) {
+            warn!("input capture: {error}; the barrier stays inactive");
+        }
+        flow
+    }
+
+    fn zones_changed(&mut self, invalidated: Option<u32>, out: &mut impl Report) -> Flow {
+        if let Some(invalidated) = invalidated
+            && supersedes(self.zone_set, invalidated)
+        {
+            debug!(
+                invalidated,
+                current = self.zone_set,
+                "input capture: ignoring a change to an earlier zone set"
+            );
+            return Flow::Continue;
+        }
+        // Setting barriers suspends the session, so an active capture ends
+        // first and the host takes the input back.
+        let flow = if self.capture == Capture::Idle {
+            Flow::Continue
+        } else {
+            self.release();
+            self.report_ended(
+                EndReason::Deactivated,
+                Some("the host's screens changed".to_owned()),
+                out,
+            )
+        };
+        self.arm();
+        flow
+    }
+
+    /// Places the barrier on the current zones and enables capture again.
+    fn arm(&mut self) {
+        self.placement = None;
+        let zones = match self.bus.get_zones(&self.handle, RUNTIME_TIMEOUT) {
+            Ok(zones) => zones,
+            Err(error) => {
+                warn!("input capture: {error}; the barrier stays inactive");
+                return;
+            }
+        };
+        self.zone_set = zones.zone_set;
+        let placement = place(&zones.zones);
+        let barriers: Vec<_> = placement
+            .iter()
+            .map(|placement| placement.barrier)
+            .collect();
+        match self.bus.set_pointer_barriers(
+            &self.handle,
+            &barriers,
+            zones.zone_set,
+            RUNTIME_TIMEOUT,
+        ) {
+            Ok(refused) => match placement {
+                Some(placement) if !refused.contains(&placement.barrier.id) => {
+                    info!(
+                        x = placement.barrier.x1,
+                        top = placement.barrier.y1,
+                        bottom = placement.barrier.y2,
+                        "input capture: the portal barrier moved with the host's screens"
+                    );
+                    self.placement = Some(placement);
+                }
+                Some(_) => {
+                    warn!("input capture: the portal refused the barrier on the changed screens")
+                }
+                None => warn!("input capture: the host's screens offer no zone for the barrier"),
+            },
+            Err(error) => warn!("input capture: {error}; the barrier stays inactive"),
+        }
+        if let Err(error) = self.bus.enable(&self.handle) {
+            warn!("input capture: {error}; the barrier stays inactive");
+        }
+    }
+
+    /// Ends an active capture and reports why. Held input goes with it.
+    fn end(&mut self, reason: EndReason, detail: Option<String>, out: &mut impl Report) -> Flow {
+        self.pending.clear();
+        if self.capture == Capture::Idle {
+            return Flow::Continue;
+        }
+        self.capture = Capture::Idle;
+        self.report_ended(reason, detail, out)
+    }
+
+    fn report_ended(
+        &mut self,
+        reason: EndReason,
+        detail: Option<String>,
+        out: &mut impl Report,
+    ) -> Flow {
+        if out.report(SourceReport::Ended { reason, detail }) {
+            Flow::Continue
+        } else {
+            Flow::Stop
+        }
+    }
+}
+
+impl<B: PortalBus> Drop for Session<B> {
+    fn drop(&mut self) {
+        if !self.open {
+            return;
+        }
+        if let Err(error) = self.bus.disable(&self.handle) {
+            debug!("input capture: {error}");
+        }
+        if let Err(error) = self.bus.close(&self.handle) {
+            debug!("input capture: {error}");
+        }
+    }
+}
+
+/// Handles everything that is ready without blocking: a release the worker
+/// asked for, the portal's signals, and the captured input, until a pass finds
+/// nothing. Signals come before input in each pass, so an activation that
+/// arrived with its input is reported first.
+///
+/// The bus is dispatched last before returning, so no signal waits in its
+/// buffer while the caller waits for the descriptors.
+pub(crate) fn pump<B: PortalBus>(
+    session: &mut Session<B>,
+    ei: &mut impl EiStream,
+    control: &Control,
+    out: &mut impl Report,
+) -> Flow {
+    loop {
+        let mut progressed = false;
+        if control.take_release() {
+            session.release();
+            progressed = true;
+        }
+        if control.stopping() {
+            return Flow::Stop;
+        }
+        let signals = match session.bus.dispatch() {
+            Ok(signals) => signals,
+            Err(error) => return session.lost(&error, out),
+        };
+        for signal in signals {
+            progressed = true;
+            if session.signal(signal, out) == Flow::Stop {
+                return Flow::Stop;
+            }
+        }
+        for input in ei.read() {
+            progressed = true;
+            if session.ei(input, out) == Flow::Stop {
+                return Flow::Stop;
+            }
+        }
+        if !progressed {
+            return Flow::Continue;
+        }
+    }
+}
+
+/// Whether the zone set the session holds is newer than `other`, counting
+/// across the wrap of the portal's 32-bit serial.
+fn supersedes(current: u32, other: u32) -> bool {
+    current != other && current.wrapping_sub(other) < 1 << 31
+}
+
+#[cfg(test)]
+mod tests;
