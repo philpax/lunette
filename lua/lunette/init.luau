@@ -36,6 +36,16 @@ export type AudioState = { read kind: 'starting' } | { read kind: 'active', read
 -- later frames.
 export type AudioSnapshot = { read source: AudioSource, read state: AudioState, read frameGeneration: number, read blocks: { read [number]: AudioBlock } }
 
+-- The cursor a seat's pointer shows, as the client under it requested.
+-- `hidden`: the client hides it, or its cursor surface has no content.
+-- `default`: the compositor's own cursor, which a seat shows until a client
+-- sets a cursor and while its pointer is over no client. `image`: the client
+-- draws it. The image has its surface's `id`, its size in surface coordinates,
+-- the hotspot that sits at the pointer as an offset from its top-left corner,
+-- the part of the texture it shows, this frame's texture or `false` when the
+-- frame has none, and whether the fourth pixel component is padding.
+export type SeatCursor = { read kind: 'hidden' } | { read kind: 'default' } | { read kind: 'image', read id: number, read width: number, read height: number, read hotspotX: number, read hotspotY: number, read crop: Crop, read texture: Texture | false, read opaque: boolean }
+
 -- A reused coherent CPU frame record. Durations are seconds; heap values are
 -- net KiB. Missing phases are nil.
 export type FrameTiming = { read sequence: number?, read syncTime: number?, read sync: number?, read interval: number?, read update: number?, read draw: number?, read graphicsSubmit: number?, read headsetSubmit: number?, read present: number?, read gc: number?, read observer: number?, read heapSync: number?, read heapUpdate: number?, read heapDraw: number?, read heapGraphicsSubmit: number?, read heapHeadsetSubmit: number?, read heapPresent: number?, read heapGc: number?, read nativeInterval: number?, read nativeWork: number?, read skipped: number?, read refreshRate: number?, read gcBudgetUs: number?, read gcSteps: number?, read active: boolean?, read visible: boolean?, read focused: boolean?, read gpuTiming: boolean?, read gcCycleCompleted: boolean?, read gcOverrun: boolean?, read antialias: boolean?, read foveation: string?, read executionMode: string?, read supersample: string?, read betweenFrames: number? }
@@ -296,6 +306,11 @@ export type Monitor = {
   read logicalHeight: number,
   -- The current frame's UV transform, or nil before a frame is installed.
   read frameTransform: ('undefined' | 'normal' | 'rot90' | 'rot180' | 'rot270' | 'flipped' | 'flipped90' | 'flipped180' | 'flipped270')?,
+  -- How the mirror shows the host desktop's cursor: `embedded` when the
+  -- captured image carries it, and `absent` when capture leaves it out. No
+  -- capture source reports the host cursor's shape and position, so a consumer
+  -- that wants a cursor over an `absent` mirror draws its own.
+  read hostCursor: 'embedded' | 'absent',
   -- The host-domain sink for this monitor, present whether or not it is
   -- mirrored.
   read sink: Sink,
@@ -508,6 +523,10 @@ export type Seat = {
   -- The drag this seat's pointer carries, or nil. A client starts one from a
   -- press, and it lasts until the release or a cancellation.
   read drag: Drag?,
+  -- The cursor the client under this seat's pointer requests, as of this frame,
+  -- or nil when the seat is dead. An image's texture rotates with the client's
+  -- buffers, so read the cursor each frame.
+  read getCursor: (self: Seat) -> SeatCursor?,
   -- Withdraws this seat's `wl_seat` global or cancels its pending creation. The
   -- default seat cannot be removed. During a source reload the seat is held
   -- instead, and the replacement configuration keeps it by asking `newSeat` for

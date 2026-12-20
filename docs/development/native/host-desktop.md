@@ -10,6 +10,8 @@ The host output connection stays open and updates capture and pointer mapping to
 
 Portal streams match outputs by logical position, not enumeration order or backend-defined `mapping_id`. Direct frames report the output transform; portal frames report an undefined transform. Consumers apply the reported transform once and use logical geometry for proportions. [Rendering](rendering.md#texture-import-and-lifetime) specifies buffer lifetime.
 
+Direct capture draws the host cursor into each frame, and portal capture asks for the embedded cursor, so a mirror's image carries the host cursor. The monitor API reports whether a mirror's image carries it, so the [mouse pointer](../../../lua/lunette-plugins/input/mouse-pointer/README.md) draws its own cursor where it does not. No capture source reports the host cursor's shape and position, as [Known gaps](#known-gaps) records.
+
 ### Identity and lifecycle
 
 Monitor identity prefers make and model, then connector, then logical position. Wayland exposes no serial. Identical monitors can therefore fall back to connector or position, with a warning; identity is not guaranteed across every rearrangement.
@@ -115,6 +117,8 @@ The host data-control client implements the compositor's selection seam. It belo
 The pinned direct backend cannot cancel or join a dropped worker, pause does nothing, and asynchronous failure does not reach lunette. A stream can remain marked mirrored without frames and cannot fail over to the portal at runtime.
 
 PipeWire identifier reuse and delayed removal can stop a newly granted stream. Roster/node ordering can also mistake unplug for revocation; loss of the watch connection disables revocation detection for the run. Exposing the portal session's closure upstream would remove these limits.
+
+No capture source reports the host cursor's shape and position, so the mouse pointer cannot draw the host cursor's shape in place of the cursor in a mirror's image. `wlx-capture` cannot request the portal's metadata cursor mode: it asks for the embedded cursor first, or for none. It does not negotiate the PipeWire cursor metadata that the metadata mode delivers, and its frames carry at most the cursor's position, without its image or hotspot. `wlr-screencopy` can only overlay the cursor. Lifting each limit needs a change to `wlx-capture` upstream. `wlx-capture` also does not report which cursor mode the portal granted, so a portal backend without the embedded mode leaves the cursor out while the mirror reports it embedded. The Windows backend turns cursor capture off and reads no cursor metadata, so a Windows mirror carries no host cursor; the mouse pointer draws its own over it, and mirror passthrough on Windows shows no cursor.
 
 While the Lua frame is stalled, the watchdog returns the devices to the host at once, but the releases that host injection and lunette's clients need wait until the frame runs again, because the frame thread owns both.
 

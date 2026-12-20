@@ -9,7 +9,7 @@ use std::fmt;
 #[cfg(windows)]
 mod windows;
 use lunette_capture::{
-    mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
+    mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{LogicalGeometry, MonitorKey, PixelExtent},
 };
 #[cfg(windows)]
@@ -44,6 +44,8 @@ pub struct MonitorState {
     pub mirrored: bool,
     /// Whether the monitor has been requested but has no stream yet.
     pub pending: bool,
+    /// How the mirror shows the host cursor.
+    pub cursor: HostCursor,
 }
 
 /// The monitors, as Lua reaches them.
@@ -292,6 +294,7 @@ fn describe<P: ScreenCastPortal>(monitor: &Monitor, mirrors: &MirrorSet<P>) -> M
         pixels: monitor.pixels(),
         mirrored,
         pending: !mirrored && mirrors.is_wanted(&key),
+        cursor: mirrors.host_cursor(&key),
         key,
     }
 }

@@ -1,10 +1,11 @@
-//! Textured is a marker that stands for a Luau type no value carries.
+//! Textured is a marker that stands for a Luau type no value carries, and
+//! [`variant`] builds one member of a union that its `kind` discriminates.
 //!
 //! Everything else comes from [`lunette_luau`]: the leaves, the containers, and
 //! the tuples are stated once there, and a handle's name comes from the
 //! [`Typed`] impl that its `handle!` block generates.
 
-use lunette_luau::{Type, Typed};
+use lunette_luau::{Parameter, Type, Typed};
 
 use crate::lua::declarations::{AliasSpec, Aliased};
 
@@ -47,4 +48,20 @@ impl Aliased for Textured {
             )
         },
     };
+}
+
+/// One member of a union discriminated by its `kind`: a record of the `kind`
+/// literal and the member's own fields.
+pub(crate) fn variant(
+    kind: &'static str,
+    fields: impl IntoIterator<Item = (&'static str, Type)>,
+) -> Type {
+    Type::Record(
+        std::iter::once(Parameter {
+            name: "kind",
+            ty: Type::Literal(kind),
+        })
+        .chain(fields.into_iter().map(|(name, ty)| Parameter { name, ty }))
+        .collect(),
+    )
 }

@@ -10,7 +10,7 @@ use lunette_capture::{
         KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
         VirtualKey, WheelDelta, XkbKeymap,
     },
-    mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
+    mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{
         ConnectorKind, ConnectorName, LogicalGeometry, LogicalPosition, LogicalSize, MonitorKey,
         PixelExtent,
@@ -59,6 +59,12 @@ impl FakeMirrors {
     /// Detaches every monitor, as unplugging them does.
     fn detach_all(&self) {
         self.states.borrow_mut().clear();
+    }
+
+    fn set_cursor(&self, cursor: HostCursor) {
+        for state in self.states.borrow_mut().iter_mut() {
+            state.cursor = cursor;
+        }
     }
 
     fn set_mirrored(&self, mirrored: bool) {
@@ -232,6 +238,7 @@ fn state(index: u32, mirrored: bool) -> MonitorState {
         pixels: PixelExtent::new(3840, 2160),
         mirrored,
         pending: false,
+        cursor: HostCursor::Embedded,
     }
 }
 
@@ -306,6 +313,28 @@ fn a_monitor_reports_its_identity_and_its_resolution() {
             1920,
         ),
         "width and height are pixels, because that is the size a captured frame arrives at",
+    );
+}
+
+#[test]
+fn a_monitor_reports_whether_its_mirror_carries_the_host_cursor() {
+    let (session, mirrors, _host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    let lua = lua(&session);
+    lua.load("monitor = lunette.monitors()[1]")
+        .exec()
+        .expect("the handle is held across the change");
+
+    let read = || -> String {
+        lua.load("return monitor.hostCursor")
+            .eval()
+            .expect("the field reads")
+    };
+    assert_eq!(read(), "embedded");
+    mirrors.set_cursor(HostCursor::Absent);
+    assert_eq!(
+        read(),
+        "absent",
+        "a capture that leaves the cursor out is told apart, so a consumer draws its own"
     );
 }
 

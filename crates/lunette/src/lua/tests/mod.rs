@@ -12,6 +12,7 @@
 mod audio;
 mod capture;
 mod children;
+mod cursors;
 mod drags;
 mod events;
 mod glyphs;

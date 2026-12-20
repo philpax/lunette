@@ -124,6 +124,8 @@ export type Monitor = {
   frameTransform: string?,
   logicalWidth: number?,
   logicalHeight: number?,
+  -- How the mirror shows the host cursor, which a test sets.
+  hostCursor: 'embedded' | 'absent',
   mirror: (Monitor) -> boolean,
   getTexture: (Monitor) -> Texture?,
   dismiss: (Monitor) -> boolean,
@@ -139,6 +141,9 @@ export type Seat = {
   ownLayout: string?,
   focus: Sink?,
   drag: Drag?,
+  -- The cursor `getCursor` answers, which a test sets. The default cursor when it is nil.
+  cursor: lunette.SeatCursor?,
+  getCursor: (Seat) -> lunette.SeatCursor?,
   setFocus: (Seat, Sink?) -> boolean,
   strokeFor: (Seat, string) -> lunette.Stroke?,
   characterFor: (Seat, number, { lunette.ModifierName }?) -> string?,
@@ -613,7 +618,15 @@ function native.new(): Fake
   end
 
   function fake.newMonitor(id: string): Monitor
-    local monitor = { id = id, name = id, dead = false, width = 1920, height = 1080, sink = newSink 'host' }
+    local monitor = {
+      id = id,
+      name = id,
+      dead = false,
+      width = 1920,
+      height = 1080,
+      sink = newSink 'host',
+      hostCursor = 'embedded',
+    }
     function monitor.mirror(self: Monitor): boolean
       events.mirrored = (events.mirrored or 0) + 1
       self.mirrored = true
@@ -849,6 +862,12 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       layout = options.layout or chosenLayout(),
     } :: any
     events.seats[#events.seats + 1] = seat
+    function seat.getCursor(self: Seat): lunette.SeatCursor?
+      if self.dead then
+        return nil
+      end
+      return self.cursor or { kind = 'default' }
+    end
     function seat.setFocus(self: Seat, sink: Sink?): boolean
       self.focus = sink
       return true

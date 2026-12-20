@@ -8,6 +8,7 @@ mod audio;
 pub(crate) mod capture;
 mod capture_window;
 mod claim;
+mod cursor;
 pub mod declarations;
 mod drag;
 pub mod glyphs;

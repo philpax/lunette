@@ -13,6 +13,7 @@ use crate::{
         },
         capture_window::CaptureWindow,
         claim::ClaimLayer,
+        cursor::SeatCursorValue,
         declarations::{
             AliasSpec, Aliased, Handle, NullTexture, Record, Recorded, Textured, collect,
         },
@@ -51,6 +52,7 @@ pub fn render() -> String {
         AudioSource::<NullTexture>::ALIAS,
         AudioState::ALIAS,
         AudioSnapshot::<NullTexture>::ALIAS,
+        SeatCursorValue::ALIAS,
         crate::frame_timing::FrameTiming::ALIAS,
     ] {
         render_alias(&mut out, &alias, &handles);

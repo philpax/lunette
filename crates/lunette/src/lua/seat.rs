@@ -29,6 +29,7 @@ use crate::{
     control::wire::HandleKind,
     lua::{
         Drag, LuaTexture, Session, Sink,
+        cursor::SeatCursorValue,
         declarations::{Options, handle, record},
         keys::ModifierName,
         values::StrokeQuery,
@@ -145,6 +146,11 @@ handle! {
         }))
     }
 
+    /// The cursor the client under this seat's pointer requests, as of this frame, or nil
+    /// when the seat is dead. An image's texture rotates with the client's buffers, so read the
+    /// cursor each frame.
+    method getCursor(lua, this) -> Option<SeatCursorValue> { get_cursor(lua, this) }
+
     /// Withdraws this seat's `wl_seat` global or cancels its pending creation. The default seat cannot be removed. During a source reload the seat is held instead, and the replacement configuration keeps it by asking `newSeat` for its name.
     method destroy(_lua, this) -> bool { Ok(destroy(this)) }
 
@@ -181,6 +187,21 @@ handle! {
             Ok(None)
         }
     }
+}
+
+/// Reads the seat's cursor from this frame's snapshot.
+fn get_cursor<T: LuaTexture>(lua: &Lua, seat: &Seat<T>) -> mlua::Result<Option<SeatCursorValue>> {
+    if !seat.refresh() {
+        return Ok(None);
+    }
+    let cursor = seat
+        .known
+        .borrow()
+        .as_ref()
+        .map(|known| known.cursor.clone());
+    cursor
+        .map(|cursor| SeatCursorValue::new(lua, &seat.session, &cursor))
+        .transpose()
 }
 
 /// Creates a seat with its own pointer and keyboard, or keeps one a source reload holds.
