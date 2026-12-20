@@ -313,6 +313,34 @@ fn a_device_that_will_not_let_go_is_taken_out_to_be_opened_again() {
 }
 
 #[test]
+fn closing_the_table_drops_a_device_that_will_not_let_go() {
+    let mut harness = Harness::new();
+    let (_, keyboard) = harness.plug("event3", &keyboard());
+    let (_, mouse) = harness.plug("event4", &mouse());
+    assert_eq!(
+        harness.table.grab().map_err(|error| error.to_string()),
+        Ok(Grab::Grabbed)
+    );
+    keyboard.state().stuck = true;
+
+    harness
+        .table
+        .close(SourceError::new(SourceErrorKind::Stopped));
+    assert!(!mouse.grabbed());
+    assert!(
+        !keyboard.grabbed(),
+        "no thread is left to open the device again, so closing it drops the grab"
+    );
+    assert_eq!(keyboard.state().closed_grabbed, 1);
+    assert!(!harness.table.needs_reopen());
+    assert!(!harness.table.contains(&name("event3")));
+    assert!(
+        harness.table.contains(&name("event4")),
+        "a device that let go stays"
+    );
+}
+
+#[test]
 fn a_device_arriving_during_capture_is_grabbed_on_arrival() {
     let mut harness = Harness::new();
     let (_, before) = harness.plug("event3", &keyboard());

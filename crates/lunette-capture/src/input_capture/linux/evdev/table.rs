@@ -307,9 +307,12 @@ impl<D: Device> Table<D> {
     }
 
     /// Releases every device and refuses later grabs with `error`, because
-    /// the reading thread has stopped.
+    /// the reading thread has stopped. A device that refused to let go is
+    /// dropped, since no thread is left to open it again, and closing it
+    /// drops its grab.
     pub(crate) fn close(&mut self, error: SourceError) {
         self.release();
+        self.entries.retain(|_, entry| !entry.reopen);
         self.closed.get_or_insert(error);
     }
 
