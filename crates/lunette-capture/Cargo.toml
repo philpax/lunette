@@ -16,9 +16,13 @@ tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 calloop.workspace = true
+# The InputCapture portal source talks to xdg-desktop-portal.
+dbus.workspace = true
 # `src/hid/evdev.rs` defines the input ABI and states why `input-linux` is not used.
 libc.workspace = true
 pipewire.workspace = true
+# Receives the InputCapture portal's captured input over libei.
+reis.workspace = true
 # A frame has at most four planes, so the usual case fits in the inline buffer.
 smallvec.workspace = true
 # Restore tokens contain arbitrary EDID text, which a hand-rolled format would
@@ -81,6 +85,8 @@ test-windows-capture = []
 
 [dev-dependencies]
 pretty_assertions.workspace = true
+# States the portal barrier's placement as properties over arbitrary zones.
+proptest.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Checks `VirtualKey` against xkeyboard-config's evdev keycodes.
