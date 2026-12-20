@@ -124,6 +124,7 @@ fn allowed(leaves: &BTreeSet<PathBuf>, source: &Path, target: &Path) -> bool {
                 "lua/lunette-plugins/lifecycle/cleanup.luau",
                 "lua/lunette-plugins/interaction/picking.luau",
                 "lua/lunette-plugins/manipulation/facing.luau",
+                "lua/lunette-plugins/manipulation/gain.luau",
                 "lua/lunette-plugins/menu/toggle.luau",
                 "lua/lunette-plugins/session/workspace-frame-follower.luau",
                 "lua/lunette-plugins/session/workspace-frame-store.luau",
