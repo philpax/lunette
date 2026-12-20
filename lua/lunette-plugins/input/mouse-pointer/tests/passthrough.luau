@@ -1,7 +1,8 @@
 -- Covers mirror passthrough: its binding over a monitor mirror starts it, raw relative motion, the buttons, the wheel,
 -- and every key reach the mirror's host sink, it shadows every other mouse and keyboard binding, the chord that ends it
--- reaches the host in no part, the cursor reappears where it started, capture's end ends it, and it reports when it
--- is unavailable.
+-- reaches the host in no part, the cursor reappears where it started, capture's end ends it, as do a locked, hidden,
+-- or dead mirror, a dead sink, and failed relative motion, stopping the plugin releases what it holds on the host, a
+-- held button and a held modifier stay right around it, and it reports when it is unavailable.
 local testing = require '@testing'
 local keys = require '@lunette-contracts/keys'
 local scene = require './support/scene'
@@ -250,6 +251,53 @@ test('a mirror that is locked or hidden during passthrough ends it', function()
     scene.move(state, 5, 0, 'capture')
     scene.frame(state)
     expect.equal(#scene.calls(state, 'moveRelative'), 0, `no motion reaches the {field} mirror's host`)
+    scene.close(state)
+  end
+end)
+
+test('stopping the plugin mid-passthrough releases the keys and buttons it holds on the host', function()
+  local setup = boot()
+  local state = setup.state
+  chord(state)
+  scene.frame(state)
+  state.native.captureKey('a', 'press')
+  state.native.captureMouse { kind = 'press', x = 0, y = 0, button = 4 }
+  scene.frame(state)
+  table.clear(state.native.events.input)
+  local instance = state.running.session.instances['desktop/mouse-pointer']
+  instance:disable()
+  state.running.session.runtime:drain()
+  local released: { string } = {}
+  for _, call in state.native.events.input do
+    table.insert(released, `{call[1]}:{call[2]}:{call[3]}`)
+  end
+  table.sort(released)
+  expect.equal(table.concat(released, ' '), `button:back:false key:{CODES.a}:false`, 'both are released')
+  state.native.captureKey('a', 'release')
+  scene.close(state)
+end)
+
+test('passthrough ends when its sink or its mirror dies, and when relative motion fails', function()
+  for _, case in { 'sink', 'mirror', 'relative' } do
+    local setup = boot()
+    local state = setup.state
+    chord(state)
+    scene.frame(state)
+    expect.falsy(setup.probe:applies 'keyboardMouse', 'passthrough runs')
+    local mirror = state.panels[1] :: any
+    if case == 'sink' then
+      mirror.source.sink.dead = true
+    elseif case == 'mirror' then
+      mirror.dead = true
+    else
+      state.native.events.capture.relative = { available = false, reason = 'The relative device went away.' }
+      scene.move(state, 5, 0, 'capture')
+    end
+    scene.frame(state)
+    expect.truthy(setup.probe:applies 'keyboardMouse', `passthrough ends when the {case} fails`)
+    if case == 'relative' then
+      expect.equal(state.notified[1].body, 'The relative device went away.', 'and reports why')
+    end
     scene.close(state)
   end
 end)

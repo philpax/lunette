@@ -1,6 +1,6 @@
 -- Covers the cursor model and the button state: the pixel gain on near and far panels, the angular gain off panels,
--- continuity across a panel edge, re-anchoring to an occluding surface, a panel that moves under the cursor, aiming,
--- and the depth held off panels.
+-- continuity across a flat, curved, or overhead panel's edge, motion on a panel turned about its normal, re-anchoring
+-- to an occluding surface, a panel that moves under the cursor, aiming, and the depth held off panels.
 local testing = require '@testing'
 local projection = require '@lunette-plugins/manipulation/cursor-projection'
 local model = require '../private/model'
@@ -118,6 +118,30 @@ test('a motion across the edge of a panel overhead stays continuous past the tur
   model.move(cursor, 0, 20, GAINS, world)
   local turned = projection.directionOf(model.point(cursor, world))
   expect.near(turned.pitch, edgePitch - 20 * GAINS.angular, 1e-4, 'and turns down from there')
+end)
+
+test('a motion across the edge of a curved panel leaves where the curved surface ends', function()
+  local world = sceneWith()
+  local target = surface(vector.pack(0, 0, -2))
+  target.curve = 1
+  local panel = assert(projection.panelOf(target, world.frame))
+  local edge = projection.pointOf(panel, 1000, 250)
+  expect.truthy(edge.z > -2 + 1e-3, 'the curved edge bends towards the head')
+  local cursor = onPanel(target, 990, 250)
+  model.move(cursor, 10.001, 0, GAINS, world)
+  expect.equal(cursor.anchor.kind, 'space', 'the cursor leaves the panel')
+  near(model.point(cursor, world), edge, 1e-4, 'next to the curved edge')
+end)
+
+test("on a panel turned about its normal the cursor moves along the panel's own axes", function()
+  local world = sceneWith()
+  local target = surface(vector.pack(0, 0, -2))
+  target.pose = lovr.math.newMat4():translate(0, 0, -2):rotate(0.5, 0, 0, 1)
+  local cursor = onPanel(target, 500, 250)
+  local before = model.point(cursor, world)
+  model.move(cursor, 30, 0, GAINS, world)
+  local moved = model.point(cursor, world) - before
+  near(moved, vector.pack(math.cos(0.5), math.sin(0.5), 0) * 0.03, 1e-6, "thirty pixels along the panel's turned x")
 end)
 
 test('re-anchoring takes the first surface hit, keeps a pixel on the same panel, and holds depth off panels', function()

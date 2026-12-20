@@ -1,6 +1,6 @@
 -- Covers the cursor's appearance policies over window panels, monitor mirrors, toolkit panels, and empty space: the
--- image a window's client requests, its hidden cursor, the host cursor in a mirror's image, and the lunette cursor's
--- size, colour, and outline.
+-- image a window's client requests and its quad across a crop change, its hidden cursor, the host cursor in a
+-- mirror's image, an input-locked panel, and the lunette cursor's size, colour, and outline.
 local testing = require '@testing'
 local scene = require './support/scene'
 local expect = testing.expect
@@ -146,6 +146,30 @@ test('a cropped image samples only its crop, half a texel inside its edges', fun
   expect.near(highU, 1 - 0.5 / 48, 1e-9, 'the right edge samples the last texel column')
   expect.near(lowV, 0.5 + 0.5 / 64, 1e-9, 'the top edge samples the crop')
   expect.near(highV, 1 - 0.5 / 64, 1e-9, 'the bottom edge does not wrap to the top')
+end)
+
+test('a new crop rebuilds the image quad and releases the old one', function()
+  local state = scene.boot { config = { headset = true } }
+  scene.panel(state, 'ahead', { kind = 'window', at = vector.pack(0, 0, -2) })
+  scene.capture(state)
+  scene.move(state, 0, 0, 'capture')
+  local seat = assert(scene.seat(state))
+  seat.cursor = image() :: any
+  scene.frame(state)
+  local first = assert(images(state.native.events.draw)[1], 'the image draws')[2] :: any
+  scene.frame(state)
+  expect.equal(images(state.native.events.draw)[1][2], first, 'an unchanged crop keeps its quad')
+  seat.cursor = image { crop = { x = 0.5, y = 0, width = 0.5, height = 1 } } :: any
+  scene.frame(state)
+  local second = images(state.native.events.draw)[1][2] :: any
+  expect.truthy(second ~= first, 'a new crop makes a new quad')
+  expect.truthy(first.released, 'and releases the old one')
+  local lowU = math.huge
+  for _, vertex in second.vertices do
+    lowU = math.min(lowU, vertex[7])
+  end
+  expect.near(lowU, 0.5 + 0.5 / 48, 1e-9, 'the new quad samples the new crop')
+  scene.close(state)
 end)
 
 test('a window whose client hides its cursor shows none, and the default cursor shows the lunette cursor', function()
