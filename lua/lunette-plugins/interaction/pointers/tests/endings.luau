@@ -93,7 +93,11 @@ test('the end of host input capture cancels the sessions that the mouse or the k
     onEnded = onEnded,
   }))
   local controller = assert(f.service:begin(f.owner, { target = f:target(f:surface()), interactor = f:pointer() }))
-  expect.equal(f.native.subscriptionCount 'onInputCaptureChanged', 1, 'the provider follows capture changes')
+  expect.equal(
+    f.native.subscriptionCount 'onInputCaptureChanged',
+    2,
+    'the frame and the provider follow capture changes'
+  )
   f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
   expect.truthy(mouse.session.live, 'a start ends nothing')
   f.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'stall' }

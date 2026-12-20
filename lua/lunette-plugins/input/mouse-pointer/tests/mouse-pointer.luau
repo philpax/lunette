@@ -321,4 +321,51 @@ test('in the simulator Shift during a mouse manipulation slows the ray against t
   scene.state.fixture:close()
 end)
 
+test('capture ending with a captured button held cancels its press, and the next press works', function()
+  local scene = boot()
+  local native = scene.state.fixture.native
+  native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  local dx, dy = movementTo(scene, 'go')
+  native.captureMouse { kind = 'move', x = dx, y = dy, dx = dx, dy = dy }
+  frame(scene)
+  native.captureMouse { kind = 'press', x = dx, y = dy, button = 1 }
+  frame(scene)
+  local node = assert(scene.state.panel:find 'go')
+  expect.truthy(node.state.pressed, 'the captured press holds the button')
+  table.clear(scene.log)
+
+  native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'secure-desktop' }
+  frame(scene)
+  frame(scene)
+  expect.falsy(node.state.pressed, 'no button stays pressed')
+  local sequence = table.concat(scene.log, ' ')
+  expect.truthy(string.find(sequence, 'go:cancel', 1, true), sequence)
+  expect.falsy(string.find(sequence, 'go:release', 1, true), sequence)
+  expect.equal(scene.activations, 0, 'the cancelled press activates nothing')
+
+  lovr.mousepressed(400, 300, 1)
+  frame(scene)
+  lovr.mousereleased(400, 300, 1)
+  frame(scene)
+  expect.equal(scene.activations, 1, 'the next press and release activate the button')
+  scene.state.fixture:close()
+end)
+
+test('a captured press that capture ends before the next frame never reaches content', function()
+  local scene = boot()
+  local native = scene.state.fixture.native
+  native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  local dx, dy = movementTo(scene, 'go')
+  native.captureMouse { kind = 'move', x = dx, y = dy, dx = dx, dy = dy }
+  frame(scene)
+  native.captureMouse { kind = 'press', x = dx, y = dy, button = 1 }
+  native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'stall' }
+  frame(scene)
+  frame(scene)
+  local sequence = table.concat(scene.log, ' ')
+  expect.falsy(string.find(sequence, 'go:press', 1, true), sequence)
+  expect.equal(scene.activations, 0, 'nothing activates')
+  scene.state.fixture:close()
+end)
+
 return test

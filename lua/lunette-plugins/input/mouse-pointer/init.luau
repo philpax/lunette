@@ -217,7 +217,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       elseif event.kind == 'press' then
         local button = buttons.fromNumber(event.button)
         if button then
-          buttons.press(held, button)
+          buttons.press(held, button, event.source)
         end
         -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going
         -- to the window that was clicked last.
@@ -243,8 +243,24 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  -- Picking follows this frame's scene geometry, as the controller rays do. The ray passes through no gain pipeline and no
-  -- trigger lock, because a mouse does not move when its button is pressed.
+  -- The releases of the buttons that capture holds when it ends go to the host desktop, so their presses cancel as on
+  -- tracking loss: content receives a cancel, which activates nothing, and a native window receives the release,
+  -- because a Wayland pointer has no cancellation.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if event.change ~= 'ended' or not buttons.forget(held, 'capture') then
+        return
+      end
+      local current = mouse
+      if current and not current.pointer.dead then
+        current.pointer:withdraw()
+      end
+    end,
+  }
+
+  -- Picking follows this frame's scene geometry, as the controller rays do. The ray passes through no gain pipeline
+  -- and no trigger lock, because a mouse does not move when its button is pressed.
   frameService:onUpdate(context, {
     phase = 'pointing',
     run = function(dt: number)

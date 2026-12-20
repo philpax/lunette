@@ -86,7 +86,7 @@ The desktop simulator can capture too. It has no XR session, so neither the visi
 
 A release during a manipulation session that the mouse or the keyboard drives cancels that session with the source reason, as [Interactor loss](../../../lua/lunette-contracts/docs/manipulation.md#interactor-loss) states.
 
-Capture starts only once no key or button is held, so the host desktop never sees a press without its release. On release, lunette releases every key and button that it holds in its own sinks and in host injection, so neither a lunette client nor the host desktop keeps a stuck key.
+Capture starts only once no key or button is held, so the host desktop never sees a press without its release. On release, lunette releases every key and button that it holds in its own sinks and in host injection, so neither a lunette client nor the host desktop keeps a stuck key. In Lua, the frame's key state stops reporting the keys that capture held, as [Frame dispatch](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) states, and the [mouse pointer](../../../lua/lunette-plugins/input/mouse-pointer/README.md) cancels the presses of the buttons that capture held.
 
 ### Device selection
 

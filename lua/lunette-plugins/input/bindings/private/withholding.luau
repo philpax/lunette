@@ -35,6 +35,8 @@ export type State = {
   -- A mouse gesture that passthrough forwards is in progress: a press until its release, or a wheel turn until the
   -- frame's pointing ends.
   passing: ('press' | 'wheel')?,
+  -- The source of the press that passthrough forwards, whose release ends it.
+  passingSource: frame.InputSource?,
   -- The key that passthrough forwarded, whose repeats pass too.
   passed: KeyCode?,
   -- The key of the chord the broker last matched, whose repeats it consumes whatever modifiers remain held.
@@ -62,7 +64,7 @@ local KEYS_OF: { [lunette.ModifierName]: { KeyCode } } = {
 local BUTTONS: { [number]: contract.MouseControl } = { 'primary', 'secondary', 'middle' }
 
 function withholding.new(): State
-  return { pending = {}, armed = false, passing = nil, passed = nil, bound = nil }
+  return { pending = {}, armed = false, passing = nil, passingSource = nil, passed = nil, bound = nil }
 end
 
 -- The chord modifier that a key changes, or nil for any other key.
@@ -187,7 +189,7 @@ function withholding.mouse(state: State, event: frame.HostMouseEvent, hooks: Hoo
   end
   if event.kind == 'release' then
     if state.passing == 'press' then
-      state.passing = nil
+      state.passing, state.passingSource = nil, nil
     end
     return
   end
@@ -197,6 +199,7 @@ function withholding.mouse(state: State, event: frame.HostMouseEvent, hooks: Hoo
   if state.armed then
     state.armed = false
     state.passing = if event.kind == 'press' then 'press' else 'wheel'
+    state.passingSource = if event.kind == 'press' then event.source else nil
     withholding.flush(state, hooks)
     return
   end
@@ -236,6 +239,13 @@ end
 function withholding.settle(state: State): ()
   if state.passing == 'wheel' then
     state.passing = nil
+  end
+end
+
+-- The source stopped reaching lunette, so a forwarded press from it has no release to come and ends now.
+function withholding.sourceEnded(state: State, source: frame.InputSource): ()
+  if state.passing == 'press' and state.passingSource == source then
+    state.passing, state.passingSource = nil, nil
   end
 end
 

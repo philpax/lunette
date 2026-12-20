@@ -2,12 +2,13 @@
 -- frame, so a quick click reaches the pointer as a press and a release.
 
 local lunette = require '@lunette'
+local frame = require '@lunette-contracts/frame'
 
 local buttons = {}
 
 export type State = {
-  -- Buttons physically down.
-  held: { [lunette.PointerButton]: boolean },
+  -- Buttons physically down, each with the source that reported its press.
+  held: { [lunette.PointerButton]: frame.InputSource },
   -- Buttons pressed since the last sample.
   pressed: { [lunette.PointerButton]: boolean },
 }
@@ -24,13 +25,27 @@ function buttons.fromNumber(number: number): lunette.PointerButton?
   return BY_NUMBER[number]
 end
 
-function buttons.press(state: State, button: lunette.PointerButton): ()
-  state.held[button] = true
+function buttons.press(state: State, button: lunette.PointerButton, source: frame.InputSource): ()
+  state.held[button] = source
   state.pressed[button] = true
 end
 
 function buttons.release(state: State, button: lunette.PointerButton): ()
   state.held[button] = nil
+end
+
+-- Forgets the buttons that a source holds, whose releases will not arrive, together with their presses since the last
+-- sample, so no later sample reports them down. Answers whether the source held any.
+function buttons.forget(state: State, source: frame.InputSource): boolean
+  local forgot = false
+  for button, holder in table.clone(state.held) do
+    if holder == source then
+      state.held[button] = nil
+      state.pressed[button] = nil
+      forgot = true
+    end
+  end
+  return forgot
 end
 
 -- The buttons to report this frame. Sampling ends the frame's latched presses.

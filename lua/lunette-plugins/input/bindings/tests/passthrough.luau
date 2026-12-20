@@ -53,4 +53,18 @@ test('the passthrough binding forwards the next mouse gesture, during which no m
   env.session:close()
 end)
 
+test('a captured mouse press that passthrough forwards ends when capture ends, which sends no release', function()
+  local env = fixture.start()
+  fixture.down(env, 'lgui')
+  fixture.down(env, 'escape')
+  fixture.up(env, 'escape')
+  fixture.up(env, 'lgui')
+  fixture.update(env)
+  env.native.captureMouse { kind = 'press', x = 10, y = 10, button = 1 }
+  expect.falsy(env.set:applies('gesture', 'keyboardMouse'), 'the captured press passes to the application')
+  env.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'sleep' }
+  expect.truthy(env.set:applies('gesture', 'keyboardMouse'), 'the end of capture ends the passed press')
+  env.session:close()
+end)
+
 return test

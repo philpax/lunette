@@ -173,4 +173,15 @@ test(
   end
 )
 
+test('a captured modifier still held when capture ends forwards at the next update, as after its release', function()
+  local env = fixture.start()
+  env.native.captureKey('lgui', 'press')
+  fixture.update(env)
+  expect.equal(fixture.joined(env), '', 'capture holds the modifier')
+  env.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'sleep' }
+  fixture.update(env)
+  expect.equal(fixture.joined(env), 'lgui', 'the end of capture releases it, so it waits for no later key')
+  env.session:close()
+end)
+
 return test

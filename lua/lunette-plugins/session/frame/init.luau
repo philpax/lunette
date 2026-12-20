@@ -1,4 +1,5 @@
 -- LÖVR callbacks dispatch to the active frame provider and do nothing during provider outages.
+local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/frame'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
@@ -156,6 +157,16 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local function isDown(source: contract.InputSource): (...KeyCode) -> boolean
     return if source == 'capture' then isCapturedDown else lovr.system.isKeyDown
   end
+  -- The releases of the keys held when capture ends, whatever the reason, go to the host desktop, and the native end of
+  -- capture reports none, so those keys count as released from then on.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if event.change == 'ended' then
+        table.clear(captured)
+      end
+    end,
+  }
 
   local function register<T>(
     list: { Entry<T> },

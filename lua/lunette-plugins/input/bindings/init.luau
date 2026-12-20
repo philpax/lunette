@@ -1,6 +1,7 @@
 -- Holds every binding that plugins register, decides in desktop composition order which of them hold their inputs,
 -- executes the key chords it binds during the frame provider's binding phase, and withholds a pressed modifier while a
 -- bound chord or mouse gesture could still follow it. See README.md.
+local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
@@ -424,6 +425,17 @@ local function build(context: plugin.Context, settings: Settings): Service
       withholding.settle(state)
     end,
   })
+  -- Ending capture sends no releases, so a forwarded press from capture ends with it, and the frame's key state, which
+  -- capture's end clears, shows which withheld modifiers it released.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if event.change == 'ended' then
+        withholding.sourceEnded(state, 'capture')
+        withholding.update(state, hooks)
+      end
+    end,
+  }
   -- A withheld modifier reaches delivery when the broker stops, so an outage never swallows one.
   context:effect(function(): () -> ()
     return function(): ()

@@ -101,6 +101,37 @@ test('the key state answers a key held in the desktop window or through capture,
   env.session:close()
 end)
 
+test("the end of capture releases the keys capture held, and leaves the desktop window's", function()
+  local env = environment.start()
+  local service: frameContract.Service? = nil
+  local keys: { frameContract.HostKeyEvent } = {}
+  environment.consumer(env, 'frame-capture-end', function(context: plugin.Context, given: frameContract.Service)
+    service = given
+    given:onKey(context, {
+      run = function(event: frameContract.HostKeyEvent)
+        keys[#keys + 1] = event
+      end,
+    })
+  end)
+  local frame = assert(service)
+  env.native.events.held.lctrl = true
+  env.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  env.native.captureKey('lgui', 'press', { super = true })
+  env.native.captureKey('ralt', 'press', { super = true, alt = true })
+  env.native.changeCapture { change = 'refused', state = 'active', reason = 'unavailable' }
+  expect.truthy(frame:isKeyDown 'lgui', 'a change that ends nothing keeps the keys capture holds')
+  env.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'secure-desktop' }
+  expect.falsy(frame:isKeyDown 'lgui', 'a key capture held is released when capture ends')
+  expect.falsy(frame:isKeyDown 'ralt', 'every key capture held is released')
+  expect.truthy(frame:isKeyDown 'lctrl', 'the desktop window keeps its own keys')
+
+  env.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  env.native.captureKey('lalt', 'press', { alt = true })
+  env.native.captureKey('e', 'press', { alt = true })
+  expect.equal(table.concat(keys[#keys].modifiers, ','), 'alt', 'a later captured event sees no stale Right Alt')
+  env.session:close()
+end)
+
 test('a forwarded key keeps the source of the event that a binding handler consumed', function()
   local env = environment.start()
   local delivered: { string } = {}
