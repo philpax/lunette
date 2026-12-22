@@ -139,6 +139,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local draws: { Entry<drawPasses.Run> } = {}
   local keys: { Entry<(contract.HostKeyEvent) -> boolean?> } = {}
   local releases: { Entry<(contract.HostKeyRelease) -> ()> } = {}
+  local beforeKeys: { Entry<() -> ()> } = {}
   local texts: { Entry<(contract.HostTextEvent) -> boolean?> } = {}
   local mice: { Entry<(contract.HostMouseEvent) -> boolean?> } = {}
   local simulations: { Entry<(number) -> ()> } = {}
@@ -216,6 +217,13 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     return nil
   end
 
+  local function beforeKey(): ()
+    dispatch('frame.onBeforeKey', beforeKeys, function(run: () -> ()): boolean?
+      run()
+      return nil
+    end)
+  end
+
   local function release(key: KeyCode, source: contract.InputSource, ended: boolean): ()
     local event: contract.HostKeyRelease =
       table.freeze { key = key, code = translation.FROM_LOVR[key], source = source, ended = ended }
@@ -285,6 +293,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         end)
         return
       end
+      beforeKey()
       -- The key counts as held before its event is translated, because a captured event's modifiers include its own key.
       local press = held:press(source, key, translation.FROM_LOVR[key])
       local event = translate()
@@ -298,7 +307,10 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         typist = taker
       end
     end,
-    release = release,
+    release = function(key: KeyCode, source: contract.InputSource, ended: boolean): ()
+      beforeKey()
+      release(key, source, ended)
+    end,
     text = function(text: string, code: number, host: translation.LovrModifiers?, source: contract.InputSource): ()
       local down = isDown(source)
       local event: contract.HostTextEvent = table.freeze {
@@ -382,6 +394,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       describe(result, 'frame.onDraw', draws, contract.DRAW_PHASES)
       describe(result, 'frame.onKey', keys, contract.INPUT_PHASES)
       describe(result, 'frame.onKeyRelease', releases, contract.INPUT_PHASES)
+      describe(result, 'frame.onBeforeKey', beforeKeys, {}, 'before-key')
       describe(result, 'frame.onText', texts, contract.INPUT_PHASES)
       describe(result, 'frame.onMouse', mice, contract.INPUT_PHASES)
       describe(result, 'frame.onSimulate', simulations, {}, 'simulate')
@@ -436,6 +449,14 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     ): plugin.Effect
       local rank, order = validate('onKeyRelease', handler, INPUT)
       return (register(releases, owner, rank, order, handler.run))
+    end,
+    onBeforeKey = function(
+      _self: contract.Service,
+      owner: contract.Owner,
+      handler: contract.BeforeKeyHandler
+    ): plugin.Effect
+      local rank, order = validate('onBeforeKey', handler, UNPHASED)
+      return (register(beforeKeys, owner, rank, order, handler.run))
     end,
     onText = function(_self: contract.Service, owner: contract.Owner, handler: contract.TextHandler): plugin.Effect
       local rank, order = validate('onText', handler, INPUT)

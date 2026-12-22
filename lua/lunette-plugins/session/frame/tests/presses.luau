@@ -185,4 +185,30 @@ test('a mouse handler in the binding phase runs first and can consume an event',
   env.session:close()
 end)
 
+test('a handler before a key runs while the key state is still the one before it', function()
+  local f = start()
+  local seen: { string } = {}
+  environment.consumer(f.env, 'frame-before', function(context: plugin.Context, service: contract.Service)
+    service:onBeforeKey(context, {
+      run = function(): ()
+        table.insert(seen, #service:heldModifiers 'capture' .. ' held after ' .. #f.trace)
+      end,
+    })
+  end)
+  local native = f.env.native
+  native.captureKey('lctrl', 'press')
+  native.captureKey('lctrl', 'repeat')
+  native.captureKey('lctrl', 'release')
+  expect.equal(
+    table.concat(seen, ', '),
+    '0 held after 0, 1 held after 3',
+    'the press is not held yet, the repeat changes nothing, and the release is still held'
+  )
+  table.clear(seen)
+  native.captureKey('lctrl', 'press')
+  native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'chord' }
+  expect.equal(#seen, 1, 'the end of capture lets keys go that the user did not release')
+  f.env.session:close()
+end)
+
 return test

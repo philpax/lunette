@@ -47,6 +47,9 @@ local required: plugin.Declaration = {
   theme.capability,
 }
 
+-- The seconds that a wheel movement delivered ahead of the next update counts as.
+local WHEEL_TIME = 1e-3
+
 local function headPose(): Mat4?
   local headset = lovr.headset
   if not headset or not headset.isTracked 'head' then
@@ -329,7 +332,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         if button then
           buttons.press(held, button, event.source)
         end
-        clearing = clearing or button == 'left'
+        -- With a modifier the click is a gesture of its own, which clears nothing.
+        local modifiers = bound:modifiers()
+        clearing = clearing or (button == 'left' and (modifiers == nil or next(modifiers) == nil))
       elseif event.kind == 'release' then
         local button = buttons.fromNumber(event.button)
         if button and mouse then
@@ -402,91 +407,106 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  -- Picking follows this frame's scene geometry, as the controller rays do. The ray passes through no gain pipeline
-  -- and no trigger lock, because a mouse does not move when its button is pressed.
-  frameService:onUpdate(context, {
-    phase = 'pointing',
-    run = function(dt: number)
-      local current = mouse
-      if not current or relativeMouse:active() then
-        return
-      end
-      idle += dt
-      local view = window.view()
-      -- A mouse held still through a manipulation, a held button, or a carried payload keeps the cursor, however long
-      -- the hold, because the user still uses it.
-      local idled = idle > settings.idleTimeout
-        and current.pointer.session == nil
-        and not buttons.holding(held)
-        and not carrying()
-      local head = headPose()
-      if not head then
-        withdraw(current)
-        holdRelative(view)
-        return
-      end
-      withdrawn = false
-      if view == nil and idled then
-        hide(current)
-        return
-      end
-      hidden = false
-      local origin = vector.pack(head:getPosition())
-      local here = scene(origin)
-      -- A manipulation moves its target with the cursor, and a carried payload sits at the cursor's depth, so the
-      -- cursor is held as a direction for both.
-      local holding = driving() or carrying()
-      if holding then
-        model.detach(cursor, here)
-      end
-      model.move(cursor, pendingX, pendingY, { pixel = settings.pixelGain, angular = settings.angularGain }, here)
-      pendingX, pendingY = 0, 0
-      if depthSteps ~= 0 then
-        local tuning = current.pointer.tuning
-        local wanted = cursor.depth * math.exp(depthSteps * settings.pushScale)
-        model.setDepth(cursor, math.clamp(wanted, tuning.reachMinimum, tuning.reachMaximum))
-        depthSteps = 0
-      end
-      local point = model.point(cursor, here)
-      local outward = point - origin
-      local direction = if vector.magnitude(outward) > 1e-9 then vector.normalize(outward) else forwardOf(head)
-      local offered = surfaceService:all()
-      if not holding then
-        local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
-        model.reanchor(cursor, here, direction, hit, distance)
-        point = model.point(cursor, here)
-      end
-      ray = { origin = origin, direction = direction, point = point, scene = here }
-      -- A frame without elapsed time cannot carry a rate, so its wheel distance waits for the next frame.
-      local scrollX, scrollY = 0, 0
-      if dt > 0 then
-        scrollX, scrollY = wheelX / dt, wheelY / dt
-        wheelX, wheelY = 0, 0
-      end
-      local pose = projection.pose(here.frame, origin, projection.fromRuntime(here.frame, direction))
-      current.pointer:update({
-        pose = pose,
-        origin = origin,
-        direction = direction,
-        buttons = buttons.sample(held),
-        grip = false,
-        scrollX = scrollX,
-        scrollY = scrollY,
-        dt = dt,
-      }, offered)
-      -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going to
-      -- the window that was clicked last.
-      if
-        clearing
-        and not current.pointer.dead
-        and current.pointer.hovered == nil
-        and current.pointer.session == nil
-        and bound:applies('clear-focus', 'keyboardMouse')
-      then
-        current.pointer:focus(nil)
-      end
-      clearing = false
+  -- Picking follows the latest scene geometry, as the controller rays do. The ray passes through no gain pipeline and no
+  -- trigger lock, because a mouse does not move when its button is pressed.
+  local function update(dt: number): ()
+    local current = mouse
+    if not current or relativeMouse:active() then
+      return
+    end
+    idle += dt
+    local view = window.view()
+    -- A mouse held still through a manipulation, a held button, or a carried payload keeps the cursor, however long
+    -- the hold, because the user still uses it.
+    local idled = idle > settings.idleTimeout
+      and current.pointer.session == nil
+      and not buttons.holding(held)
+      and not carrying()
+    local head = headPose()
+    if not head then
+      withdraw(current)
       holdRelative(view)
+      return
+    end
+    withdrawn = false
+    if view == nil and idled then
+      hide(current)
+      return
+    end
+    hidden = false
+    local origin = vector.pack(head:getPosition())
+    local here = scene(origin)
+    -- A manipulation moves its target with the cursor, and a carried payload sits at the cursor's depth, so the
+    -- cursor is held as a direction for both.
+    local holding = driving() or carrying()
+    if holding then
+      model.detach(cursor, here)
+    end
+    model.move(cursor, pendingX, pendingY, { pixel = settings.pixelGain, angular = settings.angularGain }, here)
+    pendingX, pendingY = 0, 0
+    if depthSteps ~= 0 then
+      local tuning = current.pointer.tuning
+      local wanted = cursor.depth * math.exp(depthSteps * settings.pushScale)
+      model.setDepth(cursor, math.clamp(wanted, tuning.reachMinimum, tuning.reachMaximum))
+      depthSteps = 0
+    end
+    local point = model.point(cursor, here)
+    local outward = point - origin
+    local direction = if vector.magnitude(outward) > 1e-9 then vector.normalize(outward) else forwardOf(head)
+    local offered = surfaceService:all()
+    if not holding then
+      local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
+      model.reanchor(cursor, here, direction, hit, distance)
+      point = model.point(cursor, here)
+    end
+    ray = { origin = origin, direction = direction, point = point, scene = here }
+    -- A frame without elapsed time cannot carry a rate, so its wheel distance waits for the next frame.
+    local scrollX, scrollY = 0, 0
+    if dt > 0 then
+      scrollX, scrollY = wheelX / dt, wheelY / dt
+      wheelX, wheelY = 0, 0
+    end
+    local pose = projection.pose(here.frame, origin, projection.fromRuntime(here.frame, direction))
+    current.pointer:update({
+      pose = pose,
+      origin = origin,
+      direction = direction,
+      buttons = buttons.sample(held),
+      grip = false,
+      scrollX = scrollX,
+      scrollY = scrollY,
+      dt = dt,
+    }, offered)
+    -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going to
+    -- the window that was clicked last.
+    if
+      clearing
+      and not current.pointer.dead
+      and current.pointer.hovered == nil
+      and current.pointer.session == nil
+      and bound:applies('clear-focus', 'keyboardMouse')
+    then
+      current.pointer:focus(nil)
+    end
+    clearing = false
+    holdRelative(view)
+  end
+  frameService:onUpdate(context, { phase = 'pointing', run = update })
+
+  -- Buttons and the wheel wait for the next update, so a key that follows them in the same frame would change the
+  -- modifiers that they were used with. They are delivered before such a key instead, a click as its press and then its
+  -- release.
+  frameService:onBeforeKey(context, {
+    run = function(): ()
+      local wheeled = wheelX ~= 0 or wheelY ~= 0
+      if not buttons.waiting(held) and not wheeled then
+        return
+      end
+      local clicked = buttons.clicked(held)
+      update(if wheeled then WHEEL_TIME else 0)
+      if clicked then
+        update(0)
+      end
     end,
   })
 

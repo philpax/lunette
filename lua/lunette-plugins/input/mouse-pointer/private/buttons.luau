@@ -11,6 +11,8 @@ export type State = {
   held: { [lunette.PointerButton]: frame.InputSource },
   -- Buttons pressed since the last sample.
   pressed: { [lunette.PointerButton]: boolean },
+  -- Whether a button went down or up since the last sample.
+  changed: boolean,
 }
 
 -- LÖVR numbers mouse buttons from 1: primary, secondary, then middle, and captured side buttons follow.
@@ -18,7 +20,7 @@ local BY_NUMBER: { [number]: lunette.PointerButton } = { 'left', 'right', 'middl
 local ON_HOST: { [number]: lunette.PointerButton } = { 'left', 'right', 'middle', 'back', 'forward' }
 
 function buttons.new(): State
-  return { held = {}, pressed = {} }
+  return { held = {}, pressed = {}, changed = false }
 end
 
 -- The pointer button for a LÖVR mouse button number, or nil for a button the pointer does not map.
@@ -34,10 +36,12 @@ end
 function buttons.press(state: State, button: lunette.PointerButton, source: frame.InputSource): ()
   state.held[button] = source
   state.pressed[button] = true
+  state.changed = true
 end
 
 function buttons.release(state: State, button: lunette.PointerButton): ()
   state.held[button] = nil
+  state.changed = true
 end
 
 -- Forgets the buttons that a source holds, whose releases will not arrive, together with their presses since the last
@@ -59,11 +63,27 @@ end
 function buttons.clear(state: State): ()
   table.clear(state.held)
   table.clear(state.pressed)
+  state.changed = false
 end
 
 -- Whether any button is physically down.
 function buttons.holding(state: State): boolean
   return next(state.held) ~= nil
+end
+
+-- Whether a press or a release waits for the next sample.
+function buttons.waiting(state: State): boolean
+  return state.changed
+end
+
+-- Whether a press that waits for the next sample has already been released, so its release follows in the one after.
+function buttons.clicked(state: State): boolean
+  for button in state.pressed do
+    if state.held[button] == nil then
+      return true
+    end
+  end
+  return false
 end
 
 -- The buttons to report this frame. Sampling ends the frame's latched presses.
@@ -76,6 +96,7 @@ function buttons.sample(state: State): { [lunette.PointerButton]: boolean }
     result[button] = true
   end
   table.clear(state.pressed)
+  state.changed = false
   return result
 end
 

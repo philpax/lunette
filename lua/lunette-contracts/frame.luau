@@ -77,6 +77,13 @@ export type KeyReleaseHandler = {
   read run: (HostKeyRelease) -> (),
 }
 
+-- Runs before a key that the user pressed or released counts as held or let go, and before any handler hears it. A plugin
+-- that keeps mouse input until the next update delivers it here, so that input reaches its target under the modifiers
+-- that were held with it, however many events one frame brings.
+export type BeforeKeyHandler = {
+  read run: () -> (),
+}
+
 export type TextHandler = {
   read phase: InputPhase?,
   read order: number?,
@@ -138,6 +145,7 @@ export type Service = {
   read onKey: (Service, Owner, KeyHandler) -> plugin.Effect,
   -- Every release handler hears every release, in phase order, whoever took the press.
   read onKeyRelease: (Service, Owner, KeyReleaseHandler) -> plugin.Effect,
+  read onBeforeKey: (Service, Owner, BeforeKeyHandler) -> plugin.Effect,
   read onText: (Service, Owner, TextHandler) -> plugin.Effect,
   read onMouse: (Service, Owner, MouseHandler) -> plugin.Effect,
   read onSimulate: (Service, Owner, SimulateHandler) -> plugin.Effect,
@@ -156,6 +164,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 8 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 9 }
 
 return frame
