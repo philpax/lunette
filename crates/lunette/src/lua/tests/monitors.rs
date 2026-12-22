@@ -500,6 +500,32 @@ fn an_unplugged_monitor_and_its_sink_go_inert_rather_than_raising() {
     );
 }
 
+#[cfg(not(windows))]
+#[test]
+fn a_monitor_that_goes_mid_drag_still_releases_the_button_on_the_host() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    let lua = lua(&session);
+    lua.load("sink = lunette.monitors()[1].sink sink:button('left', true)")
+        .exec()
+        .expect("the press is sent");
+
+    mirrors.detach_all();
+
+    let (released, pressed): (bool, bool) = lua
+        .load("return sink:button('left', false), sink:button('left', true)")
+        .eval()
+        .expect("a dead sink answers rather than raising");
+    assert_eq!((released, pressed), (true, false));
+    assert_eq!(
+        host.events(),
+        [true, false].map(|pressed| HostEvent::Button {
+            button: HostButton::Left,
+            pressed,
+        }),
+        "the host holds the button, so only its release is taken",
+    );
+}
+
 #[test]
 fn a_monitors_sink_is_in_the_host_domain_and_a_windows_in_the_window_domain() {
     let (session, _mirrors, _host) = mirrored_session(
