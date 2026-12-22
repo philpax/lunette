@@ -1,6 +1,6 @@
 # Focus
 
-Routes keyboard input to native sinks or local receivers. Physical keypad digits require a host Num Lock and Shift snapshot; unsupported snapshots and keypad remappings are not guessed.
+Routes keyboard input to native sinks or local receivers. A virtual source sends strokes with explicit modifiers. The physical source holds each key on the sink that received its press until the key is released, and leads the held modifiers onto a sink before a key or a mouse gesture.
 
 When the panels service is available, locked panel sinks refuse native focus. A lock change releases routed input and withdraws every matching native seat authority, including prior routes. Unlock does not restore focus. Panels service detach withdraws native focus before disconnecting; focus also operates without a panels provider.
 

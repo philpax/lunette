@@ -16,7 +16,7 @@ local function enter(state: fixture.State, path: string, text: string): ()
   state.fixture:step()
   local focusContract = require '@lunette-contracts/focus'
   local observed = assert(state.fixture.session):observe(focusContract.capability)
-  local source = assert(observed.service):newSource(assert(observed.context), { mode = 'virtual' })
+  local source = assert(observed.service):newSource(assert(observed.context))
   source:key { code = keys.CODES['end'] }
   for _ = 1, 12 do
     source:key { code = keys.CODES.backspace }

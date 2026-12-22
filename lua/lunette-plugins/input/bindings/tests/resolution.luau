@@ -201,15 +201,6 @@ test('a recovery binding holds its reserved input, and a recovery claim on anoth
   )
 end)
 
-test('mirror passthrough holds only the binding that ends it', function()
-  local ending =
-    candidate('pointer.end', 'mirror-passthrough', { keyboardMouse = { key({ 'escape' }, { 'logo', 'shift' }) } })
-  local other = candidate('late.other', 'mirror-passthrough', { keyboardMouse = { key { 'f1' } } })
-  local outcomes = resolution.resolve({ ending, other }, reservations())
-  expect.equal(outcomes[1], false, 'the first binding of the context')
-  expect.equal(outcomes[2], 'mirror passthrough holds only the binding that ends it, pointer.end', 'any other')
-end)
-
 test('simulator bindings conflict with bindings that exist everywhere', function()
   local everywhere = candidate('early.move', 'always', { keyboardMouse = { key({ 'w' }, nil, { 'hold' }) } })
   local simulated = candidate('late.move', 'always', {
@@ -232,7 +223,6 @@ test('a binding of a more specific active context shadows the same input of a le
     }),
     candidate('carry.depth', 'payload', { keyboardMouse = { { kind = 'mouse', controls = { 'wheel' } } } }),
     candidate('pointer.depth', 'grab', { keyboardMouse = { { kind = 'mouse', controls = { 'wheel' } } } }),
-    candidate('pointer.end', 'mirror-passthrough', { keyboardMouse = { key({ 'escape' }, { 'logo' }) } }),
   }
   local outcomes = resolution.resolve(candidates, {})
   local active: { [string]: { [string]: boolean } } = {}
@@ -258,19 +248,6 @@ test('a binding of a more specific active context shadows the same input of a le
   expect.falsy(
     resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state),
     'an entry never shadows its own bindings'
-  )
-  active['mirror-passthrough'] = { keyboardMouse = true }
-  expect.truthy(
-    resolution.shadowed(candidates, outcomes, 1, 'keyboardMouse', state),
-    'mirror passthrough shadows every mouse and keyboard binding'
-  )
-  expect.falsy(
-    resolution.shadowed(candidates, outcomes, 1, 'controllers', state),
-    'controllers keep their bindings during mirror passthrough'
-  )
-  expect.falsy(
-    resolution.shadowed(candidates, outcomes, 4, 'keyboardMouse', state),
-    'the binding that ends mirror passthrough'
   )
 end)
 

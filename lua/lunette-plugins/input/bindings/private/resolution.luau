@@ -81,10 +81,8 @@ end
 local function covers(reserved: Reserved, candidate: Candidate): boolean
   if reserved.where == 'every-context' then
     return true
-  elseif reserved.where == 'safe-mode' then
-    return candidate.availability == 'safe-mode'
   end
-  return candidate.context == reserved.where
+  return candidate.availability == 'safe-mode'
 end
 
 -- The reservation that each of a recovery candidate's inputs equals, or nil when an input has none.
@@ -149,14 +147,6 @@ function resolution.resolve(
         end
       end
     end
-    if not reason and candidate.context == 'mirror-passthrough' then
-      for _, other in accepted do
-        if other.context == 'mirror-passthrough' then
-          reason = `mirror passthrough holds only the binding that ends it, {other.id}`
-          break
-        end
-      end
-    end
     if not reason then
       for _, other in accepted do
         if
@@ -205,8 +195,7 @@ end
 
 -- Whether an accepted binding of a more specific context active for the method shadows the candidate's inputs of the
 -- method. A shadowing binding names the same control on the same hand with the same modifiers and surface classes,
--- whatever its gesture, while conflicts and reservations compare gestures too. During mirror passthrough, the
--- context's own binding shadows every other mouse and keyboard binding. An entry's own bindings never shadow each
+-- whatever its gesture, while conflicts and reservations compare gestures too. An entry's own bindings never shadow each
 -- other, because its mechanism already decides between them, as direct grab tells a second hand's grip on the held
 -- panel from a grip that starts another grab.
 function resolution.shadowed(
@@ -218,13 +207,6 @@ function resolution.shadowed(
 ): boolean
   local candidate = candidates[index]
   local rank = RANK[candidate.context]
-  if
-    method == 'keyboardMouse'
-    and candidate.context ~= 'mirror-passthrough'
-    and state.active('mirror-passthrough', 'keyboardMouse')
-  then
-    return true
-  end
   local inputs = candidate.methods[method]
   for other, outcome in outcomes do
     local shadowing = candidates[other]
@@ -272,7 +254,8 @@ function resolution.matchKey(
   return best
 end
 
-local function subset(held: { [lunette.ModifierName]: boolean }, modifiers: { lunette.ModifierName }): boolean
+-- Whether a chord's modifiers include every held one.
+function resolution.within(held: { [lunette.ModifierName]: boolean }, modifiers: { lunette.ModifierName }): boolean
   for name in held do
     if not table.find(modifiers, name) then
       return false
@@ -282,22 +265,38 @@ local function subset(held: { [lunette.ModifierName]: boolean }, modifiers: { lu
 end
 
 -- Whether a bound chord that the broker executes, or a bound mouse gesture, could still match while these chord
--- modifiers are held: some live binding's modifiers include all of them.
+-- modifiers are held: some live binding's modifiers include all of them. `takes` says whether lunette takes the keys and
+-- the mouse now, or leaves them to the host desktop.
 function resolution.couldMatch(
   candidates: { read [number]: Candidate },
   outcomes: { read [number]: string | false },
   held: { [lunette.ModifierName]: boolean },
-  state: State
+  state: State,
+  takes: { read keys: boolean, read mouse: boolean }
 ): boolean
   for index, candidate in candidates do
     local inputs = candidate.methods.keyboardMouse
     if inputs and live(candidate, outcomes[index], state, 'keyboardMouse') then
       for _, input in inputs.inputs do
-        local eligible = input.kind == 'mouse'
-          or (candidate.broker and identity.has(input.gestures, 'tap' :: contract.Gesture))
-        if eligible and #input.modifiers > 0 and subset(held, input.modifiers) then
+        local eligible = if input.kind == 'mouse'
+          then takes.mouse
+          else takes.keys and candidate.broker and identity.has(input.gestures, 'tap' :: contract.Gesture)
+        if eligible and resolution.within(held, input.modifiers) then
           return true
         end
+      end
+    end
+  end
+  return false
+end
+
+-- Whether a binding has a mouse input.
+function resolution.pointed(candidate: Candidate): boolean
+  local inputs = candidate.methods.keyboardMouse
+  if inputs then
+    for _, input in inputs.inputs do
+      if input.kind == 'mouse' then
+        return true
       end
     end
   end

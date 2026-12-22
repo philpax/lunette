@@ -181,7 +181,7 @@ function model.setDepth(cursor: Cursor, depth: number): ()
   cursor.depth = math.max(depth, model.NEAREST)
 end
 
--- A copy of the cursor, which mirror passthrough restores when it ends.
+-- A copy of the cursor, which relative mouse mode restores when it ends.
 function model.copy(cursor: Cursor): Cursor
   return { anchor = cursor.anchor, depth = cursor.depth, last = cursor.last }
 end

@@ -53,7 +53,7 @@ test('the reload action withdraws the previous desktop and the next one still ta
   local right = assert(generations.rightSeat(native), 'the right laser holds a live seat after the reloads')
   expect.equal(right.focus, events.windows[1].sink, 'the right laser focuses the window in front after the reloads')
   local typed = #events.input
-  lovr.textinput('q', 0)
+  lovr.keypressed('q', 0, false)
   local reached = false
   for index = typed + 1, #events.input do
     local call = events.input[index]
@@ -61,7 +61,7 @@ test('the reload action withdraws the previous desktop and the next one still ta
       reached = true
     end
   end
-  expect.truthy(reached, 'text reaches the focused window through the right seat after the reloads')
+  expect.truthy(reached, 'a key reaches the focused window through the right seat after the reloads')
 
   expect.equal(lovr.quit(), false, 'quit does not veto')
   expect.equal(#testing.host.shutdown(), 0, 'the failures of the shutdown')

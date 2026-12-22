@@ -153,25 +153,13 @@ test('simulate handlers replace the LÖVR simulator and give it back when they e
   env.session:close()
 end)
 
-test('batch observers run first, and a consumed binding key or blockText blocks text until the next update', function()
+test('a key carries its evdev code, the host modifiers, and the host snapshot', function()
   local env = start()
-  local trace: { string } = {}
-  local batches: { frameContract.Batch } = {}
   local events: { frameContract.HostKeyEvent } = {}
-  local service: frameContract.Service?
-  consumer(env, 'frame-batches', function(context: plugin.Context, frameService: frameContract.Service)
-    service = frameService
-    service:onBatch(context, {
-      run = function(batch: frameContract.Batch)
-        batches[#batches + 1] = batch
-        trace[#trace + 1] = if batch.textBlocked then 'blocked' else 'batch'
-      end,
-    })
+  consumer(env, 'frame-key-event', function(context: plugin.Context, service: frameContract.Service)
     service:onKey(context, {
-      run = function(event: frameContract.HostKeyEvent): boolean
-        trace[#trace + 1] = 'key'
+      run = function(event: frameContract.HostKeyEvent)
         events[#events + 1] = event
-        return event.key == 'q'
       end,
     })
   end)
@@ -181,20 +169,9 @@ test('batch observers run first, and a consumed binding key or blockText blocks 
     false,
     { shift = true, control = false, alt = false, super = false, capsLock = false, numLock = true }
   )
-  lovr.keypressed('q', 16, false)
-  expect.equal(table.concat(trace, ' '), 'batch key key blocked', 'the observer runs before the binding')
-  expect.equal(batches[2].id, batches[1].id, 'blocking text does not advance the batch')
-  expect.equal(events[2].batch, batches[1].id, 'events carry their batch')
-  expect.equal(events[1].code, 30, 'the key carries its evdev code')
-  expect.equal(table.concat(events[1].modifiers, ','), 'shift,numLock', 'the key carries the host modifiers')
-  expect.truthy(events[1].physicalModifiers.numLock, 'the key carries the host snapshot')
-
-  env.session:update()
-  expect.equal(batches[3].id, batches[1].id + 1, 'the update advances the batch')
-  expect.equal(batches[3].textBlocked, false, 'the next update restores text')
-  expect.falsy(service:blockText(batches[1].id), 'a previous batch cannot block text')
-  expect.truthy(service:blockText(batches[3].id), 'the current batch can')
-  expect.equal(batches[4].textBlocked, true, 'blockText notifies the observers')
+  expect.equal(events[1].code, 30, 'the evdev code')
+  expect.equal(table.concat(events[1].modifiers, ','), 'shift,numLock', 'the host modifiers')
+  expect.truthy(assert(events[1].physicalModifiers).numLock, 'the host snapshot')
   env.session:close()
 end)
 

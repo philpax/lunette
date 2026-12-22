@@ -53,7 +53,7 @@ local function enterBend(state: fixture.State, text: string): ()
   state.fixture:step()
   local focusContract = require '@lunette-contracts/focus'
   local focus, owner = observe(state, focusContract.capability)
-  local source = (focus :: any):newSource(owner, { mode = 'virtual' })
+  local source = (focus :: any):newSource(owner)
   local codes = require('@lunette-contracts/keys').CODES
   for _ = 1, 12 do
     source:key { code = codes.backspace }

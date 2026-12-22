@@ -120,11 +120,8 @@ function specs.list(runs: Runs): { bindings.Spec }
       description = 'Cancels the manipulation and returns the panel to where it started.',
       context = 'key-routing',
       keyboardMouse = {
-        label = 'Escape or secondary button',
-        inputs = {
-          { kind = 'key', controls = { 'escape' } },
-          { kind = 'mouse', controls = { 'secondary' } },
-        },
+        label = 'Secondary button',
+        inputs = { { kind = 'mouse', controls = { 'secondary' } } },
       },
     },
     {

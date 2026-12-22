@@ -42,10 +42,10 @@ export type Sessions = {
   -- session where it is, and another detaches. An interactor that drives the session again within the grace period
   -- stays attached.
   read lose: (Session, Pointer, boolean) -> (),
-  -- Advances the clock by seconds, cancels the sessions of hidden targets, forgets the consumed keys that the key state
-  -- shows released, and publishes the waiting resizes whose clients committed or whose deadline passed.
-  read tick: (number, (KeyCode) -> boolean) -> (),
-  -- Answer whether the session that holds key routing, or an earlier one, consumes the event.
+  -- Advances the clock by seconds, cancels the sessions of hidden targets, and publishes the waiting resizes whose
+  -- clients committed or whose deadline passed.
+  read tick: (number) -> (),
+  -- Answer whether the session that holds key routing consumes the event.
   read key: (frame.HostKeyEvent) -> boolean,
   read text: (frame.HostTextEvent) -> boolean,
   -- The mouse and the keyboard stopped reaching lunette, so every session they drive cancels with the source reason.
@@ -414,8 +414,7 @@ function sessions.new(host: Host): Sessions
         lose(record, pointer, immediate)
       end
     end,
-    tick = function(dt: number, isDown: (KeyCode) -> boolean): ()
-      routing.released(current, isDown)
+    tick = function(dt: number): ()
       for _, record in table.clone(current.records) do
         advance(record, dt)
       end

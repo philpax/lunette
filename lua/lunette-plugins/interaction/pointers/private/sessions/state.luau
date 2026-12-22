@@ -3,7 +3,6 @@
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local contracts = require '@lunette-contracts/interaction'
-local keyRouting = require '../key-routing'
 
 local state = {}
 
@@ -36,6 +35,8 @@ export type Host = {
   -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
   -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
   read driven: ({ bindings.Method }, boolean) -> (),
+  -- Whether Escape cancels the session that holds key routing now.
+  read cancels: () -> boolean,
   -- How long, in seconds, a lost interactor stays attached, how long a coalescing session waits for a step, and how
   -- long a committed resize waits for its client.
   read grace: number,
@@ -93,7 +94,6 @@ export type State = {
   read byKey: { [unknown]: Record },
   read byView: { [Session]: Record },
   read stages: plugin.Ordered<contracts.Stage>,
-  read routing: keyRouting.State,
   -- The session that holds key routing.
   routed: Record?,
   -- What `driven` last reported, so a change is reported once.
@@ -115,7 +115,6 @@ function state.new(host: Host): State
     byKey = {},
     byView = {},
     stages = plugin.ordered<<contracts.Stage>>(host.context),
-    routing = keyRouting.new(),
     routed = nil,
     reported = '',
   }

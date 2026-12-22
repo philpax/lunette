@@ -2,8 +2,8 @@
 -- a session that holds key routing on the selected target, or on the panel under the mouse cursor when nothing is
 -- selected, with the mouse attached so that its motion drives the session and the cursor's precision modifier and
 -- increment snapping apply. Inside the session, the axis and plane keys constrain it, typed text sets an exact value,
--- and Enter or the primary button commits it while Escape or the secondary button cancels it. A readout below the
--- target shows the session's state. With a selection, the nudge chords move each selected target by one increment
+-- and Enter or the primary button commits it while the secondary button cancels it, as Escape cancels every session that
+-- holds key routing. A readout below the target shows the session's state. With a selection, the nudge chords move each selected target by one increment
 -- through a coalescing session. See README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
@@ -12,6 +12,7 @@ local frameContract = require '@lunette-contracts/frame'
 local theme = require '@lunette-contracts/theme'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local shared = require '@lunette-plugins/graphics/readout'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local facing = require '@lunette-plugins/manipulation/facing'
 local config = require '@self/config'
@@ -207,10 +208,6 @@ local function init(context: plugin.Context, settings: Settings): ()
       if applies 'commit' then
         control:commit()
       end
-    elseif key == 'escape' then
-      if applies 'cancel' then
-        control:cancel 'user'
-      end
     end
   end
 
@@ -378,14 +375,11 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  -- Lets a nudge session go once the key of its latest nudge is released. The frame dispatches presses only, so the
-  -- release shows in its key state.
-  frames:onUpdate(context, {
-    phase = 'input',
-    run = function(_dt: number): ()
+  -- Lets a nudge session go once the key of its latest nudge is released.
+  frames:onKeyRelease(context, {
+    run = function(event: frameContract.HostKeyRelease): ()
       for _, entry in nudges do
-        local key = entry.key
-        if key and not frames:isKeyDown(key) then
+        if entry.key == event.key then
           entry.key = nil
           entry.control:holdOpen(false)
         end
@@ -415,7 +409,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       local transform = readout.place(pose, width, height, head(), UP)
       passState.withRestore(pass, function(): ()
         pass:transform(follower:current())
-        readout.draw(pass, transform, text, themes:current().colors, lovr.graphics.getDefaultFont())
+        shared.draw(pass, transform, text, themes:current().colors, lovr.graphics.getDefaultFont())
       end)
     end,
   })

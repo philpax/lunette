@@ -1,22 +1,14 @@
 -- The mouse pointer's bindings. They are registered at activation, before any mouse input, so the bindings exist
 -- without a mouse. The interaction service delivers presses and the wheel to the content under the cursor, the broker
--- runs the recenter and mirror passthrough chords, and the plugin acts on the rest itself.
+-- runs the recenter and relative mouse mode chords, and the plugin acts on the rest itself.
 local bindings = require '@lunette-contracts/bindings'
 
 local specs = {}
 
 export type Runs = {
   read recenter: (bindings.Press) -> (),
-  read startPassthrough: (bindings.Press) -> (),
+  read startRelative: (bindings.Press) -> (),
 }
-
--- The chord that starts mirror passthrough over a monitor mirror and ends it again.
-specs.PASSTHROUGH_KEY = 'escape' :: KeyCode
-specs.PASSTHROUGH_INPUT = table.freeze {
-  kind = 'key',
-  controls = table.freeze { specs.PASSTHROUGH_KEY },
-  modifiers = table.freeze { 'lunette', 'shift' },
-} :: bindings.KeyInput
 
 function specs.list(runs: Runs): { bindings.Spec }
   return {
@@ -62,19 +54,15 @@ function specs.list(runs: Runs): { bindings.Spec }
       run = runs.recenter,
     },
     {
-      name = 'mirror-passthrough',
-      description = 'Starts mirror passthrough: hides the cursor and sends raw relative mouse motion and every key to the '
-        .. 'host desktop.',
+      name = 'relative-mode',
+      description = 'Starts relative mouse mode over the monitor mirror under the cursor: hides the cursor and sends '
+        .. 'relative mouse motion, the buttons, the wheel, and every key to the host desktop until the leader ends it.',
       context = 'always',
-      keyboardMouse = { label = 'Super+Shift+Escape over a monitor mirror', inputs = { specs.PASSTHROUGH_INPUT } },
-      run = runs.startPassthrough,
-    },
-    -- Mirror passthrough takes every key before the broker, so the plugin matches this chord itself.
-    {
-      name = 'end-mirror-passthrough',
-      description = 'Ends mirror passthrough and shows the cursor where passthrough started.',
-      context = 'mirror-passthrough',
-      keyboardMouse = { inputs = { specs.PASSTHROUGH_INPUT } },
+      keyboardMouse = {
+        label = 'Super+P over a monitor mirror',
+        inputs = { { kind = 'key', controls = { 'p' }, modifiers = { 'lunette' } } },
+      },
+      run = runs.startRelative,
     },
     -- A session that the mouse drives holds key routing, so the modifier reaches the session rather than the broker,
     -- and the plugin reads it from the frame's key state.

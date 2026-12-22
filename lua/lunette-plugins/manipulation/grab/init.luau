@@ -122,9 +122,10 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function view(): hold.View
     return { head = head(), up = UP }
   end
-  -- The frame's key state covers host input capture, which holds the modifiers of a captured mouse gesture.
+  -- The bindings service counts the lunette modifier as held while the leader has armed it. Without the service, the
+  -- frame's key state answers, which covers the desktop window and host input capture.
   local function held(): mouse.Held
-    return mouse.held(function(key: KeyCode): boolean
+    return bound:modifiers() or mouse.held(function(key: KeyCode): boolean
       return frames:isKeyDown(key)
     end)
   end

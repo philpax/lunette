@@ -62,7 +62,7 @@ test('an entry file lists each section with its bindings sorted by id', function
     listed('desktop/sample', 'walk', { availability = 'simulator', keyboardMouse = 'W' }),
     listed('desktop/sample', 'beta', { keyboardMouse = 'Super+B', hands = 'Pinch' }),
     listed('desktop/sample', 'alpha', { keyboardMouse = 'Super+A' }),
-    listed('desktop/sample', 'end', { context = 'mirror-passthrough', keyboardMouse = 'Escape' }),
+    listed('desktop/sample', 'end', { context = 'key-routing', keyboardMouse = 'Escape' }),
   }
   expect.equal(
     files['desktop/sample.md'],
@@ -82,7 +82,7 @@ test('an entry file lists each section with its bindings sorted by id', function
       HEADER,
       '| `desktop/sample.walk` | Does walk. | W | None | None |',
       '',
-      '## During mirror passthrough',
+      '## During a manipulation that holds key routing',
       '',
       HEADER,
       '| `desktop/sample.end` | Does end. | Escape | None | None |',
@@ -185,11 +185,6 @@ test('a reserved or refused binding says so after its description', function()
   local files = filesOf {
     listed('native/capture', 'toggle', { keyboardMouse = 'Tap Right Ctrl alone', reserved = 'every-context' }),
     listed('native/safe-mode', 'reload', { availability = 'safe-mode', keyboardMouse = 'F5', reserved = 'safe-mode' }),
-    listed(
-      'desktop/sample',
-      'end',
-      { context = 'mirror-passthrough', reserved = 'mirror-passthrough', keyboardMouse = 'Esc' }
-    ),
     listed('desktop/sample', 'late', {
       keyboardMouse = 'Super+Z',
       refused = 'it conflicts with history.undo, which an earlier entry in desktop composition registered',
@@ -203,10 +198,6 @@ test('a reserved or refused binding says so after its description', function()
     string.find(files['native/safe-mode.md'], '## In safe mode\n', 1, true)
       and string.find(files['native/safe-mode.md'], '| Does reload. Reserved within safe mode. |', 1, true),
     'a safe mode binding in its own section, reserved within safe mode'
-  )
-  expect.truthy(
-    string.find(files['desktop/sample.md'], '| Does end. Reserved within mirror passthrough. |', 1, true),
-    'a reservation within mirror passthrough'
   )
   expect.truthy(
     string.find(

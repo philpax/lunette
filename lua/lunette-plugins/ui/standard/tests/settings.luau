@@ -199,7 +199,7 @@ local function keyboard(state: fixture.State): any
   local focusContract = require '@lunette-contracts/focus'
   local observed = assert(state.fixture.session):observe(focusContract.capability)
   local service = assert(observed.service)
-  return service, service:newSource(assert(observed.context), { mode = 'virtual' })
+  return service, service:newSource(assert(observed.context))
 end
 
 local function enterBend(state: fixture.State, text: string): ()

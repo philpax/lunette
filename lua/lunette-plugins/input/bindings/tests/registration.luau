@@ -75,26 +75,26 @@ end
 test('a registration takes its entry id, and inspection lists every registration and context', function()
   local session = testing.boot { 'frame', 'bindings' }
   local into = seen()
-  session:use(registrant('hotkeys', { chord('toggle', 'g'), chord('clash', 'escape') }, into))
+  session:use(registrant('hotkeys', { chord('toggle', 'g'), chord('clash', 'space') }, into))
   local service = assert(into.service)
   local toggle = into.registered['hotkeys.toggle']
   local clash = into.registered['hotkeys.clash']
   expect.truthy(toggle and toggle:accepted(), 'the chord is named by its entry and accepted')
-  expect.falsy(clash:accepted(), 'the chord the passthrough binding holds')
+  expect.falsy(clash:accepted(), 'the leader holds its chord')
   expect.falsy(clash:applies 'keyboardMouse', 'a refused binding does not apply')
   local listing = service:list()
-  expect.equal(#listing.contexts, 8, 'every context')
-  expect.equal(listing.contexts[1].name, 'mirror-passthrough', 'the most specific context first')
-  expect.truthy(listing.contexts[8].description ~= '', 'each context has its description')
+  expect.equal(#listing.contexts, 7, 'every context')
+  expect.equal(listing.contexts[1].name, 'key-routing', 'the most specific context first')
+  expect.truthy(listing.contexts[7].description ~= '', 'each context has its description')
   expect.equal(listing.modifier, 'logo', 'the lunette modifier')
-  local passthrough = find(service, 'bindings.passthrough')
-  expect.equal(passthrough.executor, 'broker', 'the broker runs the passthrough chord')
-  expect.equal(assert(passthrough.keyboardMouse).label, 'Super+Escape', 'the passthrough label')
+  local leader = find(service, 'bindings.leader')
+  expect.equal(leader.executor, 'broker', 'the broker runs the leader chord')
+  expect.equal(assert(leader.keyboardMouse).label, 'Super+Space', 'the leader label')
   expect.equal(assert(find(service, 'bindings.modifier').keyboardMouse).label, 'Super', 'the modifier label')
   local refused = find(service, 'hotkeys.clash')
   expect.equal(
     refused.refused,
-    'it conflicts with bindings.passthrough, which an earlier entry in desktop composition registered',
+    'its input overlaps the reserved input of bindings.leader',
     'a refused registration is listed with its reason'
   )
   local found = false
@@ -215,7 +215,7 @@ test('the lunette modifier follows the bindings entry settings', function()
   session:use(registrant('hotkeys', { chord('toggle', 'g') }, into))
   local service = assert(into.service)
   expect.equal(service:list().modifier, 'alt', 'the setting')
-  expect.equal(assert(find(service, 'bindings.passthrough').keyboardMouse).label, 'Alt+Escape', 'the passthrough chord')
+  expect.equal(assert(find(service, 'bindings.leader').keyboardMouse).label, 'Alt+Space', 'the leader')
   expect.equal(assert(find(service, 'bindings.modifier').keyboardMouse).label, 'Alt', 'the modifier binding')
   expect.equal(assert(find(service, 'hotkeys.toggle').keyboardMouse).label, 'Alt+G', 'a plugin chord')
   session:close()

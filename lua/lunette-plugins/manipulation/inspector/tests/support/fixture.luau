@@ -137,7 +137,7 @@ function fixture.new(options: Options?): Fixture
   running:step()
   running:step()
   local observed = session:observe(focus.capability)
-  local keyboard = assert(observed.service):newSource(assert(observed.context), { mode = 'virtual' })
+  local keyboard = assert(observed.service):newSource(assert(observed.context))
 
   self.node = function(env: Fixture, path: string): uiHost.Node?
     if string.sub(path, 1, 1) == '/' then

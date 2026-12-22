@@ -152,8 +152,9 @@ function fixture.new(options: Options?): Fixture
       env.native.events.held[key] = true
       lovr.keypressed(key, 0, false)
     end
-    for _, key in keys do
-      env.native.events.held[key] = nil
+    for index = #keys, 1, -1 do
+      env.native.events.held[keys[index]] = nil
+      lovr.keyreleased(keys[index], 0)
     end
     env.session:update(0.016)
   end
@@ -169,6 +170,7 @@ function fixture.new(options: Options?): Fixture
   self.key = function(env: Fixture, key: KeyCode, text: string?, held: { KeyCode }?, isRepeat: boolean?): ()
     for _, name in held or {} do
       env.native.events.held[name] = true
+      lovr.keypressed(name, 0, false)
     end
     env.native.events.held[key] = true
     lovr.keypressed(key, 0, isRepeat == true)
@@ -177,8 +179,10 @@ function fixture.new(options: Options?): Fixture
     end
     if not isRepeat then
       env.native.events.held[key] = nil
+      lovr.keyreleased(key, 0)
       for _, name in held or {} do
         env.native.events.held[name] = nil
+        lovr.keyreleased(name, 0)
       end
     end
     env.session:update(0.016)

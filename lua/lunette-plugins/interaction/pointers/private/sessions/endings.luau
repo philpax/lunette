@@ -37,7 +37,7 @@ function endings.finish(current: State, record: Record): ()
   current.byKey[record.key] = nil
   current.byView[record.view] = nil
   if current.routed == record then
-    current.routed, current.routing.holder = nil, nil
+    current.routed = nil
   end
   table.clear(record.lost)
   local index = table.find(current.records, record)

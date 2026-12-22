@@ -41,12 +41,14 @@ export type ResizeEdges = vocabulary.ResizeEdges
 export type ButtonState = vocabulary.ButtonState
 export type Haptic = vocabulary.Haptic
 
--- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller.
+-- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller. `resting`
+-- answers the surface under a pointer that shows no hover, such as a mouse cursor hidden while it is idle.
 export type PointerOptions = {
   read kind: InteractorKind?,
   read seat: lunette.Seat?,
   read tuning: TuningOverride?,
   read vibrate: ((Haptic) -> boolean)?,
+  read resting: (() -> Surface?)?,
 }
 
 local inspection = require '@lunette-contracts/inspection'
@@ -151,8 +153,8 @@ export type SessionRequest = {
   -- Requests key routing, which a session whose first interactor is the mouse holds whatever this says. The service
   -- refuses the session while another session holds key routing, after committing that session when it coalesces.
   read keyRouting: boolean?,
-  -- Receive each key press and text event while the session holds key routing. The session consumes every one,
-  -- whether or not it handles it.
+  -- Receive each key press and text event while the session holds key routing, except Escape, which cancels the session
+  -- with the user reason. The session consumes every one, whether or not it handles it.
   read onKey: ((SessionControl, frame.HostKeyEvent) -> ())?,
   read onText: ((SessionControl, frame.HostTextEvent) -> ())?,
   -- Coalesces steps: the session commits once the coalescing interval passes without a proposal, and a request for
@@ -173,8 +175,8 @@ export type Service = {
   read isNear: (Service, Hand) -> boolean,
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
-  -- The surface that a live pointer of the kind hovers, the earliest made such pointer first, or nil. A key binding
-  -- that acts on the panel under the mouse cursor reads the mouse's.
+  -- The surface that a live pointer of the kind hovers or rests on, the earliest made such pointer first, or nil. A key
+  -- binding that acts on the panel under the mouse cursor reads the mouse's.
   read hoveredBy: (Service, InteractorKind) -> Surface?,
   -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
   -- attaches the mouse's.
@@ -198,7 +200,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 14 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 15 }
 
 interaction.capability = capability
 

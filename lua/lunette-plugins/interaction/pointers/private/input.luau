@@ -45,6 +45,11 @@ export type Host = {
   read live: () -> boolean,
   read allowed: (lunette.Sink?, Surface?) -> boolean,
   read focus: (lunette.Sink) -> (),
+  -- Presses the modifiers that the user holds on a sink that is about to receive a physical mouse's button or wheel. It
+  -- does nothing for another kind of pointer.
+  read lead: (lunette.Sink) -> (),
+  -- Whether the pointer gives a pressed sink focus before the button, so that the held modifiers can reach it first.
+  read focusesFirst: boolean,
   read hoveredByAnother: (Surface) -> boolean,
   -- Tells press observers that a button went down, on the surface it pressed or on nothing.
   read pressed: (Surface?) -> (),
@@ -442,8 +447,16 @@ local function press(
   end
   if sink then
     if not sink.dead and seatLive(state) then
+      if host.focusesFirst then
+        host.focus(sink)
+        host.lead(sink)
+        if not host.live() or state.generation ~= generation or sink.dead or not host.allowed(sink, surface) then
+          return
+        end
+      end
       state.pressedSink[button] = { sink = sink, surface = surface }
       sink:button(button, true, state.seat)
+      -- After the button too, because a press outside a popup ends the keyboard grab that refused the focus before it.
       if host.live() and state.generation == generation and state.pressedSink[button] then
         host.focus(sink)
       end
@@ -652,6 +665,7 @@ function input.scroll(
   end
   if sink then
     if not sink.dead and seatLive(state) then
+      host.lead(sink)
       sink:scroll(dx, dy, state.seat)
     end
   elseif hit and not hit.dead and hit.onPointer then

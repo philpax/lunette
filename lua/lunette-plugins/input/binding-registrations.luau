@@ -19,9 +19,22 @@ export type Set = {
   -- The modifier that the bindings service takes as the lunette modifier, which a mechanism matches its own mouse
   -- gestures against. While no bindings provider runs, it is the shipped default, Super.
   read modifier: (Set) -> lunette.ModifierName,
+  -- The chord modifiers that a mouse gesture counts as held now, which include the lunette modifier while the leader has
+  -- armed lunette, or nil while no bindings provider runs.
+  read modifiers: (Set) -> { [lunette.ModifierName]: boolean }?,
+  -- Whether the leader has armed lunette for the next chord or mouse gesture.
+  read armed: (Set) -> boolean,
   -- Holds the context active for exactly the named input methods, including across restarts of the bindings
   -- provider. An empty list releases it.
   read hold: (Set, bindings.Context, { read [number]: bindings.Method }) -> (),
+}
+
+-- What a plugin tells the bindings service beside its bindings.
+export type Hooks = {
+  -- Whether the physical keys, or the mouse's buttons and wheel, go to the host desktop whole now.
+  read yields: { [bindings.Route]: () -> boolean }?,
+  -- Runs when the leader arms lunette and when it disarms, which it does when the provider stops.
+  read onArmed: ((boolean) -> ())?,
 }
 
 type Connection = {
@@ -33,7 +46,7 @@ type Connection = {
 local DEFAULT_MODIFIER: lunette.ModifierName = 'logo'
 
 -- `name` names the child activation. The specs are registered in their order each time a provider connects.
-function registrations.connect(context: plugin.Context, name: string, specs: { bindings.Spec }): Set
+function registrations.connect(context: plugin.Context, name: string, specs: { bindings.Spec }, hooks: Hooks?): Set
   local handles: { [string]: bindings.Registration } = {}
   -- The methods each context is wanted for, and the effect that holds it for each method.
   local wanted: { [bindings.Context]: { [bindings.Method]: boolean } } = {}
@@ -73,6 +86,16 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
       for _, spec in specs do
         registered[spec.name] = service:register(child, spec)
       end
+      local yields = hooks and hooks.yields
+      if yields then
+        for route, answer in yields do
+          service:yields(child, route, answer)
+        end
+      end
+      local onArmed = hooks and hooks.onArmed
+      if onArmed then
+        service:onArmed(child, { run = onArmed })
+      end
       -- The modifier is a setting of the bindings provider, so it holds for this connection.
       local modifier = service:list().modifier
       child:effect(function(): () -> ()
@@ -83,6 +106,9 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
           connection = nil
           handles = {}
           table.clear(entered)
+          if onArmed and service:armed() then
+            onArmed(false)
+          end
         end
       end)
     end,
@@ -107,6 +133,14 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
     modifier = function(_self: Set): lunette.ModifierName
       local current = connection
       return if current and current.owner:active() then current.modifier else DEFAULT_MODIFIER
+    end,
+    modifiers = function(_self: Set): { [lunette.ModifierName]: boolean }?
+      local current = connection
+      return if current and current.owner:active() then current.service:modifiers() else nil
+    end,
+    armed = function(_self: Set): boolean
+      local current = connection
+      return current ~= nil and current.owner:active() and current.service:armed()
     end,
     hold = function(_self: Set, held: bindings.Context, methods: { read [number]: bindings.Method }): ()
       local chosen: { [bindings.Method]: boolean } = {}

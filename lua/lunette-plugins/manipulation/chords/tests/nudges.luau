@@ -71,6 +71,7 @@ test('a nudge is exact, so alignment snapping leaves it alone, and its repeat nu
   lovr.keypressed('right', 0, true)
   env.native.events.held.lgui = nil
   env.native.events.held.right = nil
+  lovr.keyreleased('right', 0)
   env.session:update(0.016)
   near(position(panel.pose), vector.pack(0.03, 0, -1), 'and the next one and its repeat pass it')
   env:close()
@@ -97,6 +98,8 @@ test("a held nudge chord repeats, and its burst stays one session until the key'
   expect.equal(fixture.sessionOf(env, panel), session, 'within the same session')
   env.native.events.held.right = nil
   env.native.events.held.lgui = nil
+  lovr.keyreleased('right', 0)
+  lovr.keyreleased('lgui', 0)
   env.session:update(0.016)
   env.session:update(0.4)
   expect.truthy(session.live, 'the release starts the coalescing interval')

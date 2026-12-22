@@ -10,7 +10,9 @@ local protected = require '@lunette-plugins/diagnostics/protected-call'
 local listeners = require '@lunette-plugins/registration/listeners'
 local routes = require '@self/private/routes'
 local validation = require '@self/private/validation'
+local routing = require '@self/private/routing'
 local source = require '@self/private/source'
+local physical = require '@self/private/source-physical'
 local config = require '@self/config'
 
 export type Config = config.Config
@@ -28,11 +30,19 @@ type Entry = {
 
 local function create(context: plugin.Context, settings: Settings): Service
   lunette.setKeyRepeat { delay = settings.repeatDelay, rate = settings.repeatRate }
-  local repeating: source.Repeat = { delay = settings.repeatDelay, rate = settings.repeatRate }
+  local repeating: routing.Repeat = { delay = settings.repeatDelay, rate = settings.repeatRate }
   local state = routes.new()
   local entries: { [contract.TargetHandle]: Entry } = {}
-  local sources: { [contract.Source]: contract.Owner } = {}
-  local ticks: { [contract.Source]: (number) -> () } = {}
+  -- What the service asks of each live source, under the source itself. A virtual source repeats its held key on each
+  -- update, and a physical source leads the held modifiers onto a sink.
+  type Made = {
+    read owner: contract.Owner,
+    read reset: () -> boolean,
+    read destroy: () -> boolean,
+    read tick: ((number) -> ())?,
+    read lead: ((lunette.Sink) -> ())?,
+  }
+  local sources: { Made } = {}
   local heard = listeners.new<<(contract.Change) -> ()>>(context)
   local recentSeat: lunette.Seat? = nil
   local failed = false
@@ -95,8 +105,8 @@ local function create(context: plugin.Context, settings: Settings): Service
   local function resetSources(): boolean
     withdrawing += 1
     local ok = true
-    for input in pairs(table.clone(sources)) do
-      if not input:reset() then
+    for _, made in table.clone(sources) do
+      if not made.reset() then
         ok = false
       end
     end
@@ -144,7 +154,12 @@ local function create(context: plugin.Context, settings: Settings): Service
       return false
     end
     if entry and not blur and state.current == entry then
-      return true
+      -- The native seat takes the focus again, because a popup's keyboard grab ignores a change made while it lasted.
+      local kept = false
+      protected.call('focus: reassert ' .. plugin.ownerLabel(entry.owner), function(): ()
+        kept = routes.reassert(state, entry)
+      end)
+      return kept
     end
     local previous, revision = current(), state.revision
     if not blur and state.failed then
@@ -327,16 +342,12 @@ local function create(context: plugin.Context, settings: Settings): Service
         order = -100,
         run = function(dt: number): ()
           sweepSafely()
-          for input, tick in table.clone(ticks) do
-            if sources[input] then
+          for _, made in table.clone(sources) do
+            local tick = made.tick
+            if tick and table.find(sources, made) then
               tick(dt)
             end
           end
-        end,
-      })
-      clock:onBatch(observer, {
-        run = function(_batch: frame.Batch): ()
-          sweepSafely()
         end,
       })
     end,
@@ -360,12 +371,70 @@ local function create(context: plugin.Context, settings: Settings): Service
     return nil
   end
 
+  -- Makes a source for an owner and keeps it registered until either ends.
+  local function acquire<S>(owner: contract.Owner, make: (routing.Routing) -> (S, Made, () -> ())): S
+    context:checkOwner(owner)
+    local lifetime: plugin.Effect? = nil
+    local value, effect = context:resource(owner, function(): (S, () -> ())
+      local public, made, inverse = make {
+        snapshot = function(): routing.Snapshot
+          sweepSafely()
+          local entry = current()
+          return {
+            handle = if entry and eligible(entry) then entry.handle else nil,
+            target = if entry and eligible(entry) then entry.target else nil,
+            owner = if entry and eligible(entry) then entry.owner else nil,
+            revision = state.revision,
+          }
+        end,
+        dispose = function(): ()
+          local owned = lifetime
+          lifetime = nil
+          if owned then
+            owned:dispose()
+          end
+        end,
+        blocked = function(): contract.Result?
+          if withdrawing > 0 or detaching then
+            local result: contract.Result = { kind = 'refused', message = 'native focus is being withdrawn' }
+            return table.freeze(result)
+          end
+          if state.failed then
+            local result: contract.Result = { kind = 'refused', message = 'native focus cleanup is unresolved' }
+            return table.freeze(result)
+          end
+          return nil
+        end,
+        cleanup = function(active: boolean): ()
+          withdrawing += if active then 1 else -1
+          if not active and withdrawing == 0 and sweepAgain and not sweeping then
+            sweepSafely()
+          end
+        end,
+        keymapSeat = keymapSeat,
+        repeating = repeating,
+      }
+      table.insert(sources, made)
+      return public,
+        function(): ()
+          local index = table.find(sources, made)
+          if index then
+            table.remove(sources, index)
+          end
+          lifetime = nil
+          inverse()
+        end
+    end)
+    lifetime = effect
+    return value
+  end
+
   context:effect(function(): () -> ()
     return function(): ()
       stopped = true
       heard:clear()
-      for input in pairs(table.clone(sources)) do
-        input:destroy()
+      for _, made in table.clone(sources) do
+        made.destroy()
       end
       for _, entry in pairs(table.clone(entries)) do
         entry.dead, entry.target = true, nil
@@ -402,60 +471,53 @@ local function create(context: plugin.Context, settings: Settings): Service
       listeners.check('focus onChanged', listener)
       return heard:add(owner, listener.run)
     end,
-    newSource = function(_self: Service, owner: contract.Owner, options: contract.SourceOptions?): contract.Source
-      context:checkOwner(owner)
-      local lifetime: plugin.Effect? = nil
-      local value, effect = context:resource(owner, function(): (contract.Source, () -> ())
-        local made, tick, inverse = source.new(context, owner, options, {
-          snapshot = function(): source.Snapshot
-            sweepSafely()
-            local entry = current()
-            return {
-              handle = if entry and eligible(entry) then entry.handle else nil,
-              target = if entry and eligible(entry) then entry.target else nil,
-              owner = if entry and eligible(entry) then entry.owner else nil,
-              revision = state.revision,
-            }
+    newSource = function(_self: Service, owner: contract.Owner): contract.Source
+      return acquire(owner, function(given: routing.Routing): (contract.Source, Made, () -> ())
+        local public, tick, inverse = source.new(context, owner, given)
+        local made: Made = {
+          owner = owner,
+          reset = function(): boolean
+            return public:reset()
           end,
-          dispose = function(): ()
-            local owned = lifetime
-            lifetime = nil
-            if owned then
-              owned:dispose()
-            end
+          destroy = function(): boolean
+            return public:destroy()
           end,
-          blocked = function(): contract.Result?
-            if withdrawing > 0 or detaching then
-              local result: contract.Result = { kind = 'refused', message = 'native focus is being withdrawn' }
-              return table.freeze(result)
-            end
-            if state.failed then
-              local result: contract.Result = { kind = 'refused', message = 'native focus cleanup is unresolved' }
-              return table.freeze(result)
-            end
-            return nil
-          end,
-          cleanup = function(active: boolean): ()
-            withdrawing += if active then 1 else -1
-            if not active and withdrawing == 0 and sweepAgain and not sweeping then
-              sweepSafely()
-            end
-          end,
-          keymapSeat = keymapSeat,
-          repeating = repeating,
-        })
-        sources[made] = owner
-        ticks[made] = tick
-        return made,
-          function(): ()
-            sources[made] = nil
-            ticks[made] = nil
-            lifetime = nil
-            inverse()
-          end
+          tick = tick,
+        }
+        return public, made, inverse
       end)
-      lifetime = effect
-      return value
+    end,
+    newPhysicalSource = function(
+      _self: Service,
+      owner: contract.Owner,
+      options: contract.PhysicalOptions
+    ): contract.PhysicalSource
+      return acquire(owner, function(given: routing.Routing): (contract.PhysicalSource, Made, () -> ())
+        local public, lead, inverse = physical.new(context, owner, options, given)
+        local made: Made = {
+          owner = owner,
+          reset = function(): boolean
+            return public:reset()
+          end,
+          destroy = function(): boolean
+            return public:destroy()
+          end,
+          lead = lead,
+        }
+        return public, made, inverse
+      end)
+    end,
+    leadModifiers = function(_self: Service, sink: lunette.Sink): ()
+      local connected = panelService
+      if stopped or sink.dead or (connected and connected:isInputLocked(sink)) then
+        return
+      end
+      for _, made in table.clone(sources) do
+        local lead = made.lead
+        if lead and table.find(sources, made) then
+          lead(sink)
+        end
+      end
     end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
@@ -476,9 +538,10 @@ local function create(context: plugin.Context, settings: Settings): Service
         result[#result + 1] = registration
       end
       local count = 0
-      for _, owner in pairs(sources) do
+      for _, made in sources do
         count += 1
-        result[#result + 1] = inspection.registration('producer', 'focus.newSource', owner, nil, context:owns(owner))
+        result[#result + 1] =
+          inspection.registration('producer', 'focus.newSource', made.owner, nil, context:owns(made.owner))
       end
       return inspection.snapshot(result, {
         revision = state.revision,

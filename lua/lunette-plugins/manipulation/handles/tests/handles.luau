@@ -276,6 +276,20 @@ test('a mouse drag of the scale handle scales the panel and keeps its content si
   env.close()
 end)
 
+test('Escape during a mouse drag of a handle returns the panel to where it started', function()
+  local env = start()
+  local panel = window(env, 4)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  local offset = BAND + BAND * 1.25 / 2
+  drag(env, pointer, panel, 0.8 + offset, 0.6 + offset, 0.2, 0.15)
+  expect.truthy(panel.width > 0.81, 'the drag scales the panel')
+  lovr.keypressed('escape', 0, false)
+  expect.equal(pointer.session, nil, 'Escape ends the drag')
+  expect.near(panel.width, 0.8, 1e-6, 'at the width it had')
+  expect.equal(#env.history:view().entries, 0, 'without a history entry')
+  env.close()
+end)
+
 test('a frame shows and takes input only while its panel is hovered, focused, or in a session', function()
   local env = start()
   local panel, source = window(env, 5)

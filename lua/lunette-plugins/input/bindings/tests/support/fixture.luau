@@ -5,6 +5,7 @@ local plugin = require '@lunette-plugin'
 local adapter = require '@lunette-plugin/adapter'
 local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
+local bindingsPlugin = require '@lunette-plugins/input/bindings'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 
 local fixture = {}
@@ -17,8 +18,6 @@ export type Fixture = {
   texts: { string },
   -- The keys of the chords that ran.
   ran: { string },
-  -- Whether the current batch's text is blocked.
-  blocked: boolean,
   set: registrations.Set,
   service: bindings.Service,
   owner: plugin.Context,
@@ -36,8 +35,9 @@ local function chord(name: string, key: KeyCode, modifiers: { bindings.Modifier 
   }
 end
 
-function fixture.start(): Fixture
-  local session = testing.boot { 'frame', 'bindings' }
+function fixture.start(config: { [string]: any }?): Fixture
+  local session =
+    testing.boot { 'frame', { id = 'bindings', definition = bindingsPlugin.definition, config = config or {} } }
   local made: { [string]: unknown } =
     { session = session, native = session.native, delivered = {}, texts = {}, ran = {} }
   local ran = made.ran :: { string }
@@ -74,18 +74,10 @@ function fixture.start(): Fixture
   service:onText(context, {
     phase = 'delivery',
     run = function(event: frame.HostTextEvent): boolean?
-      if not result.blocked then
-        table.insert(result.texts, event.text)
-      end
+      table.insert(result.texts, event.text)
       return nil
     end,
   })
-  service:onBatch(context, {
-    run = function(batch: frame.Batch): ()
-      result.blocked = batch.textBlocked
-    end,
-  })
-  result.blocked = false
   return result
 end
 
@@ -99,13 +91,24 @@ function fixture.again(_self: Fixture, key: KeyCode): ()
   lovr.keypressed(key, 0, true)
 end
 
--- Releases a key. The frame dispatches no release, so the broker sees it in the key state.
 function fixture.up(self: Fixture, key: KeyCode): ()
   self.native.events.held[key] = nil
+  lovr.keyreleased(key, 0)
 end
 
-function fixture.update(self: Fixture): ()
-  self.session:update()
+-- Presses the keys in order and releases them in the opposite order.
+function fixture.tap(self: Fixture, ...: KeyCode): ()
+  local keys = { ... }
+  for _, key in keys do
+    fixture.down(self, key)
+  end
+  for index = #keys, 1, -1 do
+    fixture.up(self, keys[index])
+  end
+end
+
+function fixture.update(self: Fixture, dt: number?): ()
+  self.session:update(dt)
 end
 
 function fixture.joined(self: Fixture): string

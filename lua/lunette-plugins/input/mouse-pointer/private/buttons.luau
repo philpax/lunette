@@ -26,7 +26,7 @@ function buttons.fromNumber(number: number): lunette.PointerButton?
   return BY_NUMBER[number]
 end
 
--- The host button for a LÖVR mouse button number, which mirror passthrough sends, side buttons included.
+-- The host button for a LÖVR mouse button number, which relative mouse mode sends, side buttons included.
 function buttons.onHost(number: number): lunette.PointerButton?
   return ON_HOST[number]
 end
@@ -54,7 +54,7 @@ function buttons.forget(state: State, source: frame.InputSource): boolean
   return forgot
 end
 
--- Forgets every button and every press since the last sample, as when mirror passthrough takes the mouse: the
+-- Forgets every button and every press since the last sample, as when relative mouse mode takes the mouse: the
 -- releases then go to the host desktop, so no later sample may report the buttons down.
 function buttons.clear(state: State): ()
   table.clear(state.held)

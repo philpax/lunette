@@ -36,7 +36,6 @@ local HEADER =
 
 local RESERVATIONS: { [bindings.Reservation]: string } = {
   ['every-context'] = 'Reserved in every context.',
-  ['mirror-passthrough'] = 'Reserved within mirror passthrough.',
   ['safe-mode'] = 'Reserved within safe mode.',
 }
 

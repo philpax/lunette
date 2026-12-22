@@ -4,6 +4,7 @@ local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/frame'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local inspection = require '@lunette-contracts/inspection'
+local presses = require '@self/private/presses'
 local translation = require '@self/private/translation'
 local drawPasses = require '@self/private/draw-passes'
 
@@ -18,7 +19,7 @@ type Dispatcher = {
   update: (number) -> (),
   draw: (Pass) -> { Pass }?,
   key: (KeyCode, number, boolean, translation.LovrModifiers?, contract.InputSource) -> (),
-  release: (KeyCode, contract.InputSource) -> (),
+  release: (KeyCode, contract.InputSource, boolean) -> (),
   text: (string, number, translation.LovrModifiers?, contract.InputSource) -> (),
   mouse: (contract.HostMouseEvent) -> (),
   -- Answers whether any handler took the simulation.
@@ -67,6 +68,10 @@ local DRAW: Spec = {
 }
 local INPUT: Spec = {
   phases = { ranks = INPUT_RANKS, names = table.concat(contract.INPUT_PHASES, ', '), default = 'binding' },
+}
+
+local MOUSE: Spec = {
+  phases = { ranks = INPUT_RANKS, names = table.concat(contract.INPUT_PHASES, ', '), default = 'delivery' },
 }
 
 -- Each mouse event is reported under the name of the LÖVR callback that delivered it.
@@ -130,43 +135,34 @@ end
 
 local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local sequence = 0
-  local batchId = 0
-  local currentBatch: contract.Batch? = nil
-  local batches: { Entry<(contract.Batch) -> ()> } = {}
   local updates: { Entry<(number) -> ()> } = {}
   local draws: { Entry<drawPasses.Run> } = {}
   local keys: { Entry<(contract.HostKeyEvent) -> boolean?> } = {}
+  local releases: { Entry<(contract.HostKeyRelease) -> ()> } = {}
   local texts: { Entry<(contract.HostTextEvent) -> boolean?> } = {}
-  local mice: { Entry<(contract.HostMouseEvent) -> ()> } = {}
+  local mice: { Entry<(contract.HostMouseEvent) -> boolean?> } = {}
   local simulations: { Entry<(number) -> ()> } = {}
   local quits: { Entry<() -> ()> } = {}
   local recenters: { Entry<() -> ()> } = {}
-  -- Key events that a binding handler consumed and that can still be forwarded to delivery once.
-  local withheld: { [contract.HostKeyEvent]: boolean } = setmetatable({}, { __mode = 'k' }) :: any
-  -- The keys host input capture shows held. `lovr.system.isKeyDown` reports only the desktop window's keys, so the
-  -- modifiers of captured events come from here.
-  local captured: { [KeyCode]: boolean } = {}
-  local function isCapturedDown(...: KeyCode): boolean
-    for index = 1, select('#', ...) do
-      if captured[select(index, ...)] then
-        return true
-      end
-    end
-    return false
-  end
+  type Taker = Entry<(contract.HostKeyEvent) -> boolean?>
+  -- `lovr.system.isKeyDown` reports only the desktop window's keys, so the captured keys also answer the key state.
+  local held = presses.new<<Taker>>()
+  -- The handler that consumed the latest press, which typed the text now arriving. It is nil when none did, and from
+  -- the next update, so an input method's own text passes.
+  local typist: Taker? = nil
   local function isDown(source: contract.InputSource): (...KeyCode) -> boolean
-    return if source == 'capture' then isCapturedDown else lovr.system.isKeyDown
-  end
-  -- The releases of the keys held when capture ends, whatever the reason, go to the host desktop, and the native end of
-  -- capture reports none, so those keys count as released from then on.
-  context:on {
-    event = lunette.onInputCaptureChanged,
-    run = function(event: lunette.InputCaptureChangedEvent): ()
-      if event.change == 'ended' then
-        table.clear(captured)
+    if source == 'window' then
+      return lovr.system.isKeyDown
+    end
+    return function(...: KeyCode): boolean
+      for index = 1, select('#', ...) do
+        if held:find('capture', (select(index, ...))) then
+          return true
+        end
       end
-    end,
-  }
+      return false
+    end
+  end
 
   local function register<T>(
     list: { Entry<T> },
@@ -198,53 +194,54 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     return effect, entry
   end
 
-  -- A handler disposed or unloaded during dispatch is skipped. Handlers of a rank below `from` do not run.
-  local function dispatch<T>(label: string, list: { Entry<T> }, call: (T) -> boolean?, from: number?): number?
+  -- Answers the handler that consumed the event. A handler disposed or unloaded during dispatch is skipped, and so is
+  -- one that `accepts` refuses.
+  local function dispatch<T>(
+    label: string,
+    list: { Entry<T> },
+    call: (T) -> boolean?,
+    accepts: ((Entry<T>) -> boolean)?
+  ): Entry<T>?
     for _, entry in ipairs(table.clone(list)) do
-      if entry.active and entry.rank >= (from or 0) and context:owns(entry.owner) then
+      if entry.active and context:owns(entry.owner) and (accepts == nil or accepts(entry)) then
         local consumed: boolean? = nil
         local ok = protected.call(label, function(): ()
           consumed = call(entry.run)
         end)
         if ok and consumed == true then
-          return entry.rank
+          return entry
         end
       end
     end
     return nil
   end
 
-  local function notifyBatch(batch: contract.Batch): ()
-    currentBatch = batch
-    dispatch('frame.onBatch', batches, function(run: (contract.Batch) -> ()): boolean?
-      if currentBatch == batch then
-        run(batch)
-      end
+  local function release(key: KeyCode, source: contract.InputSource, ended: boolean): ()
+    local event: contract.HostKeyRelease =
+      table.freeze { key = key, code = translation.FROM_LOVR[key], source = source, ended = ended }
+    dispatch('lovr.keyreleased', releases, function(run: (contract.HostKeyRelease) -> ()): boolean?
+      run(event)
       return nil
     end)
+    held:remove(source, key)
   end
 
-  local function blockText(id: number): boolean
-    local batch = currentBatch
-    if not context:active() or batch == nil or batch.id ~= id then
-      return false
-    end
-    if not batch.textBlocked then
-      notifyBatch(table.freeze { id = batch.id, textBlocked = true })
-    end
-    return true
-  end
-
-  local function openBatch(): contract.Batch
-    batchId += 1
-    local batch: contract.Batch = table.freeze { id = batchId, textBlocked = false }
-    notifyBatch(batch)
-    return batch
-  end
+  -- The native end of capture reports no releases, because the host desktop then receives the devices, so the frame
+  -- dispatches those of the keys that capture held, latest first.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if event.change == 'ended' then
+        for _, key in held:keys 'capture' do
+          release(key, 'capture', true)
+        end
+      end
+    end,
+  }
 
   local dispatcher: Dispatcher = {
     update = function(dt: number): ()
-      openBatch()
+      typist = nil
       dispatch('lovr.update', updates, function(run: (number) -> ()): boolean?
         run(dt)
         return nil
@@ -260,50 +257,51 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       host: translation.LovrModifiers?,
       source: contract.InputSource
     ): ()
-      if source == 'capture' then
-        captured[key] = true
-      end
+      local current = held:find(source, key)
       local down = isDown(source)
       local snapshot = if host ~= nil then translation.snapshot(host) else nil
-      local batch = currentBatch or openBatch()
-      local event: contract.HostKeyEvent = table.freeze {
-        batch = batch.id,
-        key = key,
-        scancode = scancode,
-        isRepeat = isRepeat,
-        code = translation.FROM_LOVR[key],
-        modifiers = table.freeze(
-          if snapshot ~= nil then translation.fromHost(snapshot, down) else translation.held(down)
-        ),
-        physicalModifiers = snapshot,
-        source = source,
-      }
-      local consumedRank = dispatch(
-        'lovr.keypressed',
-        keys,
-        function(run: (contract.HostKeyEvent) -> boolean?): boolean?
+      local function translate(): contract.HostKeyEvent
+        local event: contract.HostKeyEvent = {
+          key = key,
+          scancode = scancode,
+          isRepeat = isRepeat,
+          code = translation.FROM_LOVR[key],
+          modifiers = table.freeze(
+            if snapshot ~= nil then translation.fromHost(snapshot, down) else translation.held(down)
+          ),
+          physicalModifiers = snapshot,
+          source = source,
+        }
+        return table.freeze(event)
+      end
+      if isRepeat and current and current.taker then
+        local taker: Taker = current.taker
+        local event = translate()
+        typist = taker
+        dispatch('lovr.keypressed', keys, function(run: (contract.HostKeyEvent) -> boolean?): boolean?
           return run(event)
-        end
-      )
-      if consumedRank == INPUT_RANKS.binding then
-        withheld[event] = true
-        -- A modifier key commits no text, so withholding one leaves the batch's text, such as a capital letter typed
-        -- with a Shift that a broker held back, to reach delivery.
-        if not translation.MODIFIER_KEYS[key] then
-          blockText(event.batch)
-        end
+        end, function(entry: Taker): boolean
+          return entry == taker
+        end)
+        return
+      end
+      -- The key counts as held before its event is translated, because a captured event's modifiers include its own key.
+      local press = held:press(source, key, translation.FROM_LOVR[key])
+      local event = translate()
+      press.event = event
+      local taker = dispatch('lovr.keypressed', keys, function(run: (contract.HostKeyEvent) -> boolean?): boolean?
+        return run(event)
+      end)
+      press.taker = taker
+      -- A modifier key commits no text, so consuming one leaves the text of the key held before it alone.
+      if not translation.MODIFIER_KEYS[key] then
+        typist = taker
       end
     end,
-    release = function(key: KeyCode, source: contract.InputSource): ()
-      if source == 'capture' then
-        captured[key] = nil
-      end
-    end,
+    release = release,
     text = function(text: string, code: number, host: translation.LovrModifiers?, source: contract.InputSource): ()
       local down = isDown(source)
-      local batch = currentBatch or openBatch()
       local event: contract.HostTextEvent = table.freeze {
-        batch = batch.id,
         text = text,
         code = code,
         modifiers = table.freeze(
@@ -311,15 +309,29 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
         ),
         source = source,
       }
-      dispatch('lovr.textinput', texts, function(run: (contract.HostTextEvent) -> boolean?): boolean?
-        return run(event)
-      end)
+      local writer = typist
+      if writer and not writer.active then
+        return
+      end
+      -- What a binding handler consumed goes no further, and neither does its text.
+      local owner = if writer and writer.rank == INPUT_RANKS.binding then writer.owner else nil
+      dispatch(
+        'lovr.textinput',
+        texts,
+        function(run: (contract.HostTextEvent) -> boolean?): boolean?
+          return run(event)
+        end,
+        if owner
+          then function(entry: Entry<(contract.HostTextEvent) -> boolean?>): boolean
+            return entry.owner == owner
+          end
+          else nil
+      )
     end,
     mouse = function(event: contract.HostMouseEvent): ()
       local frozen = table.freeze(event)
-      dispatch(MOUSE_LABELS[event.kind], mice, function(run: (contract.HostMouseEvent) -> ()): boolean?
-        run(frozen)
-        return nil
+      dispatch(MOUSE_LABELS[event.kind], mice, function(run: (contract.HostMouseEvent) -> boolean?): boolean?
+        return run(frozen)
       end)
     end,
     simulate = function(dt: number): boolean
@@ -366,59 +378,44 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local service: contract.Service = {
     inspect = function(_self: contract.Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
-      describe(result, 'frame.onBatch', batches, {}, 'batch')
       describe(result, 'frame.onUpdate', updates, contract.UPDATE_PHASES)
       describe(result, 'frame.onDraw', draws, contract.DRAW_PHASES)
       describe(result, 'frame.onKey', keys, contract.INPUT_PHASES)
+      describe(result, 'frame.onKeyRelease', releases, contract.INPUT_PHASES)
       describe(result, 'frame.onText', texts, contract.INPUT_PHASES)
-      describe(result, 'frame.onMouse', mice, {}, 'mouse')
+      describe(result, 'frame.onMouse', mice, contract.INPUT_PHASES)
       describe(result, 'frame.onSimulate', simulations, {}, 'simulate')
       describe(result, 'frame.onQuit', quits, {})
       describe(result, 'frame.onRecenter', recenters, {}, 'recenter')
       return inspection.snapshot(result, { active = context:active() })
     end,
-    blockText = function(_self: contract.Service, id: number): boolean
-      return blockText(id)
-    end,
     forwardKey = function(_self: contract.Service, event: contract.HostKeyEvent): boolean
-      if not context:active() or not withheld[event] then
+      local press = held:find(event.source, event.key)
+      local taker = if press then press.taker else nil
+      if
+        not context:active()
+        or not press
+        or press.event ~= event
+        or press.forwarded
+        or not taker
+        or taker.rank ~= INPUT_RANKS.binding
+      then
         return false
       end
-      withheld[event] = nil
-      local batch = currentBatch or openBatch()
-      local forwarded: contract.HostKeyEvent = table.freeze {
-        batch = batch.id,
-        key = event.key,
-        scancode = event.scancode,
-        isRepeat = event.isRepeat,
-        code = event.code,
-        modifiers = event.modifiers,
-        physicalModifiers = event.physicalModifiers,
-        source = event.source,
-      }
-      local consumedRank = dispatch(
-        'frame.forwardKey',
-        keys,
-        function(run: (contract.HostKeyEvent) -> boolean?): boolean?
-          return run(forwarded)
-        end,
-        INPUT_RANKS.delivery
-      )
-      return consumedRank ~= nil
+      press.forwarded = true
+      return dispatch('frame.forwardKey', keys, function(run: (contract.HostKeyEvent) -> boolean?): boolean?
+        return run(event)
+      end, function(entry: Taker): boolean
+        return entry.rank >= INPUT_RANKS.delivery
+      end) ~= nil
     end,
     isKeyDown = function(_self: contract.Service, key: KeyCode): boolean
-      return captured[key] == true or lovr.system.isKeyDown(key)
+      return held:find('capture', key) ~= nil or lovr.system.isKeyDown(key)
     end,
-    onBatch = function(_self: contract.Service, owner: contract.Owner, handler: contract.BatchHandler): plugin.Effect
-      local rank, order = validate('onBatch', handler, UNPHASED)
-      local effect, entry = register(batches, owner, rank, order, handler.run)
-      local batch = currentBatch
-      if batch and entry.active and context:owns(owner) then
-        protected.call('frame.onBatch', function(): ()
-          entry.run(batch)
-        end)
-      end
-      return effect
+    heldModifiers = function(_self: contract.Service, source: contract.InputSource): { number }
+      return held:codes(source, function(key: KeyCode): boolean
+        return translation.MODIFIER_KEYS[key] == true
+      end)
     end,
     onUpdate = function(_self: contract.Service, owner: contract.Owner, handler: contract.UpdateHandler): plugin.Effect
       local rank, order = validate('onUpdate', handler, UPDATE)
@@ -432,13 +429,21 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       local rank, order = validate('onKey', handler, INPUT)
       return (register(keys, owner, rank, order, handler.run))
     end,
+    onKeyRelease = function(
+      _self: contract.Service,
+      owner: contract.Owner,
+      handler: contract.KeyReleaseHandler
+    ): plugin.Effect
+      local rank, order = validate('onKeyRelease', handler, INPUT)
+      return (register(releases, owner, rank, order, handler.run))
+    end,
     onText = function(_self: contract.Service, owner: contract.Owner, handler: contract.TextHandler): plugin.Effect
       local rank, order = validate('onText', handler, INPUT)
       return (register(texts, owner, rank, order, handler.run))
     end,
     onMouse = function(_self: contract.Service, owner: contract.Owner, handler: contract.MouseHandler): plugin.Effect
-      local rank, order = validate('onMouse', handler, UNPHASED)
-      return (register(mice, owner, rank, order, handler.run))
+      local rank, order = validate('onMouse', handler, MOUSE)
+      return (register(mice, owner, rank, order, handler.run :: (contract.HostMouseEvent) -> boolean?))
     end,
     onSimulate = function(
       _self: contract.Service,
@@ -550,7 +555,7 @@ function frame.install(hooks: Hooks): ()
   function lovr.keyreleased(key: KeyCode, _scancode: number, _modifiers: translation.LovrModifiers?, source: string?)
     local current = bound
     if current then
-      current.release(key, sourceOf(source))
+      current.release(key, sourceOf(source), false)
     end
   end
 

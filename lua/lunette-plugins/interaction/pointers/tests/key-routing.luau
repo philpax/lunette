@@ -1,7 +1,7 @@
 -- Covers key routing: the holding session receives keys and text before the bindings broker and consumes them, at most
 -- one session holds it, every mouse session holds it, a coalescing holder gives way to a new request and to a key that
--- is not a modifier, a consumed key, captured or not, stays consumed until it is released, and the provider holds the
--- session and key routing binding contexts for the input methods that drive its sessions.
+-- is not a modifier, Escape cancels the holder, a consumed key stays consumed until it is released, and the provider
+-- holds the session and key routing binding contexts for the input methods that drive its sessions.
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
@@ -104,7 +104,7 @@ test('a key the session consumed stays consumed until it is released', function(
   lovr.keypressed('x', 27, true)
   expect.equal(#seen.keys, 0, 'the repeat of a consumed key that is still held is consumed')
   f.native.events.held.x = nil
-  f.session:update(0.01)
+  lovr.keyreleased('x', 27)
   lovr.keypressed('x', 27, false)
   expect.equal(table.concat(seen.keys, ','), 'x', 'a new press after the release reaches the broker')
   f:close()
@@ -123,6 +123,48 @@ test('a captured key the session consumed stays consumed while capture holds it'
   f.session:update(0.01)
   f.native.captureKey('x', 'repeat')
   expect.equal(table.concat(seen.keys, ','), 'x+', 'after the captured release, the key is no longer consumed')
+  f:close()
+end)
+
+test('Escape cancels the session that holds key routing, whoever started it, and reverts its target', function()
+  local f = fixture()
+  local seen = broker(f)
+  for _, kind in { 'mouse', 'keyboard' } do
+    local keys: { string } = {}
+    local ending: interaction.Ending? = nil
+    local target = f:target(f:surface())
+    local before = assert(target:state().pose)
+    local control = assert(f.service:begin(f.owner, {
+      target = target,
+      interactor = if kind == 'mouse' then f:pointer 'mouse' else nil,
+      keyRouting = true,
+      onKey = function(_control: interaction.SessionControl, event: frame.HostKeyEvent)
+        keys[#keys + 1] = event.key
+      end,
+      onEnded = function(_control: interaction.SessionControl, ended: interaction.Ending)
+        ending = ended
+      end,
+    }))
+    control:propose({ pose = lovr.math.newMat4():translate(3, 2, 1) }, 'exact')
+    lovr.keypressed('escape', 0, false)
+    lovr.keypressed('escape', 0, true)
+    lovr.keyreleased('escape', 0)
+    expect.falsy(control.session.live, `the {kind} session ends`)
+    local ended = assert(ending)
+    expect.equal(if ended.kind == 'cancel' then ended.reason else 'commit', 'user', 'with the user reason')
+    local x, y, z = assert(target:state().pose):getPosition()
+    expect.equal(vector.pack(x, y, z), vector.pack(before:getPosition()), 'and its target returns')
+    expect.equal(#keys, 0, 'the mechanism repeats no rule for it')
+  end
+  expect.equal(#seen.keys, 0, 'and nothing after the session receives the key')
+  local burst = assert(f.service:begin(f.owner, {
+    target = f:target(f:surface()),
+    keyRouting = true,
+    coalesce = true,
+  }))
+  lovr.keypressed('escape', 0, false)
+  expect.falsy(burst.session.live, 'a burst of the wheel commits')
+  expect.equal(table.concat(seen.keys, ','), 'escape', 'and Escape goes on to its target')
   f:close()
 end)
 

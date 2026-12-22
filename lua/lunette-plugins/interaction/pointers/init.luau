@@ -36,6 +36,7 @@ type State = input.State & nativeFocus.State & {
   pointer: Pointer?,
   gripped: boolean,
   pulse: ((contracts.Haptic) -> boolean)?,
+  resting: (() -> Surface?)?,
 }
 
 export type DriveBase = config.DriveBase
@@ -108,7 +109,15 @@ local function build(context: plugin.Context, settings: Settings): Service
   -- The provider holds the session context for the input methods that drive live sessions, and the key routing
   -- context for the mouse and keyboard while a session holds key routing, so the bindings of those contexts apply and
   -- shadow the less specific bindings of the same controls.
-  local contexts = registrations.connect(context, 'interaction/bindings', {})
+  local contexts = registrations.connect(context, 'interaction/bindings', {
+    {
+      name = 'cancel',
+      description = 'Cancels the manipulation that the mouse or the keyboard drives and returns the panel to where it '
+        .. 'started.',
+      context = 'key-routing',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' } } } },
+    },
+  })
   local phases = listeners.new<<(contracts.Phase) -> ()>>(context)
   local function publish(phase: contracts.Phase): ()
     phases:each('interaction: phase observer', function(run: (contracts.Phase) -> ()): ()
@@ -171,6 +180,9 @@ local function build(context: plugin.Context, settings: Settings): Service
     driven = function(methods: { bindings.Method }, routed: boolean): ()
       contexts:hold('session', methods)
       contexts:hold('key-routing', if routed then { 'keyboardMouse' :: bindings.Method } else {})
+    end,
+    cancels = function(): boolean
+      return contexts:applies('cancel', 'keyboardMouse')
     end,
     grace = settings.trackingGrace,
     coalescing = settings.coalescingInterval,
@@ -249,6 +261,12 @@ local function build(context: plugin.Context, settings: Settings): Service
           end)
         end
       end,
+      lead = function(sink: lunette.Sink): ()
+        if state.kind == 'mouse' then
+          focusService:leadModifiers(sink)
+        end
+      end,
+      focusesFirst = state.kind == 'mouse',
       pressed = function(target: Surface?): ()
         for _, observer in table.clone(observers) do
           -- An observer that an earlier one removed does not run.
@@ -534,13 +552,11 @@ local function build(context: plugin.Context, settings: Settings): Service
         phase = 'input',
         run = function(dt: number): ()
           if active then
-            manipulation.tick(dt, function(key: KeyCode): boolean
-              return frames:isKeyDown(key)
-            end)
+            manipulation.tick(dt)
           end
         end,
       })
-      -- Key routing precedes the bindings broker in the binding phase, and mirror passthrough precedes key routing.
+      -- Key routing precedes the bindings broker in the binding phase.
       frames:onKey(child, {
         phase = 'binding',
         order = KEY_ROUTING_ORDER,
@@ -575,6 +591,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     if pulse ~= nil and type(pulse) ~= 'function' then
       error("interaction: a pointer's vibrate is a function, not a " .. type(pulse), 3)
     end
+    local resting = options and options.resting
+    if resting ~= nil and type(resting) ~= 'function' then
+      error("interaction: a pointer's resting is a function, not a " .. type(resting), 3)
+    end
     local kind = options and options.kind or 'controller'
     if not KINDS[kind] then
       error("interaction: a pointer's kind is controller, hand, or mouse, not " .. tostring(kind), 3)
@@ -592,6 +612,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       focusTarget = nil,
       focused = nil,
       pulse = pulse,
+      resting = resting,
       hovered = nil,
       hoveredSink = nil,
       hitX = nil,
@@ -796,9 +817,17 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       for _, pointer in ipairs(pointers) do
         local state = states[pointer]
-        local surface = if state and not state.dead and state.kind == kind then state.hovered else nil
-        if surface and not surface.dead then
-          return surface
+        if state and not state.dead and state.kind == kind then
+          local surface = state.hovered
+          local resting = state.resting
+          if surface == nil and resting then
+            protected.call('interaction: resting pointer', function(): ()
+              surface = resting()
+            end)
+          end
+          if surface and not surface.dead then
+            return surface
+          end
         end
       end
       return nil

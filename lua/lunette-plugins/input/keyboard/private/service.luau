@@ -140,7 +140,7 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
     end
     local handle: keyboard.Keyboard
     local ok, failure = pcall(function(): ()
-      local source = focusService:newSource(context, { mode = 'virtual' })
+      local source = focusService:newSource(context)
       table.insert(disposers, function(): ()
         source:destroy()
       end)

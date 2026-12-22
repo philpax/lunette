@@ -4,13 +4,12 @@
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/focus'
-local physical = require './physical'
 
 local validation = {}
 local NATIVE: { string } = { 'kind', 'seat', 'sink' }
 local LOCAL: { string } = { 'kind', 'receiver', 'keymapSeat', 'wantsKeyboard' }
 local RECEIVER: { string } = { 'key', 'text', 'onFocus', 'onBlur' }
-local ACTIVATION: { string } = { 'code', 'modifiers', 'isRepeat', 'batch', 'physicalModifiers' }
+local ACTIVATION: { string } = { 'code', 'modifiers', 'isRepeat' }
 
 local MODIFIERS: { [string]: boolean } = {}
 for _, name in lunette.modifierNames() do
@@ -67,16 +66,12 @@ local function integer(value: unknown): boolean
   return type(value) == 'number' and value >= 0 and value < math.huge and value == math.floor(value)
 end
 
-function validation.options(options: contract.SourceOptions?): contract.SourceOptions
-  local settings: contract.SourceOptions = options or {}
-  if type(settings) ~= 'table' or getmetatable(settings) ~= nil then
-    error('focus source: options are a plain table', 3)
+function validation.physicalOptions(options: contract.PhysicalOptions): ()
+  plain('focus physical source', options)
+  plugin.rejectUnknownFields('focus physical source', options, { 'modifiers' }, 3)
+  if type(options.modifiers) ~= 'function' then
+    error('focus physical source: modifiers is a function', 3)
   end
-  plugin.rejectUnknownFields('focus source', settings, { 'mode' }, 3)
-  if settings.mode ~= nil and settings.mode ~= 'virtual' and settings.mode ~= 'physical' then
-    error('focus source: mode is virtual or physical', 3)
-  end
-  return table.freeze(table.clone(settings))
 end
 
 function validation.activation(value: contract.Activation): string?
@@ -92,15 +87,6 @@ function validation.activation(value: contract.Activation): string?
   end
   if value.isRepeat ~= nil and type(value.isRepeat) ~= 'boolean' then
     return 'isRepeat is a boolean'
-  end
-  if value.batch ~= nil and not integer(value.batch) then
-    return 'the batch id is a finite non-negative integer'
-  end
-  if value.physicalModifiers ~= nil then
-    local invalid = physical.validate(value.physicalModifiers)
-    if invalid then
-      return invalid
-    end
   end
   local modifiers = value.modifiers
   if modifiers ~= nil then
@@ -126,10 +112,15 @@ function validation.activation(value: contract.Activation): string?
   return nil
 end
 
-function validation.batch(id: number): ()
-  if not integer(id) then
-    error('focus source: batch id is a finite non-negative integer', 3)
+-- A physical key is an activation that states its modifiers and whether it repeats.
+function validation.physicalKey(value: contract.PhysicalKey): string?
+  local invalid = validation.activation(value)
+  if invalid then
+    return invalid
+  elseif value.modifiers == nil or value.isRepeat == nil then
+    return 'a physical key states its modifiers and whether it repeats'
   end
+  return nil
 end
 
 return validation

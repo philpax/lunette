@@ -1,45 +1,31 @@
 -- Holds every binding that plugins register, decides in desktop composition order which of them hold their inputs,
--- executes the key chords it binds during the frame provider's binding phase, and withholds a pressed modifier while a
--- bound chord or mouse gesture could still follow it. See README.md.
+-- executes the key chords it binds during the frame provider's binding phase, and owns the leader. See README.md.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local listeners = require '@lunette-plugins/registration/listeners'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local config = require '@self/config'
 local identity = require '@self/private/identity'
 local resolution = require '@self/private/resolution'
-local withholding = require '@self/private/withholding'
+local broker = require '@self/private/broker'
 local native = require '@self/private/native'
+local specs = require '@self/private/spec'
 
 export type Config = config.Config
 export type Settings = config.Settings
 export type Service = contract.Service
 
-local SPEC_KEYS: { string } = {
-  'name',
-  'description',
-  'context',
-  'availability',
-  'keyboardMouse',
-  'controllers',
-  'hands',
-  'run',
-  'repeats',
-  'recovery',
-}
-
-local CONTEXT_NAMES: { [string]: boolean } = {}
-for _, description in contract.CONTEXTS do
-  CONTEXT_NAMES[description.name] = true
-end
-
 local METHOD_NAMES: { [string]: boolean } = {}
 for _, method in contract.METHODS do
   METHOD_NAMES[method] = true
 end
+
+-- The id of the leader's binding, whose chord the broker matches ahead of every other.
+local LEADER = 'bindings.leader'
 
 -- The keys of each lunette modifier, which the modifier binding holds.
 local MODIFIER_KEYS: { [string]: { KeyCode } } = {
@@ -62,59 +48,6 @@ type Record = {
 
 type Native = { read binding: native.Binding, read methods: { [contract.Method]: identity.Method } }
 
--- Answers a problem with a spec's fields other than its inputs, or nil.
-local function problemOf(raw: { [unknown]: unknown }): string?
-  local name = raw.name
-  if
-    type(name) ~= 'string'
-    or not string.match(name, '^[a-z0-9%-]+$')
-    or string.find(name, '^%-')
-    or string.find(name, '%-$')
-    or string.find(name, '%-%-')
-  then
-    return 'name is lowercase words joined by hyphens, not ' .. tostring(name)
-  end
-  local description = raw.description
-  if type(description) ~= 'string' or description == '' then
-    return 'description is a nonempty string, not ' .. tostring(description)
-  end
-  local context = raw.context
-  if type(context) ~= 'string' or not CONTEXT_NAMES[context] then
-    return 'context is one of the binding contexts, not ' .. tostring(context)
-  end
-  local availability = raw.availability
-  if availability ~= nil and availability ~= 'simulator' then
-    return 'availability is simulator or absent, not ' .. tostring(availability)
-  end
-  if raw.run ~= nil and type(raw.run) ~= 'function' then
-    return 'run is a function, not a ' .. type(raw.run)
-  end
-  if raw.repeats ~= nil and type(raw.repeats) ~= 'boolean' then
-    return 'repeats is a boolean, not a ' .. type(raw.repeats)
-  end
-  if raw.repeats == true and raw.run == nil then
-    return 'repeats needs run, because the broker repeats only a binding it runs'
-  end
-  if raw.recovery ~= nil and type(raw.recovery) ~= 'boolean' then
-    return 'recovery is a boolean, not a ' .. type(raw.recovery)
-  end
-  return nil
-end
-
--- A chord the broker can run: a tapped key input.
-local function hasChord(methods: { [contract.Method]: identity.Method }): boolean
-  local inputs = methods.keyboardMouse
-  if not inputs then
-    return false
-  end
-  for _, input in inputs.inputs do
-    if input.kind == 'key' and identity.has(input.gestures, 'tap' :: contract.Gesture) then
-      return true
-    end
-  end
-  return false
-end
-
 local function described(method: identity.Method?): contract.Described?
   if not method then
     return nil
@@ -129,7 +62,27 @@ end
 local function build(context: plugin.Context, settings: Settings): Service
   local frameService: frame.Service = context:require(frame.capability)
   local modifier = settings.modifier
-  local state = withholding.new()
+  local state = broker.new(modifier)
+  local heardArmed = listeners.new<<(boolean) -> ()>>(context)
+  -- The predicates that say whether each route goes to the host desktop whole.
+  local yielding: { [contract.Route]: plugin.Ordered<() -> boolean> } = {
+    keys = plugin.ordered<<() -> boolean>>(context),
+    mouse = plugin.ordered<<() -> boolean>>(context),
+  }
+  local function yields(route: contract.Route): boolean
+    for _, entry in yielding[route]:list() do
+      if entry.active and context:owns(entry.owner) then
+        local answer = false
+        protected.call('bindings: yields', function(): ()
+          answer = entry.value() == true
+        end)
+        if answer then
+          return true
+        end
+      end
+    end
+    return false
+  end
   -- How many owners hold each context active for each input method.
   local held: { [contract.Context]: { [contract.Method]: number } } = {}
 
@@ -142,6 +95,22 @@ local function build(context: plugin.Context, settings: Settings): Service
     where = 'every-context',
     method = 'controllers',
     input = defaultAppearance.inputs[1],
+  } :: resolution.Reserved
+  local leaderInput: contract.KeyInput = {
+    kind = 'key',
+    controls = { settings.leader.key :: any },
+    modifiers = settings.leader.modifiers,
+  }
+  local leaderMethod, leaderProblem = identity.method({ inputs = { leaderInput } }, 'keyboardMouse', modifier)
+  if not leaderMethod or broker.modifierOf(settings.leader.key) then
+    error('bindings: the leader is a key with its modifiers: ' .. tostring(leaderProblem or settings.leader.key), 0)
+  end
+  local leader = leaderMethod.inputs[1]
+  reserved[2] = table.freeze {
+    id = LEADER,
+    where = 'every-context',
+    method = 'keyboardMouse',
+    input = leader,
   } :: resolution.Reserved
   local natives: { Native } = {}
   for _, binding in native.bindings() do
@@ -215,11 +184,24 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
   }
 
-  local hooks: withholding.Hooks = {
-    couldMatch = function(holding: withholding.Held): boolean
-      return resolution.couldMatch(candidates, outcomes, holding, current)
+  local hooks: broker.Hooks = {
+    isLeader = function(key: KeyCode, holding: broker.Held): boolean
+      return key == leader.controls[1] and identity.chordString(holding) == leader.chord
     end,
-    matchKey = function(event: frame.HostKeyEvent, holding: withholding.Held): withholding.Match?
+    couldMatch = function(holding: broker.Held): boolean
+      return resolution.within(holding, leader.modifiers)
+        or resolution.couldMatch(
+          candidates,
+          outcomes,
+          holding,
+          current,
+          { keys = not yields 'keys', mouse = not yields 'mouse' }
+        )
+    end,
+    matchKey = function(event: frame.HostKeyEvent, holding: broker.Held, armed: boolean): broker.Match?
+      if not armed and yields 'keys' then
+        return nil
+      end
       local index = resolution.matchKey(candidates, outcomes, event.key, identity.chordString(holding), current)
       local record = if index then order[index] else nil
       local run = if record then record.run else nil
@@ -241,23 +223,34 @@ local function build(context: plugin.Context, settings: Settings): Service
         end,
       }
     end,
-    matchMouse = function(control: contract.MouseControl, holding: withholding.Held): boolean
-      return resolution.matchMouse(candidates, outcomes, control, identity.chordString(holding), current)
+    matchMouse = function(control: contract.MouseControl, holding: broker.Held, armed: boolean): boolean
+      return (armed or not yields 'mouse')
+        and resolution.matchMouse(candidates, outcomes, control, identity.chordString(holding), current)
     end,
     forward = function(event: frame.HostKeyEvent): ()
       frameService:forwardKey(event)
     end,
-    isDown = function(key: KeyCode): boolean
-      return frameService:isKeyDown(key)
+    driving = function(): boolean
+      return current.active('session', 'keyboardMouse')
+    end,
+    armed = function(armed: boolean): ()
+      heardArmed:each('bindings: armed listener', function(run: (boolean) -> ()): ()
+        run(armed)
+      end)
     end,
   }
+  local function holding(): broker.Held
+    return broker.held(function(key: KeyCode): boolean
+      return frameService:isKeyDown(key)
+    end)
+  end
 
   local function applies(record: Record, method: contract.Method): boolean
     local index = table.find(order, record)
     if not context:active() or not index or record.refused or not record.candidate.methods[method] then
       return false
     end
-    if method == 'keyboardMouse' and state.passing then
+    if method == 'keyboardMouse' and not state.armed and resolution.pointed(record.candidate) and yields 'mouse' then
       return false
     end
     return resolution.live(candidates, outcomes, index, method, current)
@@ -272,8 +265,6 @@ local function build(context: plugin.Context, settings: Settings): Service
       if not record.refused then
         if candidate.recovery then
           reservation = 'every-context'
-        elseif candidate.context == 'mirror-passthrough' then
-          reservation = 'mirror-passthrough'
         end
       end
       result[#result + 1] = table.freeze {
@@ -286,7 +277,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         keyboardMouse = described(candidate.methods.keyboardMouse),
         controllers = described(candidate.methods.controllers),
         hands = described(candidate.methods.hands),
-        executor = if record.run then 'broker' else 'mechanism',
+        executor = if record.run or record.id == LEADER then 'broker' else 'mechanism',
         reserved = reservation,
         refused = record.refused,
       } :: contract.Listed
@@ -336,8 +327,8 @@ local function build(context: plugin.Context, settings: Settings): Service
       return inspection.snapshot(result, {
         modifier = modifier,
         contexts = table.concat(entered, ' '),
-        withheld = #state.pending,
-        passthrough = state.armed,
+        withheld = #state.withheld,
+        armed = state.armed,
         native = #natives,
       })
     end,
@@ -353,9 +344,9 @@ local function build(context: plugin.Context, settings: Settings): Service
       if type(spec) ~= 'table' then
         error('bindings register: a binding is a table of fields, not a ' .. type(spec), 2)
       end
-      plugin.rejectUnknownFields('bindings register', spec, SPEC_KEYS, 2)
+      plugin.rejectUnknownFields('bindings register', spec, specs.FIELDS, 2)
       local raw = (spec :: unknown) :: { [unknown]: unknown }
-      local problem = problemOf(raw)
+      local problem = specs.problem(raw)
       if problem then
         error('bindings register: ' .. problem, 2)
       end
@@ -375,7 +366,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       if count == 0 then
         error('bindings register: a binding names its inputs for at least one input method', 2)
       end
-      if spec.run and not hasChord(methods) then
+      if spec.run and not specs.hasChord(methods) then
         error('bindings register: run needs a tapped key input for the broker to match', 2)
       end
       local entry = plugin.ownerEntry(owner)
@@ -421,13 +412,32 @@ local function build(context: plugin.Context, settings: Settings): Service
         end,
       }
     end,
+    yields = function(_self: Service, owner: contract.Owner, route: contract.Route, run: () -> boolean): plugin.Effect
+      if route ~= 'keys' and route ~= 'mouse' then
+        error('bindings yields: the route is keys or mouse, not ' .. tostring(route), 2)
+      elseif type(run) ~= 'function' then
+        error('bindings yields: the answer is a function, not a ' .. type(run), 2)
+      end
+      return yielding[route]:add(owner, run)
+    end,
+    armed = function(_self: Service): boolean
+      return context:active() and state.armed
+    end,
+    onArmed = function(_self: Service, owner: contract.Owner, listener: contract.ArmedListener): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('bindings onArmed', listener)
+      return heardArmed:add(owner, listener.run)
+    end,
+    modifiers = function(_self: Service): { [lunette.ModifierName]: boolean }
+      return broker.effective(state, holding())
+    end,
     enter = function(
       _self: Service,
       owner: contract.Owner,
       name: contract.Context,
       given: { read [number]: contract.Method }
     ): plugin.Effect
-      if type(name) ~= 'string' or not CONTEXT_NAMES[name] then
+      if type(name) ~= 'string' or not specs.CONTEXTS[name] then
         error('bindings enter: the context is one of the binding contexts, not ' .. tostring(name), 2)
       end
       if name == 'always' then
@@ -469,44 +479,27 @@ local function build(context: plugin.Context, settings: Settings): Service
   frameService:onKey(context, {
     phase = 'binding',
     run = function(event: frame.HostKeyEvent): boolean?
-      return withholding.key(state, event, identity.chordOf(event.modifiers), hooks)
+      return broker.key(state, event, identity.chordOf(event.modifiers), hooks)
+    end,
+  })
+  frameService:onKeyRelease(context, {
+    phase = 'binding',
+    run = function(event: frame.HostKeyRelease): ()
+      broker.release(state, event, hooks)
     end,
   })
   frameService:onMouse(context, {
-    run = function(event: frame.HostMouseEvent): ()
-      withholding.mouse(state, event, hooks)
-    end,
-  })
-  frameService:onUpdate(context, {
-    phase = 'input',
-    run = function(): ()
-      withholding.update(state, hooks)
+    phase = 'binding',
+    run = function(event: frame.HostMouseEvent): boolean?
+      return broker.mouse(state, event, holding(), hooks)
     end,
   })
   frameService:onUpdate(context, {
     phase = 'overlay',
-    run = function(): ()
-      withholding.settle(state)
+    run = function(dt: number): ()
+      broker.settle(state, dt, hooks)
     end,
   })
-  -- Ending capture sends no releases, so a forwarded press from capture ends with it, and the frame's key state, which
-  -- capture's end clears, shows which withheld modifiers it released.
-  context:on {
-    event = lunette.onInputCaptureChanged,
-    run = function(event: lunette.InputCaptureChangedEvent): ()
-      if event.change == 'ended' then
-        withholding.sourceEnded(state, 'capture')
-        withholding.update(state, hooks)
-      end
-    end,
-  }
-  -- A withheld modifier reaches delivery when the broker stops, so an outage never swallows one.
-  context:effect(function(): () -> ()
-    return function(): ()
-      state.armed = false
-      withholding.flush(state, hooks)
-    end
-  end)
 
   local label: { [string]: string } = { logo = 'Super', alt = 'Alt', control = 'Ctrl' }
   service:register(context, {
@@ -519,13 +512,13 @@ local function build(context: plugin.Context, settings: Settings): Service
     },
   })
   service:register(context, {
-    name = 'passthrough',
-    description = 'Forwards the next chord or mouse gesture to the focused application unchanged.',
+    name = 'leader',
+    description = 'Arms lunette for the next chord or mouse gesture, as if the lunette modifier were held for it, '
+      .. 'whichever target holds keyboard focus. Pressed twice, it goes to the focused application itself. Escape or '
+      .. 'an unbound key disarms.',
     context = 'always',
-    keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' }, modifiers = { 'lunette' } } } },
-    run = function(): ()
-      withholding.arm(state)
-    end,
+    keyboardMouse = { inputs = { leaderInput } },
+    recovery = true,
   })
   return service
 end

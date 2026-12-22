@@ -15,15 +15,7 @@ export type Owner = plugin.Owner
 -- The contexts in which a binding applies. `bindings.CONTEXTS` lists them from most to least specific, with the
 -- description that inspection reports for each. Every context other than always is active for the input methods that
 -- its holders name, so a context that a controller grab makes active leaves the mouse and keyboard bindings alone.
-export type Context =
-  'mirror-passthrough'
-  | 'key-routing'
-  | 'session'
-  | 'grab'
-  | 'payload'
-  | 'selection'
-  | 'focused-control'
-  | 'always'
+export type Context = 'key-routing' | 'session' | 'grab' | 'payload' | 'selection' | 'focused-control' | 'always'
 
 export type ContextDescription = {
   read name: Context,
@@ -32,12 +24,6 @@ export type ContextDescription = {
 }
 
 bindings.CONTEXTS = table.freeze {
-  table.freeze {
-    name = 'mirror-passthrough',
-    title = 'During mirror passthrough',
-    description = 'While the mouse and keyboard pass through to the host desktop from a monitor mirror. Only the binding '
-      .. 'that ends mirror passthrough applies, and every other key and mouse event goes to the host desktop.',
-  },
   table.freeze {
     name = 'key-routing',
     title = 'During a manipulation that holds key routing',
@@ -203,7 +189,8 @@ export type Spec = {
   -- binding still matches the chord, so the host's key repeat drives it. Without it, the broker consumes the repeats
   -- without running the binding. Only a binding with `run` repeats.
   read repeats: boolean?,
-  -- The binding holds a reserved recovery input, which the reservation then admits. Every input must be reserved.
+  -- The binding holds a reserved input, such as a recovery input, which the reservation then admits. Every input must be
+  -- reserved.
   read recovery: boolean?,
 }
 
@@ -213,9 +200,9 @@ export type Registration = {
   -- composition registers a conflicting binding, and can end when that binding goes.
   read accepted: (Registration) -> boolean,
   -- Whether the mechanism acts on the binding's inputs of the method now: the binding is accepted, its context is
-  -- active for the method, no binding of a more specific context active for the method shadows it, and the passthrough
-  -- binding is not forwarding a mouse gesture. A shadowing binding names the same control on the same hand, whatever
-  -- its gesture.
+  -- active for the method, no binding of a more specific context active for the method shadows it, and, for a binding
+  -- with a mouse input, the mouse does not yield to the host desktop. A shadowing binding names the same control on the
+  -- same hand, whatever its gesture.
   read applies: (Registration, Method) -> boolean,
   read dispose: (Registration) -> (),
 }
@@ -231,9 +218,13 @@ bindings.DEFAULT_APPEARANCE = table.freeze {
   hold = bindings.DEFAULT_APPEARANCE_HOLD,
 } :: ControllerInput
 
--- Where a reservation applies: in every context, within one context, or only while lunette runs the compiled-in safe
--- mode.
-export type Reservation = 'every-context' | 'mirror-passthrough' | 'safe-mode'
+-- Where a reservation applies: in every context, or only while lunette runs the compiled-in safe mode.
+export type Reservation = 'every-context' | 'safe-mode'
+
+-- What can go to the host desktop whole: the physical keys, or the mouse's buttons and wheel.
+export type Route = 'keys' | 'mouse'
+
+export type ArmedListener = { read run: (boolean) -> () }
 
 -- The inputs of one method as inspection reports them, with the label that names them.
 export type Described = {
@@ -278,10 +269,18 @@ export type Service = {
   -- of owners can hold one context, and the always context is always active for every method. Raises for the always
   -- context, an empty list, or a name that is not a method.
   read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
+  -- Asks the owner, at each event, whether the route goes to the host desktop whole. While it does, lunette takes only
+  -- the leader, and what follows the leader. An owner that raises yields nothing.
+  read yields: (Service, Owner, Route, () -> boolean) -> plugin.Effect,
+  -- Whether the leader has armed lunette for the next chord or mouse gesture.
+  read armed: (Service) -> boolean,
+  read onArmed: (Service, Owner, ArmedListener) -> plugin.Effect,
+  -- The chord modifiers that a mouse gesture counts as held now, which include the lunette modifier while armed.
+  read modifiers: (Service) -> { [lunette.ModifierName]: boolean },
 }
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 4 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 5 }
 
 return bindings

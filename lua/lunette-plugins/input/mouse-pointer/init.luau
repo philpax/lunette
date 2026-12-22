@@ -2,10 +2,11 @@
 -- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion moves at a
 -- pixel gain on a panel and at an angular gain off panels. In the desktop simulator the ray passes through the
 -- window's own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
--- extra seat and draws no cursor. The plugin also runs mirror passthrough.
+-- extra seat and draws no cursor. The plugin also runs relative mouse mode and shows when the leader has armed lunette.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
+local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local surfaces = require '@lunette-contracts/surfaces'
@@ -17,20 +18,17 @@ local projection = require '@lunette-plugins/manipulation/cursor-projection'
 local follower = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local appearance = require '@self/private/appearance'
+local armedReadout = require '@self/private/armed-readout'
 local buttons = require '@self/private/buttons'
 local image = require '@self/private/image'
-local mirror = require '@self/private/mirror'
 local model = require '@self/private/model'
+local mouseSeat = require '@self/private/mouse'
+local relativeMode = require '@self/private/relative-mode'
 local specs = require '@self/private/specs'
 local window = require '@self/private/window'
 
 export type Config = config.Config
 export type Settings = config.Settings
-
-type Mouse = {
-  read pointer: interaction.Pointer,
-  read seat: lunette.Seat,
-}
 
 -- The ray of the latest pointing update, which the cursor is drawn along, the cursor's point on it, and the scene
 -- that update read, whose panels the cursor draws over.
@@ -43,6 +41,7 @@ type Ray = {
 
 local required: plugin.Declaration = {
   frame.capability,
+  focus.capability,
   interaction.capability,
   surfaces.capability,
   theme.capability,
@@ -62,41 +61,6 @@ local function forwardOf(head: Mat4): vector
   return vector.normalize(vector.pack(x, y, z))
 end
 
--- The pointer's own seat gives native windows a separate pointer and keyboard focus from the controllers. The wheel
--- reaches the pointer as a rate over the frame, so the scroll scale converts a wheel unit to pixels and the push scale
--- converts it to a change of distance, with no dead zone.
-local function makeMouse(context: plugin.Context, settings: Settings): Mouse
-  local interactionService: interaction.Service = context:require(interaction.capability)
-  local made = context:resource(context, function(): (Mouse, () -> ())
-    local seat = lunette.newSeat { name = 'mouse' }
-    local ok, pointer = pcall(function(): interaction.Pointer
-      return interactionService:newPointer(context, {
-        kind = 'mouse',
-        seat = seat,
-        tuning = { scrollScale = settings.scrollScale, scrollDeadZone = 0, reachScale = settings.pushScale },
-      })
-    end)
-    if not ok then
-      seat:destroy()
-      error(pointer, 0)
-    end
-    local created: Mouse = { pointer = pointer, seat = seat }
-    return created,
-      function()
-        local released, failure = pcall(function()
-          pointer:destroy()
-        end)
-        if not seat.dead then
-          seat:destroy()
-        end
-        if not released then
-          error(failure, 0)
-        end
-      end
-  end)
-  return made
-end
-
 local function init(context: plugin.Context, settings: Settings): ()
   local frameService: frame.Service = context:require(frame.capability)
   local surfaceService: surfaces.Service = context:require(surfaces.capability)
@@ -108,12 +72,14 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
-  local mouse: Mouse? = nil
+  local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
-  local withdrawn = false
-  -- Seconds since the last mouse input. In a headset session the cursor withdraws after a while without input, so
-  -- it does not hover whatever lies under it.
+  -- Whether the pointer is withdrawn, as while the head is untracked, and whether the cursor is only hidden, with its
+  -- hover, after a while without mouse input in a headset session.
+  local withdrawn, hidden = false, false
   local idle = 0
+  -- A primary press that the next pointing update checks for empty space, once it knows what lies under the cursor.
+  local clearing = false
   -- The source of the latest mouse input.
   local latest: frame.InputSource = 'window'
   -- The simulator's window cursor: its aim at the last movement and the head pose it was aimed from, the cursor's
@@ -124,7 +90,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local offset: window.Aim? = nil
   local relative = false
   local diverged = false
-  -- The cursor where mirror passthrough started, where it shows again when passthrough ends.
+  -- The cursor where relative mouse mode started, where it shows again when the mode ends.
   local saved: model.Cursor? = nil
   -- A scene computes each surface's panel geometry once, so the steps of one update share it.
   local function scene(head: vector): model.Scene
@@ -151,7 +117,28 @@ local function init(context: plugin.Context, settings: Settings): ()
     return current ~= nil and not current.pointer.dead and current.pointer.session ~= nil
   end
 
-  local passthrough: mirror.Mirror
+  local relativeMouse: relativeMode.RelativeMode
+
+  -- The surface under the cursor, which a hidden cursor finds where it rests, because the scene may have moved since.
+  local function under(): model.Surface?
+    local current = mouse
+    if not current or current.pointer.dead then
+      return nil
+    elseif not hidden then
+      return current.pointer.hovered
+    end
+    local head = headPose()
+    if not head then
+      return nil
+    end
+    local origin = vector.pack(head:getPosition())
+    local outward = model.point(cursor, scene(origin)) - origin
+    if vector.magnitude(outward) < 1e-9 then
+      return nil
+    end
+    local hit = picking.pick(surfaceService:all(), origin, vector.normalize(outward), math.huge)
+    return hit
+  end
 
   local function aimForward(): ()
     local head = headPose()
@@ -162,32 +149,63 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function recenter(): ()
     aimForward()
+    idle = 0
     -- In the simulator the window's cursor stays where it is, so the cursor keeps its offset from it.
     diverged = mouse ~= nil
   end
 
-  local bound = registrations.connect(
+  local bound: registrations.Set
+  -- Whether the cursor carries a drag payload: the plugin that carries it holds the payload context, in which the
+  -- depth binding applies.
+  local function carrying(): boolean
+    return bound:connected() and bound:applies('depth', 'keyboardMouse')
+  end
+
+  -- Whether the mouse's buttons and wheel go to the host desktop: over a monitor mirror's content, outside a
+  -- manipulation. Asking whether the cursor carries a payload asks this in turn, which then counts as no.
+  local asking = false
+  local function yields(): boolean
+    if relativeMouse:active() then
+      return true
+    elseif asking then
+      return false
+    end
+    asking = true
+    local busy = driving() or carrying()
+    asking = false
+    local surface = if busy then nil else under()
+    if not surface or surface.kind ~= 'monitor' or surface.locked then
+      return false
+    end
+    local sinkOf = surface.sink
+    local sink = if sinkOf then sinkOf(surface) else nil
+    return sink ~= nil and not sink.dead and sink.domain == 'host'
+  end
+
+  bound = registrations.connect(
     context,
     'desktop/mouse-pointer/bindings',
     specs.list {
       recenter = function(_press: bindings.Press): ()
         recenter()
       end,
-      startPassthrough = function(_press: bindings.Press): ()
+      startRelative = function(_press: bindings.Press): ()
         local current = mouse
         if current and not current.pointer.dead then
-          -- A cursor withdrawn after a pause hovers nothing, so mirror passthrough starts over the panel it rests on.
-          passthrough:start(if withdrawn then model.surface(cursor) else current.pointer.hovered)
+          relativeMouse:start(under(), current.pointer)
+        end
+      end,
+    },
+    {
+      yields = { mouse = yields },
+      -- The leader is lunette's in relative mouse mode too, so it ends the mode.
+      onArmed = function(armed: boolean): ()
+        if armed then
+          relativeMouse:stop()
         end
       end,
     }
   )
-
-  -- Whether the cursor carries a drag payload: the plugin that carries it holds the payload context, in which the
-  -- depth binding applies.
-  local function carrying(): boolean
-    return bound:connected() and bound:applies('depth', 'keyboardMouse')
-  end
 
   -- The fraction of the cursor's gains that applies now: the precision fraction while the modifier is held during a
   -- manipulation that the mouse drives, and full gain otherwise.
@@ -199,17 +217,18 @@ local function init(context: plugin.Context, settings: Settings): ()
     return if shift then settings.precision else 1
   end
 
-  passthrough = mirror.new(context, bound, frameService, {
+  relativeMouse = relativeMode.new(context, {
     started = function(): ()
       saved = model.copy(cursor)
       pendingX, pendingY, wheelX, wheelY, depthSteps = 0, 0, 0, 0, 0
-      -- Mirror passthrough takes the releases of the buttons held now, so the pointer forgets them.
+      -- The mode takes the releases of the buttons held now, so the pointer forgets them.
       buttons.clear(held)
+      clearing = false
       local current = mouse
       if current and not current.pointer.dead then
         current.pointer:withdraw()
       end
-      withdrawn = true
+      withdrawn, hidden = true, false
       ray = nil
     end,
     ended = function(): ()
@@ -225,7 +244,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function ensureMouse(): ()
     if not mouse then
-      mouse = makeMouse(context, settings)
+      mouse = mouseSeat.new(context, settings, under)
       aimForward()
     end
   end
@@ -282,7 +301,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       if event.source == 'window' and not view and not settings.headset then
         return
       end
-      if passthrough:mouse(event) then
+      if relativeMouse:mouse(event) then
         return
       end
       idle = 0
@@ -310,16 +329,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         if button then
           buttons.press(held, button, event.source)
         end
-        -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going
-        -- to the window that was clicked last.
-        if
-          button == 'left'
-          and not current.pointer.dead
-          and current.pointer.hovered == nil
-          and bound:applies('clear-focus', 'keyboardMouse')
-        then
-          current.pointer:focus(nil)
-        end
+        clearing = clearing or button == 'left'
       elseif event.kind == 'release' then
         local button = buttons.fromNumber(event.button)
         if button and mouse then
@@ -374,8 +384,18 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end)
 
-  local function withdraw(current: Mouse): ()
+  -- Hides the cursor and its hover, and nothing else: keyboard focus stays, and the next button, wheel, or chord acts on
+  -- what lies under the cursor at once.
+  local function hide(current: mouseSeat.Mouse): ()
     ray = nil
+    if not hidden then
+      hidden = true
+      current.pointer:hover(nil)
+    end
+  end
+
+  local function withdraw(current: mouseSeat.Mouse): ()
+    ray, hidden = nil, false
     if not withdrawn then
       withdrawn = true
       current.pointer:withdraw()
@@ -388,24 +408,29 @@ local function init(context: plugin.Context, settings: Settings): ()
     phase = 'pointing',
     run = function(dt: number)
       local current = mouse
-      if not current or passthrough:active() then
+      if not current or relativeMouse:active() then
         return
       end
       idle += dt
       local view = window.view()
       -- A mouse held still through a manipulation, a held button, or a carried payload keeps the cursor, however long
-      -- the hold, because withdrawing it would cancel the hold.
+      -- the hold, because the user still uses it.
       local idled = idle > settings.idleTimeout
         and current.pointer.session == nil
         and not buttons.holding(held)
         and not carrying()
-      local head = if view == nil and idled then nil else headPose()
+      local head = headPose()
       if not head then
         withdraw(current)
         holdRelative(view)
         return
       end
       withdrawn = false
+      if view == nil and idled then
+        hide(current)
+        return
+      end
+      hidden = false
       local origin = vector.pack(head:getPosition())
       local here = scene(origin)
       -- A manipulation moves its target with the cursor, and a carried payload sits at the cursor's depth, so the
@@ -449,6 +474,18 @@ local function init(context: plugin.Context, settings: Settings): ()
         scrollY = scrollY,
         dt = dt,
       }, offered)
+      -- A primary click on empty space ends the keyboard focus the mouse gave, as on a desktop, so keys stop going to
+      -- the window that was clicked last.
+      if
+        clearing
+        and not current.pointer.dead
+        and current.pointer.hovered == nil
+        and current.pointer.session == nil
+        and bound:applies('clear-focus', 'keyboardMouse')
+      then
+        current.pointer:focus(nil)
+      end
+      clearing = false
       holdRelative(view)
     end,
   })
@@ -471,7 +508,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     phase = 'feedback',
     run = function(pass: Pass)
       local current, line = mouse, ray
-      if not current or not line or current.pointer.dead or withdrawn or passthrough:active() then
+      if not current or not line or current.pointer.dead or withdrawn or relativeMouse:active() then
         return
       end
       local pointer = current.pointer
@@ -504,6 +541,18 @@ local function init(context: plugin.Context, settings: Settings): ()
         distance * settings.outlineAngle,
         settings.outlineColor or colors.surface
       )
+    end,
+  })
+
+  frameService:onDraw(context, {
+    phase = 'feedback',
+    order = 1,
+    run = function(pass: Pass)
+      local head = if bound:armed() then headPose() else nil
+      if head then
+        local line = if withdrawn or relativeMouse:active() then nil else ray
+        armedReadout.draw(pass, head, if line then line.point else nil, bound:modifier(), themes:current().colors)
+      end
     end,
   })
 end
