@@ -43,9 +43,11 @@ local function chord(running: vrUi.Fixture): ()
   local held = running.native.events.held
   held.lgui = true
   lovr.keypressed('lgui', 0, false)
-  held.space = true
-  lovr.keypressed('space', 0, false)
-  held.lgui, held.space = nil, nil
+  held.m = true
+  lovr.keypressed('m', 0, false)
+  held.lgui, held.m = nil, nil
+  lovr.keyreleased('m', 0)
+  lovr.keyreleased('lgui', 0)
 end
 
 test('the menu binding opens the list in front of the head, away from the wrist', function()

@@ -40,7 +40,7 @@ local LABELS: { [string]: { string } } = {
     'Pinch the same panel with both hands',
   },
   ['desktop/grab.yaw-axis'] = { 'None', 'Thumbstick left and right', 'None' },
-  ['desktop/menu.open-list'] = { 'Super+Space', 'None', 'None' },
+  ['desktop/menu.open-list'] = { 'Super+M', 'None', 'None' },
   ['desktop/mouse-pointer.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },
   ['desktop/mouse-pointer.depth'] = { 'Wheel', 'None', 'None' },
   ['desktop/mouse-pointer.end-mirror-passthrough'] = { 'Super+Shift+Escape', 'None', 'None' },

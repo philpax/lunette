@@ -145,6 +145,8 @@ return plugin.consumer<<Config, Settings>> {
     local placed: { number }? = nil
     -- The pose the menu binding last opened the list at, until a grab moves it from there.
     local fronted: { number }? = nil
+    -- Set from the menu binding until the shown list takes keyboard focus.
+    local focusing = false
     local opened = ui.store(false)
     local snapshot = ui.store(menuService:list() :: rows.Snapshot)
     local time = ui.store(os.date(TIME_FORMAT))
@@ -162,6 +164,7 @@ return plugin.consumer<<Config, Settings>> {
         detached = false
         placed = nil
         fronted = nil
+        focusing = false
         list:setPlacementKey(nil)
       end
       opened:set(value)
@@ -180,13 +183,26 @@ return plugin.consumer<<Config, Settings>> {
       detached = true
       list:setPose(pose)
       fronted = { pose:unpack(true) }
+      focusing = true
+    end
+    -- Gives the list keyboard focus at its first action that runs, so the arrow keys and Return work at once.
+    local function focusList(): ()
+      for _, row in rows.rows(snapshot:get()) do
+        if row.kind == 'action' and row.descriptor.enabled then
+          -- A row takes focus on its face.
+          local node = list:find('actions/' .. row.key .. '/face')
+          focusing = node == nil or not node:focus()
+          return
+        end
+      end
+      focusing = false
     end
     registrations.connect(context, 'desktop/menu/bindings', {
       {
         name = 'open-list',
-        description = "Opens the wrist menu's action list in front of the user.",
+        description = "Opens the wrist menu's action list in front of the user, with keyboard focus on its first action.",
         context = 'always',
-        keyboardMouse = { inputs = { { kind = 'key', controls = { 'space' }, modifiers = { 'lunette' } } } },
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'm' }, modifiers = { 'lunette' } } } },
         run = openInFront,
       },
     })
@@ -292,6 +308,9 @@ return plugin.consumer<<Config, Settings>> {
       run = function(dt: number): ()
         if not live() then
           return
+        end
+        if focusing and listShown then
+          focusList()
         end
         remember()
         local now = os.date(TIME_FORMAT)
