@@ -10,6 +10,10 @@ local interaction = require '@lunette-contracts/interaction'
 local panels = require '@lunette-contracts/panels'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
+local uiPanels = require '@testing/ui-panels'
+local vrUi = require '@testing/vr-ui'
+local wristMenu = require '@testing/wrist-menu'
 
 local physical = {}
 
@@ -27,6 +31,10 @@ export type Fixture = {
   interaction: interaction.Service,
   menu: menu.Service,
   notifications: notifications.Service,
+  frames: workspaceFrame.Service,
+  -- Both controllers, which are untracked at first, and the toolkit panels that they point at.
+  controls: vrUi.Fixture,
+  ui: uiPanels.Recorder,
   owner: adapter.Context,
 }
 
@@ -82,15 +90,21 @@ local function record(f: Fixture, name: string, sink: any): ()
   end
 end
 
-function physical.boot(): Fixture
+-- `captured` is false for a session in which capture has not started, so no mouse or keyboard reaches it.
+function physical.boot(options: { read captured: boolean? }?): Fixture
   local native = testing.native()
   local f: Fixture = { native = native, log = {}, held = {}, panels = {} } :: any
   native.events.headPose:set(lovr.math.newMat4():translate(0, 1.5, 0))
   local monitor = native.newMonitor 'DP-1'
   native.events.monitors[monitor.id] = monitor
   local service: panels.Service
+  f.ui = uiPanels.new(function(): Mat4
+    return f.frames:current()
+  end)
+  f.controls = vrUi.attach(native)
   desktop.run {
     patches = {
+      { id = 'ui-host', definition = f.ui.definition },
       {
         insert = {
           id = 'testing/observer',
@@ -102,6 +116,7 @@ function physical.boot(): Fixture
               panels.capability,
               menu.capability,
               notifications.capability,
+              workspaceFrame.capability,
             },
             init = function(context: adapter.Context): ()
               f.owner = context
@@ -109,6 +124,7 @@ function physical.boot(): Fixture
               f.interaction = context:require(interaction.capability)
               f.menu = context:require(menu.capability)
               f.notifications = context:require(notifications.capability)
+              f.frames = context:require(workspaceFrame.capability)
               service = context:require(panels.capability)
             end,
           },
@@ -135,9 +151,11 @@ function physical.boot(): Fixture
     panel:setSize(0.8, nil)
     panel:setPose(lovr.math.newMat4():translate(x, 1.5, -1))
   end
-  native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
-  physical.move(f, 1, 0)
-  physical.move(f, -1, 0)
+  if options == nil or options.captured ~= false then
+    native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+    physical.move(f, 1, 0)
+    physical.move(f, -1, 0)
+  end
   return f
 end
 
@@ -304,6 +322,28 @@ end
 function physical.turn(f: Fixture, name: Name): number
   local x, y = f.panels[name].pose:mul(0, 1, 0, 0)
   return math.deg(math.atan2(-x, y))
+end
+
+-- Runs frames of a 72 Hz headset.
+function physical.run(f: Fixture, frames: number): ()
+  for _ = 1, frames do
+    f.controls:step(1 / 72)
+    lovr.math.drain()
+  end
+end
+
+-- Points the right controller from a runtime-space position at a runtime-space point.
+function physical.aim(f: Fixture, from: vector, at: vector): ()
+  local up = vector.create(f.frames:current():mul(0, 1, 0, 0))
+  f.controls:tracked('right', true)
+  f.controls:pose('right', lovr.math.newMat4():target(from, at, up))
+end
+
+-- Runs an action of the wrist menu with the right controller, and lowers both hands.
+function physical.act(f: Fixture, id: string): ()
+  wristMenu.run(f.controls, f.ui, id)
+  f.controls:tracked('left', false)
+  physical.run(f, 1)
 end
 
 -- The body of each notification since the last call, in order.
