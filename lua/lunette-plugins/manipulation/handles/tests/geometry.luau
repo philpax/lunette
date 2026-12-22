@@ -36,14 +36,13 @@ test('a hanging titlebar moves the bottom edge below it and keeps its own area',
   expect.equal(geometry.region(frame, -0.01, 0.53), 'left', 'the side edges run past the panel to the titlebar')
 end)
 
-test('the scale handle lies beyond the bottom-right corner, and is all a fixed panel shows', function()
+test('the scale handle lies beyond the bottom-right corner, and is all that a fixed panel can drag', function()
   local frame = shape { resizable = false }
   local u, v, radius = geometry.scaleHandle(frame)
   expect.truthy(u > 1.02 and v > 0.52, 'beyond the corner of the frame')
   expect.equal(geometry.region(frame, u, v), 'scale')
   expect.equal(geometry.region(frame, u + radius * 0.9, v), 'scale', 'within its radius')
   expect.equal(geometry.region(frame, 1.01, 0.25), nil, 'a panel that does not resize has no edges')
-  expect.equal(#geometry.outline(frame, 4), 0, 'and draws none')
   expect.equal(#geometry.outline(shape(), 4), 4, 'a resizable panel draws its four edges')
 end)
 

@@ -64,29 +64,27 @@ local function build(context: plugin.Context, settings: Settings): Service
   local modifier = settings.modifier
   local state = broker.new(modifier)
   local heardArmed = listeners.new<<(boolean) -> ()>>(context)
+  local heardSwallowed = listeners.new<<() -> ()>>(context)
   local leaderSpenders = plugin.ordered<<() -> boolean>>(context)
-  -- The predicates that say whether each route goes to the host desktop whole.
-  local yielding: { [contract.Route]: plugin.Ordered<() -> boolean> } = {
-    keys = plugin.ordered<<() -> boolean>>(context),
-    mouse = plugin.ordered<<() -> boolean>>(context),
+  local claimants: { [contract.Route]: plugin.Ordered<() -> contract.Claim?> } = {
+    keys = plugin.ordered<<() -> contract.Claim?>>(context),
+    mouse = plugin.ordered<<() -> contract.Claim?>>(context),
   }
-  -- Whether any live owner's predicate answers true. One that raises is reported and answers false.
-  local function any(label: string, predicates: plugin.Ordered<() -> boolean>): boolean
-    for _, entry in predicates:list() do
+  -- The first answer other than nil and false of the live owners, or nil. An owner that raises is reported and answers
+  -- nothing.
+  local function first<T>(label: string, questions: plugin.Ordered<() -> T>): T?
+    for _, entry in questions:list() do
       if entry.active and context:owns(entry.owner) then
-        local answer = false
+        local answer: T? = nil
         protected.call(label, function(): ()
-          answer = entry.value() == true
+          answer = entry.value()
         end)
         if answer then
-          return true
+          return answer
         end
       end
     end
-    return false
-  end
-  local function yields(route: contract.Route): boolean
-    return any('bindings: yields', yielding[route])
+    return nil
   end
   -- How many owners hold each context active for each input method.
   local held: { [contract.Context]: { [contract.Method]: number } } = {}
@@ -189,12 +187,27 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
   }
 
+  local function claimed(route: contract.Route): contract.Claim?
+    if route == 'mouse' and current.active('payload', 'keyboardMouse') then
+      return nil
+    end
+    return first('bindings: claims', claimants[route])
+  end
+
   local hooks: broker.Hooks = {
+    claimed = function(): contract.Claim?
+      return claimed 'keys'
+    end,
+    swallowed = function(): ()
+      heardSwallowed:each('bindings: swallowed listener', function(run: () -> ()): ()
+        run()
+      end)
+    end,
     isLeader = function(key: KeyCode, holding: broker.Held): boolean
       return key == leader.controls[1] and identity.chordString(holding) == leader.chord
     end,
     spendsLeader = function(): boolean
-      return any('bindings: spendsLeader', leaderSpenders)
+      return first('bindings: spendsLeader', leaderSpenders) == true
     end,
     couldMatch = function(holding: broker.Held): boolean
       return resolution.within(holding, leader.modifiers)
@@ -203,11 +216,11 @@ local function build(context: plugin.Context, settings: Settings): Service
           outcomes,
           holding,
           current,
-          { keys = not yields 'keys', mouse = not yields 'mouse' }
+          { keys = claimed 'keys' ~= 'host', mouse = claimed 'mouse' ~= 'host' }
         )
     end,
     matchKey = function(event: frame.HostKeyEvent, holding: broker.Held, armed: boolean): broker.Match?
-      if not armed and yields 'keys' then
+      if not armed and claimed 'keys' == 'host' then
         return nil
       end
       local index = resolution.matchKey(candidates, outcomes, event.key, identity.chordString(holding), current)
@@ -232,7 +245,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       }
     end,
     matchMouse = function(control: contract.MouseControl, holding: broker.Held, armed: boolean): boolean
-      return (armed or not yields 'mouse')
+      return (armed or claimed 'mouse' ~= 'host')
         and resolution.matchMouse(candidates, outcomes, control, identity.chordString(holding), current)
     end,
     forward = function(event: frame.HostKeyEvent): ()
@@ -258,7 +271,12 @@ local function build(context: plugin.Context, settings: Settings): Service
     if not context:active() or not index or record.refused or not record.candidate.methods[method] then
       return false
     end
-    if method == 'keyboardMouse' and not state.armed and resolution.pointed(record.candidate) and yields 'mouse' then
+    if
+      method == 'keyboardMouse'
+      and not state.armed
+      and resolution.pointed(record.candidate)
+      and claimed 'mouse' == 'host'
+    then
       return false
     end
     return resolution.live(candidates, outcomes, index, method, current)
@@ -420,13 +438,35 @@ local function build(context: plugin.Context, settings: Settings): Service
         end,
       }
     end,
-    yields = function(_self: Service, owner: contract.Owner, route: contract.Route, run: () -> boolean): plugin.Effect
+    claims = function(
+      _self: Service,
+      owner: contract.Owner,
+      route: contract.Route,
+      run: () -> contract.Claim?
+    ): plugin.Effect
       if route ~= 'keys' and route ~= 'mouse' then
-        error('bindings yields: the route is keys or mouse, not ' .. tostring(route), 2)
+        error('bindings claims: the route is keys or mouse, not ' .. tostring(route), 2)
       elseif type(run) ~= 'function' then
-        error('bindings yields: the answer is a function, not a ' .. type(run), 2)
+        error('bindings claims: the answer is a function, not a ' .. type(run), 2)
       end
-      return yielding[route]:add(owner, run)
+      return claimants[route]:add(owner, function(): contract.Claim?
+        local claim = run()
+        if claim ~= nil and claim ~= 'host' and claim ~= 'lunette' then
+          error('bindings claims: a claim is host or lunette, not ' .. tostring(claim), 0)
+        end
+        return claim
+      end)
+    end,
+    claimed = function(_self: Service, route: contract.Route): contract.Claim?
+      if route ~= 'keys' and route ~= 'mouse' then
+        error('bindings claimed: the route is keys or mouse, not ' .. tostring(route), 2)
+      end
+      return if context:active() then claimed(route) else nil
+    end,
+    onSwallowed = function(_self: Service, owner: contract.Owner, listener: contract.SwallowedListener): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('bindings onSwallowed', listener)
+      return heardSwallowed:add(owner, listener.run)
     end,
     spendsLeader = function(_self: Service, owner: contract.Owner, run: () -> boolean): plugin.Effect
       if type(run) ~= 'function' then

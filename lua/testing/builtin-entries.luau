@@ -38,6 +38,7 @@ local modules: { [string]: string } = {
   ['desktop/decorations'] = '@lunette-plugins/panels/decorations',
   ['desktop/pointing'] = '@lunette-plugins/input/hand-pointers',
   ['desktop/mouse-pointer'] = '@lunette-plugins/input/mouse-pointer',
+  ['desktop/keyboard-focus'] = '@lunette-plugins/input/keyboard-focus',
   ['desktop/grab'] = '@lunette-plugins/manipulation/grab',
   ['desktop/chords'] = '@lunette-plugins/manipulation/chords',
   ['desktop/snapping'] = '@lunette-plugins/manipulation/snapping',

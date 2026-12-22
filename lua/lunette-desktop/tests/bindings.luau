@@ -42,7 +42,7 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/grab.yaw-axis'] = { 'None', 'Thumbstick left and right', 'None' },
   ['desktop/menu.open-list'] = { 'Super+M', 'None', 'None' },
-  ['desktop/mouse-pointer.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },
+  ['desktop/keyboard-focus.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },
   ['desktop/mouse-pointer.depth'] = { 'Wheel', 'None', 'None' },
   ['desktop/mouse-pointer.precision'] = { 'Hold Shift', 'None', 'None' },
   ['desktop/mouse-pointer.press'] = { 'Primary, secondary, or middle button on content', 'None', 'None' },

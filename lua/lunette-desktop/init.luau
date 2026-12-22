@@ -47,6 +47,7 @@ local gizmo = require '@lunette-plugins/manipulation/gizmo'
 local inspector = require '@lunette-plugins/manipulation/inspector'
 local simulator = require '@lunette-plugins/input/simulator'
 local input = require '@lunette-plugins/input/physical-routing'
+local keyboardFocus = require '@lunette-plugins/input/keyboard-focus'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
 local hostCapture = require '@lunette-plugins/input/host-capture'
 local wristMenu = require '@lunette-plugins/menu/wrist-menu'
@@ -109,6 +110,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/decorations', definition = decorations.definition },
   { id = 'desktop/pointing', definition = pointing.definition },
   { id = 'desktop/mouse-pointer', definition = mousePointer.definition },
+  { id = 'desktop/keyboard-focus', definition = keyboardFocus.definition },
   { id = 'desktop/grab', definition = grab.definition },
   { id = 'desktop/chords', definition = chords.definition },
   { id = 'desktop/snapping', definition = snapping.definition },

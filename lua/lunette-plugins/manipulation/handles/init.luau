@@ -1,13 +1,15 @@
--- Draws a frame around a panel that a manipulation session can scale while the user attends to it, and offers its
--- handles for pointing: the frame's edges and corners resize the panel's content, and the scale handle beyond its
+-- Draws a frame around a panel that a manipulation session can scale while the user attends to it, marks the panel or the
+-- frame that keys go to, and offers the frame's handles for pointing: the frame's edges and corners resize the panel's content, and the scale handle beyond its
 -- bottom-right corner scales the panel uniformly. A press of the primary control on a handle starts a session that the
 -- drag drives and the release commits, so snapping, cancellation, and undo apply. A drag is a press of a visible
 -- control, so the plugin registers no bindings. See README.md.
+local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local frameContract = require '@lunette-contracts/frame'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
+local bindings = require '@lunette-contracts/bindings'
 local focusContract = require '@lunette-contracts/focus'
 local selectionContract = require '@lunette-contracts/selection'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
@@ -24,11 +26,14 @@ type Target = interaction.Target
 export type Config = config.Config
 export type Settings = config.Settings
 
--- The surface that offers a frame's handles for pointing. Its fields are its own, so retiring it marks it dead.
+-- The surface that offers a frame's handles for pointing. It directs its grab to its panel, so a binding that acts on the
+-- panel under the cursor acts on that panel over its frame. Its fields are its own, so retiring it marks it dead.
 type FrameSurface = {
   kind: nil,
   dead: boolean,
   grabbable: boolean,
+  grabTarget: (Surface) -> Surface?,
+  frameAt: (Surface, number, number) -> boolean,
   raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   triggerDrags: (Surface, number, number) -> boolean,
   onPointer: (Surface, interaction.PointerEvent) -> (),
@@ -44,6 +49,9 @@ type Frame = {
   hovered: { [Pointer]: geometry.Region? },
   visible: boolean,
 }
+
+-- The outline of a panel that keys go to and that has no frame, such as a dialog or one under the transform lock.
+type Outline = { read panel: Surface, read shape: geometry.Shape, read built: geometry.Built }
 
 -- A drag of one handle. The pointer is measured against the panel's shape and pose at the start, which a resize does
 -- not move, so the panel's growth does not feed back into the drag. The content size and the content units per metre
@@ -70,23 +78,28 @@ local BAND_DRIFT = 0.1
 -- way to a neighbour that snapping put edge to edge in its plane.
 local COPLANAR = 1e-3
 
--- A panel that the frame can surround: a live, shown, posed surface of its own that a session can scale and that the
--- transform lock does not hold. A surface that directs its grab to another, such as a titlebar, belongs to that
--- surface's frame.
-local function framed(surface: Surface): boolean
+-- Whether a surface has a shape to outline.
+local function outlined(surface: Surface): boolean
   local width, height = surface.width, surface.height
   return not surface.dead
     and surface.hidden ~= true
-    and surface.transformLocked ~= true
-    and surface.grabbable ~= false
-    and surface.setPose ~= nil
-    and surface.setSize ~= nil
-    and surface.grabTarget == nil
     and surface.pose ~= nil
     and width ~= nil
     and height ~= nil
     and width > 0
     and height > 0
+end
+
+-- A panel that the frame can surround: a live, shown, posed surface of its own that a session can scale and that the
+-- transform lock does not hold. A surface that directs its grab to another, such as a titlebar, belongs to that
+-- surface's frame.
+local function framed(surface: Surface): boolean
+  return outlined(surface)
+    and surface.transformLocked ~= true
+    and surface.grabbable ~= false
+    and surface.setPose ~= nil
+    and surface.setSize ~= nil
+    and surface.grabTarget == nil
 end
 
 -- The surfaces attached to each panel, such as its titlebar, which direct their grab to it.
@@ -147,6 +160,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local themes: theme.Service = context:require(theme.capability)
   local focus = plugin.connectOptional(context, 'desktop/handles/focus', focusContract.capability)
   local selection = plugin.connectOptional(context, 'desktop/handles/selection', selectionContract.capability)
+  local bound = plugin.connectOptional(context, 'desktop/handles/bindings', bindings.capability)
   local follower = workspaceFrame.follow(context, 'desktop/handles/workspace-frame')
 
   -- Each panel's frame, kept while the panel is framed so a pointer's hover stays on the same surface.
@@ -155,6 +169,12 @@ local function init(context: plugin.Context, settings: Settings): ()
   local listed: { Surface } = {}
   -- The other surfaces offered at the last refresh, whose content a frame gives way to.
   local others: { Surface } = {}
+  -- The panel whose frame takes the keys now, because the mouse cursor is on it.
+  local taking: Surface? = nil
+  -- The outlines of the panels without a frame that keys go to.
+  local bare: { Outline } = {}
+  -- What holds keyboard focus: a sink, or the surface of a toolkit panel.
+  local focusedSink: lunette.Sink?, focusedSurface: Surface? = nil, nil
   -- The drags in progress, by the session's read-only view.
   local drags: { [Session]: Drag } = {}
   -- Set while this plugin reads the offered surfaces, which include its own offer.
@@ -200,6 +220,12 @@ local function init(context: plugin.Context, settings: Settings): ()
       kind = nil,
       dead = false,
       grabbable = false,
+      grabTarget = function(_self: Surface): Surface?
+        return record.panel
+      end,
+      frameAt = function(_self: Surface, _x: number, _y: number): boolean
+        return true
+      end,
       -- A hit lands in panel coordinates, from which the press and the hover find the region. A hidden frame takes no
       -- hit, and a hit on another surface's content in the frame's plane is that surface's.
       raycast = function(
@@ -253,12 +279,23 @@ local function init(context: plugin.Context, settings: Settings): ()
     record.visible = false
   end
 
-  -- Whether the panel's window or monitor holds keyboard focus.
+  -- Whether the panel's content holds keyboard focus.
   local function focused(panel: Surface): boolean
-    local connection = focus()
-    local sink = if connection then connection.service:focusedSink() else nil
+    if focusedSurface == panel then
+      return true
+    end
     local own = panel.sink
-    return sink ~= nil and own ~= nil and own(panel) == sink
+    return focusedSink ~= nil and own ~= nil and own(panel) == focusedSink
+  end
+
+  -- The panel whose frame has the mouse cursor on it while the keys are lunette's for that.
+  local function takesKeys(): Surface?
+    local connection = bound()
+    if not connection or connection.service:claimed 'keys' ~= 'lunette' then
+      return nil
+    end
+    local under = service:under 'mouse'
+    return if under and under.part == 'frame' then under.panel else nil
   end
 
   local function selected(target: Target): boolean
@@ -267,8 +304,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   -- Whether the user attends to the panel: a pointer hovers it, a surface attached to it, or its frame, its content
-  -- holds keyboard focus, it is selected, or a session moves or shapes it. Only then does its frame show and take
-  -- input.
+  -- holds keyboard focus, its frame takes the keys, it is selected, or a session moves or shapes it. Only then does its
+  -- frame show and take input.
   local function attended(record: Frame, target: Target, attached: { Surface }?): boolean
     for pointer in table.clone(record.hovered) do
       if pointer.dead or pointer.hovered ~= record.surface then
@@ -283,12 +320,17 @@ local function init(context: plugin.Context, settings: Settings): ()
         return true
       end
     end
-    return service:sessionOf(target) ~= nil or focused(record.panel) or selected(target)
+    return taking == record.panel or service:sessionOf(target) ~= nil or focused(record.panel) or selected(target)
   end
 
   -- Frames each framed panel for this frame, keeps the geometry of each frame whose shape is unchanged, decides which
   -- frames the user attends to, and retires the frames of panels that left.
   local function refresh(): ()
+    -- Before this plugin's own offer is rebuilt, because the cursor can rest on a frame.
+    taking = takesKeys()
+    local connection = focus()
+    focusedSink = if connection then connection.service:focusedSink() else nil
+    focusedSurface = if connection then connection.service:focusedSurface() else nil
     reading = true
     local ok, all = pcall(offered.all, offered)
     reading = false
@@ -300,29 +342,46 @@ local function init(context: plugin.Context, settings: Settings): ()
     local seen: { [Surface]: boolean } = {}
     table.clear(listed)
     table.clear(others)
-    for _, panel in all do
-      if bySurface[panel] then
-        continue
-      end
-      others[#others + 1] = panel
-      if not framed(panel) then
-        continue
-      end
-      local target = service:targetFor(panel)
-      if target == nil then
-        continue
-      end
-      seen[panel] = true
-      local record = byPanel[panel]
-      local shape: geometry.Shape = table.freeze {
+    local outlines = bare
+    bare = {}
+    local function shapeOf(panel: Surface, kept: geometry.Shape?, resizable: boolean): geometry.Shape
+      return table.freeze {
         width = panel.width :: number,
         height = panel.height :: number,
         curve = panel.curve or 0,
         axis = panel.curveAxis or 0,
         below = hanging(panel, attached[panel]),
-        band = band(panel, eyes, if record then record.shape.band else nil),
-        resizable = target.supports.contentSize == true,
+        band = band(panel, eyes, if kept then kept.band else nil),
+        resizable = resizable,
       }
+    end
+    for _, panel in all do
+      if bySurface[panel] then
+        continue
+      end
+      others[#others + 1] = panel
+      local target = if framed(panel) then service:targetFor(panel) else nil
+      if target == nil then
+        if outlined(panel) and (panel == taking or focused(panel)) then
+          local kept: Outline? = nil
+          for _, outline in outlines do
+            if outline.panel == panel then
+              kept = outline
+            end
+          end
+          local shape = shapeOf(panel, if kept then kept.shape else nil, false)
+          table.insert(
+            bare,
+            if kept and geometry.same(kept.shape, shape)
+              then kept
+              else { panel = panel, shape = shape, built = geometry.build(shape, CURVE_SEGMENTS) }
+          )
+        end
+        continue
+      end
+      seen[panel] = true
+      local record = byPanel[panel]
+      local shape = shapeOf(panel, if record then record.shape else nil, target.supports.contentSize == true)
       if record == nil then
         record = newFrame(panel, shape)
         byPanel[panel] = record
@@ -467,28 +526,36 @@ local function init(context: plugin.Context, settings: Settings): ()
     return regions
   end
 
-  local function drawFrame(pass: Pass, record: Frame, quiet: theme.Color, lit: theme.Color): ()
+  local function drawLines(pass: Pass, shape: geometry.Shape, built: geometry.Built, color: theme.Color): ()
+    pass:setColor(color[1], color[2], color[3], color[4])
+    for _, line in built.lines do
+      for index = 1, #line - 1 do
+        pass:capsule(line[index], line[index + 1], shape.band / 4)
+      end
+    end
+  end
+
+  -- `typed` colours the outline of the panel that keys go to.
+  local function drawFrame(pass: Pass, record: Frame, quiet: theme.Color, typed: theme.Color, lit: theme.Color): ()
     local shape, built, pose = record.shape, record.built, record.panel.pose
     if pose == nil then
       return
     end
     local regions = active(record)
-    local resizing = false
+    -- The scale handle lights alone. Everywhere else on the frame, its titlebar included, the whole outline lights.
+    local lights = taking == record.panel and not regions.scale
     for region in regions do
-      resizing = resizing or region ~= 'scale'
+      lights = lights or region ~= 'scale'
     end
     pass:push()
     pass:transform(pose)
-    local radius = shape.band / 4
-    local color = if resizing then lit else quiet
-    pass:setColor(color[1], color[2], color[3], color[4])
-    for _, line in built.lines do
-      for index = 1, #line - 1 do
-        pass:capsule(line[index], line[index + 1], radius)
-      end
+    local keyed = lights or (taking == nil and focused(record.panel))
+    -- The lines are the handles of a resize. Without one, as around a mirror, they only show where the keys go.
+    if shape.resizable or keyed then
+      drawLines(pass, shape, built, if lights then lit elseif keyed then typed else quiet)
     end
     local _, _, handleRadius = geometry.scaleHandle(shape)
-    color = if regions.scale then lit else quiet
+    local color = if regions.scale then lit else quiet
     pass:setColor(color[1], color[2], color[3], color[4])
     local centre = built.handle
     pass:sphere(centre.x, centre.y, centre.z, handleRadius)
@@ -498,19 +565,29 @@ local function init(context: plugin.Context, settings: Settings): ()
   frames:onDraw(context, {
     phase = 'scene',
     run = function(pass: Pass): ()
-      if #listed == 0 then
+      if #listed == 0 and #bare == 0 then
         return
       end
       local colors = themes:current().colors
       local quiet = settings.color or colors.muted
       local lit = settings.activeColor or colors.accent
+      local typed = settings.focusColor or colors.ink
       passState.withRestore(pass, function(): ()
         pass:setShader()
         pass:setMaterial(nil)
         pass:transform(follower:current())
         for _, record in byPanel do
           if record.visible and not record.panel.dead and record.panel.hidden ~= true then
-            drawFrame(pass, record, quiet, lit)
+            drawFrame(pass, record, quiet, typed, lit)
+          end
+        end
+        for _, outline in bare do
+          if outlined(outline.panel) then
+            pass:push()
+            pass:transform(outline.panel.pose :: Mat4)
+            local color = if taking == outline.panel then lit elseif taking then quiet else typed
+            drawLines(pass, outline.shape, outline.built, color)
+            pass:pop()
           end
         end
       end)

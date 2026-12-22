@@ -40,6 +40,7 @@ local ENTRIES = {
   'desktop/decorations',
   'desktop/pointing',
   'desktop/mouse-pointer',
+  'desktop/keyboard-focus',
   'desktop/grab',
   'desktop/chords',
   'desktop/snapping',

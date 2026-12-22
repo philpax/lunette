@@ -426,6 +426,11 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     isKeyDown = function(_self: contract.Service, key: KeyCode): boolean
       return held:find('capture', key) ~= nil or lovr.system.isKeyDown(key)
     end,
+    isTyping = function(_self: contract.Service): boolean
+      return held:any(function(key: KeyCode): boolean
+        return translation.MODIFIER_KEYS[key] ~= true
+      end)
+    end,
     heldModifiers = function(_self: contract.Service, source: contract.InputSource): { number }
       return held:codes(source, function(key: KeyCode): boolean
         return translation.MODIFIER_KEYS[key] == true

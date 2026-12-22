@@ -22,6 +22,8 @@ export type Held<T> = {
   read keys: (Held<T>, contract.InputSource) -> { KeyCode },
   -- The evdev codes of the held keys that the predicate accepts, in press order.
   read codes: (Held<T>, contract.InputSource, (KeyCode) -> boolean) -> { number },
+  -- Whether any source holds a key that the predicate accepts.
+  read any: (Held<T>, (KeyCode) -> boolean) -> boolean,
 }
 
 function presses.new<T>(): Held<T>
@@ -71,6 +73,16 @@ function presses.new<T>(): Held<T>
         end
       end
       return codes
+    end,
+    any = function(_self: Held<T>, accepts: (KeyCode) -> boolean): boolean
+      for _, list in held do
+        for _, press in list do
+          if accepts(press.key) then
+            return true
+          end
+        end
+      end
+      return false
     end,
   }
 end

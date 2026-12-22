@@ -20,6 +20,7 @@ local audioAnalysis = require '@lunette-plugins/audio/analysis/config'
 local desktopBackdrop = require '@lunette-plugins/environment/backdrop/config'
 local desktopDecorations = require '@lunette-plugins/panels/decorations/config'
 local desktopMousePointer = require '@lunette-plugins/input/mouse-pointer/config'
+local desktopKeyboardFocus = require '@lunette-plugins/input/keyboard-focus/config'
 local desktopSimulator = require '@lunette-plugins/input/simulator/config'
 local desktopKeyboard = require '@lunette-plugins/input/keyboard-display/config'
 local desktopMenu = require '@lunette-plugins/menu/wrist-menu/config'
@@ -60,6 +61,7 @@ local shape: {
   read ['desktop/backdrop']: schema.Schema<desktopBackdrop.Config?, desktopBackdrop.Settings?>,
   read ['desktop/decorations']: schema.Schema<desktopDecorations.Config?, desktopDecorations.Settings?>,
   read ['desktop/mouse-pointer']: schema.Schema<desktopMousePointer.Config?, desktopMousePointer.Settings?>,
+  read ['desktop/keyboard-focus']: schema.Schema<desktopKeyboardFocus.Config?, desktopKeyboardFocus.Settings?>,
   read ['desktop/simulator']: schema.Schema<desktopSimulator.Config?, desktopSimulator.Settings?>,
   read ['desktop/keyboard']: schema.Schema<desktopKeyboard.Config?, desktopKeyboard.Settings?>,
   read ['desktop/menu']: schema.Schema<desktopMenu.Config?, desktopMenu.Settings?>,
@@ -101,6 +103,9 @@ local shape: {
     ),
     ['desktop/mouse-pointer'] = optional<<desktopMousePointer.Config, desktopMousePointer.Settings>>(
       desktopMousePointer.schema
+    ),
+    ['desktop/keyboard-focus'] = optional<<desktopKeyboardFocus.Config, desktopKeyboardFocus.Settings>>(
+      desktopKeyboardFocus.schema
     ),
     ['desktop/simulator'] = optional<<desktopSimulator.Config, desktopSimulator.Settings>>(desktopSimulator.schema),
     ['desktop/keyboard'] = optional<<desktopKeyboard.Config, desktopKeyboard.Settings>>(desktopKeyboard.schema),

@@ -8,8 +8,11 @@ local SCHEMA = schema.object {
   thickness = schema.default(schema.number { positive = true, maximum = 10 })(1),
   -- The colour of the frame, or the theme's muted ink when unset.
   color = schema.optional(color),
-  -- The colour of the handle under a pointer or being dragged, or the theme's accent when unset.
+  -- The colour of the handle under a pointer or being dragged, and of a frame that the keys go to because the mouse
+  -- cursor is on it, or the theme's accent when unset.
   activeColor = schema.optional(color),
+  -- The colour of the outline of the panel that keys go to, or the theme's ink when unset.
+  focusColor = schema.optional(color),
 }
 
 export type Config = schema.Input<typeof(SCHEMA)>

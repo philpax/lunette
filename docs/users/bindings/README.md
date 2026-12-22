@@ -25,6 +25,7 @@ The contexts are listed from most to least specific, matching the [context order
 - [`desktop/chords`](desktop/chords.md)
 - [`desktop/decorations`](desktop/decorations.md)
 - [`desktop/grab`](desktop/grab.md)
+- [`desktop/keyboard-focus`](desktop/keyboard-focus.md)
 - [`desktop/menu`](desktop/menu.md)
 - [`desktop/mouse-pointer`](desktop/mouse-pointer.md)
 - [`desktop/simulator`](desktop/simulator.md)

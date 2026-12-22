@@ -4,7 +4,7 @@ Consumers and replacement providers preserve these frame, focus, and pointer gua
 
 ## Keyboard routes
 
-Focus holds one route to a native sink and optional seat, or a local receiver. Targets belong to their caller's owner. Replacing focus changes the route; blur or disposal clears it without restoring an older route. Hover is independent. Omitted seats use the default, and authority comparisons use stable native identities.
+Focus holds one route to a native sink and optional seat, or a local receiver. Targets belong to their caller's owner. Replacing focus changes the route; blur or disposal clears it without restoring an older route. Hover alone changes no route; a policy can follow it, as [Focus that follows the mouse](#focus-that-follows-the-mouse) states. Omitted seats use the default, and authority comparisons use stable native identities.
 
 Lua routing and native seat focus are separate. A window target takes its seat's authority; switching seats leaves earlier native focus until its target withdraws it. Disposing an old target cannot clear a later target's authority. A local route withdraws the preceding window authority; host sinks cannot change host-compositor focus.
 
@@ -40,16 +40,32 @@ The repeats and the text of a key follow its press, so a key that a session or a
 
 The native capture chord is outside this order. The native layer recognises it before Lua dispatch, as [host desktop](../../../docs/development/native/host-desktop.md#activation-and-release) states.
 
-### The leader and the host's keys
+### Focus that follows the mouse
 
-While a host sink holds keyboard focus, every key goes to the host desktop, chords with the lunette modifier included, and the broker takes only the leader. While the mouse cursor is over a monitor mirror's content, every button and wheel movement goes to the host desktop in the same way, wherever keyboard focus is. The plugins that own the two routes tell the bindings service so through its `yields` operation.
+The interaction service answers what lies under a pointer through `under`: the surface, the panel that it stands for, and whether the point is on the panel's frame or on content. Every consumer that acts on what the mouse cursor is on reads this one answer. A surface tells its frame from its content through `frameAt`: a titlebar, a toolkit panel's header band, a resize frame, and a gizmo are frame. A hidden cursor answers with where it rests.
+
+`onMotion` reports that the user moved a pointer, once an update has found what lies under it. A surface that comes under a still pointer is not motion, and neither is a turn of the head. Motion during a held button or a session is reported once that ends.
+
+A target takes focus through `follow` when a pointer moves onto it. The local receiver that it takes focus from is suspended: it hears no blur, keeps what the user left in it, and keeps the virtual keyboard in place. It hears no focus when `follow` gives focus back. The suspension ends when the receiver blurs or ends, and when any target takes focus other than through `follow`. A surface whose content takes keys without a sink offers `followFocus`, which refuses while the content takes no input. A toolkit panel and the overlays opened from it count as one panel, so focus stays with whichever of them has it.
+
+### Claims on the keys and the mouse
+
+A plugin claims the keys or the mouse through the bindings service's `claims` operation, and the first claim in composition order decides. The desktop's [keyboard focus policy](../../lunette-plugins/input/keyboard-focus/README.md) makes them from what lies under the cursor.
+
+- While the host desktop has the keys, every key goes there, chords with the lunette modifier included, and the broker takes only the leader. While it has the mouse, no lunette gesture takes a button or the wheel, wherever keyboard focus is.
+- While lunette has the keys, bound chords run without the leader, and every other key, a modifier alone included, reaches no target. The focused target keeps its focus and receives the releases of the keys that it holds.
+- Without a claim, bindings take what they match, and the rest goes to the focused target.
+
+A payload that the mouse carries is lunette's, so no claim takes the mouse then.
+
+### The leader
 
 The leader is one chord, which the bindings entry's settings choose, and it is lunette's on every route. It arms the broker for the next chord or mouse gesture, as if the lunette modifier were held for it:
 
 - A key runs the binding of its chord with the lunette modifier, whether or not the modifier is held. An unbound key and Escape are swallowed, and either one disarms, as a binding does once it has run. A modifier pressed alone neither disarms nor reaches the target.
 - A mouse press that begins a lunette gesture keeps the broker armed until its release. A wheel step does so until the session that it steps commits. A press or a step that no gesture takes is swallowed and disarms.
 - A binding that opts in to repeats keeps the broker armed for one second after each use, and the leader keeps it armed for as long as its key is held.
-- The leader pressed again while armed goes to the focused target as an ordinary chord.
+- The leader pressed again while armed goes to the focused target as an ordinary chord, unless lunette has the keys.
 - The end of host input capture disarms the broker, whether or not a key is held then.
 
 A plugin can spend a press of the leader itself through the `spendsLeader` operation. A spent press arms nothing and reaches no target. The mouse pointer spends the press that ends relative mouse mode.
@@ -58,7 +74,7 @@ A chord or a gesture that lunette takes reaches no target, whether or not it suc
 
 ### Withheld modifiers
 
-The broker withholds a Super or a left Alt press, and any modifier pressed after it, while the leader or a lunette chord or gesture could still follow. A lunette chord or gesture spends the withheld presses, so the target receives no part of it. When the modifier is released with nothing in between, the target receives a tap. Any other key or gesture ends the wait, and delivery presses the held modifiers before it, so an unbound chord such as Super+Return reaches the target as Super down, Return down, Return up, and Super up. Ctrl and Shift alone are never withheld, because an application may read them as input of their own and a tap of either does nothing. A modifier withheld when its source ends reaches no target.
+The broker withholds a Super or a left Alt press, and any modifier pressed after it, while the leader or a lunette chord or gesture could still follow. A lunette chord or gesture spends the withheld presses, so the target receives no part of it. When the modifier is released with nothing in between, the target receives a tap, unless lunette has the keys by then. Any other key or gesture ends the wait, and delivery presses the held modifiers before it, so an unbound chord such as Super+Return reaches the target as Super down, Return down, Return up, and Super up. Ctrl and Shift alone are never withheld, because an application may read them as input of their own and a tap of either does nothing. A modifier withheld when its source ends reaches no target.
 
 ## Surface pointer delivery
 
@@ -78,7 +94,7 @@ A pointer's captures move to another surface only through `transfer`, which deli
 
 ## Frame dispatch
 
-Update phases run `input`, `scene`, `pointing`, and `overlay`; drawing adds `feedback` last. Pointing therefore uses current scene poses, and feedback draws after UI. Within a phase, ascending order precedes registration order. Key, text, and mouse dispatch runs `binding` before `delivery`; true consumes the event. A key's repeats go only to the handler that consumed its press, and so does its text when that handler is in the binding phase. Release handlers run in the same phases, and none can consume a release. A before-key handler runs ahead of every press and release that the user makes, while the key state is still the one before it. The mouse pointer keeps buttons and the wheel until the pointing phase, and it delivers them from this handler when a key follows them within one frame, so a target receives them in order and with the modifiers held at the time. Quit handlers cannot veto quit.
+Update phases run `input`, `scene`, `pointing`, and `overlay`; drawing adds `feedback` last. Pointing therefore uses current scene poses, and feedback draws after UI. Within a phase, ascending order precedes registration order. Key, text, and mouse dispatch runs `binding` before `delivery`; true consumes the event. A key's repeats go only to the handler that consumed its press, and so does its text when that handler is in the binding phase. Release handlers run in the same phases, and none can consume a release. A before-key handler runs ahead of every press and release that the user makes, while the key state is still the one before it. The mouse pointer keeps motion, buttons, and the wheel until the pointing phase, and it delivers them from this handler when a key follows them within one frame, so a target receives them in order and with the modifiers held at the time, and the key goes where the cursor is by then. Quit handlers cannot veto quit.
 
 Every key, text, and mouse event names its source: the desktop window or host input capture. Window events arrive while the desktop window has input, and captured events arrive while capture is active, whichever host window has focus. Captured events pass through the same phases and handlers as window events, so bindings, physical routing, and the cursor handle both without a separate path. The desktop window remains a source for the simulator. The frame's key state answers whether a key is held in the desktop window or through capture. When capture ends, for any reason, the devices belong to the host desktop, so the native layer reports the end after the last captured input and delivers no release of what the user still holds. The frame then dispatches the releases of the keys that capture held, latest first and each marked as ended, because an ordinary release acts: a modifier released alone is a tap. No mouse event follows for a button that capture held, and its owner cancels the press on the change, because a release would activate what it pressed. [Host desktop](../../../docs/development/native/host-desktop.md#input-capture) owns capture and its release guarantees.
 

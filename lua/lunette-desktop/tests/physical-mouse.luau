@@ -8,14 +8,13 @@ local f = physical.boot()
 
 test('Ctrl+click reaches a window with Ctrl down, also when the click focuses it', function()
   physical.focus(f, 'other')
-  physical.point(f, 'window')
   physical.press(f, 'lctrl')
-  physical.settle(f)
+  physical.point(f, 'window')
   physical.click(f)
   physical.release(f, 'lctrl')
   expect.equal(
     physical.received(f),
-    'other -ctrl, window +ctrl, window +left button, window -left button, window -ctrl',
+    'other +ctrl, other -ctrl, window +ctrl, window +left button, window -left button, window -ctrl',
     'Ctrl moves with the focus before the button'
   )
   physical.settle(f)

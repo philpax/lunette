@@ -14,7 +14,11 @@ export type Mouse = {
 -- The pointer's own seat gives native windows a separate pointer and keyboard focus from the controllers. The wheel
 -- reaches the pointer as a rate over the frame, so the scroll scale converts a wheel unit to pixels and the push scale
 -- converts it to a change of distance, with no dead zone.
-function mouse.new(context: plugin.Context, settings: config.Settings, resting: () -> interaction.Surface?): Mouse
+function mouse.new(
+  context: plugin.Context,
+  settings: config.Settings,
+  resting: () -> (interaction.Surface?, number?, number?)
+): Mouse
   local interactionService: interaction.Service = context:require(interaction.capability)
   local made = context:resource(context, function(): (Mouse, () -> ())
     local seat = lunette.newSeat { name = 'mouse' }

@@ -24,6 +24,8 @@ export type Set = {
   read modifiers: (Set) -> { [lunette.ModifierName]: boolean }?,
   -- Whether the leader has armed lunette for the next chord or mouse gesture.
   read armed: (Set) -> boolean,
+  -- The claim on a route now, or nil without one or while no bindings provider runs.
+  read claimed: (Set, bindings.Route) -> bindings.Claim?,
   -- Holds the context active for exactly the named input methods, including across restarts of the bindings
   -- provider. An empty list releases it.
   read hold: (Set, bindings.Context, { read [number]: bindings.Method }) -> (),
@@ -31,8 +33,10 @@ export type Set = {
 
 -- What a plugin tells the bindings service beside its bindings.
 export type Hooks = {
-  -- Whether the physical keys, or the mouse's buttons and wheel, go to the host desktop whole now.
-  read yields: { [bindings.Route]: () -> boolean }?,
+  -- Whether the plugin claims the physical keys, or the mouse's buttons and wheel, now, and for whom.
+  read claims: { [bindings.Route]: () -> bindings.Claim? }?,
+  -- Runs when a key reaches no target because the keys are lunette's.
+  read swallowed: (() -> ())?,
   -- Whether the plugin spends a press of the leader itself, so that the press does not arm lunette.
   read spendsLeader: (() -> boolean)?,
 }
@@ -86,11 +90,15 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
       for _, spec in specs do
         registered[spec.name] = service:register(child, spec)
       end
-      local yields = hooks and hooks.yields
-      if yields then
-        for route, answer in yields do
-          service:yields(child, route, answer)
+      local claims = hooks and hooks.claims
+      if claims then
+        for route, answer in claims do
+          service:claims(child, route, answer)
         end
+      end
+      local swallowed = hooks and hooks.swallowed
+      if swallowed then
+        service:onSwallowed(child, { run = swallowed })
       end
       local spendsLeader = hooks and hooks.spendsLeader
       if spendsLeader then
@@ -138,6 +146,10 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
     armed = function(_self: Set): boolean
       local current = connection
       return current ~= nil and current.owner:active() and current.service:armed()
+    end,
+    claimed = function(_self: Set, route: bindings.Route): bindings.Claim?
+      local current = connection
+      return if current and current.owner:active() then current.service:claimed(route) else nil
     end,
     hold = function(_self: Set, held: bindings.Context, methods: { read [number]: bindings.Method }): ()
       local chosen: { [bindings.Method]: boolean } = {}

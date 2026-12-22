@@ -23,8 +23,12 @@ export type Hooks = {
   read spendsLeader: () -> boolean,
   -- Whether the leader, or a chord or a mouse gesture that lunette takes now, could follow while these are held.
   read couldMatch: (Held) -> boolean,
+  -- Whose the keys are now, or nil while a target takes what no binding does.
+  read claimed: () -> contract.Claim?,
+  -- Runs when a key other than a modifier reaches no target because the keys are lunette's.
+  read swallowed: () -> (),
   -- The binding that the press runs with these modifiers, or nil. While the broker is armed, the keys and the mouse that
-  -- otherwise go to the host desktop whole match too.
+  -- the host desktop has otherwise match too.
   read matchKey: (frame.HostKeyEvent, Held, boolean) -> Match?,
   read matchMouse: (contract.MouseControl, Held, boolean) -> boolean,
   -- Sends a withheld modifier press on to delivery.
@@ -164,12 +168,23 @@ local function run(state: State, key: KeyCode, match: Match, hooks: Hooks): ()
   match.run()
 end
 
+-- Leaves a key that nothing here takes to its target, or swallows it while the keys are lunette's. Answers whether the
+-- broker consumes the key.
+local function unbound(state: State, hooks: Hooks): boolean
+  if hooks.claimed() == 'lunette' then
+    spend(state)
+    hooks.swallowed()
+    return true
+  end
+  state.withheld = {}
+  return false
+end
+
 local function armedKey(state: State, event: frame.HostKeyEvent, held: Held, hooks: Hooks): boolean
   if hooks.isLeader(event.key, held) then
     -- The leader pressed twice goes to the focused target, with the modifiers that the user holds for it.
     broker.disarm(state, hooks)
-    state.withheld = {}
-    return false
+    return unbound(state, hooks)
   elseif event.key == 'escape' then
     broker.disarm(state, hooks)
     return true
@@ -208,7 +223,7 @@ function broker.key(state: State, event: frame.HostKeyEvent, held: Held, hooks: 
   if modifier then
     local holding = table.clone(held)
     holding[modifier] = true
-    if state.armed then
+    if state.armed or hooks.claimed() == 'lunette' then
       table.insert(state.withheld, { event = event, spent = true })
       return true
     elseif (#state.withheld > 0 or TAPS[modifier] == true) and hooks.couldMatch(holding) then
@@ -234,8 +249,7 @@ function broker.key(state: State, event: frame.HostKeyEvent, held: Held, hooks: 
     run(state, key, match, hooks)
     return true
   end
-  state.withheld = {}
-  return false
+  return unbound(state, hooks)
 end
 
 -- Forgets everything that waits for more input, as when a source ends: the keys and buttons that follow belong to
@@ -246,7 +260,7 @@ function broker.reset(state: State, hooks: Hooks): ()
 end
 
 -- Takes a key release, before delivery hears it. A withheld modifier released alone was a tap, so delivery receives the
--- presses withheld so far, in order.
+-- presses withheld so far, in order, unless the keys are lunette's by then.
 function broker.release(state: State, event: frame.HostKeyRelease, hooks: Hooks): ()
   local bound = state.bound
   if bound and bound.key == event.key then
@@ -264,7 +278,7 @@ function broker.release(state: State, event: frame.HostKeyRelease, hooks: Hooks)
   end
   for index, entry in state.withheld do
     if entry.event.key == event.key then
-      if entry.spent then
+      if entry.spent or hooks.claimed() == 'lunette' then
         table.remove(state.withheld, index)
         return
       end

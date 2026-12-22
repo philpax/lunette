@@ -2,7 +2,6 @@
 local plugin = require '@lunette-plugin'
 local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
-local registrations = require '@lunette-plugins/input/binding-registrations'
 
 return plugin.consumer<<{}, {}>> {
   name = 'desktop/input',
@@ -24,16 +23,6 @@ return plugin.consumer<<{}, {}>> {
         end
         return codes
       end,
-    })
-    -- While a monitor mirror holds keyboard focus, the keyboard belongs to the host desktop, whose window manager binds
-    -- chords of its own with the lunette modifier.
-    registrations.connect(context, 'desktop/input/bindings', {}, {
-      yields = {
-        keys = function(): boolean
-          local sink = service:focusedSink()
-          return sink ~= nil and sink.domain == 'host'
-        end,
-      },
     })
     frameService:onUpdate(context, {
       phase = 'input',

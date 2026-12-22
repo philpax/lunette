@@ -201,7 +201,7 @@ export type Registration = {
   read accepted: (Registration) -> boolean,
   -- Whether the mechanism acts on the binding's inputs of the method now: the binding is accepted, its context is
   -- active for the method, no binding of a more specific context active for the method shadows it, and, for a binding
-  -- with a mouse input, the mouse does not yield to the host desktop. A shadowing binding names the same control on the
+  -- with a mouse input, the host desktop does not have the mouse. A shadowing binding names the same control on the
   -- same hand, whatever its gesture.
   read applies: (Registration, Method) -> boolean,
   read dispose: (Registration) -> (),
@@ -221,10 +221,19 @@ bindings.DEFAULT_APPEARANCE = table.freeze {
 -- Where a reservation applies: in every context, or only while lunette runs the compiled-in safe mode.
 export type Reservation = 'every-context' | 'safe-mode'
 
--- What can go to the host desktop whole: the physical keys, or the mouse's buttons and wheel.
+-- What a claim takes: the physical keys, or the mouse's buttons and wheel.
 export type Route = 'keys' | 'mouse'
 
+-- Whose a claimed route is. The host desktop's goes there whole, and lunette takes only the leader and what follows it.
+-- While the keys are lunette's, its chords run, and every other key reaches no target. The mouse's presses are lunette's
+-- where its own surface lies under the cursor, which receives them. Without a claim, lunette takes what its bindings
+-- match and leaves the rest to the target.
+export type Claim = 'host' | 'lunette'
+
 export type ArmedListener = { read run: (boolean) -> () }
+
+-- Runs when a key reaches no target because the keys are lunette's and no chord takes it.
+export type SwallowedListener = { read run: () -> () }
 
 -- The inputs of one method as inspection reports them, with the label that names them.
 export type Described = {
@@ -269,9 +278,13 @@ export type Service = {
   -- of owners can hold one context, and the always context is always active for every method. Raises for the always
   -- context, an empty list, or a name that is not a method.
   read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
-  -- Asks the owner, at each event, whether the route goes to the host desktop whole. While it does, lunette takes only
-  -- the leader, and what follows the leader. An owner that raises yields nothing.
-  read yields: (Service, Owner, Route, () -> boolean) -> plugin.Effect,
+  -- Asks the owner, at each event, whether it claims the route now, and for whom. The first claim in composition order
+  -- decides. An owner that raises claims nothing. While the payload context is active for the mouse, the mouse carries
+  -- something of lunette's, and no claim takes it.
+  read claims: (Service, Owner, Route, () -> Claim?) -> plugin.Effect,
+  -- The claim on the route now.
+  read claimed: (Service, Route) -> Claim?,
+  read onSwallowed: (Service, Owner, SwallowedListener) -> plugin.Effect,
   -- Asks the owner, at each press of the leader that would arm lunette, whether it spends the press itself, such as to
   -- end a mode. A spent press arms nothing and reaches no target. An owner that raises spends nothing.
   read spendsLeader: (Service, Owner, () -> boolean) -> plugin.Effect,
@@ -284,6 +297,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 6 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 7 }
 
 return bindings

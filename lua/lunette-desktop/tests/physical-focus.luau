@@ -7,11 +7,10 @@ local test = testing.suite()
 
 local f = physical.boot()
 
-test('a key held while focus moves is released where it was pressed, and pressed nowhere else', function()
+test('a key held while a click moves focus is released where it was pressed, and pressed nowhere else', function()
   physical.focus(f, 'window')
-  physical.point(f, 'mirror')
-  physical.settle(f)
   physical.press(f, 'w')
+  physical.point(f, 'mirror')
   physical.click(f)
   f.native.captureKey('w', 'repeat')
   physical.release(f, 'w')

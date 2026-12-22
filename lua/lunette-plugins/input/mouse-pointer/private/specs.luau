@@ -38,15 +38,6 @@ function specs.list(runs: Runs): { bindings.Spec }
       },
     },
     {
-      name = 'clear-focus',
-      description = 'Ends the keyboard focus that a mouse click gave a window.',
-      context = 'always',
-      keyboardMouse = {
-        label = 'Primary click on empty space',
-        inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
-      },
-    },
-    {
       name = 'recenter',
       description = 'Moves the cursor to the direction the head faces.',
       context = 'always',

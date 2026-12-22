@@ -161,9 +161,6 @@ function geometry.outline(shape: Shape, segments: number): { { vector } }
     end
     return points
   end
-  if not shape.resizable then
-    return {}
-  end
   return {
     line(left, top, right, top),
     line(right, top, right, low),

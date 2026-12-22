@@ -2,6 +2,7 @@
 -- swallows, how long it stays armed, and how other plugins hear of it.
 local testing = require '@testing'
 local expect = testing.expect
+local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
 local fixture = require './support/fixture'
 
@@ -9,11 +10,11 @@ local test = testing.suite()
 
 test('the leader arms from every route, and a route that goes to the host keeps its chords and gestures', function()
   local env = fixture.start()
-  env.service:yields(env.owner, 'keys', function(): boolean
-    return true
+  env.service:claims(env.owner, 'keys', function(): bindings.Claim?
+    return 'host'
   end)
-  env.service:yields(env.owner, 'mouse', function(): boolean
-    return true
+  env.service:claims(env.owner, 'mouse', function(): bindings.Claim?
+    return 'host'
   end)
   fixture.tap(env, 'lgui', 'g')
   expect.equal(#env.ran, 0, 'the chord is the host')
@@ -32,7 +33,7 @@ end)
 
 test('a route whose answer raises stays with lunette, and one whose owner ends too', function()
   local env = fixture.start()
-  local effect = env.service:yields(env.owner, 'keys', function(): boolean
+  local effect = env.service:claims(env.owner, 'keys', function(): bindings.Claim?
     error 'fixture failure'
   end)
   fixture.tap(env, 'lgui', 'g')
@@ -40,8 +41,8 @@ test('a route whose answer raises stays with lunette, and one whose owner ends t
   expect.truthy(#env.native.events.reported > 0, 'and the failure is reported')
   effect:dispose()
   env.service
-    :yields(env.owner, 'keys', function(): boolean
-      return true
+    :claims(env.owner, 'keys', function(): bindings.Claim?
+      return 'host'
     end)
     :dispose()
   fixture.tap(env, 'lgui', 'g')

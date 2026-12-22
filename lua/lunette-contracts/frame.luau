@@ -137,6 +137,8 @@ export type Service = {
   -- Whether a key is held in the desktop window or through host input capture. LÖVR's key state reports only the
   -- window's keys.
   read isKeyDown: (Service, KeyCode) -> boolean,
+  -- Whether the dispatched events show a key other than a modifier held, from either source.
+  read isTyping: (Service) -> boolean,
   -- The evdev codes of the modifier keys that the source's dispatched events show held, in press order. The events
   -- decide rather than the key state, which can already show a later release.
   read heldModifiers: (Service, InputSource) -> { number },
@@ -164,6 +166,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 9 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 10 }
 
 return frame

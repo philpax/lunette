@@ -77,7 +77,7 @@ Scale changes a panel's size in metres and keeps its content size, so text and c
 
 Two controllers or two hands grabbing the same panel scale it by the change in distance between them, and two hands also turn it. The scale handle beyond the bottom-right corner of the panel's frame, the gizmo, the inspector, and the grab scale binding scale a panel with one controller, one hand, or the mouse. Scale is always uniform, so only a resize changes a panel's proportions.
 
-A panel shows its frame while a pointer is over the panel, its titlebar, or the frame, while its content has keyboard focus, while it is selected, and while it is being moved, scaled, or resized; pointing at a panel and then moving onto its frame keeps the frame shown, and another panel's frame never covers a panel placed edge to edge with it. Dragging an edge of the panel's frame resizes one dimension, and dragging a corner resizes both. The panel grows or shrinks about its centre, so the dragged edge follows the pointer and the opposite edge moves as far the other way. An application resizes at its own pace and can settle on a size other than the one requested; the panel follows the size the application commits. A toolkit panel reflows its layout into the new size. A monitor mirror has a fixed content size, so it scales and shows no resize handles.
+A panel shows its frame while a pointer is over the panel, its titlebar, or the frame, while it has the keyboard, while it is selected, and while it is being moved, scaled, or resized; pointing at a panel and then moving onto its frame keeps the frame shown, and another panel's frame never covers a panel placed edge to edge with it. Dragging an edge of the panel's frame resizes one dimension, and dragging a corner resizes both. The panel grows or shrinks about its centre, so the dragged edge follows the pointer and the opposite edge moves as far the other way. An application resizes at its own pace and can settle on a size other than the one requested; the panel follows the size the application commits. A toolkit panel reflows its layout into the new size. A monitor mirror has a fixed content size, so it scales and shows no resize handles.
 
 ### Settings popup and bend
 
@@ -157,23 +157,25 @@ On Windows, Ctrl+Alt+Del cannot be captured, and capture ends when Windows switc
 
 ### Keys and chords
 
-While capture is active, the keyboard types in the panel that was clicked last. An application's window and a monitor mirror both receive each key as it is pressed and released, so held keys, Ctrl+click, dead keys, and the application's own shortcuts work as on a desktop.
+What lies under the mouse cursor decides where the keyboard goes, without a click.
 
-lunette's own chords use Super, and what Super does depends on where the keyboard types:
+| Under the cursor | Where the keys go |
+| --- | --- |
+| A window | To the window. Super with a bound key is lunette's. |
+| A monitor mirror's picture | To the host desktop, Super included, so its window manager works as usual. |
+| A lunette panel, such as the menu | To that panel. |
+| A titlebar, frame, or handle of any panel | To lunette. Super with a bound key acts on that panel, also on a mirror. Every other key goes nowhere. |
+| Empty space, a notification, the virtual keyboard, the wrist gauntlet, or an input-locked panel | Where they went last. |
 
-- In a window or a lunette panel, Super with a bound key runs lunette's action, such as Super+G to move the panel, and Super with any other key goes to the application.
-- In a monitor mirror, every key goes to the host desktop, Super chords included, so the host's window manager works as usual.
+- Only the mouse moves the keys. A panel that opens, closes, or moves under a still cursor does not take them, and neither does pointing with a controller or a hand. Pressing a panel with a controller does.
+- While a key or a mouse button is held, the keys stay. They move at the release.
+- The menu opens with the keys and keeps them until the mouse moves onto another panel. When it closes, the keys return to the panel that had them.
+- A half-typed text field waits while the mouse is elsewhere.
+- A click on empty space takes the keys from every panel until the mouse moves onto one.
 
-The leader, Super+Space, reaches lunette from everywhere. It is pressed and released, and the next key or mouse gesture then belongs to lunette, as if Super were held for it: the leader then R rotates the panel under the cursor, the leader then a drag moves it, and the leader then the wheel moves it nearer or farther. While lunette waits, the line `Super+...` shows at the cursor, or ahead of the head while the cursor is hidden.
+The panel that has the keys shows an outline. While they are lunette's, the frame under the cursor lights instead, and a key that goes nowhere shows the line `Keys go to lunette here`.
 
-- Escape, or a key that lunette does not bind, ends the wait, and the application does not receive it.
-- The leader then an arrow key nudges the selected panel, and further arrow keys within a second nudge it again.
-- Holding the leader keeps lunette waiting through any number of chords.
-- The leader pressed twice sends Super+Space itself to the application or the host desktop.
-- In [relative mouse mode](#relative-mouse-mode), the leader only ends the mode.
-- The end of capture ends the wait.
-
-These keys follow Super over a window, or the leader anywhere:
+These keys follow Super, or the leader:
 
 | Key | Action |
 | --- | --- |
@@ -183,20 +185,18 @@ These keys follow Super over a window, or the leader anywhere:
 | Arrow keys | Nudge the selected panel within its plane |
 | Page Up, Page Down | Nudge the selected panel in depth |
 | Home | Bring the cursor to where the head faces |
-| M | Open the menu |
+| M | Open the menu, where the arrow keys and Return work at once |
 | P | Start relative mouse mode over the monitor mirror under the cursor |
 
-The menu opens in front of the user with keyboard focus on its first action, so the arrow keys and Return use it at once. Every action that the wrist menu offers is therefore reachable from the keyboard.
+The leader, Super+Space, is lunette's everywhere, also over a mirror's picture. The next key or mouse gesture then counts as if Super were held, so the leader then R rotates the mirror. The line `Super+...` shows while lunette waits. Escape or an unbound key ends the wait, a nudge extends it by a second, and holding the leader keeps it open. The leader pressed twice sends Super+Space itself.
 
-During a keyboard or mouse manipulation, every key goes to the manipulation, and Escape cancels it and returns the panel to where it started.
+During a manipulation, every key goes to the manipulation, and Escape cancels it. A chord or gesture that cannot act, such as one on a panel under the transform lock, says why in a notification, and no application receives any part of it.
 
-A chord or a mouse gesture can be refused because the panel's transform lock is on, another manipulation holds the panel, or no panel is selected or under the cursor. A notification then gives the reason, at most once every few seconds. The application under the cursor receives no part of the gesture. After a refused G, R, or S, a value and Return typed straight away reach no application either; the keyboard types again after a second without a key.
-
-The `bindings` entry's settings choose the leader and the modifier. The [bindings reference](bindings/README.md) lists every default. Without capture, the host desktop receives keys before the lunette desktop window, so in the desktop simulator the host can take chords with Super for itself.
+With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of `follow`, only a click moves the keys. Titlebars, frames, and handles stay lunette's. The `bindings` entry's settings choose the leader and the modifier, and the [bindings reference](bindings/README.md) lists every default. In the desktop simulator without capture, the host desktop receives keys first and can take chords with Super for itself.
 
 ### Mouse gestures
 
-The mouse follows the same rule as the keyboard, by what lies under the cursor. Over a window or a lunette panel, Super with a drag or the wheel moves, rotates, and scales the panel, and every other button and wheel movement goes to the content. Over a monitor mirror's content, every drag and wheel movement goes to the host desktop with the modifiers that are held, such as Super with a drag for the host's window manager, even while the keyboard types elsewhere. The leader makes the next gesture lunette's there too. The mirror's own titlebar, frame, and handles always belong to lunette.
+The mouse follows the same table. Over a window or a lunette panel, Super with a drag or the wheel moves, rotates, and scales the panel, and everything else goes to the content. Over a mirror's picture, everything goes to the host desktop with the modifiers that are held, unless it follows the leader. On a titlebar, frame, or handle, every gesture is lunette's.
 
 ### Cursor
 
