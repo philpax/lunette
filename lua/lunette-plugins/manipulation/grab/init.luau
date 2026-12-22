@@ -241,7 +241,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       current = hold.push(current, depth, dt, pointer.tuning)
     end
     local moved: Mat4?
-    current, moved = hold.follow(current, hand.pose, seen, pointer.tuning, grab.homer)
+    current, moved = hold.follow(current, hand.pose, seen, pointer.tuning, dt, grab.homer)
     hand.hold = current
     if moved then
       grab.pose = moved

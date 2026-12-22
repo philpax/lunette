@@ -57,7 +57,7 @@ A manipulation lasts from the start of a grab, drag, or keyboard binding until i
 
 ### Grab and carry
 
-The grab binding on a panel, or the titlebar grab binding on its titlebar, carries the panel with the controller, hand, or mouse cursor. The panel turns to face the head as it moves, and it keeps the tilt it had relative to that facing direction when the grab started, so a panel tilted back stays tilted back. Its roll stays level with the workspace frame. Turning or tilting the head does not turn a held panel, so a seated, standing, or reclining user carries panels the same way. Releasing the grab commits it: the panel stays where it is, and its placement is saved.
+The grab binding on a panel, or the titlebar grab binding on its titlebar, carries the panel with the controller, hand, or mouse cursor. The panel turns to face the head as it moves, and it keeps the tilt it had relative to that facing direction when the grab started, so a panel tilted back stays tilted back. Its roll stays level with the workspace frame. A panel carried over the head keeps the roll it has there, and turns back upright gradually as it comes down. Turning or tilting the head does not turn a held panel, so a seated, standing, or reclining user carries panels the same way. Releasing the grab commits it: the panel stays where it is, and its placement is saved.
 
 Holding the rigid-follow modifier during a controller grab makes the panel follow the controller's full pose, as an object held in the hand does, which turns it freely. Releasing the modifier returns the panel to facing the head with the tilt it has at that moment.
 
