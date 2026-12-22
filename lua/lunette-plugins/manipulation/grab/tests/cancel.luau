@@ -1,6 +1,6 @@
 -- Covers the double-tap that cancels a grab, from the controller's upper face button to the panel's return: only a hand
--- that holds the panel cancels, a button held since before the grab or tapped once does not, and on the left hand the
--- double-tap does not also hide the panels.
+-- that holds the panel cancels, a button held since before the grab, tapped once, or held for increment snapping does not,
+-- and on the left hand the double-tap does not also hide the panels.
 local testing = require '@testing'
 local panelDesk = require '@testing/panel-desk'
 local menu = require '@lunette-contracts/menu'
@@ -69,6 +69,29 @@ test("the other hand's button, slow taps, and a button held since before the gra
   tap(again, 'right', 'b')
   expect.truthy(again:held(other), 'the press held into the grab is not its first tap')
   again:close()
+end)
+
+test('a hold for increment snapping is no tap, before or after a quick press', function()
+  local desk, panel = carried { 'desktop/snapping' }
+  local function press(down: number, up: number): ()
+    desk.controls:button('right', 'b', true)
+    desk:run(down)
+    desk.controls:button('right', 'b', false)
+    desk:run(up)
+  end
+  -- 72 frames are a second.
+  press(20, 4)
+  press(5, 4)
+  expect.truthy(desk:held(panel), 'a hold of 0.28 seconds and then a tap')
+  desk:run(40)
+  press(10, 4)
+  press(30, 4)
+  expect.truthy(desk:held(panel), 'a tap of 0.14 seconds and then a hold')
+  desk:run(40)
+  press(5, 4)
+  press(5, 1)
+  expect.falsy(desk:held(panel), 'two taps still cancel')
+  desk:close()
 end)
 
 test('a double-tap of the left hand that holds a panel cancels the grab and leaves the panels shown', function()

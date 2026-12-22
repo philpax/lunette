@@ -124,7 +124,7 @@ The depth axis moves a grabbed target nearer or farther along the interactor's r
 
 A second interactor of the same kind grabbing the same target joins the session and scales the target uniformly by the change in distance between the interactors; two hands also turn it, as [Hands](#hands) describes. When either interactor releases or loses tracking, the session continues as a one-handed grab with the remaining interactor, rebased so the target does not jump. Scale is also reachable one-handed through the scale handle, the gizmo, and the inspector.
 
-The cancel binding ends a controller's grab and returns the target to where the grab started. Only a hand that holds the target cancels, and the binding is a double-tap, because a hold of the same button is the increment modifier.
+The cancel binding ends a controller's grab and returns the target to where the grab started. Only a hand that holds the target cancels, and the binding is a double-tap, because a hold of the same button is the increment modifier. A press counts as a tap only when it is released within about 0.2 seconds, and the second release cancels, so a short hold for increment snapping next to another press does not lose the placement.
 
 The face action, in a panel's context menu, clears the orientation offset so the panel faces the user. It runs as a session that commits at once, so the transform lock refuses it and it enters the undo history.
 
