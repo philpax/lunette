@@ -8,27 +8,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(target_os = "linux")]
 use lunette_capture::{
-    hid::{
-        HostInput, PointerButton as HostButton, ProviderKind, VirtualKey,
-        recording::{HidEvent, Recording},
-    },
-    input_capture::{
-        STALL_TIMEOUT,
-        fake::{FakeClock, FakeSourceLog},
-    },
-};
-use lunette_capture::{
-    hid::{
-        RelativeMotion,
-        identity::{InjectionGrab, Product},
-    },
+    hid::RelativeMotion,
     input_capture::{
         Activation, ButtonCode, CaptureChange, CaptureHandle, CaptureSettings, CaptureState,
         CapturedEvent, Chord, Delivery, EndReason, KeyAction, KeyCode, Locks, Presence, Refusal,
         Refused, SourceKind, SourceReport, SystemClock, Unavailable, Waiting, WorkerConfig,
         fake::{FakeInhibitor, FakeSource},
+    },
+};
+#[cfg(target_os = "linux")]
+use lunette_capture::{
+    hid::{
+        HostInput, PointerButton as HostButton, ProviderKind, VirtualKey,
+        identity::{InjectionGrab, Product},
+        recording::{HidEvent, Recording},
+    },
+    input_capture::{
+        STALL_TIMEOUT,
+        fake::{FakeClock, FakeSourceLog},
     },
 };
 use mlua::Table;
@@ -107,12 +105,15 @@ impl<H: HostSinks + 'static> Harness<H> {
     fn over(host: H, capture: Rc<dyn CaptureControl>, configuration: Option<&str>) -> Self {
         let sink = RecordingEventSink::default();
         let host = Rc::new(host);
+        let mirrors = FakeMirrors::one();
+        // A Windows monitor sink takes input only while its monitor is mirrored.
+        mirrors.set_mirrored(true);
         let session = Session::new_with_audio(
             Box::new(sink.clone()),
             Rc::new(PoolRegistry::new(LayerPool::new(FakeLayers::new(
                 GENEROUS_LAYER_LIMIT,
             )))),
-            FakeMirrors::one() as Rc<_>,
+            mirrors as Rc<_>,
             Rc::clone(&host) as Rc<_>,
             Rc::new(NoAudioRegistry::new(
                 "audio capture has no backend in this test",
@@ -326,10 +327,12 @@ fn captured_keys_reach_lovrs_callbacks_tagged_with_their_source() {
            table.concat({ release.name, release.args[1], tostring(release.args[3].shift),
              release.args[4] }, ' ')",
     );
+    // The left Shift key as GLFW reports it: its XKB keycode on Linux and its Set 1 scan code on Windows.
+    let scancode = if cfg!(windows) { 42 } else { 50 };
     assert_eq!(
-        (pressed.as_str(), released.as_str()),
+        (pressed, released.as_str()),
         (
-            "keypressed lshift 50 false true capture",
+            format!("keypressed lshift {scancode} false true capture"),
             "keyreleased lshift false capture"
         )
     );
@@ -496,9 +499,24 @@ fn relative_motion_reaches_a_host_sink_and_not_a_window_sink() {
 
     assert!(available);
     assert!(moved);
-    assert!(harness.host.events().contains(&HostEvent::Relative {
-        delta: RelativeMotion { dx: 4.0, dy: -1.0 },
-    }));
+    let delta = RelativeMotion { dx: 4.0, dy: -1.0 };
+    #[cfg(not(windows))]
+    assert!(
+        harness
+            .host
+            .events()
+            .contains(&HostEvent::Relative { delta })
+    );
+    #[cfg(windows)]
+    {
+        use crate::lua::monitor_input::{MonitorInput, WindowsCommand};
+        assert!(harness.session.flush_windows().iter().any(|command| {
+            matches!(
+                command,
+                WindowsCommand::Monitor { input: MonitorInput::Relative(sent), .. } if *sent == delta
+            )
+        }));
+    }
     assert!(
         error(
             &harness.lua,
@@ -508,6 +526,7 @@ fn relative_motion_reaches_a_host_sink_and_not_a_window_sink() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn host_sinks_refuse_input_while_portal_capture_is_active() {
     let capture = Rc::new(ScriptedCapture::default());
@@ -534,6 +553,7 @@ fn host_sinks_refuse_input_while_portal_capture_is_active() {
     assert_eq!((pointed, available), (true, true));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
     let capture = Rc::new(ScriptedCapture::default());
@@ -573,6 +593,7 @@ fn host_sinks_take_input_during_capture_when_nothing_grabs_the_injection_devices
     assert!(pointed);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn relative_motion_is_unavailable_when_host_input_is_off() {
     let (session, _sink, _registry) = layered_session(Vec::new(), GENEROUS_LAYER_LIMIT);

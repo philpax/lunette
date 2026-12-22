@@ -67,7 +67,7 @@ impl FakeMirrors {
         }
     }
 
-    fn set_mirrored(&self, mirrored: bool) {
+    pub(super) fn set_mirrored(&self, mirrored: bool) {
         for state in self.states.borrow_mut().iter_mut() {
             state.mirrored = mirrored;
         }

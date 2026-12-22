@@ -264,8 +264,13 @@ mod tests {
 
     #[test]
     fn the_reported_reload_bindings_match_the_safe_mode_source() {
-        assert!(SOURCE.contains(&format!("local RELOAD_KEY = '{RELOAD_KEY}'\n")));
-        assert!(SOURCE.contains(&format!("local RELOAD_HOLD = {RELOAD_HOLD_SECONDS}\n")));
+        // By line, because a Windows checkout can end them with a carriage return.
+        for declared in [
+            format!("local RELOAD_KEY = '{RELOAD_KEY}'"),
+            format!("local RELOAD_HOLD = {RELOAD_HOLD_SECONDS}"),
+        ] {
+            assert!(SOURCE.lines().any(|line| line == declared), "{declared}");
+        }
     }
 
     /// The fake `lunette` module, `lovr`, and recording pass that each case runs
