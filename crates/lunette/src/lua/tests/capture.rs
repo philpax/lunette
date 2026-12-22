@@ -692,11 +692,55 @@ fn wait_for<H: HostSinks + 'static>(harness: &Harness<H>, state: &str) {
     }
 }
 
+/// A real worker's handle whose deliveries a test can look at while no frame
+/// runs. The next frame still reads them.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct Watched {
+    handle: CaptureHandle,
+    unread: RefCell<Vec<Delivery>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Watched {
+    fn has_delivered(&self, delivery: &Delivery) -> bool {
+        let mut unread = self.unread.borrow_mut();
+        unread.extend(self.handle.drain());
+        unread.contains(delivery)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl CaptureControl for Watched {
+    fn request_start(&self) {
+        self.handle.request_start();
+    }
+
+    fn request_stop(&self) {
+        self.handle.request_stop();
+    }
+
+    fn configure(&self, settings: CaptureSettings) {
+        self.handle.configure(settings);
+    }
+
+    fn frame(&self, presence: Presence) {
+        self.handle.frame(presence);
+    }
+
+    fn drain(&self) -> Vec<Delivery> {
+        let mut deliveries = self.unread.take();
+        deliveries.extend(self.handle.drain());
+        deliveries
+    }
+}
+
 /// A session that captures through a real worker and sends what it captures to
 /// the host through real host injection, whose provider records its calls.
 #[cfg(target_os = "linux")]
 struct Mirroring {
     harness: Harness<HostPointer>,
+    capture: Rc<Watched>,
     log: Arc<Mutex<FakeSourceLog>>,
     clock: FakeClock,
     recording: Recording,
@@ -718,7 +762,11 @@ impl Mirroring {
             clock: Box::new(clock.clone()),
         })
         .expect("the worker thread");
-        let harness = Harness::over(host, Rc::new(handle), None);
+        let capture = Rc::new(Watched {
+            handle,
+            unread: RefCell::default(),
+        });
+        let harness = Harness::over(host, Rc::clone(&capture) as Rc<_>, None);
         run::<()>(
             &harness.lua,
             "sink = lunette.monitors()[1].sink
@@ -750,6 +798,7 @@ impl Mirroring {
         );
         let mirroring = Self {
             harness,
+            capture,
             log: source.log(),
             clock,
             recording,
@@ -787,11 +836,13 @@ impl Mirroring {
             .collect()
     }
 
-    /// Waits without running a frame until the devices are back.
-    fn wait_until_returned(&self) {
+    /// Waits without running a frame until `done`, letting `each` pass between
+    /// looks.
+    fn wait_without_a_frame(&self, what: &str, each: impl Fn(), done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while self.log.lock().grabbed {
-            assert!(Instant::now() < deadline, "the devices never went back");
+        while !done() {
+            assert!(Instant::now() < deadline, "never happened: {what}");
+            each();
             std::thread::yield_now();
         }
     }
@@ -830,8 +881,18 @@ fn a_stalled_frame_leaves_nothing_held_on_the_host_and_presses_nothing_late() {
     // The frame thread stops here. The user goes on typing until the watchdog
     // returns the devices.
     mirroring.press(18);
-    mirroring.clock.advance(STALL_TIMEOUT);
-    mirroring.wait_until_returned();
+    mirroring.wait_without_a_frame(
+        "the worker delivers the key",
+        || {},
+        || mirroring.capture.has_delivered(&key(18, KeyAction::Press)),
+    );
+    // Time passes until the worker notices, because the last frame's report can
+    // still be on its way to it.
+    mirroring.wait_without_a_frame(
+        "the devices go back",
+        || mirroring.clock.advance(STALL_TIMEOUT),
+        || !mirroring.log.lock().grabbed,
+    );
     assert_eq!(
         mirroring.sent()[pressed.len()..],
         [
@@ -849,9 +910,13 @@ fn a_stalled_frame_leaves_nothing_held_on_the_host_and_presses_nothing_late() {
     harness.host.commit();
     harness.begin(Presence::Simulator);
     assert_eq!(status(harness), "inactive - -");
-    let (late, button): (bool, bool) =
+    let (late, button): (Option<bool>, bool) =
         run(&harness.lua, "return sent.e, sink:button('left', true)");
-    assert_eq!((late, button), (false, false));
+    assert_eq!(
+        (late, button),
+        (Some(false), false),
+        "Lua sends the late key, and the host does not take it"
+    );
     harness.host.commit();
     assert_eq!(
         mirroring.sent()[before..]
