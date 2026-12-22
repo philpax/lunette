@@ -99,6 +99,9 @@ export type Input = {
   read scrollX: number?,
   read scrollY: number?,
   read dt: number?,
+  -- Whether the user moved the interactor since the last update, for one that tells its own motion from a change of the
+  -- scene or of the head, as the mouse does.
+  read moved: boolean?,
 }
 
 -- The button defaults to `left` when omitted.
@@ -297,7 +300,10 @@ export type Pointer = {
   read destroy: (Pointer) -> boolean,
   read hover: (Pointer, Surface?) -> (),
   read setButton: (Pointer, ButtonState) -> (),
+  -- Gives the sink keyboard focus as a press does, or ends the focus that the pointer gave.
   read focus: (Pointer, lunette.Sink?) -> (),
+  -- Gives the sink keyboard focus because the pointer moved onto it, and answers whether the sink has focus then.
+  read followFocus: (Pointer, lunette.Sink) -> boolean,
   -- Returns false when the pointer has no device to pulse.
   read vibrate: (Pointer, Haptic) -> boolean,
 }
@@ -327,6 +333,12 @@ type SurfaceFields = {
   read triggerDrags: ((Surface, number, number) -> boolean)?,
   -- A composite surface can direct its grab to an owning surface offered alongside it.
   read grabTarget: ((Surface) -> Surface?)?,
+  -- Answers whether a point of the surface belongs to its panel's frame, such as a titlebar, a header band, or a
+  -- handle, rather than to content. Absent where the whole surface is content.
+  read frameAt: ((Surface, number, number) -> boolean)?,
+  -- Gives the surface's own content keyboard focus because the mouse moved onto it, and answers whether the content has
+  -- focus then. Absent where the content takes no keys, or takes them through its sink.
+  read followFocus: ((Surface) -> boolean)?,
   -- Picking prefers a hit on a surface with a higher priority over a nearer hit, and treats nil as 0. Recovery
   -- surfaces use it so that a broken surface in front of them cannot cover them.
   read pickPriority: number?,
@@ -386,6 +398,8 @@ type MovableFields = {
   read grabbable: boolean?,
   read triggerGrabs: ((Surface, number, number) -> boolean)?,
   read grabTarget: ((Surface) -> Surface?)?,
+  read frameAt: ((Surface, number, number) -> boolean)?,
+  read followFocus: ((Surface) -> boolean)?,
   read pickPriority: number?,
   read placementKey: string?,
   read hidden: boolean?,

@@ -16,7 +16,7 @@ local function seek(what: string, accepts: (any, any) -> boolean): ()
   physical.move(f, 500 - pointer.hitX, 250 - pointer.hitY)
   for _ = 1, 80 do
     physical.move(f, 8, 0)
-    local hovered = f.interaction:hoveredBy 'mouse'
+    local hovered = physical.hovered(f)
     if hovered and accepts(hovered, f.interaction:pointerOf 'mouse') then
       return
     end
@@ -38,7 +38,7 @@ test(
   function()
     physical.focus(f, 'window')
     seek('the right edge of the frame', function(surface: any): boolean
-      return surface.grabTarget == nil and surface.grabbable == false and surface.triggerDrags ~= nil
+      return surface.kind == nil and surface.grabbable == false and surface.pose == nil
     end)
     physical.settle(f)
     local width = f.panels.window.width

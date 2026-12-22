@@ -35,6 +35,7 @@ type GizmoSurface = {
   dead: boolean,
   grabbable: boolean,
   grabTarget: (Surface) -> Surface?,
+  frameAt: (Surface, number, number) -> boolean,
   raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   triggerDrags: (Surface, number, number) -> boolean,
   onPointer: (Surface, interaction.PointerEvent) -> (),
@@ -180,6 +181,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       grabbable = false,
       grabTarget = function(_self: Surface): Surface?
         return target.surface
+      end,
+      frameAt = function(_self: Surface, _x: number, _y: number): boolean
+        return true
       end,
       -- A hidden gizmo takes no hit. Elsewhere the ray reaches the content behind it.
       raycast = function(

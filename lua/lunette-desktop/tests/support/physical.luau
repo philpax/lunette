@@ -10,7 +10,9 @@ local interaction = require '@lunette-contracts/interaction'
 local panels = require '@lunette-contracts/panels'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
+local theme = require '@lunette-contracts/theme'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
+local uiHost = require '@lunette-contracts/ui-host'
 local uiPanels = require '@testing/ui-panels'
 local vrUi = require '@testing/vr-ui'
 local wristMenu = require '@testing/wrist-menu'
@@ -22,6 +24,8 @@ export type Name = 'window' | 'other' | 'mirror'
 export type Fixture = {
   native: testing.Native,
   log: { string },
+  -- The changes of native keyboard focus since the last `settle`, such as `window in` and `window out`.
+  changes: { string },
   held: { KeyCode },
   -- The panels by name, facing the head side by side: `window` ahead, `mirror` to its right, and `other` to its left.
   panels: { [string]: panels.Panel },
@@ -32,10 +36,13 @@ export type Fixture = {
   menu: menu.Service,
   notifications: notifications.Service,
   frames: workspaceFrame.Service,
+  theme: theme.Service,
   -- Both controllers, which are untracked at first, and the toolkit panels that they point at.
   controls: vrUi.Fixture,
   ui: uiPanels.Recorder,
   owner: adapter.Context,
+  -- The direction of the mouse cursor from the head at its latest update.
+  cursor: vector?,
 }
 
 -- The LÖVR name of each evdev code that the tests press.
@@ -90,10 +97,27 @@ local function record(f: Fixture, name: string, sink: any): ()
   end
 end
 
+-- Records the native focus that a seat gives and takes, by the name of the sink.
+local function watch(f: Fixture, seat: any, names: { [any]: string }): ()
+  local setFocus = seat.setFocus
+  function seat.setFocus(self: any, sink: any): boolean
+    local before = self.focus
+    if before ~= sink then
+      if before then
+        table.insert(f.changes, names[before] .. ' out')
+      end
+      if sink then
+        table.insert(f.changes, names[sink] .. ' in')
+      end
+    end
+    return setFocus(self, sink)
+  end
+end
+
 -- `captured` is false for a session in which capture has not started, so no mouse or keyboard reaches it.
-function physical.boot(options: { read captured: boolean? }?): Fixture
+function physical.boot(options: { read captured: boolean?, read settings: { [string]: any }? }?): Fixture
   local native = testing.native()
-  local f: Fixture = { native = native, log = {}, held = {}, panels = {} } :: any
+  local f: Fixture = { native = native, log = {}, changes = {}, held = {}, panels = {} } :: any
   native.events.headPose:set(lovr.math.newMat4():translate(0, 1.5, 0))
   local monitor = native.newMonitor 'DP-1'
   native.events.monitors[monitor.id] = monitor
@@ -102,7 +126,17 @@ function physical.boot(options: { read captured: boolean? }?): Fixture
     return f.frames:current()
   end)
   f.controls = vrUi.attach(native)
+  local settings: { [string]: any } = table.clone(if options and options.settings then options.settings else {})
+  settings.interaction = {
+    drive = function(pointer: interaction.Pointer, input: interaction.Input, offered: any, base: any): ()
+      if pointer.kind == 'mouse' then
+        f.cursor = input.direction
+      end
+      base(pointer, input, offered)
+    end,
+  }
   desktop.run {
+    settings = settings :: any,
     patches = {
       { id = 'ui-host', definition = f.ui.definition },
       {
@@ -117,6 +151,7 @@ function physical.boot(options: { read captured: boolean? }?): Fixture
               menu.capability,
               notifications.capability,
               workspaceFrame.capability,
+              theme.capability,
             },
             init = function(context: adapter.Context): ()
               f.owner = context
@@ -125,6 +160,7 @@ function physical.boot(options: { read captured: boolean? }?): Fixture
               f.menu = context:require(menu.capability)
               f.notifications = context:require(notifications.capability)
               f.frames = context:require(workspaceFrame.capability)
+              f.theme = context:require(theme.capability)
               service = context:require(panels.capability)
             end,
           },
@@ -155,6 +191,9 @@ function physical.boot(options: { read captured: boolean? }?): Fixture
     native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
     physical.move(f, 1, 0)
     physical.move(f, -1, 0)
+  end
+  for _, seat in native.events.seats do
+    watch(f, seat, { [window.sink] = 'window', [other.sink] = 'other' })
   end
   return f
 end
@@ -239,40 +278,73 @@ function physical.wheel(f: Fixture, detents: number): ()
   physical.step()
 end
 
--- Moves the mouse sideways until the cursor rests on the content of a panel.
-function physical.point(f: Fixture, name: Name): ()
-  local wanted = f.panels[name]
-  local hovered = f.interaction:hoveredBy 'mouse'
-  if (hovered :: any) == wanted then
-    return
-  end
-  local order: { [string]: number } = { other = 1, window = 2, mirror = 3 }
-  local from = 2
-  for known, panel in f.panels do
-    if (hovered :: any) == panel then
-      from = order[known]
-    end
-  end
-  local step = if order[name] >= from then 45 else -45
-  for _ = 1, 80 do
-    if (f.interaction:hoveredBy 'mouse' :: any) == wanted then
-      physical.move(f, step, 0)
-      return
-    end
-    physical.move(f, step, 0)
-  end
-  error('the cursor never reached ' .. name, 2)
+-- The surface under the mouse cursor, or nil over nothing.
+function physical.hovered(f: Fixture): any
+  local under = f.interaction:under 'mouse'
+  return if under then under.surface else nil
 end
 
--- Moves the cursor up until it rests on nothing.
-function physical.away(f: Fixture): ()
-  for _ = 1, 40 do
-    physical.move(f, 0, -45)
-    if f.interaction:hoveredBy 'mouse' == nil then
+-- Moves the mouse towards a runtime-space point in short steps, until the cursor is as near to it as the angle in radians.
+local function approach(f: Fixture, at: vector, near: number, reached: () -> boolean): boolean
+  local eyes = vector.create(0, 1.5, 0)
+  local wanted = vector.normalize(at - eyes)
+  for _ = 1, 200 do
+    local cursor = assert(f.cursor, 'the mouse has moved')
+    local yaw = math.atan2(wanted.x, -wanted.z) - math.atan2(cursor.x, -cursor.z)
+    local pitch = math.asin(wanted.y) - math.asin(cursor.y)
+    if math.abs(yaw) + math.abs(pitch) < near and reached() then
+      return true
+    end
+    -- The gain in the air, which is the greatest, so no step passes the point.
+    physical.move(f, math.clamp(yaw / 0.002, -45, 45), math.clamp(-pitch / 0.002, -45, 45))
+  end
+  return false
+end
+
+-- Moves the mouse until the cursor rests on the content of a panel, near its middle.
+function physical.point(f: Fixture, name: Name): ()
+  local wanted = f.panels[name]
+  local function there(): boolean
+    return physical.hovered(f) == wanted
+  end
+  if not there() and not approach(f, physical.position(f, name), 0.2, there) then
+    error('the cursor never reached ' .. name, 2)
+  end
+end
+
+-- Moves the mouse until the cursor rests on a node of a toolkit panel, or on what covers the node.
+function physical.over(f: Fixture, node: uiHost.Node): ()
+  local x, y, z = f.ui:placed(node:pose()):getPosition()
+  local function there(): boolean
+    return true
+  end
+  if not approach(f, vector.create(x, y, z), 0.002, there) then
+    error('the cursor never reached the node', 2)
+  end
+end
+
+-- Moves the cursor up in steps until it rests on nothing. A small step also stops on the frame around a panel.
+function physical.away(f: Fixture, step: number?): ()
+  for _ = 1, 400 do
+    physical.move(f, 0, -(step or 45))
+    if physical.hovered(f) == nil then
       return
     end
   end
   error('the cursor never left the panels', 2)
+end
+
+-- Moves the cursor up from a panel's content until it rests on the upper edge of the panel's frame.
+function physical.edge(f: Fixture, name: Name): ()
+  physical.point(f, name)
+  for _ = 1, 400 do
+    local under = f.interaction:under 'mouse'
+    if under and under.part == 'frame' and (under.panel :: any) == f.panels[name] then
+      return
+    end
+    physical.move(f, 0, -4)
+  end
+  error('the cursor never reached the frame of ' .. name, 2)
 end
 
 -- Clicks a panel's content to focus it, and forgets what the sinks received so far.
@@ -284,6 +356,7 @@ end
 
 function physical.settle(f: Fixture): ()
   table.clear(f.log)
+  table.clear(f.changes)
 end
 
 function physical.received(f: Fixture): string
@@ -299,7 +372,7 @@ function physical.titlebar(f: Fixture, name: Name): ()
     physical.step()
   end
   for _ = 1, 80 do
-    local hovered: any = f.interaction:hoveredBy 'mouse'
+    local hovered: any = physical.hovered(f)
     local pointer: any = f.interaction:pointerOf 'mouse'
     if hovered and hovered ~= f.panels[name] and hovered.triggerGrabs then
       if hovered:triggerGrabs(pointer.hitX, pointer.hitY) then
@@ -366,6 +439,28 @@ function physical.shows(f: Fixture, words: string): boolean
     end
   end
   return false
+end
+
+-- The colour of the lines that the desktop draws around a surface: `quiet`, `typed` while keys go to the surface, `lit`
+-- while its frame takes them, or `none` without lines.
+function physical.outline(f: Fixture, surface: any): string
+  table.clear(f.native.events.draw)
+  lovr.draw(f.native.events.pass :: any)
+  local colors = f.theme:current().colors
+  local names: { [string]: any } = { quiet = colors.muted, typed = colors.ink, lit = colors.accent }
+  local wanted = vector.pack(surface.pose:getPosition())
+  for _, call in f.native.events.draw :: { any } do
+    if call[1] == 'capsule' and vector.magnitude(vector.pack(call.transform:getPosition()) - wanted) < 1e-4 then
+      for name, color in names do
+        local drawn = call.state.setColor
+        if math.abs(drawn[1] - color[1]) + math.abs(drawn[2] - color[2]) + math.abs(drawn[3] - color[3]) < 1e-6 then
+          return name
+        end
+      end
+      return 'another colour'
+    end
+  end
+  return 'none'
 end
 
 function physical.close(_f: Fixture): ()

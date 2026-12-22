@@ -196,6 +196,8 @@ export type Panel = {
   suppressed: boolean,
   -- An input method's presses dismiss no overlays, and dialogs do not block it.
   inputMethod: boolean,
+  -- The mouse moving over a passive panel leaves keyboard focus where it is.
+  passive: boolean,
   -- The follow presentation's current target, which it moves to only when the head turns far enough away.
   followTarget: Mat4?,
   -- Set for a world panel made without a pose, until the host places it ahead of the head or its owner poses it.

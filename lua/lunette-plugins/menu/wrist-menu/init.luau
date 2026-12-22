@@ -113,6 +113,7 @@ return plugin.consumer<<Config, Settings>> {
       height = settings.size * 2,
       grabbable = false,
       essential = true,
+      passive = true,
       curve = WRAP_CURVE,
       curveAxis = WRAP_AXIS,
       visible = false,
@@ -131,6 +132,7 @@ return plugin.consumer<<Config, Settings>> {
       size = 'content',
       grabbable = false,
       essential = true,
+      passive = true,
       visible = false,
     })
     local constructors = kinds.register(host, context)

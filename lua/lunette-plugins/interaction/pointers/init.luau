@@ -37,7 +37,9 @@ type State = input.State & nativeFocus.State & {
   pointer: Pointer?,
   gripped: boolean,
   pulse: ((contracts.Haptic) -> boolean)?,
-  resting: (() -> Surface?)?,
+  resting: (() -> (Surface?, number?, number?))?,
+  -- Whether the user has moved the pointer since the motion observers last heard of it.
+  moved: boolean,
 }
 
 export type DriveBase = config.DriveBase
@@ -245,6 +247,42 @@ local function build(context: plugin.Context, settings: Settings): Service
   context:child(producer.definition)
   local refused = refusals.new(context, manipulation.sessionOf)
   local edges = plugin.ordered<<contracts.EdgeObserver>>(context)
+  local motions = listeners.new<<(Pointer, contracts.Under?) -> ()>>(context)
+
+  -- What lies under a pointer, from the surface that it hovers, or rests on without hovering.
+  local function underneath(state: State): contracts.Under?
+    local surface: Surface?, x: number?, y: number? = state.hovered, state.hitX, state.hitY
+    local resting = state.resting
+    if surface == nil and resting then
+      protected.call('interaction: resting pointer', function(): ()
+        surface, x, y = resting()
+      end)
+    end
+    if surface == nil or surface.dead then
+      return nil
+    end
+    local found: Surface = surface
+    local panel, frame = found, false
+    protected.call('interaction: surface under a pointer', function(): ()
+      local redirect = found.grabTarget
+      panel = if redirect then redirect(found) or found else found
+      local frameAt = found.frameAt
+      frame = frameAt ~= nil and x ~= nil and y ~= nil and frameAt(found, x, y) == true
+    end)
+    local under: contracts.Under = { surface = found, panel = panel, part = if frame then 'frame' else 'content' }
+    return table.freeze(under)
+  end
+
+  local function reportMotion(state: State, pointer: Pointer): ()
+    if not state.moved or state.session or next(state.held) ~= nil or not motions:any() then
+      return
+    end
+    state.moved = false
+    local found = underneath(state)
+    motions:each('interaction: motion observer', function(run: (Pointer, contracts.Under?) -> ()): ()
+      run(pointer, found)
+    end)
+  end
 
   -- Press observers, oldest first; each ends with its owner.
   local observers: { contracts.PressObserver } = {}
@@ -258,7 +296,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       focus = function(sink: lunette.Sink?)
         if settings.focusOnPress and allowed(sink, nil) then
           local generation = state.generation
-          nativeFocus.give(state, sink, context, focusService, function(): boolean
+          nativeFocus.give(state, sink, 'press', context, focusService, function(): boolean
             return live(state) and state.generation == generation
           end)
         end
@@ -644,6 +682,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       focused = nil,
       pulse = pulse,
       resting = resting,
+      moved = false,
       hovered = nil,
       hoveredSink = nil,
       hitX = nil,
@@ -692,6 +731,15 @@ local function build(context: plugin.Context, settings: Settings): Service
       })
       return true
     end
+    local function give(sink: lunette.Sink?, manner: nativeFocus.Manner): ()
+      if live(state) and allowed(sink, nil) then
+        state.generation += 1
+        local generation = state.generation
+        nativeFocus.give(state, sink, manner, context, focusService, function(): boolean
+          return live(state) and state.generation == generation
+        end)
+      end
+    end
     local methods = {
       hover = function(self: Pointer, target: Surface?)
         if live(state) then
@@ -704,13 +752,11 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end,
       focus = function(_self: Pointer, sink: lunette.Sink?)
-        if live(state) and allowed(sink, nil) then
-          state.generation += 1
-          local generation = state.generation
-          nativeFocus.give(state, sink, context, focusService, function(): boolean
-            return live(state) and state.generation == generation
-          end)
-        end
+        give(sink, 'press')
+      end,
+      followFocus = function(_self: Pointer, sink: lunette.Sink): boolean
+        give(sink, 'follow')
+        return focusService:focusedSink() == sink
       end,
       setButton = function(self: Pointer, given: contracts.ButtonState)
         local button = given.button or 'left'
@@ -747,7 +793,13 @@ local function build(context: plugin.Context, settings: Settings): Service
         if live(state) then
           state.generation += 1
           input.observe(state, frame.buttons)
+          state.moved = state.moved or frame.moved == true
+          local driving = state.session ~= nil
           settings.drive(self, frame, surfaces, defaultDrive)
+          -- An update that a session took picked nothing, so what the pointer hovers is older than the motion.
+          if live(state) and not driving then
+            reportMotion(state, self)
+          end
         end
       end,
     }
@@ -843,22 +895,16 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return false
     end,
-    hoveredBy = function(_self: Service, kind: contracts.InteractorKind): Surface?
+    under = function(_self: Service, kind: contracts.InteractorKind): contracts.Under?
       if not KINDS[kind] then
-        error('interaction: hoveredBy takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
+        error('interaction: under takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
       end
       for _, pointer in ipairs(pointers) do
         local state = states[pointer]
         if state and not state.dead and state.kind == kind then
-          local surface = state.hovered
-          local resting = state.resting
-          if surface == nil and resting then
-            protected.call('interaction: resting pointer', function(): ()
-              surface = resting()
-            end)
-          end
-          if surface and not surface.dead then
-            return surface
+          local found = underneath(state)
+          if found then
+            return found
           end
         end
       end
@@ -911,6 +957,9 @@ local function build(context: plugin.Context, settings: Settings): Service
       for _, registration in phases:inspect 'interaction.onPhase' do
         result[#result + 1] = registration
       end
+      for _, registration in motions:inspect 'interaction.onMotion' do
+        result[#result + 1] = registration
+      end
       for position, entry in edges:list() do
         result[#result + 1] = inspection.registration(
           'listener',
@@ -934,6 +983,11 @@ local function build(context: plugin.Context, settings: Settings): Service
       context:checkOwner(owner)
       listeners.check('interaction onPhase', observer)
       return phases:add(owner, observer.run)
+    end,
+    onMotion = function(_self: Service, owner: contracts.Owner, observer: contracts.MotionObserver): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('interaction onMotion', observer)
+      return motions:add(owner, observer.run)
     end,
     onEdge = function(_self: Service, owner: contracts.Owner, observer: contracts.EdgeObserver): plugin.Effect
       context:checkOwner(owner)

@@ -8,6 +8,7 @@ local keys = require '@lunette-contracts/keys'
 local records = require './records'
 local focus = require './focus'
 local motion = require './motion'
+local presentation = require './presentation'
 
 local traversal = {}
 
@@ -71,11 +72,19 @@ local function actions(state: Traversal): focus.Actions
   }
 end
 
--- Registers the panel with the focus service, or registers it again when whether it wants the keyboard changed.
-local function session(state: Traversal, node: records.Node, wantsKeyboard: boolean): focusContract.TargetHandle?
-  local panel = node.panel
+-- Registers the panel with the focus service, or registers it again when whether it wants the keyboard changed. A node is
+-- the one that the panel must still focus then; without one the panel takes keys whatever it focuses.
+local function session(
+  state: Traversal,
+  panel: records.Panel,
+  node: records.Node?,
+  wantsKeyboard: boolean
+): focusContract.TargetHandle?
   local current = panel.session
-  if panel.dead or node.dead or panel.focused ~= node then
+  local function lost(): boolean
+    return panel.dead or (node ~= nil and (node.dead or panel.focused ~= node))
+  end
+  if lost() then
     return nil
   end
   if current and not current.handle.dead and current.wantsKeyboard == wantsKeyboard then
@@ -86,7 +95,7 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
   if current and not current.handle.dead then
     current.handle:destroy()
   end
-  if panel.dead or node.dead or panel.focused ~= node or panel.session ~= nil then
+  if lost() or panel.session ~= nil then
     return nil
   end
   local receiver: focusContract.Receiver = {
@@ -100,9 +109,9 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
       })
     end,
     text = function(text: string): boolean
-      local node = panel.focused
-      if node and not node.dead then
-        return state.env.dispatch(node, { kind = 'text', text = text })
+      local focused = panel.focused
+      if focused and not focused.dead then
+        return state.env.dispatch(focused, { kind = 'text', text = text })
       end
       return false
     end,
@@ -112,8 +121,9 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
     receiver = receiver,
     keymapSeat = nil,
     wantsKeyboard = wantsKeyboard,
+    surface = panel.surface,
   })
-  if panel.dead or node.dead or panel.focused ~= node or panel.session ~= nil or handle.dead then
+  if lost() or panel.session ~= nil or handle.dead then
     if not handle.dead then
       handle:destroy()
     end
@@ -149,7 +159,7 @@ function traversal.focusNode(state: Traversal, node: records.Node, visible: bool
     return false
   end
   if policy == 'text' or visible then
-    local handle = session(state, node, policy == 'text')
+    local handle = session(state, panel, node, policy == 'text')
     if not handle then
       return false
     end
@@ -174,6 +184,49 @@ function traversal.blurNode(state: Traversal, node: records.Node): ()
     if current and current.wantsKeyboard and not current.handle.dead then
       current.handle:blur()
     end
+  end
+end
+
+-- Gives a panel session focus because the mouse moved onto its content, and answers whether it has focus then. A panel
+-- and the overlays opened from it are one panel to the user, so focus stays with whichever of them has it. A field that
+-- the mouse left takes up where it was; otherwise the panel takes keys for traversal, without the virtual keyboard.
+function traversal.follow(state: Traversal, panel: records.Panel): boolean
+  local panels = state.panels()
+  if
+    panel.passive
+    or panel.locked
+    or panel.closing
+    or not motion.shown(panel)
+    or presentation.blocked(panel, panels)
+  then
+    return false
+  end
+  local owner = presentation.owner(panel)
+  local focused = state.service:focused()
+  local waiting: focusContract.TargetHandle? = nil
+  for _, member in panels do
+    local current = member.session
+    local held: focusContract.TargetHandle? = if current then current.handle else nil
+    if held and not held.dead and presentation.owner(member) == owner then
+      if held == focused then
+        return true
+      elseif held.suspended and (waiting == nil or member == panel) then
+        waiting = held
+      end
+    end
+  end
+  local handle: focusContract.TargetHandle? = waiting or session(state, panel, nil, false)
+  return handle ~= nil and handle:follow()
+end
+
+-- Ends the focus of a panel that no longer shows.
+function traversal.withdraw(state: Traversal, panel: records.Panel): ()
+  if panel.focused then
+    traversal.blurNode(state, panel.focused)
+  end
+  local current = panel.session
+  if current and not current.handle.dead then
+    current.handle:blur()
   end
 end
 
@@ -309,6 +362,8 @@ function traversal.release(panel: records.Panel): ()
   local current = panel.session
   panel.session = nil
   if current and not current.handle.dead then
+    -- The focus service tells its listeners of a blur, and of no end.
+    current.handle:blur()
     current.handle:destroy()
   end
 end

@@ -29,6 +29,10 @@ export type Provider = {
   read resolve: (uiHost.Panel) -> records.Panel,
   -- The surface a live panel offers.
   read surfaceOf: (records.Panel) -> vocabulary.Surface?,
+  -- Gives the panel keyboard focus because the mouse moved onto its content, and answers whether it has focus then.
+  read follow: (records.Panel) -> boolean,
+  -- Ends the keyboard focus of a panel that no longer shows, so the keys do not go to what nobody can see.
+  read withdraw: (records.Panel) -> (),
 }
 
 local function positive(value: number?, label: string): ()
@@ -109,6 +113,7 @@ function panel.new(
   local parent = record.parent
   record.essential = options.essential == true or (parent ~= nil and parent.essential)
   record.inputMethod = options.inputMethod == true
+  record.passive = record.inputMethod or options.passive == true
   local env = provider.env
 
   local mount: uiHost.Mount = {
@@ -218,16 +223,15 @@ function panel.new(
       assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: an opacity is from 0 to 1')
       record.opacity.target = opacity
       -- A panel fading out gives up its focus as a hidden one does.
-      if opacity <= 0 and record.focused then
-        env.blurNode(record.focused)
+      if opacity <= 0 then
+        provider.withdraw(record)
       end
       record.sync()
     end,
     setVisible = function(_self: uiHost.Panel, visible: boolean): ()
       record.visible = visible == true
-      -- A hidden panel gives up its focus, so the keyboard does not stay up for a field nobody can see.
-      if not record.visible and record.focused then
-        env.blurNode(record.focused)
+      if not record.visible then
+        provider.withdraw(record)
       end
       record.sync()
     end,
@@ -338,6 +342,12 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     triggerDrags = function(_self: vocabulary.Surface, x: number, y: number): boolean
       return not record.dead and input.drags(record, env, x, y)
     end,
+    frameAt = function(_self: vocabulary.Surface, x: number, y: number): boolean
+      return not record.dead and (record.presentation == 'attach' or input.handled(record, x, y))
+    end,
+    followFocus = function(_self: vocabulary.Surface): boolean
+      return provider.follow(record)
+    end,
     onPointer = function(_self: vocabulary.Surface, event: vocabulary.PointerEvent): ()
       if not record.dead then
         input.surface(provider.router, record, env, event)
@@ -425,6 +435,7 @@ function panel.record(
     essential = false,
     suppressed = false,
     inputMethod = false,
+    passive = false,
     presentation = 'world',
     curve = 0,
     curveAxis = 0,

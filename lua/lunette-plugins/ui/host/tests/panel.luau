@@ -29,6 +29,10 @@ local function made(): (any, any, any, any, () -> (number, number))
     end,
     changed = function() end,
     cancelContent = function() end,
+    follow = function(): boolean
+      return false
+    end,
+    withdraw = function() end,
   }
   local handle, surface
   record, handle, surface = panels.new(provider, {}, { name = 'liveness', width = 0.2, height = 0.1 })

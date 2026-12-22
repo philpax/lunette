@@ -42,13 +42,14 @@ export type ButtonState = vocabulary.ButtonState
 export type Haptic = vocabulary.Haptic
 
 -- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller. `resting`
--- answers the surface under a pointer that shows no hover, such as a mouse cursor hidden while it is idle.
+-- answers the surface under a pointer that shows no hover, such as a mouse cursor hidden while it is idle, and the
+-- point on the surface.
 export type PointerOptions = {
   read kind: InteractorKind?,
   read seat: lunette.Seat?,
   read tuning: TuningOverride?,
   read vibrate: ((Haptic) -> boolean)?,
-  read resting: (() -> Surface?)?,
+  read resting: (() -> (Surface?, number?, number?))?,
 }
 
 local inspection = require '@lunette-contracts/inspection'
@@ -58,6 +59,18 @@ export type Hand = 'left' | 'right'
 -- Runs when any pointer's button goes down, with the surface it pressed, or nil for a press on nothing or on a
 -- window's client. An overlay closes on an outside press through it.
 export type PressObserver = { read run: (Surface?) -> () }
+
+-- What lies under a pointer: the surface, the panel that it stands for, which is another surface where a titlebar, a
+-- frame, or a gizmo directs its grab to its panel, and whether the point is on the panel's frame or on content.
+export type Under = {
+  read surface: Surface,
+  read panel: Surface,
+  read part: 'frame' | 'content',
+}
+
+-- Runs when the user has moved a pointer, once an update has found what lies under it, which is nil over empty space.
+-- While a button is held or a session is live, the motion counts once that ends.
+export type MotionObserver = { read run: (Pointer, Under?) -> () }
 
 -- A grip, primary, or secondary press, or a scroll beyond the pointer's scroll dead zone, of a pointer without a
 -- session on the surface it hits, before the press or the scroll reaches the surface. The scroll is the input's
@@ -194,14 +207,15 @@ export type Service = {
   read isNear: (Service, Hand) -> boolean,
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
-  -- The surface that a live pointer of the kind hovers or rests on, the earliest made such pointer first, or nil. A key
-  -- binding that acts on the panel under the mouse cursor reads the mouse's.
-  read hoveredBy: (Service, InteractorKind) -> Surface?,
+  -- What lies under a live pointer of the kind, whether it hovers there or rests there hidden, the earliest made such
+  -- pointer first, or nil. A key binding that acts on the panel under the mouse cursor reads the mouse's.
+  read under: (Service, InteractorKind) -> Under?,
   -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
   -- attaches the mouse's.
   read pointerOf: (Service, InteractorKind) -> Pointer?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
+  read onMotion: (Service, Owner, MotionObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
   -- that cannot be posed.
   read targetFor: (Service, Surface) -> Target?,
@@ -222,7 +236,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 16 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 17 }
 
 interaction.capability = capability
 

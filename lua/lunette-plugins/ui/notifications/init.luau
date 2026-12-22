@@ -154,6 +154,7 @@ local function build(context: plugin.Context, settings: Settings): notifications
           name = `notifications {panels}`,
           size = 'content',
           grabbable = false,
+          passive = true,
         })
         group = { panel = panel, toasts = ui.store({} :: { Toast }) }
         groups[anchor] = group
@@ -183,7 +184,8 @@ local function build(context: plugin.Context, settings: Settings): notifications
     fill()
   end
 
-  local panel = host:newPanel(context, { name = 'notifications', presentation = 'follow', grabbable = false })
+  local panel =
+    host:newPanel(context, { name = 'notifications', presentation = 'follow', grabbable = false, passive = true })
   mountGroup(panel, visible)
 
   frameService:onUpdate(context, {

@@ -287,8 +287,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       return
     end
     record.suppressed = suppressed
-    if suppressed and record.focused then
-      env.blurNode(record.focused)
+    if suppressed then
+      traversal.withdraw(traverse, record)
     end
     record.sync()
   end
@@ -316,6 +316,12 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
     cancelContent = function(record: records.Panel): ()
       env.cancelContent(record)
+    end,
+    follow = function(record: records.Panel): boolean
+      return traversal.follow(traverse, record)
+    end,
+    withdraw = function(record: records.Panel): ()
+      traversal.withdraw(traverse, record)
     end,
     release = function(record: records.Panel): ()
       traversal.release(record)

@@ -18,14 +18,6 @@ type Surface = interaction.Surface
 -- Selecting a target replaces the selection, so it holds one target until #98 raises the limit.
 local LIMIT = 1
 
--- The panel that a surface stands for: the surface that an attached surface, such as a titlebar, directs its grab to,
--- or the surface itself.
-local function panelOf(surface: Surface): Surface
-  local redirect = surface.grabTarget
-  local owner = if redirect then redirect(surface) else nil
-  return owner or surface
-end
-
 -- The child activation that contributes the adjust action while a menu provider runs.
 local function adjustAction(service: interaction.Service, adjust: (Target) -> boolean): plugin.Definition<{}>
   return plugin.consumer<<{}, {}>>({
@@ -117,8 +109,8 @@ local function build(context: plugin.Context): contract.Service
         inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette' } } },
       },
       run = function(): ()
-        local hovered = if context:active() then service:hoveredBy 'mouse' else nil
-        local target = if hovered then service:targetFor(panelOf(hovered)) else nil
+        local under = if context:active() then service:under 'mouse' else nil
+        local target = if under then service:targetFor(under.panel) else nil
         if target then
           adjust(target)
         elseif context:active() then

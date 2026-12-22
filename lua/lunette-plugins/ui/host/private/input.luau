@@ -142,6 +142,19 @@ function input.target(
   return nil
 end
 
+-- Whether the point lies on a handle node such as a header, or on a control inside one. An overlay that a header's control
+-- opens is a panel of its own, so its content is not on the handle.
+function input.handled(panel: records.Panel, x: number, y: number): boolean
+  local node = input.deepest(panel, x, y)
+  while node and node.panel == panel do
+    if node.kind.registration.handle then
+      return true
+    end
+    node = node.parent
+  end
+  return false
+end
+
 -- Whether a trigger press at the point grabs the panel: no hit target lies under it, and the panel is attached to a
 -- surface, or the point lies on a handle node such as a header.
 function input.grabs(panel: records.Panel, env: records.Environment, x: number, y: number): boolean
@@ -151,17 +164,7 @@ function input.grabs(panel: records.Panel, env: records.Environment, x: number, 
   if panel.target then
     return true
   end
-  if not panel.grabbable then
-    return false
-  end
-  local node = input.deepest(panel, x, y)
-  while node do
-    if node.kind.registration.handle then
-      return true
-    end
-    node = node.parent
-  end
-  return false
+  return panel.grabbable and input.handled(panel, x, y)
 end
 
 -- Whether a trigger press at the point begins a drag on the node that would capture it. A claim belongs to the node

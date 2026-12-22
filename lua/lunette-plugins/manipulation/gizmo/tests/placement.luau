@@ -76,7 +76,8 @@ test('the adjust binding over a handle acts on the panel that the gizmo stands o
   env:select(panel)
   local mouse = env.service:newPointer(env.pointers, { kind = 'mouse' })
   env:point(mouse, fixture.middle(env:placement(panel), handle('move', 2)), false)
-  local hovered = env.service:hoveredBy 'mouse'
+  local under = env.service:under 'mouse'
+  local hovered = if under then under.surface else nil
   expect.truthy(hovered ~= nil and hovered ~= panel :: any, 'the cursor hovers a handle')
   env.native.events.held.lgui = true
   env.native.events.held.a = true

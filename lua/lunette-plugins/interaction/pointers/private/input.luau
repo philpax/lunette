@@ -111,6 +111,9 @@ function input.validate(frame: contracts.Input): ()
   finite(frame.scrollX, 'input scrollX')
   finite(frame.scrollY, 'input scrollY')
   finite(frame.dt, 'input dt')
+  if frame.moved ~= nil and type(frame.moved) ~= 'boolean' then
+    error('interaction: input moved is a boolean', 0)
+  end
   if frame.dt and frame.dt < 0 then
     error('interaction: input dt is nonnegative', 0)
   end

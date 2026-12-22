@@ -58,11 +58,12 @@ function overlay.render(provider: panel.Provider, portal: records.Node): records
 end
 
 -- Closes the portal's overlay: it takes no more hits and fades out, and the host destroys it once it has faded.
-function overlay.close(_provider: panel.Provider, portal: records.Node): ()
+function overlay.close(provider: panel.Provider, portal: records.Node): ()
   local record = portal.overlay
   if record then
     portal.overlay = nil
     record.closing = true
+    provider.withdraw(record)
     local fade = record.fade
     if fade then
       fade.target = 0

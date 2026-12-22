@@ -83,14 +83,6 @@ local NUDGES: { [specs.Nudge]: vector } = {
   farther = vector.pack(0, 0, -1),
 }
 
--- The panel that a surface stands for: the surface that an attached surface, such as a titlebar, directs its grab to,
--- or the surface itself.
-local function panelOf(surface: Surface): Surface
-  local redirect = surface.grabTarget
-  local owner = if redirect then redirect(surface) else nil
-  return owner or surface
-end
-
 -- Whether an event's modifiers are the plane modifier, and whether they include another that the event's binding does
 -- not name. The lunette modifier still held from the chord that started the session, and the lock modifiers and AltGr,
 -- take no part.
@@ -137,8 +129,8 @@ local function init(context: plugin.Context, settings: Settings): ()
         return target
       end
     end
-    local hovered = service:hoveredBy 'mouse'
-    return if hovered then service:targetFor(panelOf(hovered)) else nil
+    local under = service:under 'mouse'
+    return if under then service:targetFor(under.panel) else nil
   end
 
   local function propose(

@@ -438,6 +438,9 @@ export type PanelOptions = {
   -- A panel the user types with, such as a virtual keyboard. A press on it does not dismiss the overlays of other
   -- panels, and dialogs do not block it, because it types into them.
   read inputMethod: boolean?,
+  -- A panel beside what the user works in, such as a notification or the wrist gauntlet. The mouse moving over it leaves
+  -- keyboard focus where it is, as over an input method.
+  read passive: boolean?,
 }
 
 export type Panel = {

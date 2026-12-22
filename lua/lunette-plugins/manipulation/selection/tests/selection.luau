@@ -219,7 +219,7 @@ test('the adjust binding selects the panel under the mouse cursor, through its t
   press(env, { 'lgui', 'a' })
   expect.equal(#env.service:targets(), 0, 'with no panel under the cursor the binding selects nothing')
   hover(env, mouse, all, 0)
-  expect.equal(env.interaction:hoveredBy 'mouse', panel :: any, 'the cursor hovers the panel')
+  expect.equal(assert(env.interaction:under 'mouse').surface, panel :: any, 'the cursor hovers the panel')
   press(env, { 'lgui', 'a' })
   expect.truthy(env.service:selected(target(env, panel)), 'the binding selects the panel under the cursor')
   press(env, { 'lgui', 'a' })
