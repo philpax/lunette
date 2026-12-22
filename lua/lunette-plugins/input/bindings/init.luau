@@ -64,16 +64,18 @@ local function build(context: plugin.Context, settings: Settings): Service
   local modifier = settings.modifier
   local state = broker.new(modifier)
   local heardArmed = listeners.new<<(boolean) -> ()>>(context)
+  local leaderSpenders = plugin.ordered<<() -> boolean>>(context)
   -- The predicates that say whether each route goes to the host desktop whole.
   local yielding: { [contract.Route]: plugin.Ordered<() -> boolean> } = {
     keys = plugin.ordered<<() -> boolean>>(context),
     mouse = plugin.ordered<<() -> boolean>>(context),
   }
-  local function yields(route: contract.Route): boolean
-    for _, entry in yielding[route]:list() do
+  -- Whether any live owner's predicate answers true. One that raises is reported and answers false.
+  local function any(label: string, predicates: plugin.Ordered<() -> boolean>): boolean
+    for _, entry in predicates:list() do
       if entry.active and context:owns(entry.owner) then
         local answer = false
-        protected.call('bindings: yields', function(): ()
+        protected.call(label, function(): ()
           answer = entry.value() == true
         end)
         if answer then
@@ -82,6 +84,9 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
     end
     return false
+  end
+  local function yields(route: contract.Route): boolean
+    return any('bindings: yields', yielding[route])
   end
   -- How many owners hold each context active for each input method.
   local held: { [contract.Context]: { [contract.Method]: number } } = {}
@@ -187,6 +192,9 @@ local function build(context: plugin.Context, settings: Settings): Service
   local hooks: broker.Hooks = {
     isLeader = function(key: KeyCode, holding: broker.Held): boolean
       return key == leader.controls[1] and identity.chordString(holding) == leader.chord
+    end,
+    spendsLeader = function(): boolean
+      return any('bindings: spendsLeader', leaderSpenders)
     end,
     couldMatch = function(holding: broker.Held): boolean
       return resolution.within(holding, leader.modifiers)
@@ -420,6 +428,12 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return yielding[route]:add(owner, run)
     end,
+    spendsLeader = function(_self: Service, owner: contract.Owner, run: () -> boolean): plugin.Effect
+      if type(run) ~= 'function' then
+        error('bindings spendsLeader: the answer is a function, not a ' .. type(run), 2)
+      end
+      return leaderSpenders:add(owner, run)
+    end,
     armed = function(_self: Service): boolean
       return context:active() and state.armed
     end,
@@ -500,6 +514,16 @@ local function build(context: plugin.Context, settings: Settings): Service
       broker.settle(state, dt, hooks)
     end,
   })
+  -- Capture can end with no key held, which the frame then reports no release for, and with a button or a leader that
+  -- still waits for more input.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if event.change == 'ended' then
+        broker.reset(state, hooks)
+      end
+    end,
+  }
 
   local label: { [string]: string } = { logo = 'Super', alt = 'Alt', control = 'Ctrl' }
   service:register(context, {

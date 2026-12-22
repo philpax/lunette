@@ -55,12 +55,19 @@ test('the leader then P sends relative motion, buttons, and keys to the host unt
   )
   physical.settle(f)
   leader()
-  expect.truthy(physical.shows(f, 'Super+...'), 'the leader arms lunette here too')
-  physical.chord(f, 'escape')
+  expect.falsy(physical.shows(f, 'Super+...'), 'the leader only ends the mode')
   physical.move(f, 1, 0)
   expect.equal(physical.received(f), '', 'and the motion is lunette again')
+  physical.click(f)
   physical.chord(f, 'q')
-  expect.equal(physical.received(f), 'mirror +q, mirror -q', 'the mirror keeps keyboard focus')
+  expect.equal(
+    physical.received(f),
+    'mirror +left button, mirror -left button, mirror +q, mirror -q',
+    'the next click and key go to the mirror'
+  )
+  leader()
+  expect.truthy(physical.shows(f, 'Super+...'), 'outside the mode the leader arms again')
+  physical.chord(f, 'escape')
 end)
 
 test('relative mouse mode ends when a controller gives focus away and when capture ends', function()

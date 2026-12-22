@@ -50,7 +50,9 @@ The leader is one chord, which the bindings entry's settings choose, and it is l
 - A mouse press that begins a lunette gesture keeps the broker armed until its release. A wheel step does so until the session that it steps commits. A press or a step that no gesture takes is swallowed and disarms.
 - A binding that opts in to repeats keeps the broker armed for one second after each use, and the leader keeps it armed for as long as its key is held.
 - The leader pressed again while armed goes to the focused target as an ordinary chord.
-- The end of the source that armed it disarms the broker.
+- The end of host input capture disarms the broker, whether or not a key is held then.
+
+A plugin can spend a press of the leader itself through the `spendsLeader` operation. A spent press arms nothing and reaches no target. The mouse pointer spends the press that ends relative mouse mode.
 
 ### Withheld modifiers
 

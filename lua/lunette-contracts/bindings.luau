@@ -272,6 +272,9 @@ export type Service = {
   -- Asks the owner, at each event, whether the route goes to the host desktop whole. While it does, lunette takes only
   -- the leader, and what follows the leader. An owner that raises yields nothing.
   read yields: (Service, Owner, Route, () -> boolean) -> plugin.Effect,
+  -- Asks the owner, at each press of the leader that would arm lunette, whether it spends the press itself, such as to
+  -- end a mode. A spent press arms nothing and reaches no target. An owner that raises spends nothing.
+  read spendsLeader: (Service, Owner, () -> boolean) -> plugin.Effect,
   -- Whether the leader has armed lunette for the next chord or mouse gesture.
   read armed: (Service) -> boolean,
   read onArmed: (Service, Owner, ArmedListener) -> plugin.Effect,
@@ -281,6 +284,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 5 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 6 }
 
 return bindings

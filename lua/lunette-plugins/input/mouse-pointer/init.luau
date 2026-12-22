@@ -201,11 +201,11 @@ local function init(context: plugin.Context, settings: Settings): ()
     },
     {
       yields = { mouse = yields },
-      -- The leader is lunette's in relative mouse mode too, so it ends the mode.
-      onArmed = function(armed: boolean): ()
-        if armed then
-          relativeMouse:stop()
-        end
+      -- The leader is lunette's in relative mouse mode too, where it ends the mode and does nothing else.
+      spendsLeader = function(): boolean
+        local ends = relativeMouse:active()
+        relativeMouse:stop()
+        return ends
       end,
     }
   )

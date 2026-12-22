@@ -108,6 +108,30 @@ test('a held leader stays armed through its uses, and listeners hear each change
   env.session:close()
 end)
 
+test('a plugin that spends the leader keeps it from arming, and one that raises does not', function()
+  local env = fixture.start()
+  local spends = true
+  local effect = env.service:spendsLeader(env.owner, function(): boolean
+    return spends
+  end)
+  fixture.tap(env, 'lgui', 'space')
+  expect.falsy(env.service:armed(), 'the press is spent')
+  fixture.tap(env, 'g')
+  expect.equal(fixture.joined(env), 'g', 'the next key is delivered, and nothing of the leader is')
+  spends = false
+  fixture.tap(env, 'lgui', 'space')
+  expect.truthy(env.service:armed(), 'the plugin leaves the next press')
+  fixture.tap(env, 'escape')
+  effect:dispose()
+  env.service:spendsLeader(env.owner, function(): boolean
+    error 'fixture failure'
+  end)
+  fixture.tap(env, 'lgui', 'space')
+  expect.truthy(env.service:armed(), 'a failure spends nothing')
+  expect.truthy(#env.native.events.reported > 0, 'and is reported')
+  env.session:close()
+end)
+
 test('the end of capture disarms', function()
   local env = fixture.start()
   env.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }

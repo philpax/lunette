@@ -33,8 +33,8 @@ export type Set = {
 export type Hooks = {
   -- Whether the physical keys, or the mouse's buttons and wheel, go to the host desktop whole now.
   read yields: { [bindings.Route]: () -> boolean }?,
-  -- Runs when the leader arms lunette and when it disarms, which it does when the provider stops.
-  read onArmed: ((boolean) -> ())?,
+  -- Whether the plugin spends a press of the leader itself, so that the press does not arm lunette.
+  read spendsLeader: (() -> boolean)?,
 }
 
 type Connection = {
@@ -92,9 +92,9 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
           service:yields(child, route, answer)
         end
       end
-      local onArmed = hooks and hooks.onArmed
-      if onArmed then
-        service:onArmed(child, { run = onArmed })
+      local spendsLeader = hooks and hooks.spendsLeader
+      if spendsLeader then
+        service:spendsLeader(child, spendsLeader)
       end
       -- The modifier is a setting of the bindings provider, so it holds for this connection.
       local modifier = service:list().modifier
@@ -106,9 +106,6 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
           connection = nil
           handles = {}
           table.clear(entered)
-          if onArmed and service:armed() then
-            onArmed(false)
-          end
         end
       end)
     end,

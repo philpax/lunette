@@ -170,6 +170,8 @@ The leader, Super+Space, reaches lunette from everywhere. It is pressed and rele
 - The leader then an arrow key nudges the selected panel, and further arrow keys within a second nudge it again.
 - Holding the leader keeps lunette waiting through any number of chords.
 - The leader pressed twice sends Super+Space itself to the application or the host desktop.
+- In [relative mouse mode](#relative-mouse-mode), the leader only ends the mode.
+- The end of capture ends the wait.
 
 These keys follow Super over a window, or the leader anywhere:
 
@@ -202,7 +204,7 @@ The [mouse pointer](../../lua/lunette-plugins/input/mouse-pointer/README.md) des
 
 ### Relative mouse mode
 
-Some applications lock the host pointer and read its motion, such as games, Blender during a continuous grab, and virtual machines. They do not work with the cursor's positions on a monitor mirror. In relative mouse mode, the mouse sends its motion to the host desktop as it is. With the cursor over the mirror, the leader then P starts the mode: lunette hides its cursor and gives the mirror the keyboard, and the motion, the buttons, the wheel, and every key go to the host desktop. The host's own cursor in the mirror shows where input goes. The leader ends the mode, and lunette's cursor shows again where it was. Controllers and hands keep working throughout.
+Some applications lock the host pointer and read its motion, such as games, Blender during a continuous grab, and virtual machines. They do not work with the cursor's positions on a monitor mirror. In relative mouse mode, the mouse sends its motion to the host desktop as it is. With the cursor over the mirror, the leader then P starts the mode: lunette hides its cursor and gives the mirror the keyboard, and the motion, the buttons, the wheel, and every key go to the host desktop. The host's own cursor in the mirror shows where input goes. The leader ends the mode, and lunette's cursor shows again where it was. That press does nothing else, so the next click or key goes where it would without the leader. A lunette chord after the mode takes another press of the leader. Controllers and hands keep working throughout.
 
 Relative mouse mode works only while capture is active, and it ends with capture. It also ends when the mirror is locked, hidden, or closed, or when another panel takes the keyboard. Where it cannot start, a notification says why. On Windows, a window of an application run as administrator refuses the input of a lunette process that is not run as administrator, as it refuses other input from lunette.
 

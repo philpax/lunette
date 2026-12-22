@@ -19,6 +19,8 @@ export type Match = { read id: string, read repeats: boolean, read run: () -> ()
 export type Hooks = {
   -- Whether the press is the leader, with exactly the leader's modifiers.
   read isLeader: (KeyCode, Held) -> boolean,
+  -- Whether a plugin spends this press of the leader itself, such as to end a mode, so that it arms nothing.
+  read spendsLeader: () -> boolean,
   -- Whether the leader, or a chord or a mouse gesture that lunette takes now, could follow while these are held.
   read couldMatch: (Held) -> boolean,
   -- The binding that the press runs with these modifiers, or nil. While the broker is armed, the keys and the mouse that
@@ -221,7 +223,9 @@ function broker.key(state: State, event: frame.HostKeyEvent, held: Held, hooks: 
   end
   if hooks.isLeader(key, held) then
     spend(state)
-    arm(state, key, hooks)
+    if not hooks.spendsLeader() then
+      arm(state, key, hooks)
+    end
     return true
   end
   local match = hooks.matchKey(event, held, false)
@@ -234,17 +238,22 @@ function broker.key(state: State, event: frame.HostKeyEvent, held: Held, hooks: 
   return false
 end
 
+-- Forgets everything that waits for more input, as when a source ends: the keys and buttons that follow belong to
+-- whatever takes the devices next, and nothing withheld was meant for the target.
+function broker.reset(state: State, hooks: Hooks): ()
+  state.withheld, state.swallowed, state.bound = {}, {}, nil
+  broker.disarm(state, hooks)
+end
+
 -- Takes a key release, before delivery hears it. A withheld modifier released alone was a tap, so delivery receives the
--- presses withheld so far, in order. A source that ends takes back what was withheld, because the user pressed none of
--- it for the target.
+-- presses withheld so far, in order.
 function broker.release(state: State, event: frame.HostKeyRelease, hooks: Hooks): ()
   local bound = state.bound
   if bound and bound.key == event.key then
     state.bound = nil
   end
   if event.ended then
-    state.withheld = {}
-    broker.disarm(state, hooks)
+    broker.reset(state, hooks)
     return
   end
   if state.leader == event.key then
