@@ -45,7 +45,8 @@ use ::windows::{
                 HWND_MESSAGE, MSG, PBT_APMSUSPEND, PostThreadMessageW, RegisterClassExW, SetTimer,
                 UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP,
                 WM_INPUT, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-                WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
+                WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT,
+                WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
     },
@@ -610,13 +611,18 @@ unsafe extern "system" fn window_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-/// The host report a session change makes, if any.
+/// The host report a session change makes, if any. The change overrides what
+/// it changed, because the session's own answer may lag behind it.
 fn session_report(change: WPARAM) -> Option<HostReport> {
+    let mut condition = desktop::host_condition();
     match u32::try_from(change.0).ok()? {
-        WTS_SESSION_LOCK => Some(HostReport::Locked),
-        WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => Some(HostReport::SessionInactive),
-        _ => None,
+        WTS_SESSION_LOCK => condition.locked = true,
+        WTS_SESSION_UNLOCK => condition.locked = false,
+        WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => condition.inactive = true,
+        WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => condition.inactive = false,
+        _ => return None,
     }
+    Some(HostReport::Condition(condition))
 }
 
 unsafe extern "system" fn win_event(

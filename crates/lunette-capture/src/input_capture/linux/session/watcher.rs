@@ -11,20 +11,19 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
     time::Duration,
 };
 
-use dbus::{Message, Path};
+use dbus::Message;
 use tracing::{debug, warn};
 
 use crate::input_capture::{
-    linux::session::{
-        bus,
-        signal::{Owners, classify},
-    },
+    linux::session::{bus, signal::HostSession},
     source::Reporter,
+    state::HostCondition,
 };
 
 /// How long the thread waits on one bus before it turns to the next. Bounds
@@ -57,25 +56,35 @@ pub struct HostSessionWatcher {
 }
 
 impl HostSessionWatcher {
-    /// Starts the thread, which connects to both buses itself, so an
-    /// unreachable bus is a warning from the thread rather than an error here.
+    /// Starts the thread, and answers the host's condition as the thread found
+    /// it, so a host that was locked before the watcher started counts as
+    /// locked. The thread connects to both buses itself, and an unreachable
+    /// bus is a warning rather than an error. The wait is bounded by the
+    /// buses' own timeouts, so the caller is a thread that may wait.
     ///
     /// # Errors
     ///
     /// [`SessionWatchError::Thread`] when the thread cannot be created.
-    pub fn spawn(reporter: Reporter, config: SessionConfig) -> Result<Self, SessionWatchError> {
+    pub fn spawn(
+        reporter: Reporter,
+        config: SessionConfig,
+    ) -> Result<(Self, HostCondition), SessionWatchError> {
         let stop = Arc::new(AtomicBool::new(false));
+        let (found, condition) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("lunette-host-session".to_owned())
             .spawn({
                 let stop = Arc::clone(&stop);
-                move || run(&reporter, &config, &stop)
+                move || run(&reporter, &config, &stop, &found)
             })
             .map_err(SessionWatchError::Thread)?;
-        Ok(Self {
+        let watcher = Self {
             stop,
             thread: Some(thread),
-        })
+        };
+        // A thread that ended without an answer watches nothing, which its
+        // join reports.
+        Ok((watcher, condition.recv().unwrap_or_default()))
     }
 }
 
@@ -118,24 +127,25 @@ impl error::Error for SessionWatchError {
     }
 }
 
-/// The thread: connects to both buses and reads them.
-fn run(reporter: &Reporter, config: &SessionConfig, stop: &AtomicBool) {
-    let mut buses = Vec::new();
-    let mut session = None;
-    if let Some(system) = bus::system(config) {
-        session = system.session;
-        buses.push(system.watched);
-    }
-    if let Some(watched) = bus::session_bus() {
-        buses.push(watched);
-    }
+/// The thread: connects to both buses, tells what it found, and reads them.
+fn run(
+    reporter: &Reporter,
+    config: &SessionConfig,
+    stop: &AtomicBool,
+    found: &SyncSender<HostCondition>,
+) {
+    let mut host = HostSession::default();
+    let buses: Vec<Watched> = [bus::system(config, &mut host), bus::session_bus(&mut host)]
+        .into_iter()
+        .flatten()
+        .collect();
     if buses.is_empty() {
         warn!(
             "host session watcher: neither bus can be watched, so no host lock, session switch, or sleep releases capture"
         );
-        return;
     }
-    watch(buses, session.as_ref(), reporter, stop);
+    let _ = found.send(host.condition());
+    watch(buses, &mut host, reporter, stop);
 }
 
 /// A bus the watcher reads signals from.
@@ -148,21 +158,17 @@ pub(crate) trait SignalBus {
     fn next(&mut self, timeout: Duration) -> Result<Option<Message>, dbus::Error>;
 }
 
-/// A bus being read, the owners of the names whose signals it follows, and
-/// what goes unwatched if it is lost.
+/// A bus being read, and what goes unwatched if it is lost.
 pub(crate) struct Watched {
     pub(crate) bus: Box<dyn SignalBus>,
-    pub(crate) owners: Owners,
     pub(crate) covers: &'static str,
 }
 
 /// Reads the buses until the stop flag is set, the worker stops, or every bus
 /// is lost.
-///
-/// `session` is the path of the logind session whose signals count.
 pub(crate) fn watch(
     mut buses: Vec<Watched>,
-    session: Option<&Path<'_>>,
+    host: &mut HostSession,
     reporter: &Reporter,
     stop: &AtomicBool,
 ) {
@@ -172,7 +178,7 @@ pub(crate) fn watch(
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            match turn(&mut buses[index], session, reporter) {
+            match turn(&mut buses[index], host, reporter) {
                 Turn::Continue => index += 1,
                 Turn::WorkerStopped => {
                     debug!("host session watcher: the capture worker has stopped");
@@ -200,13 +206,12 @@ enum Turn {
 
 /// Waits up to a slice for the bus's first message, then takes whatever else is
 /// already queued, up to the drain limit.
-fn turn(watched: &mut Watched, session: Option<&Path<'_>>, reporter: &Reporter) -> Turn {
+fn turn(watched: &mut Watched, host: &mut HostSession, reporter: &Reporter) -> Turn {
     let mut timeout = SLICE;
     for _ in 0..DRAIN {
         match watched.bus.next(timeout) {
             Ok(Some(message)) => {
-                watched.owners.follow(&message);
-                if let Some(report) = classify(&message, session, &watched.owners)
+                if let Some(report) = host.receive(&message)
                     && !reporter.host(report)
                 {
                     return Turn::WorkerStopped;
@@ -242,12 +247,14 @@ mod tests {
         sync::mpsc::{self, Receiver},
     };
 
+    use dbus::Path;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::input_capture::{
         heartbeat::{Heartbeat, WORKER_TIMEOUT},
         linux::session::signal::FOLLOWED,
+        source::Report,
         state::HostReport,
         worker::Message as WorkerMessage,
     };
@@ -294,14 +301,9 @@ mod tests {
                 reads: Rc::clone(&self.reads),
                 stop: Arc::clone(&self.stop),
             };
-            let mut owners = Owners::default();
-            for name in FOLLOWED {
-                owners.set(name, Some(SCREEN_SAVER.to_owned()));
-            }
             (
                 Watched {
                     bus: Box::new(bus),
-                    owners,
                     covers: "a scripted bus",
                 },
                 script,
@@ -356,6 +358,7 @@ mod tests {
             Reporter::new(
                 sender,
                 Heartbeat::new(std::time::Instant::now(), WORKER_TIMEOUT),
+                1,
             ),
             receiver,
         )
@@ -365,11 +368,29 @@ mod tests {
         receiver
             .try_iter()
             .filter_map(|message| match message {
-                WorkerMessage::Host(report) => Some(report),
+                WorkerMessage::Report {
+                    report: Report::Host(report),
+                    ..
+                } => Some(report),
                 _ => None,
             })
             .collect()
     }
+
+    /// The followed session, with both screen savers' names owned.
+    fn followed() -> HostSession {
+        let mut host = HostSession::default();
+        host.path = Some(Path::from(SESSION));
+        for name in FOLLOWED {
+            host.set_saver(name, SCREEN_SAVER.to_owned(), false);
+        }
+        host
+    }
+
+    const LOCKED: HostReport = HostReport::Condition(HostCondition {
+        locked: true,
+        inactive: false,
+    });
 
     fn signal(path: &str, interface: &str, member: &str) -> Message {
         Message::new_signal(path, interface, member).expect("a valid signal")
@@ -408,17 +429,6 @@ mod tests {
         Ok(Some(message))
     }
 
-    fn owner_changed(new: &str) -> Answer {
-        let mut message = signal(
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameOwnerChanged",
-        )
-        .append3("org.gnome.ScreenSaver", SCREEN_SAVER, new);
-        message.set_sender(Some("org.freedesktop.DBus".into()));
-        Ok(Some(message))
-    }
-
     fn lost() -> Answer {
         Err(dbus::Error::new_failed(
             "Failed to read/write data, disconnected from D-Bus?",
@@ -434,7 +444,7 @@ mod tests {
 
         watch(
             vec![system, session_bus],
-            Some(&Path::from(SESSION)),
+            &mut followed(),
             &reporter,
             &fixture.stop,
         );
@@ -442,24 +452,8 @@ mod tests {
         assert!(!fixture.overran());
         assert_eq!(
             reports(&receiver),
-            [HostReport::Sleeping, HostReport::Locked, HostReport::Locked]
+            [HostReport::Sleeping, LOCKED, HostReport::LockRequested]
         );
-    }
-
-    #[test]
-    fn a_screen_saver_that_loses_its_name_no_longer_locks() {
-        let fixture = Fixture::new();
-        let (session_bus, _) = fixture.bus(vec![
-            screen_saver(true),
-            owner_changed(""),
-            screen_saver(true),
-        ]);
-        let (reporter, receiver) = reporter();
-
-        watch(vec![session_bus], None, &reporter, &fixture.stop);
-
-        assert!(!fixture.overran());
-        assert_eq!(reports(&receiver), [HostReport::Locked]);
     }
 
     #[test]
@@ -468,7 +462,12 @@ mod tests {
         let (system, _) = fixture.bus(vec![lock(), sleep()]);
         let (reporter, receiver) = reporter();
 
-        watch(vec![system], None, &reporter, &fixture.stop);
+        watch(
+            vec![system],
+            &mut HostSession::default(),
+            &reporter,
+            &fixture.stop,
+        );
 
         assert!(!fixture.overran());
         assert_eq!(reports(&receiver), [HostReport::Sleeping]);
@@ -481,12 +480,7 @@ mod tests {
         let (reporter, receiver) = reporter();
         drop(receiver);
 
-        watch(
-            vec![system],
-            Some(&Path::from(SESSION)),
-            &reporter,
-            &fixture.stop,
-        );
+        watch(vec![system], &mut followed(), &reporter, &fixture.stop);
 
         assert_eq!(script.unread(), 1);
     }
@@ -500,13 +494,13 @@ mod tests {
 
         watch(
             vec![system, session_bus],
-            Some(&Path::from(SESSION)),
+            &mut followed(),
             &reporter,
             &fixture.stop,
         );
 
         assert!(!fixture.overran());
-        assert_eq!(reports(&receiver), [HostReport::Locked]);
+        assert_eq!(reports(&receiver), [LOCKED]);
         assert_eq!(system_script.reads.get(), 1);
     }
 
@@ -517,7 +511,12 @@ mod tests {
         let (session_bus, _) = fixture.bus(vec![lost()]);
         let (reporter, receiver) = reporter();
 
-        watch(vec![system, session_bus], None, &reporter, &fixture.stop);
+        watch(
+            vec![system, session_bus],
+            &mut followed(),
+            &reporter,
+            &fixture.stop,
+        );
 
         assert!(!fixture.stop.load(Ordering::Acquire));
         assert_eq!(reports(&receiver), []);
@@ -530,7 +529,12 @@ mod tests {
         let (reporter, receiver) = reporter();
         fixture.stop.store(true, Ordering::Release);
 
-        watch(vec![system], None, &reporter, &fixture.stop);
+        watch(
+            vec![system],
+            &mut HostSession::default(),
+            &reporter,
+            &fixture.stop,
+        );
 
         assert_eq!(script.reads.get(), 0);
         assert_eq!(reports(&receiver), []);
@@ -545,11 +549,15 @@ mod tests {
             bus: Box::new(StopOnRead {
                 stop: Arc::clone(&fixture.stop),
             }),
-            owners: Owners::default(),
             covers: "a bus that stops the run",
         };
 
-        watch(vec![system, stopper], None, &reporter, &fixture.stop);
+        watch(
+            vec![system, stopper],
+            &mut followed(),
+            &reporter,
+            &fixture.stop,
+        );
 
         assert_eq!(reports(&receiver).len(), DRAIN);
         assert_eq!(script.unread(), 1);

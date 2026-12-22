@@ -162,7 +162,7 @@ fn reporter_with_full_inbox(
     mpsc::Receiver<crate::input_capture::worker::Message>,
 ) {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let reporter = Reporter::new(sender, heartbeat);
+    let reporter = Reporter::new(sender, heartbeat, 1);
     assert!(reporter.source(SourceReport::Activated));
     (reporter, receiver)
 }

@@ -1,6 +1,6 @@
 -- The reference run's configuration: the shipped conf.luau, which the run copies beside this file as
 -- shipped-conf.luau, with a save directory of its own and with the modules that need a display, an XR runtime, or a
--- sound device off, so the run needs none of them. The shipped configuration still sets the capture toggle that the
+-- sound device off, so the run needs none of them. The shipped configuration still sets the capture chord that the
 -- reference lists.
 
 lovr.filesystem.load 'shipped-conf.luau'()

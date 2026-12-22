@@ -1,5 +1,6 @@
-//! Decides when capture grabs, releases, and delivers, as a pure function of
-//! what the source, the host session, the frame thread, and the clock report.
+//! Decides when capture opens and closes its source, grabs, releases, and
+//! delivers, as a pure function of what the source, the host session, the
+//! frame thread, and the clock report.
 //!
 //! The worker thread runs it and carries out its effects; nothing here touches a
 //! device. Every release path in `docs/development/native/host-desktop.md#activation-and-release`
@@ -8,13 +9,12 @@
 use std::time::{Duration, Instant};
 
 use crate::input_capture::{
-    event::{CapturedEvent, Held, HeldInputs, TimedEvent},
-    source::{Grab, SourceError, SourceReport},
+    event::{CapturedEvent, Held, HeldInputs, KeyAction},
+    source::{Grab, Purpose, SourceError, SourceReport},
     state::{
-        Activation, CaptureChange, CaptureState, Delivery, EndReason, HostReport, Presence,
-        Refusal, SourceKind, Toggle,
+        Activation, CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason,
+        HostCondition, HostReport, Locks, Presence, Refusal, Refused, SourceKind, Waiting,
     },
-    tap::{Tap, TapRecogniser},
 };
 
 /// How long the Lua frame may go without reporting before capture releases.
@@ -35,6 +35,8 @@ pub const PENDING_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) enum Input {
     Source(SourceReport),
     Host(HostReport),
+    /// What [`Effect::Open`] answered.
+    Opened(Result<(SourceInfo, HostCondition), Refused>),
     /// A request from Lua to start.
     Start,
     /// A request from Lua to stop.
@@ -47,12 +49,16 @@ pub(crate) enum Input {
     Grabbed(Result<Grab, SourceError>),
     /// The frame thread's queue is full, so it stopped reading input.
     Overflow,
-    SetToggle(Option<Toggle>),
+    Configure(CaptureSettings),
 }
 
 /// Something the worker does on the controller's behalf, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Effect {
+    /// Open the source and feed the answer back as [`Input::Opened`].
+    Open(Purpose),
+    /// Close the source, which returns its devices and stops its threads.
+    Close,
     /// Call [`crate::input_capture::CaptureSource::grab`] and feed the answer back as [`Input::Grabbed`].
     Grab,
     /// Call [`crate::input_capture::CaptureSource::release`].
@@ -62,93 +68,127 @@ pub(crate) enum Effect {
     Deliver(Delivery),
 }
 
-/// Which source the controller drives, if any.
+/// The open source, as the controller needs to know it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SourceInfo {
     pub kind: SourceKind,
     pub activation: Activation,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Closed,
+    /// The worker opens it. An answer that nothing waits for any more closes
+    /// it again.
+    Opening,
+    Open(SourceInfo),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Inactive,
+    Opening,
+    Held { since: Instant },
+    Barrier,
+    Active,
+}
+
 #[derive(Debug)]
 pub(crate) struct Controller {
-    source: Option<SourceInfo>,
-    state: CaptureState,
-    toggle: Option<TapRecogniser>,
+    settings: CaptureSettings,
+    /// Whether the source was opened for these settings' `listen`, which is
+    /// tried once: a source that fails opens again only for a start.
+    listened: bool,
+    source: Source,
+    phase: Phase,
+    host: HostCondition,
     /// What the stream the host also receives shows held.
     observed: HeldInputs,
     /// What capture delivered a press for and not yet a release.
     captured: HeldInputs,
-    /// The captured toggle press that may still become a tap, which neither
-    /// Lua nor, through mirror passthrough, the host has seen.
-    withheld: Option<CapturedEvent>,
-    /// When the pending start began.
-    pending_since: Instant,
     /// What the source last found held when it would not grab, which the
     /// observed stream may never have shown, such as a key down since before
-    /// lunette started.
+    /// the source opened.
     source_held: Vec<Held>,
     presence: Presence,
     last_frame: Instant,
-    stall: Duration,
 }
 
 impl Controller {
-    pub(crate) fn new(source: Option<SourceInfo>, toggle: Option<Toggle>, now: Instant) -> Self {
+    pub(crate) fn new(now: Instant) -> Self {
         Self {
-            source,
-            state: CaptureState::Inactive,
-            toggle: toggle.map(TapRecogniser::new),
+            settings: CaptureSettings::default(),
+            listened: false,
+            source: Source::Closed,
+            phase: Phase::Inactive,
+            host: HostCondition::default(),
             observed: HeldInputs::default(),
             captured: HeldInputs::default(),
-            withheld: None,
-            pending_since: now,
             source_held: Vec::new(),
             presence: Presence::Unknown,
             last_frame: now,
-            stall: STALL_TIMEOUT,
         }
     }
 
-    #[cfg(test)]
     pub(crate) const fn state(&self) -> CaptureState {
-        self.state
+        match self.phase {
+            Phase::Inactive => CaptureState::Inactive,
+            Phase::Opening | Phase::Held { .. } | Phase::Barrier => CaptureState::Pending,
+            Phase::Active => CaptureState::Active,
+        }
     }
 
     pub(crate) fn step(&mut self, input: Input, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         match input {
             Input::Source(report) => self.source_report(report, now, &mut effects),
-            Input::Host(report) => self.end(report.reason(), None, &mut effects),
+            Input::Host(report) => {
+                if let HostReport::Condition(condition) = report {
+                    self.host = condition;
+                }
+                if let Some(reason) = report.end() {
+                    self.end(reason, None, &mut effects);
+                }
+            }
+            Input::Opened(answer) => self.opened(answer, now, &mut effects),
             Input::Start => self.start(now, &mut effects),
-            Input::Stop => self.stop(&mut effects),
-            Input::Frame(presence) => {
-                self.last_frame = now;
-                let previous = std::mem::replace(&mut self.presence, presence);
-                if hides(previous, presence) {
-                    self.end(EndReason::Hidden, None, &mut effects);
-                }
-            }
-            Input::Tick => {
-                if now.saturating_duration_since(self.last_frame) >= self.stall {
-                    self.end(EndReason::Stall, None, &mut effects);
-                } else if self.state == CaptureState::Pending
-                    && now.saturating_duration_since(self.pending_since) >= PENDING_TIMEOUT
-                {
-                    let held = self.held_description();
-                    self.end(EndReason::Held, Some(held), &mut effects);
-                }
-            }
+            Input::Stop if self.phase == Phase::Inactive => self.unchanged(&mut effects),
+            Input::Stop => self.end(EndReason::Request, None, &mut effects),
+            Input::Frame(presence) => self.frame(presence, now, &mut effects),
+            Input::Tick => self.tick(now, &mut effects),
             Input::Grabbed(outcome) => self.grabbed(outcome, &mut effects),
             Input::Overflow => self.end(EndReason::Stall, None, &mut effects),
-            Input::SetToggle(toggle) => {
-                // A press withheld for the old toggle is no tap of the new one.
-                if let Some(press) = self.withheld.take() {
-                    self.deliver(press, &mut effects);
+            Input::Configure(settings) => {
+                self.settings = settings;
+                self.listened = false;
+                if self.phase == Phase::Inactive {
+                    self.settle(false, &mut effects);
                 }
-                self.toggle = toggle.map(TapRecogniser::new);
             }
         }
         effects
+    }
+
+    fn frame(&mut self, presence: Presence, now: Instant, effects: &mut Vec<Effect>) {
+        self.last_frame = now;
+        let previous = std::mem::replace(&mut self.presence, presence);
+        if hides(previous, presence) {
+            self.end(EndReason::Hidden, None, effects);
+        }
+        if self.settings.listen && !std::mem::replace(&mut self.listened, true) {
+            self.open(Purpose::Listen, effects);
+        }
+    }
+
+    fn tick(&mut self, now: Instant, effects: &mut Vec<Effect>) {
+        if now.saturating_duration_since(self.last_frame) >= STALL_TIMEOUT {
+            self.end(EndReason::Stall, None, effects);
+        } else if let Phase::Held { since } = self.phase
+            && now.saturating_duration_since(since) >= PENDING_TIMEOUT
+        {
+            let held = self.held_description();
+            self.end(EndReason::Held, Some(held), effects);
+        }
     }
 
     fn source_report(&mut self, report: SourceReport, now: Instant, effects: &mut Vec<Effect>) {
@@ -157,147 +197,163 @@ impl Controller {
             SourceReport::Captured(event) => self.captured_event(event, effects),
             SourceReport::Activated => self.activated(effects),
             SourceReport::Ended { reason, detail } => {
-                if self.state == CaptureState::Active {
+                // A source that failed starts nothing any more, so a start
+                // that waits for it ends too, and the next one opens another.
+                let failed = reason == EndReason::Failed;
+                if failed || self.phase == Phase::Active {
                     self.end(reason, detail, effects);
+                    self.settle(failed, effects);
                 }
             }
         }
     }
 
     /// Input the host also received. It moves only the observed held set and
-    /// the toggle; while capture is active, the captured stream carries the toggle.
-    fn observed_event(&mut self, timed: TimedEvent, now: Instant, effects: &mut Vec<Effect>) {
-        let event = timed.event;
-        let tapped = self.state != CaptureState::Active
-            && self.tap(&timed, Stream::Observed) == Some(Tap::Complete);
+    /// the chord, which a keyboard that stayed with the host also completes
+    /// while capture is active.
+    fn observed_event(&mut self, event: CapturedEvent, now: Instant, effects: &mut Vec<Effect>) {
+        let chord = self.completes_chord(&event);
         self.observed.apply(&event);
-        if tapped {
-            self.toggled(now, effects);
-        } else if self.state == CaptureState::Pending && event.is_release() {
+        if chord {
+            match self.phase {
+                Phase::Inactive => self.start(now, effects),
+                _ => self.end(EndReason::Chord, None, effects),
+            }
+        } else if event.is_release() {
             self.try_grab(effects);
         }
     }
 
-    fn captured_event(&mut self, timed: TimedEvent, effects: &mut Vec<Effect>) {
-        let event = timed.event;
+    fn captured_event(&mut self, event: CapturedEvent, effects: &mut Vec<Effect>) {
         // A source can report input it read just before a release. The
         // releases capture synthesised already account for it in Lua, but the
         // user let go of the key, which the stream the host receives never
         // shows, so a later start would wait for that release forever.
-        if self.state != CaptureState::Active {
+        if self.phase != Phase::Active {
             if event.is_release() {
                 self.observed.apply(&event);
-                if self.state == CaptureState::Pending {
-                    self.try_grab(effects);
-                }
+                self.try_grab(effects);
             }
             return;
         }
-        match self.tap(&timed, Stream::Captured) {
-            None | Some(Tap::Pass) => self.deliver(event, effects),
-            Some(Tap::Withhold) => {
-                // A repeat leaves the press withheld; it goes no further.
-                self.withheld.get_or_insert(event);
-            }
-            Some(Tap::Cancel) => {
-                if let Some(press) = self.withheld.take() {
-                    self.deliver(press, effects);
-                }
-                self.deliver(event, effects);
-            }
-            Some(Tap::Complete) => {
-                // Neither the press nor its release reaches Lua.
-                self.withheld = None;
-                self.end(EndReason::Toggle, None, effects);
-            }
-        }
-    }
-
-    /// Delivers a captured event to Lua. A release or repeat of something
-    /// capture never delivered a press for would reach Lua without its press,
-    /// so it goes no further.
-    fn deliver(&mut self, event: CapturedEvent, effects: &mut Vec<Effect>) {
-        if self.captured.apply(&event) {
+        if self.completes_chord(&event) {
+            // Lua sees neither the press nor a release of it, but a start
+            // waits until the user lets go, unless the source closes, which
+            // forgets what it showed held.
+            self.observed.apply(&event);
+            self.end(EndReason::Chord, None, effects);
+        } else if self.captured.apply(&event) {
+            // A release or repeat of something capture never delivered a
+            // press for would reach Lua without its press, so it goes no
+            // further.
             effects.push(Effect::Deliver(Delivery::Input(event)));
         }
     }
 
-    fn tap(&mut self, timed: &TimedEvent, stream: Stream) -> Option<Tap> {
-        let held = match stream {
-            Stream::Observed => &self.observed,
-            Stream::Captured => &self.captured,
-        };
-        self.toggle
-            .as_mut()
-            .map(|toggle| toggle.observe(&timed.event, held, timed.at))
-    }
-
-    fn toggled(&mut self, now: Instant, effects: &mut Vec<Effect>) {
-        match self.state {
-            CaptureState::Inactive => self.start(now, effects),
-            CaptureState::Pending | CaptureState::Active => {
-                self.end(EndReason::Toggle, None, effects);
-            }
-        }
+    fn completes_chord(&self, event: &CapturedEvent) -> bool {
+        matches!(event, CapturedEvent::Key { key, action: KeyAction::Press }
+            if self.settings.chord.completed_by(*key, [&self.observed, &self.captured]))
     }
 
     /// Starts capture, or answers why it does not. Every answer is a
     /// delivered change, because Lua waits for one.
     fn start(&mut self, now: Instant, effects: &mut Vec<Effect>) {
-        if self.state != CaptureState::Inactive {
+        if self.phase != Phase::Inactive {
             return self.unchanged(effects);
         }
-        let Some(source) = self.source else {
-            return refuse(Refusal::Unavailable, effects);
-        };
-        if source.activation == Activation::Barrier {
-            return refuse(Refusal::Barrier, effects);
+        if let Some(reason) = self.refusal() {
+            return self.refuse(reason.into(), effects);
         }
-        if self.refuses_presence() {
-            return refuse(Refusal::Hidden, effects);
+        match self.source {
+            Source::Open(source) => self.begin(source, now, effects),
+            Source::Opening | Source::Closed => {
+                self.wait(Phase::Opening, Waiting::Opening, effects);
+                self.open(Purpose::Start, effects);
+            }
         }
-        self.state = CaptureState::Pending;
-        self.pending_since = now;
-        self.source_held.clear();
-        effects.push(Effect::Deliver(Delivery::Changed(CaptureChange::Pending {
-            source: source.kind,
-        })));
-        self.try_grab(effects);
     }
 
-    /// Ends capture on a request, or answers that it is not running.
-    fn stop(&mut self, effects: &mut Vec<Effect>) {
-        if self.state == CaptureState::Inactive {
-            return self.unchanged(effects);
+    /// Asks the worker for the source, unless it is open or on its way.
+    fn open(&mut self, purpose: Purpose, effects: &mut Vec<Effect>) {
+        if self.source == Source::Closed {
+            self.source = Source::Opening;
+            effects.push(Effect::Open(purpose));
         }
-        self.end(EndReason::Request, None, effects);
+    }
+
+    fn opened(
+        &mut self,
+        answer: Result<(SourceInfo, HostCondition), Refused>,
+        now: Instant,
+        effects: &mut Vec<Effect>,
+    ) {
+        let waited = self.phase == Phase::Opening;
+        match answer {
+            Ok((source, host)) => {
+                self.source = Source::Open(source);
+                self.host = host;
+                match self.refusal() {
+                    Some(reason) if waited => self.refuse(reason.into(), effects),
+                    None if waited => self.begin(source, now, effects),
+                    // The start gave up while the source opened, unless it
+                    // opened to listen.
+                    _ => self.settle(false, effects),
+                }
+            }
+            Err(refused) => {
+                self.source = Source::Closed;
+                if waited {
+                    self.refuse(refused, effects);
+                }
+            }
+        }
+    }
+
+    /// Goes on with a start whose source is open.
+    fn begin(&mut self, source: SourceInfo, now: Instant, effects: &mut Vec<Effect>) {
+        self.source_held.clear();
+        match source.activation {
+            Activation::Request => {
+                self.wait(Phase::Held { since: now }, Waiting::Held, effects);
+                self.try_grab(effects);
+            }
+            Activation::Barrier => self.wait(Phase::Barrier, Waiting::Barrier, effects),
+        }
+    }
+
+    fn wait(&mut self, phase: Phase, waiting: Waiting, effects: &mut Vec<Effect>) {
+        self.phase = phase;
+        deliver(CaptureChange::Pending(waiting), effects);
     }
 
     fn unchanged(&self, effects: &mut Vec<Effect>) {
-        effects.push(Effect::Deliver(Delivery::Changed(
-            CaptureChange::Unchanged {
-                state: self.state,
-                source: self.source.map(|source| source.kind),
-            },
-        )));
+        deliver(CaptureChange::Unchanged(self.state()), effects);
     }
 
+    fn refuse(&mut self, refused: Refused, effects: &mut Vec<Effect>) {
+        self.phase = Phase::Inactive;
+        deliver(CaptureChange::Refused(refused), effects);
+        self.settle(false, effects);
+    }
+
+    /// Grabs for a start that waits for held keys, once the observed stream
+    /// shows none.
     fn try_grab(&self, effects: &mut Vec<Effect>) {
-        if self.observed.is_empty() {
+        if matches!(self.phase, Phase::Held { .. }) && self.observed.is_empty() {
             effects.push(Effect::Grab);
         }
     }
 
     fn grabbed(&mut self, outcome: Result<Grab, SourceError>, effects: &mut Vec<Effect>) {
-        if self.state != CaptureState::Pending {
+        if !matches!(self.phase, Phase::Held { .. }) {
             // A stop arrived between the grab and its answer.
-            if matches!(outcome, Ok(Grab::Grabbed)) {
+            if matches!(outcome, Ok(Grab::Grabbed(_))) {
                 effects.push(Effect::Release);
             }
             return;
         }
         match outcome {
-            Ok(Grab::Grabbed) => self.activate(effects),
+            Ok(Grab::Grabbed(locks)) => self.activate(locks, effects),
             // Something the observed stream never saw go down is held; the
             // next observed release retries.
             Ok(Grab::Held(held)) => self.source_held = held,
@@ -307,43 +363,41 @@ impl Controller {
 
     /// The portal activated capture at its barrier.
     fn activated(&mut self, effects: &mut Vec<Effect>) {
-        if self.state == CaptureState::Active {
+        if self.phase == Phase::Active {
             return;
         }
-        if self.refuses_presence() {
+        if let Some(reason) = self.refusal() {
             effects.push(Effect::Release);
-            return refuse(Refusal::Hidden, effects);
+            return self.refuse(reason.into(), effects);
         }
-        self.activate(effects);
+        // The portal does not tell which lock keys are on.
+        self.activate(Locks::default(), effects);
     }
 
-    fn activate(&mut self, effects: &mut Vec<Effect>) {
-        let Some(source) = self.source else {
+    fn activate(&mut self, locks: Locks, effects: &mut Vec<Effect>) {
+        let Source::Open(source) = self.source else {
             return;
         };
-        self.state = CaptureState::Active;
+        self.phase = Phase::Active;
         self.captured.clear();
-        self.withheld = None;
-        if let Some(toggle) = &mut self.toggle {
-            toggle.reset();
-        }
         effects.push(Effect::Inhibit(true));
-        effects.push(Effect::Deliver(Delivery::Changed(CaptureChange::Started {
-            source: source.kind,
-        })));
+        deliver(
+            CaptureChange::Started {
+                source: source.kind,
+                locks,
+            },
+            effects,
+        );
     }
 
-    /// Ends a pending or active capture: the devices go back first, then the
-    /// releases of everything capture delivered as held, then the change.
+    /// Ends a waiting start or active capture: the devices go back first, then
+    /// the releases of everything capture delivered as held, then the change,
+    /// and then the source closes.
     fn end(&mut self, reason: EndReason, detail: Option<String>, effects: &mut Vec<Effect>) {
-        let Some(source) = self.source else {
-            return;
-        };
-        let was = std::mem::replace(&mut self.state, CaptureState::Inactive);
-        match was {
-            CaptureState::Inactive => return,
-            CaptureState::Pending => {}
-            CaptureState::Active => {
+        match std::mem::replace(&mut self.phase, Phase::Inactive) {
+            Phase::Inactive => return,
+            Phase::Opening | Phase::Held { .. } | Phase::Barrier => {}
+            Phase::Active => {
                 effects.push(Effect::Release);
                 effects.extend(
                     self.captured
@@ -353,23 +407,25 @@ impl Controller {
                 );
                 // The user still holds what capture took, and the host sees
                 // only its release, so a later start waits for it beside what
-                // a device that stayed with the host shows held. That includes
-                // a withheld toggle press, which Lua never saw.
+                // a device that stayed with the host shows held.
                 self.observed.merge(std::mem::take(&mut self.captured));
-                if let Some(press) = self.withheld.take() {
-                    self.observed.apply(&press);
-                }
                 effects.push(Effect::Inhibit(false));
             }
         }
-        if let Some(toggle) = &mut self.toggle {
-            toggle.reset();
+        deliver(CaptureChange::Ended { reason, detail }, effects);
+        self.settle(reason == EndReason::Failed, effects);
+    }
+
+    /// Closes the source once capture is off, unless the settings keep it
+    /// open to listen. A source that failed closes either way, so the next
+    /// start opens a fresh one.
+    fn settle(&mut self, failed: bool, effects: &mut Vec<Effect>) {
+        if matches!(self.source, Source::Open(_)) && (failed || !self.settings.listen) {
+            self.source = Source::Closed;
+            self.host = HostCondition::default();
+            self.observed.clear();
+            effects.push(Effect::Close);
         }
-        effects.push(Effect::Deliver(Delivery::Changed(CaptureChange::Ended {
-            source: source.kind,
-            reason,
-            detail,
-        })));
     }
 
     /// Names what a pending start waits for: what the observed stream shows
@@ -388,23 +444,18 @@ impl Controller {
         )
     }
 
-    /// Whether the XR session's presence refuses a start. The desktop
-    /// simulator has no XR session, so nothing there refuses.
-    const fn refuses_presence(&self) -> bool {
-        matches!(self.presence, Presence::Unknown | Presence::Hidden)
+    /// Why a start is refused now, if it is. The desktop simulator has no XR
+    /// session, so its presence refuses nothing.
+    const fn refusal(&self) -> Option<Refusal> {
+        match self.presence {
+            Presence::Unknown | Presence::Hidden => Some(Refusal::Hidden),
+            Presence::Simulator | Presence::Visible => self.host.refusal(),
+        }
     }
 }
 
-#[derive(Clone, Copy)]
-enum Stream {
-    Observed,
-    Captured,
-}
-
-fn refuse(reason: Refusal, effects: &mut Vec<Effect>) {
-    effects.push(Effect::Deliver(Delivery::Changed(CaptureChange::Refused {
-        reason,
-    })));
+fn deliver(change: CaptureChange, effects: &mut Vec<Effect>) {
+    effects.push(Effect::Deliver(Delivery::Changed(change)));
 }
 
 /// Whether a presence change means the XR session stopped being visible. A

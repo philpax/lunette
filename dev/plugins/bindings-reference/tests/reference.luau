@@ -107,7 +107,7 @@ test('the files are the index and one file per entry, sorted by path', function(
   local paths: { string } = {}
   for _, file in
     reference.files(listing {
-      listed('native/capture', 'toggle', { keyboardMouse = 'Tap Right Ctrl alone' }),
+      listed('native/capture', 'toggle', { keyboardMouse = 'Super+Shift+Escape' }),
       listed('laser', 'press', { controllers = 'Trigger' }),
       listed('desktop/grab', 'grab', { controllers = 'Grip' }),
       listed('laser', 'scroll', { controllers = 'Thumbstick' }),
@@ -183,7 +183,7 @@ end)
 
 test('a reserved or refused binding says so after its description', function()
   local files = filesOf {
-    listed('native/capture', 'toggle', { keyboardMouse = 'Tap Right Ctrl alone', reserved = 'every-context' }),
+    listed('native/capture', 'toggle', { keyboardMouse = 'Super+Shift+Escape', reserved = 'every-context' }),
     listed('native/safe-mode', 'reload', { availability = 'safe-mode', keyboardMouse = 'F5', reserved = 'safe-mode' }),
     listed('desktop/sample', 'late', {
       keyboardMouse = 'Super+Z',

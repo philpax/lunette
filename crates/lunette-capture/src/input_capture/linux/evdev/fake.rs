@@ -19,15 +19,15 @@ use crate::{
         evdev::{EV_KEY, EV_REL, EV_SW, EV_SYN, REL_X, REL_Y, SYN_DROPPED, SYN_REPORT},
         identity::{BUS_USB, BUS_VIRTUAL, DeviceIdentity, Product, VENDOR},
     },
-    input_capture::linux::{
-        clock::MonotonicTime,
-        evdev::{
+    input_capture::{
+        linux::evdev::{
             capabilities::{Capabilities, EventBits, KeyBits, RelBits},
             device::{Device, DeviceError, DeviceInfo, Opened, RawEvent},
             hotplug::NodeName,
             reader::{Platform, Ready, Waker},
             table::DeviceKey,
         },
+        state::Locks,
     },
 };
 
@@ -51,6 +51,8 @@ pub(crate) struct FakeDeviceState {
     /// How many handles closed while they held the grab.
     pub(crate) closed_grabbed: usize,
     pub(crate) held: KeyBits,
+    /// The lock keys whose LEDs are lit.
+    pub(crate) locks: Locks,
     pub(crate) pending: VecDeque<RawEvent>,
 }
 
@@ -157,6 +159,10 @@ impl Device for FakeDevice {
         Ok(state.held)
     }
 
+    fn locks(&mut self) -> Result<Locks, DeviceError> {
+        Ok(self.state().locks)
+    }
+
     fn read(&mut self, events: &mut Vec<RawEvent>) -> Result<(), DeviceError> {
         let mut state = self.state();
         if state.gone {
@@ -192,6 +198,8 @@ struct World {
     nodes: BTreeMap<NodeName, FakeNode>,
     ready: VecDeque<Ready>,
     watched: BTreeMap<DeviceKey, FakeDevice>,
+    /// How many nodes were opened, including those that refused.
+    opens: usize,
     fail_wait: bool,
     /// Whether the reading thread waits with nothing ready.
     idle: bool,
@@ -261,6 +269,10 @@ impl FakeHost {
             .find_map(|(key, watched)| watched.same(device).then_some(*key))
     }
 
+    pub(crate) fn opens(&self) -> usize {
+        self.world().opens
+    }
+
     pub(crate) fn watched(&self) -> usize {
         self.world().watched.len()
     }
@@ -310,7 +322,9 @@ impl Platform for FakePlatform {
     }
 
     fn open(&mut self, node: &NodeName) -> io::Result<Opened<Self::Device>> {
-        match self.0.world().nodes.get(node) {
+        let mut world = self.0.world();
+        world.opens += 1;
+        match world.nodes.get(node) {
             Some(FakeNode::Device { device, info }) => Ok(opened(device, info)),
             Some(FakeNode::Refuses) => Err(io::Error::from_raw_os_error(libc::EACCES)),
             None => Err(io::Error::from_raw_os_error(libc::ENOENT)),
@@ -369,8 +383,8 @@ pub(crate) fn name(node: &str) -> NodeName {
 
 /// `KEY_A`.
 pub(crate) const KEY_A: u16 = 30;
-/// `KEY_RIGHTCTRL`.
-pub(crate) const KEY_RIGHTCTRL: u16 = 97;
+/// `KEY_B`.
+pub(crate) const KEY_B: u16 = 48;
 /// `BTN_LEFT`.
 pub(crate) const BTN_LEFT: u16 = 0x110;
 
@@ -433,7 +447,6 @@ pub(crate) fn press(code: u16, pressed: bool) -> [RawEvent; 2] {
             kind: EV_KEY,
             code,
             value: i32::from(pressed),
-            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -445,7 +458,6 @@ pub(crate) fn motion(dx: i32) -> [RawEvent; 2] {
             kind: EV_REL,
             code: REL_X,
             value: dx,
-            time: MonotonicTime::default(),
         },
         report(),
     ]
@@ -456,7 +468,6 @@ pub(crate) fn dropped() -> RawEvent {
         kind: EV_SYN,
         code: SYN_DROPPED,
         value: 0,
-        time: MonotonicTime::default(),
     }
 }
 
@@ -465,6 +476,5 @@ pub(crate) fn report() -> RawEvent {
         kind: EV_SYN,
         code: SYN_REPORT,
         value: 0,
-        time: MonotonicTime::default(),
     }
 }

@@ -13,20 +13,18 @@ use std::{
     sync::Arc,
 };
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::input_capture::{
-    event::{Held, TimedEvent},
-    linux::{
-        clock::ClockReference,
-        evdev::{
-            capabilities::KeyBits,
-            device::{Device, DeviceError, Opened, RawEvent},
-            hotplug::NodeName,
-            translate::{Stamped, Step, Translator},
-        },
+    event::{CapturedEvent, Held},
+    linux::evdev::{
+        capabilities::KeyBits,
+        device::{Device, DeviceError, Opened, RawEvent},
+        hotplug::NodeName,
+        translate::{Step, Translator},
     },
     source::{Grab, SourceError, SourceErrorKind, SourceReport},
+    state::Locks,
 };
 
 /// Names one open device for as long as it is open. A node name returns
@@ -75,7 +73,7 @@ pub(crate) struct Table<D> {
     closed: Option<SourceError>,
     /// Buffers reused across reads.
     events: Vec<RawEvent>,
-    translated: Vec<Stamped>,
+    translated: Vec<CapturedEvent>,
 }
 
 impl<D: Device> Table<D> {
@@ -119,25 +117,19 @@ impl<D: Device> Table<D> {
     }
 
     /// Removes a device, and reports the releases of whatever its stream shows
-    /// held, stamped `clock`'s time, because an unplugged device's final
-    /// events cannot be read.
+    /// held, because an unplugged device's final events cannot be read.
     pub(crate) fn remove(
         &mut self,
         key: DeviceKey,
-        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Option<Removed<D>> {
         let mut entry = self.entries.remove(&key)?;
         self.translated.clear();
         entry
             .translator
-            .resync(&KeyBits::EMPTY, clock.monotonic(), &mut self.translated);
+            .resync(&KeyBits::EMPTY, &mut self.translated);
         let captured = entry.grab == GrabState::Grabbed;
-        reports.extend(
-            self.translated
-                .drain(..)
-                .map(|stamped| tag(stamped, clock, captured)),
-        );
+        reports.extend(self.translated.drain(..).map(|event| tag(event, captured)));
         Some(Removed {
             node: entry.node,
             device: entry.device,
@@ -147,22 +139,19 @@ impl<D: Device> Table<D> {
     pub(crate) fn remove_node(
         &mut self,
         node: &NodeName,
-        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Option<(DeviceKey, Removed<D>)> {
         let key = self
             .entries
             .iter()
             .find_map(|(key, entry)| (entry.node == *node).then_some(*key))?;
-        self.remove(key, clock, reports)
-            .map(|removed| (key, removed))
+        self.remove(key, reports).map(|removed| (key, removed))
     }
 
     /// Removes every device that has gone without the reading thread noticing,
     /// which happens when the directory's change queue overflows.
     pub(crate) fn prune(
         &mut self,
-        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Vec<(DeviceKey, Removed<D>)> {
         let gone: Vec<DeviceKey> = self
@@ -173,10 +162,7 @@ impl<D: Device> Table<D> {
             })
             .collect();
         gone.into_iter()
-            .filter_map(|key| {
-                self.remove(key, clock, reports)
-                    .map(|removed| (key, removed))
-            })
+            .filter_map(|key| self.remove(key, reports).map(|removed| (key, removed)))
             .collect()
     }
 
@@ -191,7 +177,7 @@ impl<D: Device> Table<D> {
             return Err(error.clone());
         }
         if self.active {
-            return Ok(Grab::Grabbed);
+            return Ok(Grab::Grabbed(self.locks()));
         }
         let held = self.held(|_| true);
         if !held.is_empty() {
@@ -247,7 +233,7 @@ impl<D: Device> Table<D> {
             return Err(error);
         }
         self.active = true;
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(self.locks()))
     }
 
     /// The keys and buttons that the chosen devices show held now, in order.
@@ -260,6 +246,27 @@ impl<D: Device> Table<D> {
             }
         }
         held.into_iter().collect()
+    }
+
+    /// The lock keys that any grabbed device shows on. The host lights every
+    /// keyboard's LEDs alike, and a mouse has none.
+    fn locks(&mut self) -> Locks {
+        let mut on = Locks::default();
+        for entry in self.entries.values_mut() {
+            if entry.grab != GrabState::Grabbed {
+                continue;
+            }
+            match entry.device.locks() {
+                Ok(locks) => {
+                    on.caps |= locks.caps;
+                    on.num |= locks.num;
+                }
+                Err(error) => {
+                    debug!(device = %entry.name, node = %entry.node, "input capture could not read the lock keys: {error}");
+                }
+            }
+        }
+        on
     }
 
     /// Returns every device to the host. Idempotent.
@@ -289,7 +296,6 @@ impl<D: Device> Table<D> {
     /// drops its grab, and open its node again.
     pub(crate) fn take_reopens(
         &mut self,
-        clock: &ClockReference,
         reports: &mut Vec<SourceReport>,
     ) -> Vec<(DeviceKey, Removed<D>)> {
         let stuck: Vec<DeviceKey> = self
@@ -299,10 +305,7 @@ impl<D: Device> Table<D> {
             .collect();
         stuck
             .into_iter()
-            .filter_map(|key| {
-                self.remove(key, clock, reports)
-                    .map(|removed| (key, removed))
-            })
+            .filter_map(|key| self.remove(key, reports).map(|removed| (key, removed)))
             .collect()
     }
 
@@ -317,16 +320,10 @@ impl<D: Device> Table<D> {
     }
 
     /// Reads a device's available events and reports them, captured when the
-    /// device is grabbed and observed otherwise, each at its stamp's instant
-    /// by `clock`. While capture is active, a device left to the host because
+    /// device is grabbed and observed otherwise. While capture is active, a device left to the host because
     /// another process held it or because a key was held joins capture once
     /// its stream shows nothing held.
-    pub(crate) fn read(
-        &mut self,
-        key: DeviceKey,
-        clock: &ClockReference,
-        reports: &mut Vec<SourceReport>,
-    ) -> Read {
+    pub(crate) fn read(&mut self, key: DeviceKey, reports: &mut Vec<SourceReport>) -> Read {
         let Self {
             entries,
             active,
@@ -350,7 +347,7 @@ impl<D: Device> Table<D> {
         for event in events.iter() {
             if entry.translator.push(*event, translated) == Step::Resync {
                 match entry.device.held() {
-                    Ok(held) => entry.translator.resync(&held, event.time, translated),
+                    Ok(held) => entry.translator.resync(&held, translated),
                     Err(DeviceError::Gone) => outcome = Read::Gone,
                     Err(error) => {
                         warn!(device = %entry.name, node = %entry.node, "input capture lost events and could not read the held keys: {error}");
@@ -359,11 +356,7 @@ impl<D: Device> Table<D> {
             }
         }
         let captured = entry.grab == GrabState::Grabbed;
-        reports.extend(
-            translated
-                .drain(..)
-                .map(|stamped| tag(stamped, clock, captured)),
-        );
+        reports.extend(translated.drain(..).map(|event| tag(event, captured)));
         if outcome == Read::Done
             && *active
             && matches!(entry.grab, GrabState::Busy | GrabState::Waiting)
@@ -391,12 +384,11 @@ impl<D: Device> Table<D> {
     }
 }
 
-fn tag(stamped: Stamped, clock: &ClockReference, captured: bool) -> SourceReport {
-    let timed = TimedEvent::new(stamped.event, clock.instant_of(stamped.time));
+const fn tag(event: CapturedEvent, captured: bool) -> SourceReport {
     if captured {
-        SourceReport::Captured(timed)
+        SourceReport::Captured(event)
     } else {
-        SourceReport::Observed(timed)
+        SourceReport::Observed(event)
     }
 }
 

@@ -14,20 +14,19 @@ use std::{
     },
     path::Path,
     ptr,
-    time::Duration,
 };
 
 use crate::{
     hid::{
         evdev::{
-            EV_ABS, EV_KEY, EV_REL, EVIOCGID, EVIOCGRAB, EVIOCSCLOCKID, IntRequest, ReadRequest,
-            eviocgbit, eviocgkey, eviocgname, eviocgphys,
+            EV_ABS, EV_KEY, EV_REL, EVIOCGID, EVIOCGRAB, IntRequest, LED_CAPSL, LED_NUML,
+            ReadRequest, eviocgbit, eviocgkey, eviocgled, eviocgname, eviocgphys,
         },
         identity::DeviceIdentity,
     },
-    input_capture::linux::{
-        clock::MonotonicTime,
-        evdev::capabilities::{AbsBits, Capabilities, EventBits, KeyBits, RelBits},
+    input_capture::{
+        linux::evdev::capabilities::{AbsBits, Capabilities, EventBits, KeyBits, LedBits, RelBits},
+        state::Locks,
     },
 };
 
@@ -37,9 +36,6 @@ pub(crate) struct RawEvent {
     pub(crate) kind: u16,
     pub(crate) code: u16,
     pub(crate) value: i32,
-    /// When the kernel received the event, on the monotonic clock the device
-    /// was set to stamp with when it opened.
-    pub(crate) time: MonotonicTime,
 }
 
 /// An open event device.
@@ -52,6 +48,9 @@ pub(crate) trait Device: Send + 'static {
 
     /// The keys and buttons held now.
     fn held(&mut self) -> Result<KeyBits, DeviceError>;
+
+    /// The lock keys whose LEDs are lit now.
+    fn locks(&mut self) -> Result<Locks, DeviceError>;
 
     /// Appends the events available without blocking, at most one buffer's
     /// worth. The reading thread waits level-triggered, so it is woken again
@@ -121,9 +120,8 @@ pub(crate) struct EventDevice {
 }
 
 impl EventDevice {
-    /// Opens a node read-only and non-blocking, sets it to stamp its events
-    /// with the monotonic clock, and reads what the device reports about
-    /// itself. The standard library opens every file close-on-exec, so a child
+    /// Opens a node read-only and non-blocking, and reads what the device
+    /// reports about itself. The standard library opens every file close-on-exec, so a child
     /// process does not inherit the device or its grab.
     pub(crate) fn open(path: &Path) -> io::Result<Opened<Self>> {
         let file = OpenOptions::new()
@@ -131,29 +129,8 @@ impl EventDevice {
             .custom_flags(libc::O_NONBLOCK)
             .open(path)?;
         let device = Self { file };
-        device.stamp_monotonic()?;
         let info = device.info()?;
         Ok(Opened { device, info })
-    }
-
-    /// Stamps the device's events with `CLOCK_MONOTONIC` rather than the
-    /// wall clock, which can jump, so a press's duration is the time it was
-    /// held. The setting belongs to this descriptor alone.
-    fn stamp_monotonic(&self) -> io::Result<()> {
-        let clock: libc::c_int = libc::CLOCK_MONOTONIC;
-        // SAFETY: `EVIOCSCLOCKID` reads one `int` through the pointer, which
-        // points at a live local, and the descriptor is open for the call.
-        let answer = unsafe {
-            libc::ioctl(
-                self.file.as_raw_fd(),
-                EVIOCSCLOCKID.code(),
-                &raw const clock,
-            )
-        };
-        if answer < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
     }
 
     fn info(&self) -> io::Result<DeviceInfo> {
@@ -249,6 +226,16 @@ impl Device for EventDevice {
         Ok(held)
     }
 
+    fn locks(&mut self) -> Result<Locks, DeviceError> {
+        let mut lit = LedBits::EMPTY;
+        self.read_request(eviocgled(), &mut lit)
+            .map_err(DeviceError::from_io)?;
+        Ok(Locks {
+            caps: lit.contains(LED_CAPSL),
+            num: lit.contains(LED_NUML),
+        })
+    }
+
     fn read(&mut self, events: &mut Vec<RawEvent>) -> Result<(), DeviceError> {
         let mut bytes = [0_u8; READ_EVENTS * EVENT_BYTES];
         loop {
@@ -278,12 +265,7 @@ const READ_EVENTS: usize = 64;
 const EVENT_BYTES: usize = size_of::<libc::input_event>();
 
 /// Decodes one `input_event` from its bytes, reading each field at its
-/// offset.
-///
-/// The timestamp comes first and is two `long`s, seconds and microseconds,
-/// as a `timeval` on most targets and as two unsigned fields on 32-bit
-/// targets with 64-bit time, so it is read as two halves of the bytes before
-/// the type rather than through a structure whose fields differ by target.
+/// offset, because the timestamp before them differs by target.
 fn decode(event: &[u8; EVENT_BYTES]) -> RawEvent {
     let field = |offset: usize, buffer: &mut [u8]| {
         buffer.copy_from_slice(&event[offset..offset + buffer.len()]);
@@ -294,34 +276,10 @@ fn decode(event: &[u8; EVENT_BYTES]) -> RawEvent {
     field(offset_of!(libc::input_event, type_), &mut kind);
     field(offset_of!(libc::input_event, code), &mut code);
     field(offset_of!(libc::input_event, value), &mut value);
-    let half = offset_of!(libc::input_event, type_) / 2;
-    let seconds = unsigned_long(&event[..half]);
-    let micros = unsigned_long(&event[half..2 * half]);
     RawEvent {
         kind: u16::from_ne_bytes(kind),
         code: u16::from_ne_bytes(code),
         value: i32::from_ne_bytes(value),
-        time: MonotonicTime::new(
-            Duration::from_secs(seconds) + Duration::from_micros(micros.min(999_999)),
-        ),
-    }
-}
-
-/// A `long` of the width the bytes have, in the machine's byte order. A
-/// monotonic stamp is never negative.
-fn unsigned_long(bytes: &[u8]) -> u64 {
-    match bytes.len() {
-        4 => {
-            let mut word = [0; 4];
-            word.copy_from_slice(bytes);
-            u64::from(u32::from_ne_bytes(word))
-        }
-        _ => {
-            let mut word = [0; 8];
-            let width = bytes.len().min(8);
-            word[..width].copy_from_slice(&bytes[..width]);
-            u64::from_ne_bytes(word)
-        }
     }
 }
 
@@ -332,14 +290,9 @@ mod tests {
     #[test]
     fn an_event_decodes_from_the_bytes_the_kernel_writes() {
         let mut bytes = [0_u8; EVENT_BYTES];
-        let half = offset_of!(libc::input_event, type_) / 2;
         let kind = offset_of!(libc::input_event, type_);
         let code = offset_of!(libc::input_event, code);
         let value = offset_of!(libc::input_event, value);
-        let seconds: libc::c_long = 1234;
-        let micros: libc::c_long = 567_890;
-        bytes[..half].copy_from_slice(&seconds.to_ne_bytes());
-        bytes[half..2 * half].copy_from_slice(&micros.to_ne_bytes());
         bytes[kind..kind + 2].copy_from_slice(&1_u16.to_ne_bytes());
         bytes[code..code + 2].copy_from_slice(&30_u16.to_ne_bytes());
         bytes[value..value + 4].copy_from_slice(&(-2_i32).to_ne_bytes());
@@ -349,7 +302,6 @@ mod tests {
                 kind: 1,
                 code: 30,
                 value: -2,
-                time: MonotonicTime::new(Duration::new(1234, 567_890_000)),
             }
         );
     }

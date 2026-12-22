@@ -9,7 +9,7 @@
 //!
 //! Nothing here does I/O.
 
-use std::fmt;
+use std::{collections::VecDeque, fmt};
 
 use crate::hid::key::PointerButton;
 
@@ -148,7 +148,8 @@ pub struct PendingPointer {
     /// where the previous frame left the cursor.
     last_requested: Option<DesktopPoint>,
     position: Option<DesktopPoint>,
-    button: Option<(PointerButton, bool)>,
+    /// The button changes not sent yet, oldest first.
+    buttons: VecDeque<ButtonChange>,
     wheel: Option<WheelDelta>,
 }
 
@@ -159,12 +160,12 @@ impl PendingPointer {
             relative: RelativeMotion::ZERO,
             last_requested: None,
             position: None,
-            button: None,
+            buttons: VecDeque::new(),
             wheel: None,
         }
     }
 
-    /// Requests relative motion, which mirror passthrough sends. Every motion
+    /// Requests relative motion, which relative mouse mode sends. Every motion
     /// of a frame counts, so the frame's motion is their sum.
     pub fn move_by(&mut self, delta: RelativeMotion) {
         self.relative = RelativeMotion {
@@ -188,24 +189,26 @@ impl PendingPointer {
         self.last_requested = Some(position);
     }
 
-    /// Records a button change.
+    /// Records a button change, which [`Self::take`] never drops.
     ///
-    /// One per frame. A press and a release in the same frame would be a click
-    /// the host cannot observe. The second event is delayed by a frame, which
-    /// keeps it from being lost.
-    ///
-    /// The recorded position is forced to the latest requested one, so a click
-    /// lands where the laser is, not where the frame's first move was.
-    /// When a scroll has already suppressed this frame's motion there is no
-    /// position to send, and reinstating one would put a motion event back
-    /// among the wheel events [`Self::scroll`] removed.
+    /// The change carries the latest requested position, so a click lands where
+    /// the laser is, not where the frame's first move was, and a later move
+    /// does not reach a click that waits. When a scroll has already suppressed
+    /// this frame's motion there is no position to send, and reinstating one
+    /// would put a motion event back among the wheel events [`Self::scroll`]
+    /// removed.
     pub fn press(&mut self, button: PointerButton, down: bool) {
-        if self.button.is_none() {
-            self.button = Some((button, down));
-            if self.wheel.is_none() {
-                self.position = self.last_requested;
-            }
-        }
+        let position = if self.wheel.is_none() {
+            self.position = None;
+            self.last_requested
+        } else {
+            None
+        };
+        self.buttons.push_back(ButtonChange {
+            position,
+            button,
+            down,
+        });
     }
 
     /// Records a scroll, and suppresses this frame's motion.
@@ -214,36 +217,59 @@ impl PendingPointer {
     /// built on it stop scrolling when a motion event interleaves with the
     /// wheel events.
     pub fn scroll(&mut self, delta: WheelDelta) {
-        if self.wheel.is_none() && !delta.is_zero() {
-            self.wheel = Some(delta);
+        if !delta.is_zero() {
+            let turned = self.wheel.unwrap_or_default();
+            self.wheel = Some(WheelDelta::new(turned.x + delta.x, turned.y + delta.y));
             self.position = None;
         }
     }
 
-    /// Takes what accumulated, and keeps the last requested position.
+    /// Takes what this frame sends, and keeps the last requested position.
+    ///
+    /// A press and a release of one button in the same frame would be a click
+    /// that an application reading the button's state each frame cannot
+    /// observe, so the second change of a button waits for the next frame,
+    /// and whatever was recorded after it waits with it.
     #[must_use]
     pub fn take(&mut self) -> PointerBatch {
+        let mut buttons: Vec<ButtonChange> = Vec::new();
+        while let Some(change) = self
+            .buttons
+            .pop_front_if(|change| buttons.iter().all(|sent| sent.button != change.button))
+        {
+            buttons.push(change);
+        }
         let relative = std::mem::replace(&mut self.relative, RelativeMotion::ZERO);
+        let waiting = !self.buttons.is_empty();
         PointerBatch {
             relative: (!relative.is_zero()).then_some(relative),
-            position: self.position.take(),
-            button: self.button.take(),
-            wheel: self.wheel.take(),
+            buttons,
+            position: if waiting { None } else { self.position.take() },
+            wheel: if waiting { None } else { self.wheel.take() },
         }
     }
 }
 
-/// One frame's worth of pointer activity, ready to be sent.
+/// A button change, and where the cursor was requested to be for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonChange {
+    pub position: Option<DesktopPoint>,
+    pub button: PointerButton,
+    pub down: bool,
+}
+
+/// One frame's worth of pointer activity, sent in the order of its fields.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PointerBatch {
     pub relative: Option<RelativeMotion>,
+    pub buttons: Vec<ButtonChange>,
+    /// Where the cursor goes after the button changes.
     pub position: Option<DesktopPoint>,
-    pub button: Option<(PointerButton, bool)>,
     pub wheel: Option<WheelDelta>,
 }
 
 /// Relative pointer motion in device units, x rightward and y downward, as
-/// mirror passthrough sends it to an application that locks the host pointer.
+/// relative mouse mode sends it to an application that locks the host pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RelativeMotion {
     pub dx: f64,
@@ -345,17 +371,69 @@ mod tests {
 
         let batch = pending.take();
 
-        assert_eq!(batch.position, Some(DesktopPoint::new(20.0, 20.0)));
-        assert_eq!(batch.button, Some((PointerButton::Left, true)));
+        assert_eq!(batch.position, None);
+        assert_eq!(batch.buttons, [change(20.0, PointerButton::Left, true)]);
+    }
+
+    fn change(at: f64, button: PointerButton, down: bool) -> ButtonChange {
+        ButtonChange {
+            position: Some(DesktopPoint::new(at, at)),
+            button,
+            down,
+        }
     }
 
     #[test]
-    fn a_second_button_in_one_frame_waits_for_the_next() {
+    fn clicks_shorter_than_a_frame_reach_the_host_as_presses_and_releases_in_order() {
+        use PointerButton::{Left, Right};
         let mut pending = PendingPointer::new();
+        pending.move_to(DesktopPoint::new(10.0, 10.0));
+        for (button, down) in [
+            (Left, true),
+            (Right, true),
+            (Left, false),
+            (Left, true),
+            (Left, false),
+        ] {
+            pending.press(button, down);
+        }
+
+        let frames: Vec<Vec<ButtonChange>> = (0..4).map(|_| pending.take().buttons).collect();
+        assert_eq!(
+            frames,
+            [
+                vec![change(10.0, Left, true), change(10.0, Right, true)],
+                vec![change(10.0, Left, false)],
+                vec![change(10.0, Left, true)],
+                vec![change(10.0, Left, false)],
+            ]
+        );
+        assert_eq!(pending.take(), PointerBatch::default());
+    }
+
+    #[test]
+    fn what_follows_a_waiting_release_waits_with_it() {
+        let mut pending = PendingPointer::new();
+        pending.move_to(DesktopPoint::new(10.0, 10.0));
         pending.press(PointerButton::Left, true);
         pending.press(PointerButton::Left, false);
+        pending.move_to(DesktopPoint::new(20.0, 20.0));
 
-        assert_eq!(pending.take().button, Some((PointerButton::Left, true)));
+        let batch = pending.take();
+        assert_eq!(batch.buttons, [change(10.0, PointerButton::Left, true)]);
+        assert_eq!(batch.position, None, "the click is not a drag");
+
+        let batch = pending.take();
+        assert_eq!(batch.buttons, [change(10.0, PointerButton::Left, false)]);
+        assert_eq!(batch.position, Some(DesktopPoint::new(20.0, 20.0)));
+    }
+
+    #[test]
+    fn scrolls_in_one_frame_add_up() {
+        let mut pending = PendingPointer::new();
+        pending.scroll(WheelDelta::new(0.0, 0.25));
+        pending.scroll(WheelDelta::new(1.0, 0.5));
+        assert_eq!(pending.take().wheel, Some(WheelDelta::new(1.0, 0.75)));
     }
 
     #[test]
@@ -402,7 +480,14 @@ mod tests {
         let batch = pending.take();
 
         assert_eq!(batch.position, None);
-        assert_eq!(batch.button, Some((PointerButton::Left, true)));
+        assert_eq!(
+            batch.buttons,
+            [ButtonChange {
+                position: None,
+                button: PointerButton::Left,
+                down: true,
+            }]
+        );
         assert_eq!(batch.wheel, Some(WheelDelta::new(0.0, 5.0)));
     }
 
@@ -414,8 +499,8 @@ mod tests {
         pending.press(PointerButton::Left, true);
 
         assert_eq!(
-            pending.take().position,
-            Some(DesktopPoint::new(100.0, 100.0)),
+            pending.take().buttons,
+            [change(100.0, PointerButton::Left, true)]
         );
     }
 }

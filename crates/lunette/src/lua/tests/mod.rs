@@ -195,7 +195,7 @@ fn session_without_audio(
         Rc::new(NoAudioRegistry::new(
             "audio capture has no backend in this test",
         )),
-        Rc::new(NoCapture::new(Vec::new())),
+        Rc::new(NoCapture),
     )
 }
 

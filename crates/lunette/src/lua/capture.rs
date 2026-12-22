@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use lunette_capture::input_capture::{
-    Activation, CaptureChange, CaptureState, EndReason, Refusal, SourceKind,
+    CaptureChange, CaptureSettings, CaptureState, EndReason, Refusal, SourceKind, Waiting,
 };
 use lunette_luau::{Type, Typed};
 use mlua::{Function, IntoLua, Lua, Table, Value};
@@ -20,8 +20,8 @@ use tracing::error;
 
 use crate::{
     capture::{
-        bindings::{self, KeyGesture, NativeContext},
-        conf::read_toggle,
+        bindings::{self, NativeContext},
+        conf::read_settings,
         translate::{CapturedInput, Modifiers},
     },
     events::{CAPTURED_INPUT, handlers_table},
@@ -31,22 +31,23 @@ use crate::{
 /// The source a captured callback names.
 const SOURCE: &str = "capture";
 
-/// Marks a Lua state whose configuration the capture toggle was read from.
+/// Marks a Lua state whose configuration the capture settings were read from.
 ///
 /// A source reload requires the module again in the same state, and Lua can
-/// change LÖVR's resolved configuration table after startup, so the toggle is
-/// read once per state: when the module first loads, after `conf.luau` ran.
-struct ToggleRead;
+/// change LÖVR's resolved configuration table after startup, so the settings
+/// are read once per state: when the module first loads, after `conf.luau` ran.
+struct SettingsRead;
 
 /// Installs the dispatcher for captured input and, on the state's first load
-/// of the module, applies the toggle that `conf.luau` set.
+/// of the module, applies the settings that `conf.luau` set.
 pub(crate) fn install<T: LuaTexture>(lua: &Lua, session: &Rc<Session<T>>) -> mlua::Result<()> {
-    if lua.app_data_ref::<ToggleRead>().is_none() {
-        lua.set_app_data(ToggleRead);
-        match read_toggle(lua) {
-            Ok(setting) => session.capture().configure(setting),
-            Err(error) => error!("{error}; the capture toggle stays on its default key"),
-        }
+    if lua.app_data_ref::<SettingsRead>().is_none() {
+        lua.set_app_data(SettingsRead);
+        let settings = read_settings(lua).unwrap_or_else(|error| {
+            error!("{error}; capture keeps its default settings");
+            CaptureSettings::default()
+        });
+        session.capture().configure(settings);
     }
 
     let handlers = handlers_table(lua)?;
@@ -110,13 +111,11 @@ record! {
     /// Host input capture's state and source.
     struct InputCaptureStatus {
         state: CaptureStateName,
-        /// The source capture uses, or nil on a host where no source works.
+        /// What a pending start waits for: `opening` for the source, which can show a permission dialog, `held` for every key and button to be released, and `barrier` for the host pointer to cross the right edge of the rightmost screen, which starts portal capture.
+        waiting: Option<WaitingName>,
+        /// The source that captures, while capture is active.
         source: Option<CaptureSourceName>,
-        /// How the source starts capture: `request` when the toggle and `lunette.startInputCapture` start it, and `barrier` when only the host pointer crossing the portal's barrier does. Nil without a source.
-        activation: Option<ActivationName>,
-        /// Whether a source works on this host.
-        available: bool,
-        /// Why each source tried before the one in use, or every source when none works, cannot capture.
+        /// Why each source could not capture, when that refused the last start. Empty otherwise.
         unavailable: Vec<InputCaptureUnavailable>,
     }
 }
@@ -134,9 +133,8 @@ pub(crate) fn input_capture_status<T>(session: &Session<T>) -> InputCaptureStatu
     let status = session.capture().status();
     InputCaptureStatus {
         state: CaptureStateName(status.state),
+        waiting: status.waiting.map(WaitingName),
         source: status.source.map(CaptureSourceName),
-        activation: status.activation.map(ActivationName),
-        available: status.source.is_some(),
         unavailable: status
             .unavailable
             .into_iter()
@@ -158,19 +156,9 @@ record! {
         description: String,
         /// `always` for a binding reserved in every context, and `safe-mode` for one reserved only within safe mode.
         context: NativeContextName,
-        /// False when configuration disables the binding. Its input stays reserved.
-        enabled: bool,
-        keyboard: Option<NativeKeyInput>,
+        /// The keys held together, which trigger the binding as the last of them goes down. A modifier stands for either side.
+        keys: Vec<LovrKeyName>,
         controllers: Option<NativeControllerInput>,
-    }
-}
-
-record! {
-    /// A key that triggers a native binding.
-    struct NativeKeyInput {
-        key: LovrKeyName,
-        /// `tap` for a lone press and release with nothing else between, and `press` for a press.
-        gesture: GestureName,
     }
 }
 
@@ -185,18 +173,14 @@ record! {
 }
 
 pub(crate) fn native_bindings<T>(session: &Session<T>) -> Vec<NativeBinding> {
-    bindings::native_bindings(session.capture().toggle())
+    bindings::native_bindings(&session.capture().settings())
         .into_iter()
         .map(|binding| NativeBinding {
             entry: binding.entry.to_owned(),
             id: binding.id.to_owned(),
             description: binding.description.to_owned(),
             context: NativeContextName(binding.context),
-            enabled: binding.enabled,
-            keyboard: binding.keyboard.map(|input| NativeKeyInput {
-                key: LovrKeyName(input.key),
-                gesture: GestureName(input.gesture),
-            }),
+            keys: binding.keys.into_iter().map(LovrKeyName).collect(),
             controllers: binding.controllers.map(|input| NativeControllerInput {
                 button: input.button.to_owned(),
                 hold: input.hold,
@@ -275,17 +259,13 @@ name!(
     /// Which mechanism captures.
     CaptureSourceName(SourceKind) => SourceKind::NAMES, SourceKind::as_str
 );
-name!(ActivationName(Activation) => &["request", "barrier"], |activation| match activation {
-    Activation::Request => "request",
-    Activation::Barrier => "barrier",
-});
+name!(
+    /// What a pending start waits for.
+    WaitingName(Waiting) => Waiting::NAMES, Waiting::as_str
+);
 name!(NativeContextName(NativeContext) => &["always", "safe-mode"], |context| match context {
     NativeContext::Always => "always",
     NativeContext::SafeMode => "safe-mode",
-});
-name!(GestureName(KeyGesture) => &["tap", "press"], |gesture| match gesture {
-    KeyGesture::Tap => "tap",
-    KeyGesture::Press => "press",
 });
 
 /// LÖVR's name for a key, the `KeyCode` its callbacks report.
@@ -311,11 +291,11 @@ pub(crate) struct ChangeName(&'static str);
 impl ChangeName {
     pub(crate) const fn of(change: &CaptureChange) -> Self {
         Self(match change {
-            CaptureChange::Pending { .. } => "pending",
+            CaptureChange::Pending(_) => "pending",
             CaptureChange::Started { .. } => "started",
             CaptureChange::Ended { .. } => "ended",
-            CaptureChange::Refused { .. } => "refused",
-            CaptureChange::Unchanged { .. } => "unchanged",
+            CaptureChange::Refused(_) => "refused",
+            CaptureChange::Unchanged(_) => "unchanged",
         })
     }
 }
@@ -332,18 +312,17 @@ impl Typed for ChangeName {
     }
 }
 
-/// Why capture ended or a start was refused.
+/// Why capture ended, a start was refused, or what a start waits for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReasonName(&'static str);
 
 impl ReasonName {
     pub(crate) const fn of(change: &CaptureChange) -> Option<Self> {
         match change {
+            CaptureChange::Pending(waiting) => Some(Self(waiting.as_str())),
             CaptureChange::Ended { reason, .. } => Some(Self(reason.as_str())),
-            CaptureChange::Refused { reason } => Some(Self(reason.as_str())),
-            CaptureChange::Pending { .. }
-            | CaptureChange::Started { .. }
-            | CaptureChange::Unchanged { .. } => None,
+            CaptureChange::Refused(refused) => Some(Self(refused.reason.as_str())),
+            CaptureChange::Started { .. } | CaptureChange::Unchanged(_) => None,
         }
     }
 }
@@ -360,35 +339,31 @@ impl Typed for ReasonName {
         names.extend(
             Refusal::NAMES
                 .iter()
+                .chain(Waiting::NAMES)
                 .filter(|name| !EndReason::NAMES.contains(name)),
         );
         Type::literals(&names)
     }
 }
 
-/// The source a change names, which a refusal does not, nor an unchanged
-/// answer on a host without a source.
+/// The source that captures, which only a start names.
 pub(crate) const fn change_source(change: &CaptureChange) -> Option<CaptureSourceName> {
     match change {
-        CaptureChange::Pending { source }
-        | CaptureChange::Started { source }
-        | CaptureChange::Ended { source, .. } => Some(CaptureSourceName(*source)),
-        CaptureChange::Unchanged {
-            source: Some(source),
-            ..
-        } => Some(CaptureSourceName(*source)),
-        CaptureChange::Unchanged { source: None, .. } => None,
-        CaptureChange::Refused { .. } => None,
+        CaptureChange::Started { source, .. } => Some(CaptureSourceName(*source)),
+        CaptureChange::Pending(_)
+        | CaptureChange::Ended { .. }
+        | CaptureChange::Refused(_)
+        | CaptureChange::Unchanged(_) => None,
     }
 }
 
-/// What failed, for a capture that ended with `failed`.
+/// What failed or stayed held, for an end that names it.
 pub(crate) fn change_detail(change: &CaptureChange) -> Option<String> {
     match change {
         CaptureChange::Ended { detail, .. } => detail.clone(),
-        CaptureChange::Pending { .. }
+        CaptureChange::Pending(_)
         | CaptureChange::Started { .. }
-        | CaptureChange::Refused { .. }
-        | CaptureChange::Unchanged { .. } => None,
+        | CaptureChange::Refused(_)
+        | CaptureChange::Unchanged(_) => None,
     }
 }

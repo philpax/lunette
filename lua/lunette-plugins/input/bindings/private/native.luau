@@ -1,7 +1,7 @@
--- The native bindings: the capture toggle, which every context reserves, and the safe mode bindings, which safe mode
+-- The native bindings: the capture chord, which every context reserves, and the safe mode bindings, which safe mode
 -- reserves. The native layer recognises them before Lua dispatch and reports them through `lunette.nativeBindings`
 -- under the pseudo-entry ids `native/capture` and `native/safe-mode`.
--- docs/development/native/host-desktop.md#activation-and-release owns the capture toggle.
+-- docs/development/native/host-desktop.md#activation-and-release owns the capture chord.
 
 local lunette = require '@lunette'
 local contract = require '@lunette-contracts/bindings'
@@ -25,15 +25,12 @@ export type Binding = {
 local ENTRIES: { [string]: Entry } =
   { ['native/capture'] = 'native/capture', ['native/safe-mode'] = 'native/safe-mode' }
 
--- A modifier key's side matters for a native binding, because the native layer matches one key rather than a modifier.
-local SIDED_KEYS: { [string]: string } = {
-  lctrl = 'Left Ctrl',
-  rctrl = 'Right Ctrl',
-  lshift = 'Left Shift',
-  rshift = 'Right Shift',
-  lalt = 'Left Alt',
-  lgui = 'Left Super',
-  rgui = 'Right Super',
+-- The modifier a native key names, which stands for either side of the keyboard, and the keys on both sides.
+local MODIFIERS: { [string]: { read name: contract.Modifier, read sides: { KeyCode } } } = {
+  lctrl = { name = 'control', sides = { 'lctrl', 'rctrl' } },
+  lshift = { name = 'shift', sides = { 'lshift', 'rshift' } },
+  lalt = { name = 'alt', sides = { 'lalt', 'ralt' } },
+  lgui = { name = 'logo', sides = { 'lgui', 'rgui' } },
 }
 
 -- LÖVR's names for the controller buttons that name one role on every profile, with the label of the button held on
@@ -46,14 +43,39 @@ local CONTROLLER_BUTTONS: { [string]: { read control: contract.ControllerControl
   menu = { control = 'menu', plural = 'menu buttons' },
 }
 
-local function keyboardMouse(id: string, input: lunette.NativeKeyInput): contract.Inputs
-  local gesture = input.gesture
-  if gesture ~= 'tap' and gesture ~= 'press' then
-    error(`bindings: the native binding {id} has the key gesture {tostring(gesture)}, not tap or press`, 0)
+-- The keys held together as chords: one for each key that can go down last with the modifiers already held. Those are
+-- the keys that are no modifier, or every key of a chord of modifiers alone.
+local function keyboardMouse(keys: { KeyCode }): contract.Inputs
+  local last: { KeyCode } = {}
+  for _, key in keys do
+    if not MODIFIERS[key] then
+      table.insert(last, key)
+    end
   end
-  local inputs: { contract.Input } = { { kind = 'key', controls = { input.key } } }
-  -- A native tap counts only alone, unlike a chord's key, so its label says so.
-  local label = if gesture == 'tap' then `Tap {SIDED_KEYS[input.key] or identity.keyLabel(input.key)} alone` else nil
+  if #last == 0 then
+    last = keys
+  end
+  local inputs: { contract.Input } = {}
+  for _, key in last do
+    local modifiers: { contract.Modifier } = {}
+    for _, held in keys do
+      if held ~= key and MODIFIERS[held] then
+        table.insert(modifiers, MODIFIERS[held].name)
+      end
+    end
+    local controls = if MODIFIERS[key] then MODIFIERS[key].sides else { key }
+    local input: contract.KeyInput = { kind = 'key', controls = controls, modifiers = modifiers }
+    table.insert(inputs, input)
+  end
+  -- Several inputs read as alternatives, and these are one chord.
+  local label: string? = nil
+  if #inputs > 1 then
+    local names: { string } = {}
+    for _, key in keys do
+      table.insert(names, identity.keyLabel(key))
+    end
+    label = table.concat(names, '+')
+  end
   return { label = label, inputs = inputs }
 end
 
@@ -92,21 +114,16 @@ local function convert(given: lunette.NativeBinding): Binding
   if context ~= 'always' and context ~= 'safe-mode' then
     error(`bindings: the native binding {id} has the context {tostring(context)}, not always or safe-mode`, 0)
   end
-  if not given.keyboard and not given.controllers then
+  if #given.keys == 0 and not given.controllers then
     error(`bindings: the native binding {id} names no input`, 0)
-  end
-  local description = given.description
-  -- Inspection has no field for a disabled binding, so its description says so. Its input stays reserved.
-  if not given.enabled then
-    description ..= ' Configuration disables it, and its input stays reserved.'
   end
   local safeMode = context == 'safe-mode'
   local binding: Binding = {
     entry = entry,
     name = string.sub(id, #prefix + 1),
-    description = description,
+    description = given.description,
     availability = if safeMode then 'safe-mode' else nil,
-    keyboardMouse = if given.keyboard then keyboardMouse(id, given.keyboard) else nil,
+    keyboardMouse = if #given.keys > 0 then keyboardMouse(given.keys) else nil,
     controllers = if given.controllers then controllers(id, given.controllers) else nil,
     hands = nil,
     reserved = if safeMode then 'safe-mode' else 'every-context',

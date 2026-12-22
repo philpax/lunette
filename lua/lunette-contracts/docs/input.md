@@ -38,7 +38,7 @@ Physical key and text events, from the desktop window and from host input captur
 
 The repeats and the text of a key follow its press, so a key that a session or a chord consumed produces nothing in a later step, even when it is still held after the session ends. Every handler hears every release, and acts on the keys it took. A key pressed before a session started is therefore released where it was pressed.
 
-The native capture toggle is outside this order. The native layer recognises it before Lua dispatch, as [host desktop](../../../docs/development/native/host-desktop.md#activation-and-release) states.
+The native capture chord is outside this order. The native layer recognises it before Lua dispatch, as [host desktop](../../../docs/development/native/host-desktop.md#activation-and-release) states.
 
 ### The leader and the host's keys
 

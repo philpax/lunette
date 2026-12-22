@@ -1,5 +1,5 @@
 -- Covers the native bindings that the native API reports: their listing beside the plugin registrations, their
--- reservations, a toggle that configuration disables, and a native binding that the bindings vocabulary cannot express.
+-- reservations, chords of other shapes, and a native binding that the bindings vocabulary cannot express.
 local testing = require '@testing'
 local expect = testing.expect
 local adapter = require '@lunette-plugin/adapter'
@@ -25,12 +25,12 @@ local function registrant(specs: { contract.Spec }, into: Seen): adapter.Definit
   }
 end
 
-local function key(name: string, control: KeyCode): contract.Spec
+local function key(name: string, control: KeyCode, modifiers: { contract.Modifier }?): contract.Spec
   return {
     name = name,
     description = 'A test key.',
     context = 'always',
-    keyboardMouse = { inputs = { { kind = 'key', controls = { control } } } },
+    keyboardMouse = { inputs = { { kind = 'key', controls = { control }, modifiers = modifiers } } },
   }
 end
 
@@ -48,7 +48,9 @@ test(
   function()
     local session = testing.boot { 'frame', 'bindings' }
     local into: Seen = { service = nil, registered = {} }
-    session:use(registrant({ key('toggle', 'rctrl'), key('reload', 'f5') }, into))
+    session:use(
+      registrant({ key('toggle', 'escape', { 'logo', 'shift' }), key('escape', 'escape'), key('reload', 'f5') }, into)
+    )
     local service = assert(into.service)
     local toggle = find(service, 'native/capture.toggle')
     expect.equal(toggle.entry, 'native/capture', 'the pseudo-entry id')
@@ -56,7 +58,7 @@ test(
     expect.equal(toggle.executor, 'native', 'the native layer executes it')
     expect.equal(toggle.context, 'always', 'in every context')
     expect.equal(toggle.reserved, 'every-context', 'and reserved in every context')
-    expect.equal(assert(toggle.keyboardMouse).label, 'Tap Right Ctrl alone', 'a lone tap of the configured key')
+    expect.equal(assert(toggle.keyboardMouse).label, 'Super+Shift+Escape', 'the configured chord')
     local reload = find(service, 'native/safe-mode.reload')
     expect.equal(reload.availability, 'safe-mode', 'the safe mode binding exists only in safe mode')
     expect.equal(reload.reserved, 'safe-mode', 'and is reserved there')
@@ -69,30 +71,42 @@ test(
     expect.equal(
       find(service, 'hotkeys.toggle').refused,
       'its input overlaps the reserved input of native/capture.toggle',
-      'a plugin binding cannot take the capture toggle'
+      'a plugin binding cannot take the capture chord'
     )
+    expect.truthy(into.registered['hotkeys.escape']:accepted(), 'and its keys apart stay free')
     expect.truthy(into.registered['hotkeys.reload']:accepted(), 'the safe mode reservation applies only in safe mode')
     session:close()
   end
 )
 
-test('a toggle that configuration disables keeps its input reserved and says so', function()
-  local native = testing.native()
-  local reported = native.events.capture.bindings[1]
-  reported.enabled = false
-  reported.keyboard = { key = 'scrolllock', gesture = 'tap' }
-  local session = testing.boot({ 'frame', 'bindings' }, { native = native })
-  local into: Seen = { service = nil, registered = {} }
-  session:use(registrant({ key('toggle', 'scrolllock') }, into))
-  local service = assert(into.service)
-  local toggle = find(service, 'native/capture.toggle')
-  expect.equal(assert(toggle.keyboardMouse).label, 'Tap Scroll Lock alone', 'the configured key')
-  expect.truthy(
-    string.find(toggle.description, 'Configuration disables it, and its input stays reserved.', 1, true),
-    'the description says that it is disabled'
-  )
-  expect.falsy(into.registered['hotkeys.toggle']:accepted(), 'its input stays reserved')
-  session:close()
+test('a chord of any shape reserves each key that can complete it, under one label', function()
+  local shapes: { { keys: { KeyCode }, label: string, taken: contract.Spec, free: contract.Spec } } = {
+    { keys = { 'scrolllock' }, label = 'Scroll Lock', taken = key('taken', 'scrolllock'), free = key('free', 'f9') },
+    {
+      keys = { 'f1', 'f2', 'lalt' },
+      label = 'F1+F2+Alt',
+      taken = key('taken', 'f2', { 'alt' }),
+      free = key('free', 'f2'),
+    },
+    {
+      keys = { 'lctrl', 'lalt' },
+      label = 'Ctrl+Alt',
+      taken = key('taken', 'rctrl', { 'alt' }),
+      free = key('free', 'f9', { 'control', 'alt' }),
+    },
+  }
+  for _, shape in shapes do
+    local native = testing.native()
+    native.events.capture.bindings[1].keys = shape.keys
+    local session = testing.boot({ 'frame', 'bindings' }, { native = native })
+    local into: Seen = { service = nil, registered = {} }
+    session:use(registrant({ shape.taken, shape.free }, into))
+    local listed = find(assert(into.service), 'native/capture.toggle')
+    expect.equal(assert(listed.keyboardMouse).label, shape.label)
+    expect.falsy(into.registered['hotkeys.taken']:accepted(), shape.label .. ' is reserved')
+    expect.truthy(into.registered['hotkeys.free']:accepted(), shape.label .. ' reserves nothing else')
+    session:close()
+  end
 end)
 
 test('a native binding that the bindings vocabulary cannot express stops the provider', function()

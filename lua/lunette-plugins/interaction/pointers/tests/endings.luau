@@ -107,7 +107,7 @@ test('the end of host input capture cancels the sessions that the mouse or the k
   expect.truthy(controller.session.live, 'a controller session goes on')
   local keyboard =
     assert(f.service:begin(f.owner, { target = f:target(f:surface()), keyRouting = true, onEnded = onEnded }))
-  f.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'toggle' }
+  f.native.changeCapture { change = 'ended', state = 'inactive', source = 'evdev', reason = 'chord' }
   expect.falsy(keyboard.session.live, 'the end of capture ends a session that holds key routing')
   expect.equal(ended(), 'source', 'with the source reason')
   controller:commit()

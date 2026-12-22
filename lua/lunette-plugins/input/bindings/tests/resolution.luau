@@ -47,7 +47,7 @@ local function key(
   return { kind = 'key', controls = controls, modifiers = modifiers, gestures = gestures }
 end
 
--- The reserved inputs as the provider holds them, with a capture toggle and a safe mode reload as the native layer
+-- The reserved inputs as the provider holds them, with a capture chord and a safe mode reload as the native layer
 -- would report them.
 local function reservations(): { resolution.Reserved }
   return {
@@ -161,7 +161,7 @@ test('reserved inputs refuse every overlapping binding where the reservation app
   expect.equal(
     outcome({ candidate('a.toggle', 'selection', { keyboardMouse = { key { 'rctrl' } } }) }, 1),
     'its input overlaps the reserved input of native/capture.toggle',
-    'the capture toggle is reserved in every context'
+    'the capture chord is reserved in every context'
   )
   expect.equal(
     outcome({ candidate('a.hold', 'always', { keyboardMouse = { key({ 'rctrl' }, nil, { 'hold' }) } }) }, 1),

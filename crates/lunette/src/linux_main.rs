@@ -14,7 +14,7 @@ use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use clap::Parser;
 use lunette::{
     audio::{AudioRegistry, NativeAudioRegistry, NoAudioRegistry},
-    capture::{self, CaptureConfig, LazyCapture, ToggleSetting},
+    capture::{self, CaptureConfig},
     control::{self, ControlSwitch},
     events::LovrEventSink,
     frame::{HostDesktop, Startup},
@@ -245,20 +245,24 @@ pub(super) fn run() -> ExitCode {
             .filter(|name| !name.is_empty()),
         ..PipeWireAudioConfig::default()
     });
+    let input_capture = match capture::start(CaptureConfig {
+        session_id: env::var(XDG_SESSION_ID)
+            .ok()
+            .filter(|session| !session.is_empty()),
+    }) {
+        Ok(input_capture) => input_capture,
+        Err(error) => {
+            error!("host input capture: could not start its threads: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let session = Session::new_with_audio(
         Box::new(LovrEventSink),
         Rc::clone(&layers) as _,
         mirrors,
         sinks,
         audio,
-        Rc::new(LazyCapture::new(
-            capture::opener(CaptureConfig {
-                session_id: env::var(XDG_SESSION_ID)
-                    .ok()
-                    .filter(|session| !session.is_empty()),
-            }),
-            ToggleSetting::DEFAULT.toggle(),
-        )),
+        Rc::new(input_capture),
     );
     boot::run(
         SessionPaths {

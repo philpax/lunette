@@ -375,8 +375,8 @@ fn extend_draw_metadata(lua: &Lua, name: &str, value: mlua::Value) -> mlua::Resu
 
 /// Adds lunette's native settings to the configuration table.
 ///
-/// `conf.luau` sets `t.lunette.capture.toggle`, which the native layer reads
-/// at startup, so a plugin cannot rebind it. LÖVR ignores the field, and its
+/// `conf.luau` sets the fields of `t.lunette.capture`, which the native layer
+/// reads at startup, so a plugin cannot rebind the capture chord. LÖVR ignores the field, and its
 /// metadata does not describe it.
 fn extend_conf_metadata(lua: &Lua, name: &str, value: mlua::Value) -> mlua::Result<mlua::Value> {
     if name != CONF_METADATA {
@@ -392,19 +392,27 @@ fn extend_conf_metadata(lua: &Lua, name: &str, value: mlua::Value) -> mlua::Resu
     let t: Table = arguments.get("t")?;
     let fields: Table = t.get("table")?;
 
-    let toggle = lua.create_table()?;
-    toggle.set("name", "toggle")?;
-    toggle.set("type", "KeyCode | false | nil")?;
-    toggle.set(
+    let chord = lua.create_table()?;
+    chord.set("name", "chord")?;
+    chord.set("type", "{ KeyCode }?")?;
+    chord.set(
         "description",
-        "The key whose lone tap starts and ends host input capture, and releases it in an \
-         emergency. Right Ctrl when unset; false for none, which keeps its input reserved.",
+        "The keys that, held together, end host input capture, as LÖVR key names. A modifier \
+         names either side. Super+Shift+Escape when unset.",
+    )?;
+    let listen = lua.create_table()?;
+    listen.set("name", "listen")?;
+    listen.set("type", "boolean?")?;
+    listen.set(
+        "description",
+        "Whether lunette reads the keyboard while capture is off, so that the chord also starts \
+         capture. False when unset.",
     )?;
     let capture = lua.create_table()?;
     capture.set("name", "capture")?;
     capture.set("type", "table?")?;
     capture.set("description", "Host input capture.")?;
-    capture.set("table", lua.create_sequence_from([toggle])?)?;
+    capture.set("table", lua.create_sequence_from([chord, listen])?)?;
     let lunette = lua.create_table()?;
     lunette.set("name", "lunette")?;
     lunette.set("type", "table?")?;

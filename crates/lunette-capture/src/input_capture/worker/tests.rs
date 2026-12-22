@@ -9,17 +9,23 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    CaptureState, EndReason, Grab, KeyAction, KeyCode, STALL_TIMEOUT, SourceKind, TimedEvent,
-    fake::{FakeClock, FakeInhibitor, FakeSource},
-    state::Activation,
+    CaptureSource, Chord, Grab, KeyAction, KeyCode, Locks, Refusal, STALL_TIMEOUT, SourceKind,
+    SourceReport, Waiting,
+    fake::{FakeClock, FakeInhibitor, FakeSource, FakeSourceLog},
+    state::{Activation, HostCondition},
 };
 
+/// How long a test waits for another thread before it fails.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A worker driven by hand, without its thread. The opening threads are real,
+/// so a test takes their answers from the inbox.
 struct Harness {
     worker: Worker,
+    receiver: Receiver<Message>,
     clock: FakeClock,
-    source: FakeSource,
+    log: Arc<Mutex<FakeSourceLog>>,
     inhibitor: FakeInhibitor,
-    deliveries: Arc<DeliveryQueue>,
 }
 
 impl Harness {
@@ -31,29 +37,67 @@ impl Harness {
     /// A worker whose idle inhibitor is `inhibiting`, and `inhibitor` the
     /// fake that records what it was asked, where the two differ.
     fn with_inhibitor(inhibitor: FakeInhibitor, inhibiting: Box<dyn IdleInhibitor>) -> Self {
-        let (_reporter, inbox) = channel();
         let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
         let clock = FakeClock::new();
-        let (worker, _receiver, deliveries) = Worker::new(WorkerConfig {
-            inbox,
-            source: Some(Box::new(source.clone())),
-            availability: Availability::default(),
+        let (mut worker, receiver) = Worker::new(WorkerConfig {
+            opener: source.opener(),
             inhibitor: inhibiting,
             clock: Box::new(clock.clone()),
-            toggle: Some(Toggle::new(KeyCode::RIGHT_CTRL)),
         })
         .expect("the worker");
+        worker.handle(Message::Frame(Presence::Visible));
         Self {
             worker,
+            receiver,
             clock,
-            source,
+            log: source.log(),
             inhibitor,
-            deliveries,
+        }
+    }
+
+    /// Requests a start, and hands the worker what the opening thread
+    /// answers.
+    fn start(&mut self) {
+        self.worker.handle(Message::Start);
+        let opened = self
+            .receiver
+            .recv_timeout(PATIENCE)
+            .expect("the opening thread answers");
+        self.worker.handle(opened);
+    }
+
+    fn captured(&mut self, event: CapturedEvent) {
+        let opening = self.worker.opening;
+        self.worker.handle(Message::Report {
+            opening,
+            report: Report::Source(SourceReport::Captured(event)),
+        });
+    }
+
+    fn observed(&mut self, event: CapturedEvent) {
+        let opening = self.worker.opening;
+        self.worker.handle(Message::Report {
+            opening,
+            report: Report::Source(SourceReport::Observed(event)),
+        });
+    }
+
+    fn grabbed(&self) -> bool {
+        self.log.lock().grabbed
+    }
+
+    /// Waits until the closing thread has closed the source.
+    fn closed(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.log.lock().open {
+            assert!(Instant::now() < deadline, "the source never closed");
+            thread::yield_now();
         }
     }
 
     fn changes(&self) -> Vec<CaptureChange> {
-        self.deliveries
+        self.worker
+            .deliveries
             .drain()
             .into_iter()
             .filter_map(|delivery| match delivery {
@@ -64,143 +108,183 @@ impl Harness {
     }
 }
 
-#[test]
-fn a_start_grabs_inhibits_idle_and_reports_the_change() {
-    let mut harness = Harness::new();
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
+fn press(key: KeyCode) -> CapturedEvent {
+    CapturedEvent::Key {
+        key,
+        action: KeyAction::Press,
+    }
+}
 
-    assert!(harness.source.log().lock().grabbed);
+fn started() -> CaptureChange {
+    CaptureChange::Started {
+        source: SourceKind::Evdev,
+        locks: Locks::default(),
+    }
+}
+
+fn ended(reason: EndReason) -> CaptureChange {
+    CaptureChange::Ended {
+        reason,
+        detail: None,
+    }
+}
+
+#[test]
+fn a_start_opens_grabs_and_inhibits_and_the_end_closes_the_source() {
+    let mut harness = Harness::new();
+    assert_eq!(harness.log.lock().opens, 0, "a frame opens nothing");
+    harness.start();
+
+    assert!(harness.grabbed());
     harness.inhibitor.wait_until(true);
     assert_eq!(
         harness.changes(),
         [
-            CaptureChange::Pending {
-                source: SourceKind::Evdev
-            },
-            CaptureChange::Started {
-                source: SourceKind::Evdev
-            },
+            CaptureChange::Pending(Waiting::Opening),
+            CaptureChange::Pending(Waiting::Held),
+            started(),
         ]
     );
-}
 
-#[test]
-fn a_stalled_frame_releases_under_paused_time() {
-    let mut harness = Harness::new();
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
-    harness.changes();
-
-    harness.clock.advance(STALL_TIMEOUT);
-    harness.worker.step(Input::Tick);
-
-    assert!(!harness.source.log().lock().grabbed);
+    harness.worker.handle(Message::Stop);
+    assert!(!harness.grabbed());
+    harness.closed();
     harness.inhibitor.wait_until(false);
+    assert_eq!(harness.changes(), [ended(EndReason::Request)]);
+}
+
+#[test]
+fn a_locked_host_refuses_a_start_without_a_grab() {
+    let mut harness = Harness::new();
+    harness.log.lock().host = HostCondition {
+        locked: true,
+        inactive: false,
+    };
+    harness.start();
+
+    assert_eq!(harness.log.lock().grabs, 0);
+    harness.closed();
     assert_eq!(
-        harness.changes(),
-        [CaptureChange::Ended {
-            source: SourceKind::Evdev,
-            reason: EndReason::Stall,
-            detail: None,
-        }]
+        harness.changes().last(),
+        Some(&CaptureChange::Refused(Refusal::Locked.into()))
     );
 }
 
 #[test]
-fn a_stream_of_input_does_not_hide_a_stall() {
+fn input_reported_before_the_source_is_handed_over_is_handled_after_it() {
     let mut harness = Harness::new();
+    harness.worker.handle(Message::Configure(CaptureSettings {
+        listen: true,
+        ..CaptureSettings::default()
+    }));
     harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
+    for key in Chord::default().keys() {
+        harness.observed(press(key));
+    }
+    assert_eq!(harness.changes(), []);
+
+    let opened = harness.receiver.recv_timeout(PATIENCE).expect("an answer");
+    harness.worker.handle(opened);
+    assert_eq!(harness.changes(), [CaptureChange::Pending(Waiting::Held)]);
+}
+
+#[test]
+fn a_source_that_has_closed_is_no_longer_heard() {
+    let mut harness = Harness::new();
+    harness.start();
+    let closed = harness.worker.opening;
+    harness.worker.handle(Message::Stop);
+    harness.start();
+    harness.changes();
+
+    harness.worker.handle(Message::Report {
+        opening: closed,
+        report: Report::Source(SourceReport::Ended {
+            reason: EndReason::Failed,
+            detail: None,
+        }),
+    });
+    assert_eq!(harness.changes(), []);
+    assert!(harness.grabbed());
+}
+
+#[test]
+fn an_opener_that_panics_refuses_the_start() {
+    let mut harness = Harness::new();
+    harness.worker.opener = Arc::new(|_, _| panic!("the opener fails"));
+    harness.start();
+    assert_eq!(
+        harness.changes().last(),
+        Some(&CaptureChange::Refused(Refused::unavailable(Vec::new())))
+    );
+}
+
+#[test]
+fn a_stream_of_input_does_not_hide_a_stalled_frame() {
+    let mut harness = Harness::new();
+    harness.start();
     harness.changes();
 
     harness.clock.advance(STALL_TIMEOUT);
-    harness
-        .worker
-        .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
-            CapturedEvent::Motion { dx: 1.0, dy: 1.0 },
-            Instant::now(),
-        ))));
+    harness.captured(CapturedEvent::Motion { dx: 1.0, dy: 1.0 });
 
-    assert_eq!(
-        harness.changes().last().map(CaptureChange::state),
-        Some(CaptureState::Inactive)
-    );
+    assert!(!harness.grabbed());
+    harness.inhibitor.wait_until(false);
+    assert_eq!(harness.changes(), [ended(EndReason::Stall)]);
 }
 
 #[test]
 fn a_full_delivery_queue_releases_capture() {
     let mut harness = Harness::new();
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
+    harness.start();
     harness.changes();
 
     // Alternating presses of two keys never coalesce, so they fill the queue.
     for index in 0..=DELIVERY_CAPACITY {
-        let key = KeyCode::new(if index % 2 == 0 { 30 } else { 31 });
         let action = if index % 4 < 2 {
             KeyAction::Press
         } else {
             KeyAction::Release
         };
         harness.worker.handle(Message::Frame(Presence::Visible));
-        harness
-            .worker
-            .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
-                CapturedEvent::Key { key, action },
-                Instant::now(),
-            ))));
+        harness.captured(CapturedEvent::Key {
+            key: KeyCode::new(if index % 2 == 0 { 30 } else { 31 }),
+            action,
+        });
     }
 
-    assert!(!harness.source.log().lock().grabbed);
-    assert_eq!(
-        harness.changes().last(),
-        Some(&CaptureChange::Ended {
-            source: SourceKind::Evdev,
-            reason: EndReason::Stall,
-            detail: None,
-        })
-    );
+    assert!(!harness.grabbed());
+    assert_eq!(harness.changes().last(), Some(&ended(EndReason::Stall)));
 }
 
 #[test]
 fn a_grab_answered_held_retries_after_the_next_release() {
     let mut harness = Harness::new();
     harness
-        .source
-        .log()
+        .log
         .lock()
         .answers
         .push_back(Ok(Grab::Held(Vec::new())));
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
-    assert!(!harness.source.log().lock().grabbed);
+    harness.start();
+    assert!(!harness.grabbed());
 
-    harness
-        .worker
-        .handle(Message::Source(SourceReport::Observed(TimedEvent::new(
-            CapturedEvent::Key {
-                key: KeyCode::new(30),
-                action: KeyAction::Release,
-            },
-            Instant::now(),
-        ))));
+    harness.observed(CapturedEvent::Key {
+        key: KeyCode::new(30),
+        action: KeyAction::Release,
+    });
 
-    let log = harness.source.log();
-    let log = log.lock();
-    assert_eq!(log.grabs, 2);
-    assert!(log.grabbed);
+    assert_eq!(harness.log.lock().grabs, 2);
+    assert!(harness.grabbed());
 }
 
 #[test]
 fn shutdown_releases_the_devices() {
     let mut harness = Harness::new();
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
+    harness.start();
 
     harness.worker.handle(Message::Shutdown);
 
-    assert!(!harness.source.log().lock().grabbed);
+    assert!(!harness.grabbed());
     harness.inhibitor.wait_until(false);
 }
 
@@ -220,42 +304,20 @@ impl IdleInhibitor for Unanswered {
 }
 
 #[test]
-fn an_inhibitor_that_does_not_answer_holds_up_neither_a_start_nor_the_toggle() {
+fn an_inhibitor_that_does_not_answer_holds_up_neither_a_start_nor_the_chord() {
     let (answer, waiting) = mpsc::channel();
     let mut harness = Harness::with_inhibitor(
         FakeInhibitor::default(),
         Box::new(Unanswered { answer: waiting }),
     );
-    harness.worker.handle(Message::Frame(Presence::Visible));
-    harness.worker.handle(Message::Start);
-    assert_eq!(
-        harness.changes().last(),
-        Some(&CaptureChange::Started {
-            source: SourceKind::Evdev
-        })
-    );
+    harness.start();
+    assert_eq!(harness.changes().last(), Some(&started()));
 
-    let now = harness.clock.now();
-    for action in [KeyAction::Press, KeyAction::Release] {
-        harness
-            .worker
-            .handle(Message::Source(SourceReport::Captured(TimedEvent::new(
-                CapturedEvent::Key {
-                    key: KeyCode::RIGHT_CTRL,
-                    action,
-                },
-                now,
-            ))));
+    for key in Chord::default().keys() {
+        harness.captured(press(key));
     }
-    assert!(!harness.source.log().lock().grabbed);
-    assert_eq!(
-        harness.changes(),
-        [CaptureChange::Ended {
-            source: SourceKind::Evdev,
-            reason: EndReason::Toggle,
-            detail: None,
-        }]
-    );
+    assert!(!harness.grabbed());
+    assert_eq!(harness.changes(), [ended(EndReason::Chord)]);
     drop(answer);
 }
 
@@ -301,17 +363,30 @@ fn a_full_queue_still_accepts_releases_and_changes() {
         key: KeyCode::new(30),
         action: KeyAction::Release,
     })));
-    assert!(queue.push(Delivery::Changed(CaptureChange::Refused {
-        reason: crate::input_capture::Refusal::Hidden,
-    })));
+    assert!(queue.push(Delivery::Changed(CaptureChange::Refused(
+        Refusal::Hidden.into()
+    ))));
     assert_eq!(queue.drain().len(), 3);
+}
+
+/// Runs the worker thread over `opener`.
+fn spawn(opener: Opener) -> CaptureHandle {
+    let handle = CaptureHandle::spawn(WorkerConfig {
+        opener,
+        inhibitor: Box::new(FakeInhibitor::default()),
+        clock: Box::new(SystemClock),
+    })
+    .expect("the worker thread");
+    handle.frame(Presence::Simulator);
+    handle
 }
 
 /// Polls the handle until `done` accepts what it delivered, or fails after a bound.
 fn wait_for(handle: &CaptureHandle, mut done: impl FnMut(&[Delivery]) -> bool) -> Vec<Delivery> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let mut seen = Vec::new();
     loop {
+        handle.frame(Presence::Simulator);
         seen.extend(handle.drain());
         if done(&seen) {
             return seen;
@@ -324,47 +399,53 @@ fn wait_for(handle: &CaptureHandle, mut done: impl FnMut(&[Delivery]) -> bool) -
     }
 }
 
-#[test]
-fn the_worker_thread_captures_through_a_reporter_and_releases_when_dropped() {
-    let (reporter, inbox) = channel();
-    let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
-    let log = source.log();
-    let handle = CaptureHandle::spawn(WorkerConfig {
-        inbox,
-        source: Some(Box::new(source)),
-        availability: Availability::default(),
-        inhibitor: Box::new(FakeInhibitor::default()),
-        clock: Box::new(SystemClock),
-        toggle: Some(Toggle::new(KeyCode::RIGHT_CTRL)),
-    })
-    .expect("the worker thread");
-
-    handle.frame(Presence::Simulator);
-    handle.request_start();
-    wait_for(&handle, |seen| {
+fn wait_until_started(handle: &CaptureHandle) {
+    wait_for(handle, |seen| {
         seen.iter()
             .any(|delivery| matches!(delivery, Delivery::Changed(CaptureChange::Started { .. })))
     });
+}
 
+#[test]
+fn the_worker_thread_captures_through_a_reporter_and_releases_when_dropped() {
+    let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
+    let log = source.log();
+    let handle = spawn(source.opener());
+    handle.request_start();
+    wait_until_started(&handle);
+
+    let reporter = log.lock().reporter.clone().expect("an open source");
     let motion = CapturedEvent::Motion { dx: 2.0, dy: 0.0 };
-    assert!(reporter.source(SourceReport::Captured(TimedEvent::new(
-        motion,
-        Instant::now()
-    ))));
-    handle.frame(Presence::Simulator);
+    assert!(reporter.source(SourceReport::Captured(motion)));
     let seen = wait_for(&handle, |seen| !seen.is_empty());
     assert_eq!(seen, [Delivery::Input(motion)]);
 
     drop(handle);
     assert!(!log.lock().grabbed);
-    assert!(!reporter.source(SourceReport::Captured(TimedEvent::new(
-        motion,
-        Instant::now()
-    ))));
+    assert!(!log.lock().open);
+    assert!(!reporter.source(SourceReport::Captured(motion)));
+}
+
+/// Opens a source that `make` builds from its reporter.
+fn opening<S: CaptureSource + 'static>(
+    make: impl Fn(Reporter) -> S + Send + Sync + 'static,
+) -> Opener {
+    Arc::new(move |reporter, _purpose| {
+        Ok(Opened {
+            source: Box::new(make(reporter)),
+            host: HostCondition::default(),
+            guards: Vec::new(),
+        })
+    })
 }
 
 /// A source whose release panics, which kills the worker thread.
 struct DyingSource;
+
+const A_PRESS: CapturedEvent = CapturedEvent::Key {
+    key: KeyCode::new(30),
+    action: KeyAction::Press,
+};
 
 impl CaptureSource for DyingSource {
     fn kind(&self) -> SourceKind {
@@ -376,7 +457,7 @@ impl CaptureSource for DyingSource {
     }
 
     fn grab(&mut self) -> Result<Grab, crate::input_capture::SourceError> {
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     }
 
     fn release(&mut self) {
@@ -386,29 +467,18 @@ impl CaptureSource for DyingSource {
 
 #[test]
 fn a_worker_that_dies_still_ends_capture_with_the_releases() {
-    let (reporter, inbox) = channel();
-    let handle = CaptureHandle::spawn(WorkerConfig {
-        inbox,
-        source: Some(Box::new(DyingSource)),
-        availability: Availability::default(),
-        inhibitor: Box::new(FakeInhibitor::default()),
-        clock: Box::new(SystemClock),
-        toggle: None,
-    })
-    .expect("the worker thread");
-    handle.frame(Presence::Simulator);
+    let (hand_over, reporter) = mpsc::channel();
+    let handle = spawn(opening(move |reporter| {
+        let _ = hand_over.send(reporter);
+        DyingSource
+    }));
     handle.request_start();
-    wait_for(&handle, |seen| {
-        seen.iter()
-            .any(|delivery| matches!(delivery, Delivery::Changed(CaptureChange::Started { .. })))
-    });
-    let a = CapturedEvent::Key {
-        key: KeyCode::new(30),
-        action: KeyAction::Press,
-    };
-    assert!(reporter.source(SourceReport::Captured(TimedEvent::new(a, Instant::now()))));
-    handle.frame(Presence::Simulator);
-    wait_for(&handle, |seen| seen.contains(&Delivery::Input(a)));
+    wait_until_started(&handle);
+    // A source reports from a thread of its own, as this one does: the worker
+    // cannot make room in its own inbox while it waits for some.
+    let reporter = reporter.recv_timeout(PATIENCE).expect("an open source");
+    assert!(reporter.source(SourceReport::Captured(A_PRESS)));
+    wait_for(&handle, |seen| seen.contains(&Delivery::Input(A_PRESS)));
 
     // The release kills the worker before it delivers anything.
     handle.request_stop();
@@ -421,7 +491,6 @@ fn a_worker_that_dies_still_ends_capture_with_the_releases() {
                 action: KeyAction::Release,
             }),
             Delivery::Changed(CaptureChange::Ended {
-                source: SourceKind::Evdev,
                 reason: EndReason::Failed,
                 detail: Some("the capture worker stopped".to_owned()),
             }),
@@ -431,10 +500,27 @@ fn a_worker_that_dies_still_ends_capture_with_the_releases() {
     assert_eq!(handle.drain(), [], "the end is delivered once");
 }
 
-/// A source whose drop joins a thread that reports until the inbox closes, as a
-/// platform source joins its reading thread.
+/// A source whose drop joins a thread that reports until the inbox closes or
+/// the source stops it, as a platform source joins its reading thread.
 struct FloodingSource {
+    stop: Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FloodingSource {
+    fn new(reporter: Reporter) -> Self {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flood = Arc::clone(&stop);
+        Self {
+            stop,
+            thread: Some(std::thread::spawn(move || {
+                let motion = CapturedEvent::Motion { dx: 1.0, dy: 0.0 };
+                while !flood.load(std::sync::atomic::Ordering::Acquire)
+                    && reporter.source(SourceReport::Captured(motion))
+                {}
+            })),
+        }
+    }
 }
 
 impl CaptureSource for FloodingSource {
@@ -447,7 +533,7 @@ impl CaptureSource for FloodingSource {
     }
 
     fn grab(&mut self) -> Result<Grab, crate::input_capture::SourceError> {
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     }
 
     fn release(&mut self) {}
@@ -455,6 +541,7 @@ impl CaptureSource for FloodingSource {
 
 impl Drop for FloodingSource {
     fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(thread) = self.thread.take() {
             thread.join().expect("the reporting thread");
         }
@@ -462,29 +549,20 @@ impl Drop for FloodingSource {
 }
 
 #[test]
-fn a_reading_thread_blocked_on_a_full_inbox_exits_when_the_worker_stops() {
-    let (reporter, inbox) = channel();
-    let motion = CapturedEvent::Motion { dx: 1.0, dy: 0.0 };
-    // Once the worker stops reading, the inbox fills and the send blocks until
-    // the inbox closes.
-    let flood = std::thread::spawn(move || {
-        while reporter.source(SourceReport::Observed(TimedEvent::new(
-            motion,
-            Instant::now(),
-        ))) {}
-    });
-    let handle = CaptureHandle::spawn(WorkerConfig {
-        inbox,
-        source: Some(Box::new(FloodingSource {
-            thread: Some(flood),
-        })),
-        availability: Availability::default(),
-        inhibitor: Box::new(FakeInhibitor::default()),
-        clock: Box::new(SystemClock),
-        toggle: None,
-    })
-    .expect("the worker thread");
+fn a_reading_thread_blocked_on_a_full_inbox_holds_up_neither_a_close_nor_a_stop() {
+    let handle = spawn(opening(FloodingSource::new));
+    // The thread blocks on the full inbox again and again while its source
+    // closes and the next one opens.
+    for _ in 0..3 {
+        handle.request_start();
+        wait_until_started(&handle);
+        handle.request_stop();
+        wait_for(&handle, |seen| {
+            seen.contains(&Delivery::Changed(ended(EndReason::Request)))
+        });
+    }
 
     // Returns once the worker has dropped the source, which joined the thread.
+    handle.request_start();
     drop(handle);
 }

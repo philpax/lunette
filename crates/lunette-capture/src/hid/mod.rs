@@ -32,8 +32,8 @@ pub use crate::hid::{
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
     pointer::{
-        DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, RelativeMotion, RelativeSupport,
-        WheelDelta,
+        ButtonChange, DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, RelativeMotion,
+        RelativeSupport, WheelDelta,
     },
 };
 

@@ -171,7 +171,7 @@ fn adjacent_adopted_process_ids_remain_distinct_in_native_lua_and_capture_snapsh
         Rc::new(NoMonitors),
         Rc::new(NoHostSinks),
         Rc::clone(&registry) as Rc<_>,
-        Rc::new(NoCapture::new(Vec::new())),
+        Rc::new(NoCapture),
     );
     let mut first = window(1, "First playback", "example.first", Default::default());
     first.process = Some(ids[0]);

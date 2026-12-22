@@ -473,7 +473,7 @@ fn audio_session() -> (
         Rc::new(NoMonitors),
         Rc::new(NoHostSinks),
         Rc::clone(&registry) as Rc<_>,
-        Rc::new(NoCapture::new(Vec::new())),
+        Rc::new(NoCapture),
     );
     let session = AudioTestSession(session);
     session.begin(snapshot(Vec::new(), Vec::new()));

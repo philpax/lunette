@@ -5,7 +5,7 @@
 //! This provider needs no device permission or kernel module. Its absolute pointer
 //! requests include the desktop extent, so a monitor-layout change does not
 //! require recreating the device. The virtual pointer also takes relative
-//! motion, which mirror passthrough sends.
+//! motion, which relative mouse mode sends.
 //!
 //! Both protocols are wlroots extensions. KWin and mutter do not implement them,
 //! so uinput remains the portable provider.
@@ -188,6 +188,24 @@ impl WlVirtualProvider {
             })
     }
 
+    /// Moves the cursor to `position`, if there is one and the desktop's
+    /// extent is known.
+    fn place(&mut self, position: Option<DesktopPoint>) {
+        let (Some(position), Some(extent)) = (position, self.desktop_extent) else {
+            return;
+        };
+        let position = position.clamped(self.desktop_origin, extent);
+        let time = self.now();
+        self.pointer.motion_absolute(
+            time,
+            offset(position.x, self.desktop_origin.x),
+            offset(position.y, self.desktop_origin.y),
+            extent.width().round() as u32,
+            extent.height().round() as u32,
+        );
+        self.pointer.frame();
+    }
+
     fn send_modifier_state(&mut self) {
         self.keyboard
             .modifiers(self.modifiers.depressed(), 0, self.modifiers.locked(), 0);
@@ -269,27 +287,13 @@ impl HidProvider for WlVirtualProvider {
             self.pointer.frame();
         }
 
-        if let Some(position) = batch.position
-            && let Some(extent) = self.desktop_extent
-        {
-            let position = position.clamped(self.desktop_origin, extent);
-            let time = self.now();
-            self.pointer.motion_absolute(
-                time,
-                offset(position.x, self.desktop_origin.x),
-                offset(position.y, self.desktop_origin.y),
-                extent.width().round() as u32,
-                extent.height().round() as u32,
-            );
-            self.pointer.frame();
-        }
-
-        if let Some((button, down)) = batch.button {
+        for change in batch.buttons {
+            self.place(change.position);
             let time = self.now();
             self.pointer.button(
                 time,
-                u32::from(button.evdev_code()),
-                if down {
+                u32::from(change.button.evdev_code()),
+                if change.down {
                     ButtonState::Pressed
                 } else {
                     ButtonState::Released
@@ -297,6 +301,7 @@ impl HidProvider for WlVirtualProvider {
             );
             self.pointer.frame();
         }
+        self.place(batch.position);
 
         if let Some(delta) = batch.wheel {
             self.pointer.axis_source(AxisSource::Wheel);

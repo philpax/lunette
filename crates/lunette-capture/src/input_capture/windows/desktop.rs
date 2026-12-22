@@ -14,24 +14,34 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
 };
 
-use ::windows::Win32::{
-    Foundation::HANDLE,
-    Security::{
-        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
-        TOKEN_QUERY, TokenIntegrityLevel,
-    },
-    System::{
-        StationsAndDesktops::{
-            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetThreadDesktop,
-            GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
+use ::windows::{
+    Win32::{
+        Foundation::HANDLE,
+        Security::{
+            GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+            TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
         },
-        Threading::{
-            GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
-            PROCESS_QUERY_LIMITED_INFORMATION,
+        System::{
+            RemoteDesktop::{
+                WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSActive, WTSFreeMemory, WTSINFOEXW,
+                WTSQuerySessionInformationW, WTSSessionInfoEx,
+            },
+            StationsAndDesktops::{
+                CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetThreadDesktop,
+                GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
+            },
+            Threading::{
+                GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
     },
-    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    core::PWSTR,
 };
+use tracing::warn;
+
+use crate::input_capture::state::HostCondition;
 
 /// This process's integrity level, as the relative identifier of its
 /// mandatory label.
@@ -102,6 +112,44 @@ fn token_integrity(process: HANDLE) -> Option<u32> {
         let last = u32::from(count.checked_sub(1)?);
         Some(*GetSidSubAuthority(sid, last))
     }
+}
+
+/// Whether this process's session is locked, and whether it is disconnected
+/// from both the console and a remote client. A session that does not answer
+/// counts as neither, because the change notifications still report a lock.
+pub(crate) fn host_condition() -> HostCondition {
+    let mut buffer = PWSTR::null();
+    let mut bytes = 0;
+    // SAFETY: Windows allocates the answer and writes its address and size;
+    // it is freed below.
+    let answer = unsafe {
+        WTSQuerySessionInformationW(
+            None,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &raw mut buffer,
+            &raw mut bytes,
+        )
+    };
+    if let Err(error) = answer {
+        warn!("input capture: Windows did not tell whether the session is locked: {error}");
+        return HostCondition::default();
+    }
+    let whole = usize::try_from(bytes).is_ok_and(|bytes| bytes >= size_of::<WTSINFOEXW>());
+    let condition = if whole {
+        // SAFETY: Windows wrote a WTSINFOEXW, whose only level is 1, and its
+        // allocation is aligned for any type.
+        let session = unsafe { (*buffer.0.cast::<WTSINFOEXW>()).Data.WTSInfoExLevel1 };
+        HostCondition {
+            locked: u32::try_from(session.SessionFlags) == Ok(WTS_SESSIONSTATE_LOCK),
+            inactive: session.SessionState != WTSActive,
+        }
+    } else {
+        HostCondition::default()
+    };
+    // SAFETY: WTSQuerySessionInformationW allocated the buffer.
+    unsafe { WTSFreeMemory(buffer.0.cast::<c_void>()) };
+    condition
 }
 
 /// The name of the desktop the calling thread runs on.

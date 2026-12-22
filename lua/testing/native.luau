@@ -385,18 +385,16 @@ local function nativeBindings(): { lunette.NativeBinding }
     {
       entry = 'native/capture',
       id = 'native/capture.toggle',
-      description = 'Starts or ends host input capture, and releases capture in an emergency.',
+      description = 'Ends host input capture, whatever else is held.',
       context = 'always',
-      enabled = true,
-      keyboard = { key = 'rctrl', gesture = 'tap' },
+      keys = { 'escape', 'lshift', 'lgui' },
     },
     {
       entry = 'native/safe-mode',
       id = 'native/safe-mode.reload',
       description = 'Loads the configuration again.',
       context = 'safe-mode',
-      enabled = true,
-      keyboard = { key = 'f5', gesture = 'press' },
+      keys = { 'f5' },
       controllers = { button = 'trigger', hold = 2 },
     },
   }
@@ -459,7 +457,7 @@ function native.new(): Fake
     modes = {},
     pauses = {},
     capture = {
-      status = { state = 'inactive', source = 'evdev', activation = 'request', available = true, unavailable = {} },
+      status = { state = 'inactive', unavailable = {} },
       requests = {},
       bindings = nativeBindings(),
       relative = { available = true },
@@ -668,10 +666,10 @@ function native.new(): Fake
 
   -- Reports a capture transition: the status follows it, and every listener receives it.
   function fake.changeCapture(event: lunette.InputCaptureChangedEvent)
-    events.capture.status.state = event.state
-    if event.source then
-      events.capture.status.source = event.source
-    end
+    local status = events.capture.status
+    status.state = event.state
+    status.source = event.source
+    status.waiting = if event.change == 'pending' then event.reason :: any else nil
     fake.emit('onInputCaptureChanged', table.freeze(table.clone(event)))
   end
 

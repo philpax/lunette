@@ -11,11 +11,44 @@ use std::{
 };
 
 use crate::input_capture::{
-    event::{Held, TimedEvent},
+    event::{CapturedEvent, Held},
     heartbeat::Heartbeat,
-    state::{Activation, EndReason, HostReport, SourceKind},
+    state::{Activation, EndReason, HostCondition, HostReport, Locks, Refused, SourceKind},
     worker::Message,
 };
+
+/// Opens the platform's source, on a thread of its own because the portal can
+/// wait for a permission answer. The worker calls it only for a start request
+/// or for `listen`, and drops what it answers once nothing wants it open.
+pub type Opener = Arc<dyn Fn(Reporter, Purpose) -> Result<Opened, Refused> + Send + Sync>;
+
+/// Why the worker opens a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// A start waits for the source, so a host that would refuse the start
+    /// refuses before any device opens.
+    Start,
+    /// The configuration keeps the source open while capture is off.
+    Listen,
+}
+
+/// An open source, and what lives as long as it.
+pub struct Opened {
+    pub source: Box<dyn CaptureSource>,
+    /// The host session as the source opened, which later reports change.
+    pub host: HostCondition,
+    /// Dropped after the source, such as the host-session watcher.
+    pub guards: Vec<Box<dyn Send>>,
+}
+
+impl fmt::Debug for Opened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Opened")
+            .field("source", &self.source.kind())
+            .field("host", &self.host)
+            .finish_non_exhaustive()
+    }
+}
 
 /// A mechanism that withholds the physical mouse and keyboard from the host.
 ///
@@ -48,7 +81,8 @@ pub trait CaptureSource: Send {
 /// The outcome of [`CaptureSource::grab`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Grab {
-    Grabbed,
+    /// The source withholds the devices, whose lock keys show `Locks`.
+    Grabbed(Locks),
     /// A key or button is held, so the source withholds nothing. Lists what
     /// the source found held that it can name.
     Held(Vec<Held>),
@@ -151,11 +185,11 @@ impl error::Error for SourceError {
 /// What a source tells the worker.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceReport {
-    /// Input the host also receives, which the worker watches for the toggle
+    /// Input the host also receives, which the worker watches for the chord
     /// and for held keys.
-    Observed(TimedEvent),
+    Observed(CapturedEvent),
     /// Input withheld from the host.
-    Captured(TimedEvent),
+    Captured(CapturedEvent),
     /// The portal activated capture because the host pointer crossed the
     /// barrier.
     Activated,
@@ -166,8 +200,18 @@ pub enum SourceReport {
     },
 }
 
+/// What a source or the host-session watcher tells the worker.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Report {
+    Source(SourceReport),
+    Host(HostReport),
+}
+
 /// Where a source and the host-session watcher send their reports, and how
 /// they tell that the worker stopped responding.
+///
+/// Each opening has its own reporter, so the worker tells what a source that
+/// is closing still sends from what the next one does.
 ///
 /// Cloneable, so each reading thread holds its own. The channel is bounded: a
 /// reading thread blocks while the worker catches up, and the kernel or the
@@ -176,17 +220,41 @@ pub enum SourceReport {
 pub struct Reporter {
     inbox: SyncSender<Message>,
     heartbeat: Heartbeat,
+    opening: u64,
 }
 
 impl Reporter {
-    pub(crate) const fn new(inbox: SyncSender<Message>, heartbeat: Heartbeat) -> Self {
-        Self { inbox, heartbeat }
+    pub(crate) const fn new(
+        inbox: SyncSender<Message>,
+        heartbeat: Heartbeat,
+        opening: u64,
+    ) -> Self {
+        Self {
+            inbox,
+            heartbeat,
+            opening,
+        }
+    }
+
+    const fn message(&self, report: Report) -> Message {
+        Message::Report {
+            opening: self.opening,
+            report,
+        }
+    }
+
+    /// Answers the worker's request to open the source.
+    pub(crate) fn opened(&self, result: Result<Opened, Refused>) {
+        // A worker that has stopped drops the source with the message.
+        let _ = self.inbox.send(Message::Opened(result));
     }
 
     /// Sends a source report. Answers false once the worker has stopped, which
     /// tells a reading thread to stop as well.
     pub fn source(&self, report: SourceReport) -> bool {
-        self.inbox.send(Message::Source(report)).is_ok()
+        self.inbox
+            .send(self.message(Report::Source(report)))
+            .is_ok()
     }
 
     /// Sends a source report if the inbox has room, and otherwise hands it
@@ -197,9 +265,12 @@ impl Reporter {
         expect(dead_code, reason = "only the evdev source sends without waiting")
     )]
     pub(crate) fn try_source(&self, report: SourceReport) -> Result<(), Unsent> {
-        match self.inbox.try_send(Message::Source(report)) {
+        match self.inbox.try_send(self.message(Report::Source(report))) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(Message::Source(report))) => Err(Unsent::Full(report)),
+            Err(TrySendError::Full(Message::Report {
+                report: Report::Source(report),
+                ..
+            })) => Err(Unsent::Full(report)),
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => Err(Unsent::Stopped),
         }
     }
@@ -227,7 +298,7 @@ impl Reporter {
 
     /// Sends a host-session report. Answers false once the worker has stopped.
     pub fn host(&self, report: HostReport) -> bool {
-        self.inbox.send(Message::Host(report)).is_ok()
+        self.inbox.send(self.message(Report::Host(report))).is_ok()
     }
 }
 

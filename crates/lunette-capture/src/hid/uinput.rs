@@ -63,7 +63,7 @@ const SYSNAME_BYTES: usize = 64;
 pub struct UinputProvider {
     keyboard: UinputDevice,
     mouse: UinputDevice,
-    /// The relative pointer for mirror passthrough, separate from the absolute
+    /// The relative pointer for relative mouse mode, separate from the absolute
     /// `mouse` because a device reporting absolute axes has its relative
     /// motion ignored by libinput. `Err` names why it could not be created;
     /// the absolute devices work without it.
@@ -138,7 +138,7 @@ impl UinputProvider {
             Ok(Vec::new())
         })
         .map_err(|error| {
-            warn!(%error, "the relative uinput pointer could not be created, so mirror passthrough is unavailable");
+            warn!(%error, "the relative uinput pointer could not be created, so relative mouse mode is unavailable");
             format!("the relative uinput pointer could not be created: {error}")
         });
 
@@ -155,6 +155,19 @@ impl UinputProvider {
             desktop_extent: None,
             warned_about_desktop: false,
         })
+    }
+
+    /// Moves the cursor to `position`, if there is one and the desktop's
+    /// extent is known.
+    fn place(&mut self, position: Option<DesktopPoint>) -> Result<(), ProviderError> {
+        match position.and_then(|position| self.normalise(position)) {
+            Some((x, y)) => self.mouse.emit(&[
+                event(EV_ABS, ABS_X, x),
+                event(EV_ABS, ABS_Y, y),
+                event(EV_SYN, SYN_REPORT, 0),
+            ]),
+            None => Ok(()),
+        }
     }
 
     /// Maps a desktop position into the device's fixed normalised range.
@@ -258,22 +271,14 @@ impl HidProvider for UinputProvider {
             }
         }
 
-        if let Some(position) = batch.position
-            && let Some((x, y)) = self.normalise(position)
-        {
+        for change in batch.buttons {
+            self.place(change.position)?;
             self.mouse.emit(&[
-                event(EV_ABS, ABS_X, x),
-                event(EV_ABS, ABS_Y, y),
+                event(EV_KEY, change.button.evdev_code(), i32::from(change.down)),
                 event(EV_SYN, SYN_REPORT, 0),
             ])?;
         }
-
-        if let Some((button, down)) = batch.button {
-            self.mouse.emit(&[
-                event(EV_KEY, button.evdev_code(), i32::from(down)),
-                event(EV_SYN, SYN_REPORT, 0),
-            ])?;
-        }
+        self.place(batch.position)?;
 
         if let Some(delta) = batch.wheel {
             let steps = |value: f64| (value * WHEEL_HI_RES_PER_DETENT).round() as i32;

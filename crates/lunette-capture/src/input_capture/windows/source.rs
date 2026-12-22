@@ -13,7 +13,9 @@ use std::{
 };
 
 use ::windows::{
-    Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW},
+    Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CAPITAL, VK_NUMLOCK,
+    },
     core::Error as WinError,
 };
 use parking_lot::Mutex;
@@ -25,8 +27,8 @@ use crate::input_capture::{
     hook_stream::{HookGrab, HookKey, HookStream, Item, Output, key_code},
     hook_watch::Device,
     source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind, SourceReport},
-    state::{Activation, EndReason, SourceKind, Unavailable},
-    windows::thread::HookThread,
+    state::{Activation, EndReason, HostCondition, Locks, SourceKind, Unavailable},
+    windows::{desktop, thread::HookThread},
 };
 
 /// How many items the hook thread's queue holds. The forwarding thread drains
@@ -62,6 +64,12 @@ impl WindowsSource {
             return Err(WindowsUnavailable::new(UnavailableKind::AlreadyOpen));
         }
         Self::start(reporter).inspect_err(|_| OPEN.store(false, Ordering::SeqCst))
+    }
+
+    /// Whether the host session is locked or disconnected now.
+    #[must_use]
+    pub fn host_condition() -> HostCondition {
+        desktop::host_condition()
     }
 
     fn start(reporter: Reporter) -> Result<Self, WindowsUnavailable> {
@@ -122,7 +130,7 @@ impl CaptureSource for WindowsSource {
             self.shared.release();
             return Ok(Grab::Held(held));
         }
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(locks()))
     }
 
     fn release(&mut self) {
@@ -408,6 +416,17 @@ fn deliver(output: Output, reporter: &Reporter, shared: &Shared, hook_thread: u3
             );
             true
         }
+    }
+}
+
+/// The lock keys that are on, which Windows keeps in the low bit of a key's
+/// state.
+fn locks() -> Locks {
+    // SAFETY: reads the state of a virtual-key code.
+    let on = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } & 1 != 0;
+    Locks {
+        caps: on(VK_CAPITAL.0),
+        num: on(VK_NUMLOCK.0),
     }
 }
 

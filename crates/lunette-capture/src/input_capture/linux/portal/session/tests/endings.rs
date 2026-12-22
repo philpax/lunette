@@ -42,6 +42,23 @@ fn a_closed_session_ends_capture_and_is_not_closed_again() {
 }
 
 #[test]
+fn a_session_that_closes_while_the_barrier_waits_still_reports_it() {
+    let mut session = open(&FakeBus::default());
+    let mut out = Reports::default();
+    assert_eq!(
+        session.signal(PortalSignal::Closed { session: handle() }, &mut out),
+        Flow::Stop
+    );
+    assert_eq!(
+        out.take(),
+        vec![ended(
+            EndReason::Failed,
+            Some("the desktop portal closed the input capture session")
+        )]
+    );
+}
+
+#[test]
 fn a_lost_eis_connection_ends_capture_and_closes_the_session() {
     let bus = FakeBus::default();
     let mut session = open(&bus);
@@ -51,7 +68,7 @@ fn a_lost_eis_connection_ends_capture_and_closes_the_session() {
         EiInput::Disconnected {
             detail: "the compositor closed the connection".to_owned(),
         },
-        &clock(),
+        clock(),
         &mut out,
     );
     assert_eq!(flow, Flow::Stop);

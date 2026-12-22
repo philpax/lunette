@@ -784,22 +784,22 @@ module! {
         Ok(())
     }
 
-    /// Host input capture's state, its source, and why each source that could not open is unavailable. The state is the one the last delivered `lunette.onInputCaptureChanged` event reported.
+    /// Host input capture's state, what a start waits for, the source while capture is active, and why each source could not capture when that refused the last start. Nothing opens before a start, so a host's sources are unknown until one. The state is the one the last delivered `lunette.onInputCaptureChanged` event reported.
     fn inputCapture(_lua, session) -> InputCaptureStatus { Ok(input_capture_status(session)) }
 
-    /// Asks host input capture to start. A start takes effect once no key or button is held, and the native layer refuses it while the XR session is not visible, while no source is available, and with the portal source, which only the host pointer crossing its barrier starts. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while a start waits or capture is active.
+    /// Asks host input capture to start, which opens its source. A start takes effect once no key or button is held, or with the portal source once the host pointer crosses the right edge of the rightmost screen. The native layer refuses it while the XR session is not visible, while the host is locked or its session inactive, and when no source works. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while a start waits or capture is active.
     fn startInputCapture(_lua, session) -> () {
         session.capture().request_start();
         Ok(())
     }
 
-    /// Asks host input capture to end. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while capture is inactive.
+    /// Asks host input capture to end, or a waiting start to give up. `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged` while capture is inactive.
     fn stopInputCapture(_lua, session) -> () {
         session.capture().request_stop();
         Ok(())
     }
 
-    /// The native bindings, the capture toggle that `conf.luau` sets and the safe mode bindings, for binding inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`. A plugin can neither rebind nor consume them, and their inputs stay reserved while disabled. The table is fresh on each call.
+    /// The native bindings, the capture chord that `conf.luau` sets and the safe mode bindings, for binding inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`. A plugin can neither rebind nor consume them. The table is fresh on each call.
     fn nativeBindings(_lua, session) -> Vec<NativeBinding> { Ok(native_bindings(session)) }
 
     /// Whether host injection takes the raw relative motion `sink:moveRelative` sends for relative mouse mode, and why not when it does not.

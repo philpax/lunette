@@ -220,7 +220,7 @@ fn deliver_pointer(
     Ok(true)
 }
 
-/// Moves the host pointer by a relative distance, as mirror passthrough does.
+/// Moves the host pointer by a relative distance, as relative mouse mode does.
 ///
 /// The move carries no absolute flag, so Windows treats it as a physical
 /// mouse's motion: it applies the user's pointer speed and acceleration to

@@ -1,13 +1,17 @@
 //! The capture worker thread and the handle the frame thread holds.
 //!
 //! The worker owns the source and the idle inhibitor and runs the controller
-//! independently of the Lua frame, so the toggle and every automatic release
+//! independently of the Lua frame, so the chord and every automatic release
 //! work while the frame is stalled. The frame thread reports each frame and
 //! drains what the worker delivered.
+//!
+//! The source opens and closes on threads of their own, one at a time, so a
+//! permission dialog or a slow close holds up neither the frame nor a release.
 
 use std::{
     collections::VecDeque,
     fmt, io,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
@@ -24,11 +28,10 @@ use crate::input_capture::{
     event::{CapturedEvent, HeldInputs},
     heartbeat::{Heartbeat, WORKER_TIMEOUT},
     inhibition::InhibitionThread,
-    source::{CaptureSource, IdleInhibitor, Reporter, SourceError, SourceErrorKind, SourceReport},
-    state::{
-        Availability, CaptureChange, CaptureState, Delivery, EndReason, HostReport, Presence,
-        SourceKind, Toggle,
+    source::{
+        IdleInhibitor, Opened, Opener, Purpose, Report, Reporter, SourceError, SourceErrorKind,
     },
+    state::{CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason, Presence, Refused},
 };
 
 /// How many reports the worker's inbox holds before a reading thread waits.
@@ -45,47 +48,18 @@ const TICK: Duration = Duration::from_millis(100);
 /// What reaches the worker's inbox.
 #[derive(Debug)]
 pub(crate) enum Message {
-    Source(SourceReport),
-    Host(HostReport),
+    /// A report from the source or the watcher of one opening.
+    Report {
+        opening: u64,
+        report: Report,
+    },
+    /// The opening thread's answer.
+    Opened(Result<Opened, Refused>),
     Start,
     Stop,
     Frame(Presence),
-    SetToggle(Option<Toggle>),
+    Configure(CaptureSettings),
     Shutdown,
-}
-
-/// Creates the inbox before the source, because a source starts reporting as
-/// soon as it opens. The reporter carries the worker's heartbeat, which the
-/// worker beats once it runs.
-#[must_use]
-pub fn channel() -> (Reporter, Inbox) {
-    channel_with(Heartbeat::new(Instant::now(), WORKER_TIMEOUT))
-}
-
-/// [`channel`] with a heartbeat a test controls.
-pub(crate) fn channel_with(heartbeat: Heartbeat) -> (Reporter, Inbox) {
-    let (sender, receiver) = mpsc::sync_channel(INBOX_CAPACITY);
-    (
-        Reporter::new(sender.clone(), heartbeat.clone()),
-        Inbox {
-            sender,
-            receiver,
-            heartbeat,
-        },
-    )
-}
-
-/// The receiving end of the worker's inbox, handed to [`CaptureHandle::spawn`].
-pub struct Inbox {
-    sender: SyncSender<Message>,
-    receiver: Receiver<Message>,
-    heartbeat: Heartbeat,
-}
-
-impl fmt::Debug for Inbox {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Inbox").finish_non_exhaustive()
-    }
 }
 
 /// The time the worker reads, so tests can stall the frame without waiting.
@@ -105,21 +79,14 @@ impl Clock for SystemClock {
 
 /// Everything the worker runs with.
 pub struct WorkerConfig {
-    pub inbox: Inbox,
-    /// The source in use, or `None` when [`Availability::source`] is `None`.
-    pub source: Option<Box<dyn CaptureSource>>,
-    pub availability: Availability,
+    pub opener: Opener,
     pub inhibitor: Box<dyn IdleInhibitor>,
     pub clock: Box<dyn Clock>,
-    pub toggle: Option<Toggle>,
 }
 
 impl fmt::Debug for WorkerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WorkerConfig")
-            .field("availability", &self.availability)
-            .field("toggle", &self.toggle)
-            .finish_non_exhaustive()
+        f.debug_struct("WorkerConfig").finish_non_exhaustive()
     }
 }
 
@@ -132,7 +99,6 @@ impl fmt::Debug for WorkerConfig {
 pub struct CaptureHandle {
     inbox: SyncSender<Message>,
     deliveries: Arc<DeliveryQueue>,
-    availability: Availability,
     told: Mutex<Told>,
     thread: Option<JoinHandle<()>>,
 }
@@ -142,7 +108,6 @@ pub struct CaptureHandle {
 #[derive(Debug, Default)]
 struct Told {
     state: CaptureState,
-    source: Option<SourceKind>,
     /// What the frame thread was told is held.
     held: HeldInputs,
     /// Whether the worker's inbox closed. A drain then ends capture, once
@@ -159,15 +124,7 @@ impl Told {
             Delivery::Input(event) => {
                 self.held.apply(event);
             }
-            Delivery::Changed(change) => {
-                self.state = change.state();
-                match change {
-                    CaptureChange::Pending { source }
-                    | CaptureChange::Started { source }
-                    | CaptureChange::Ended { source, .. } => self.source = Some(*source),
-                    CaptureChange::Refused { .. } | CaptureChange::Unchanged { .. } => {}
-                }
-            }
+            Delivery::Changed(change) => self.state = change.state(),
         }
     }
 
@@ -177,9 +134,6 @@ impl Told {
         if !self.worker_died || self.state == CaptureState::Inactive {
             return Vec::new();
         }
-        let Some(source) = self.source else {
-            return Vec::new();
-        };
         let mut ending: Vec<Delivery> = self
             .held
             .releases()
@@ -187,7 +141,6 @@ impl Told {
             .map(Delivery::Input)
             .collect();
         ending.push(Delivery::Changed(CaptureChange::Ended {
-            source,
             reason: EndReason::Failed,
             detail: Some(WORKER_DIED.to_owned()),
         }));
@@ -199,29 +152,25 @@ impl Told {
 }
 
 impl CaptureHandle {
-    /// Starts the worker thread.
+    /// Starts the worker thread, which opens no source until a start is
+    /// requested or the settings ask it to listen.
     ///
     /// # Errors
     ///
     /// The operating system's error when the thread cannot be created.
     pub fn spawn(config: WorkerConfig) -> std::io::Result<Self> {
-        let sender = config.inbox.sender.clone();
-        let availability = config.availability.clone();
-        let (worker, receiver, deliveries) = Worker::new(config)?;
+        let (worker, receiver) = Worker::new(config)?;
+        let inbox = worker.sender.clone();
+        let deliveries = Arc::clone(&worker.deliveries);
         let thread = thread::Builder::new()
             .name("lunette-input-capture".to_owned())
             .spawn(move || worker.run(receiver))?;
         Ok(Self {
-            inbox: sender,
+            inbox,
             deliveries,
-            availability,
             told: Mutex::new(Told::default()),
             thread: Some(thread),
         })
-    }
-
-    pub fn availability(&self) -> &Availability {
-        &self.availability
     }
 
     /// Asks capture to start. The answer arrives as a [`CaptureChange`].
@@ -234,10 +183,10 @@ impl CaptureHandle {
         self.send(Message::Stop);
     }
 
-    /// Replaces the toggle, which the frame thread reads from the configuration
-    /// at startup.
-    pub fn set_toggle(&self, toggle: Option<Toggle>) {
-        self.send(Message::SetToggle(toggle));
+    /// Replaces the settings, which the frame thread reads from the
+    /// configuration at startup.
+    pub fn configure(&self, settings: CaptureSettings) {
+        self.send(Message::Configure(settings));
     }
 
     /// Reports a frame. A full inbox skips the report, because the next frame
@@ -296,51 +245,59 @@ impl Drop for CaptureHandle {
 
 impl fmt::Debug for CaptureHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CaptureHandle")
-            .field("availability", &self.availability)
-            .finish_non_exhaustive()
+        f.debug_struct("CaptureHandle").finish_non_exhaustive()
     }
 }
 
 /// The worker's state: the controller and the things its effects act on.
 pub(crate) struct Worker {
     controller: Controller,
-    source: Option<Box<dyn CaptureSource>>,
+    source: Slot,
+    opener: Opener,
+    /// Counts the openings, so a report names the one it belongs to.
+    opening: u64,
+    /// The thread that closes the last source, which the next opening joins.
+    closing: Option<JoinHandle<()>>,
+    sender: SyncSender<Message>,
     inhibition: InhibitionThread,
     heartbeat: Heartbeat,
     clock: Box<dyn Clock>,
-    deliveries: Arc<DeliveryQueue>,
+    pub(crate) deliveries: Arc<DeliveryQueue>,
+}
+
+/// The source, as the worker holds it.
+enum Slot {
+    Closed,
+    /// What the source reported before the opening thread handed it over.
+    Opening {
+        early: Vec<Report>,
+    },
+    Open(Opened),
 }
 
 impl Worker {
-    /// The worker over `config`, with the idle inhibitor's thread started.
+    /// The worker over `config` with its inbox, and the idle inhibitor's
+    /// thread started.
     ///
     /// # Errors
     ///
     /// The operating system's error when the inhibitor's thread cannot be
     /// created.
-    pub(crate) fn new(
-        config: WorkerConfig,
-    ) -> io::Result<(Self, Receiver<Message>, Arc<DeliveryQueue>)> {
-        let info = config.source.as_ref().map(|source| SourceInfo {
-            kind: source.kind(),
-            activation: source.activation(),
-        });
-        let deliveries = Arc::new(DeliveryQueue::new(DELIVERY_CAPACITY));
-        let now = config.clock.now();
-        config.inbox.heartbeat.beat(now);
-        Ok((
-            Self {
-                controller: Controller::new(info, config.toggle, now),
-                source: config.source,
-                inhibition: InhibitionThread::spawn(config.inhibitor)?,
-                heartbeat: config.inbox.heartbeat,
-                clock: config.clock,
-                deliveries: Arc::clone(&deliveries),
-            },
-            config.inbox.receiver,
-            deliveries,
-        ))
+    pub(crate) fn new(config: WorkerConfig) -> io::Result<(Self, Receiver<Message>)> {
+        let (sender, receiver) = mpsc::sync_channel(INBOX_CAPACITY);
+        let worker = Self {
+            controller: Controller::new(config.clock.now()),
+            source: Slot::Closed,
+            opener: config.opener,
+            opening: 0,
+            closing: None,
+            sender,
+            inhibition: InhibitionThread::spawn(config.inhibitor)?,
+            heartbeat: Heartbeat::new(Instant::now(), WORKER_TIMEOUT),
+            clock: config.clock,
+            deliveries: Arc::new(DeliveryQueue::new(DELIVERY_CAPACITY)),
+        };
+        Ok((worker, receiver))
     }
 
     fn run(mut self, receiver: Receiver<Message>) {
@@ -362,17 +319,51 @@ impl Worker {
     /// Handles one inbox message, then checks the watchdog, because a stream
     /// of input never lets the receive time out.
     pub(crate) fn handle(&mut self, message: Message) {
-        let input = match message {
-            Message::Source(report) => Input::Source(report),
-            Message::Host(report) => Input::Host(report),
-            Message::Start => Input::Start,
-            Message::Stop => Input::Stop,
-            Message::Frame(presence) => Input::Frame(presence),
-            Message::SetToggle(toggle) => Input::SetToggle(toggle),
+        match message {
+            Message::Report { opening, report } => self.report(opening, report),
+            Message::Opened(answer) => self.opened(answer),
+            Message::Start => self.step(Input::Start),
+            Message::Stop => self.step(Input::Stop),
+            Message::Frame(presence) => self.step(Input::Frame(presence)),
+            Message::Configure(settings) => self.step(Input::Configure(settings)),
             Message::Shutdown => return self.shutdown(),
-        };
-        self.step(input);
+        }
         self.step(Input::Tick);
+    }
+
+    /// Passes a report on, or keeps it until its source is handed over. A
+    /// source that has closed is no longer heard.
+    fn report(&mut self, opening: u64, report: Report) {
+        if opening != self.opening {
+            return;
+        }
+        match &mut self.source {
+            Slot::Closed => {}
+            Slot::Opening { early } => early.push(report),
+            Slot::Open(_) => self.step(match report {
+                Report::Source(report) => Input::Source(report),
+                Report::Host(report) => Input::Host(report),
+            }),
+        }
+    }
+
+    fn opened(&mut self, answer: Result<Opened, Refused>) {
+        let Slot::Opening { early } = std::mem::replace(&mut self.source, Slot::Closed) else {
+            return;
+        };
+        let answer = answer.map(|opened| {
+            let info = SourceInfo {
+                kind: opened.source.kind(),
+                activation: opened.source.activation(),
+            };
+            let host = opened.host;
+            self.source = Slot::Open(opened);
+            (info, host)
+        });
+        self.step(Input::Opened(answer));
+        for report in early {
+            self.report(self.opening, report);
+        }
     }
 
     fn step(&mut self, input: Input) {
@@ -381,15 +372,20 @@ impl Worker {
         while let Some(input) = pending.pop_front() {
             for effect in self.controller.step(input, now) {
                 match effect {
-                    Effect::Grab => pending.push_back(Input::Grabbed(match &mut self.source {
-                        Some(source) => source.grab(),
-                        None => Err(SourceError::new(SourceErrorKind::NoSource)),
-                    })),
-                    Effect::Release => {
-                        if let Some(source) = &mut self.source {
-                            source.release();
+                    Effect::Open(purpose) => {
+                        if let Err(error) = self.open(purpose) {
+                            warn!(%error, "input capture: the thread that opens the source could not start");
+                            pending.push_back(Input::Opened(Err(Refused::unavailable(Vec::new()))));
                         }
                     }
+                    Effect::Close => self.close(),
+                    Effect::Grab => pending.push_back(Input::Grabbed(match &mut self.source {
+                        Slot::Open(opened) => opened.source.grab(),
+                        Slot::Closed | Slot::Opening { .. } => {
+                            Err(SourceError::new(SourceErrorKind::NoSource))
+                        }
+                    })),
+                    Effect::Release => self.release(),
                     Effect::Inhibit(inhibit) => self.inhibition.set(inhibit),
                     Effect::Deliver(delivery) => {
                         if let Delivery::Changed(change) = &delivery {
@@ -404,46 +400,82 @@ impl Worker {
         }
     }
 
+    /// Opens the source on a thread of its own, once the last one has closed.
+    fn open(&mut self, purpose: Purpose) -> io::Result<()> {
+        self.opening += 1;
+        let reporter = Reporter::new(self.sender.clone(), self.heartbeat.clone(), self.opening);
+        let opener = Arc::clone(&self.opener);
+        let closing = self.closing.take();
+        thread::Builder::new()
+            .name("lunette-capture-open".to_owned())
+            .spawn(move || {
+                if let Some(closing) = closing
+                    && closing.join().is_err()
+                {
+                    warn!("input capture: closing the last source panicked");
+                }
+                let opening = AssertUnwindSafe(|| opener(reporter.clone(), purpose));
+                reporter.opened(panic::catch_unwind(opening).unwrap_or_else(|_| {
+                    warn!("input capture: opening the source panicked");
+                    Err(Refused::unavailable(Vec::new()))
+                }));
+            })?;
+        self.source = Slot::Opening { early: Vec::new() };
+        Ok(())
+    }
+
+    /// Closes the source on a thread of its own, because a source joins its
+    /// reading threads, which may wait for room in this worker's inbox.
+    fn close(&mut self) {
+        if let Slot::Open(opened) = std::mem::replace(&mut self.source, Slot::Closed) {
+            // A closure that no thread takes drops the source here.
+            self.closing = thread::Builder::new()
+                .name("lunette-capture-close".to_owned())
+                .spawn(move || drop(opened))
+                .inspect_err(|error| {
+                    warn!(%error, "input capture: the thread that closes the source could not start");
+                })
+                .ok();
+        }
+    }
+
+    fn release(&mut self) {
+        if let Slot::Open(opened) = &mut self.source {
+            opened.source.release();
+        }
+    }
+
     /// Releases the devices on the way out, without delivering anything: the
     /// frame thread is no longer reading.
     fn shutdown(&mut self) {
-        if let Some(source) = &mut self.source {
-            source.release();
-        }
+        self.release();
         self.inhibition.set(false);
     }
 }
 
 fn log_change(change: &CaptureChange) {
     match change {
-        CaptureChange::Pending { source } => {
-            info!(
-                source = source.as_str(),
-                "input capture waits for every key and button to be released"
-            );
+        CaptureChange::Pending(waiting) => {
+            info!(waiting = waiting.as_str(), "input capture waits to start");
         }
-        CaptureChange::Started { source } => {
+        CaptureChange::Started { source, .. } => {
             info!(source = source.as_str(), "input capture started");
         }
-        CaptureChange::Ended {
-            source,
-            reason,
-            detail,
-        } => info!(
-            source = source.as_str(),
+        CaptureChange::Ended { reason, detail } => info!(
             reason = reason.as_str(),
             detail = detail.as_deref().unwrap_or(""),
             "input capture ended"
         ),
-        CaptureChange::Refused { reason } => {
-            info!(reason = reason.as_str(), "input capture refused to start");
-        }
-        CaptureChange::Unchanged { state, .. } => {
-            debug!(
-                state = state.as_str(),
-                "input capture was already in the state a request asked for"
+        CaptureChange::Refused(refused) => {
+            info!(
+                reason = refused.reason.as_str(),
+                "input capture refused to start"
             );
         }
+        CaptureChange::Unchanged(state) => debug!(
+            state = state.as_str(),
+            "input capture was already in the state a request asked for"
+        ),
     }
 }
 

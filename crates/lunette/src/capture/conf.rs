@@ -1,60 +1,36 @@
-//! Reads the capture toggle from the configuration `conf.luau` resolved.
+//! Reads the capture settings from the configuration `conf.luau` resolved.
 //!
-//! The toggle is a native binding: the native layer reads it here, before any
+//! The chord is a native binding: the native layer reads it here, before any
 //! plugin runs, and nothing a plugin does later can rebind it.
 
 use std::fmt;
 
-use lunette_capture::input_capture::{KeyCode, Toggle};
+use lunette_capture::input_capture::{CaptureSettings, Chord};
 use lunette_lovr::raw;
 use mlua::{Lua, Table, Value};
 
-use crate::capture::keys::{from_lovr_name, lovr_name};
+use crate::capture::keys::from_lovr_name;
 
-/// What `conf.luau` sets for the capture toggle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToggleSetting {
-    /// A tap of this key toggles capture.
-    Key(KeyCode),
-    /// `false`: no key toggles capture. The default key stays reserved, so a
-    /// plugin binding cannot take it.
-    Disabled,
-}
-
-impl ToggleSetting {
-    /// The toggle when `conf.luau` does not set one, so a configuration
-    /// written before the setting existed keeps an emergency release.
-    pub const DEFAULT: Self = Self::Key(KeyCode::RIGHT_CTRL);
-
-    /// The toggle the capture worker recognises.
-    #[must_use]
-    pub const fn toggle(self) -> Option<Toggle> {
-        match self {
-            Self::Key(key) => Some(Toggle::new(key)),
-            Self::Disabled => None,
-        }
-    }
-
-    /// The key the binding reserves, which is the default when disabled.
-    #[must_use]
-    pub const fn reserved_key(self) -> KeyCode {
-        match self {
-            Self::Key(key) => key,
-            Self::Disabled => KeyCode::RIGHT_CTRL,
-        }
-    }
-}
-
-/// Why the configured toggle could not be read.
+/// Why the capture settings could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ToggleError {
+pub enum SettingsError {
     /// `t.lunette` or `t.lunette.capture` is not a table.
     NotATable {
         field: &'static str,
     },
-    /// `t.lunette.capture.toggle` is neither a LÖVR key name nor `false`.
+    /// `t.lunette.capture.chord` is not a list with a key.
+    NotAChord {
+        value: String,
+    },
+    /// An entry of the chord is not a LÖVR key name.
     NotAKey {
         value: String,
+    },
+    /// The chord names one key twice, or both sides of a modifier.
+    Repeated,
+    /// `t.lunette.capture.listen` is not a boolean.
+    NotABoolean {
+        value: &'static str,
     },
     /// A field the configuration does not define.
     UnknownField {
@@ -64,16 +40,28 @@ pub enum ToggleError {
     Lua(String),
 }
 
-impl fmt::Display for ToggleError {
+impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("capture toggle: ")?;
+        f.write_str("capture settings: ")?;
         match self {
             Self::NotATable { field } => {
                 write!(f, "conf.luau sets {field} to something other than a table")
             }
+            Self::NotAChord { value } => write!(
+                f,
+                "conf.luau sets lunette.capture.chord to {value}, which is not a list of LÖVR key names such as {{ 'lgui', 'lshift', 'escape' }}"
+            ),
             Self::NotAKey { value } => write!(
                 f,
-                "conf.luau sets lunette.capture.toggle to {value}, which is neither a LÖVR key name such as 'rctrl' nor false"
+                "conf.luau names {value} in lunette.capture.chord, which is not a LÖVR key name such as 'escape'"
+            ),
+            Self::Repeated => write!(
+                f,
+                "conf.luau names a key of lunette.capture.chord twice; either side of a modifier names both"
+            ),
+            Self::NotABoolean { value } => write!(
+                f,
+                "conf.luau sets lunette.capture.listen to a {value}, which is neither true nor false"
             ),
             Self::UnknownField { table, field } => {
                 write!(f, "conf.luau sets {table}.{field}, which is not a setting")
@@ -85,83 +73,109 @@ impl fmt::Display for ToggleError {
     }
 }
 
-impl std::error::Error for ToggleError {}
+impl std::error::Error for SettingsError {}
 
-/// Reads the toggle from LÖVR's resolved configuration.
+impl From<mlua::Error> for SettingsError {
+    fn from(error: mlua::Error) -> Self {
+        Self::Lua(error.to_string())
+    }
+}
+
+/// Reads the settings from LÖVR's resolved configuration.
 ///
 /// # Errors
 ///
-/// [`ToggleError`] when the setting is malformed. The caller keeps the
-/// default toggle then, so a mistake in `conf.luau` never removes the
-/// emergency release.
-pub fn read_toggle(lua: &Lua) -> Result<ToggleSetting, ToggleError> {
+/// [`SettingsError`] when a setting is malformed. The caller keeps the
+/// defaults then, so a mistake in `conf.luau` never removes the emergency
+/// release.
+pub fn read_settings(lua: &Lua) -> Result<CaptureSettings, SettingsError> {
     // SAFETY: `exec_raw` protects the registry read and restores the stack. `luax_pushconf`
     // only pushes the resolved configuration; it does not initialise any native module.
-    let configuration: Option<Table> = unsafe {
-        lua.exec_raw((), |state| raw::luax_pushconf(state.cast()))
-            .map_err(|error| ToggleError::Lua(error.to_string()))?
-    };
-    configuration.map_or(Ok(ToggleSetting::DEFAULT), |configuration| {
+    let configuration: Option<Table> =
+        unsafe { lua.exec_raw((), |state| raw::luax_pushconf(state.cast()))? };
+    configuration.map_or(Ok(CaptureSettings::default()), |configuration| {
         parse(&configuration)
     })
 }
 
-/// Reads `lunette.capture.toggle` from a resolved configuration table.
-pub(crate) fn parse(configuration: &Table) -> Result<ToggleSetting, ToggleError> {
+/// Reads `lunette.capture` from a resolved configuration table.
+pub(crate) fn parse(configuration: &Table) -> Result<CaptureSettings, SettingsError> {
+    let mut settings = CaptureSettings::default();
     let Some(lunette) = subtable(configuration, "lunette", "lunette")? else {
-        return Ok(ToggleSetting::DEFAULT);
+        return Ok(settings);
     };
     reject_unknown(&lunette, "lunette", &["capture"])?;
     let Some(capture) = subtable(&lunette, "capture", "lunette.capture")? else {
-        return Ok(ToggleSetting::DEFAULT);
+        return Ok(settings);
     };
-    reject_unknown(&capture, "lunette.capture", &["toggle"])?;
-    match capture
-        .raw_get::<Value>("toggle")
-        .map_err(|error| ToggleError::Lua(error.to_string()))?
-    {
-        Value::Nil => Ok(ToggleSetting::DEFAULT),
-        Value::Boolean(false) => Ok(ToggleSetting::Disabled),
-        Value::String(name) => {
-            let name = name.to_string_lossy();
-            from_lovr_name(&name)
-                .map(ToggleSetting::Key)
-                .ok_or(ToggleError::NotAKey {
-                    value: format!("'{name}'"),
-                })
-        }
-        other => Err(ToggleError::NotAKey {
-            value: format!("a {}", other.type_name()),
-        }),
+    reject_unknown(&capture, "lunette.capture", &["chord", "listen"])?;
+    match capture.raw_get::<Value>("chord")? {
+        Value::Nil => {}
+        chord => settings.chord = parse_chord(&chord)?,
     }
+    match capture.raw_get::<Value>("listen")? {
+        Value::Nil => {}
+        Value::Boolean(listen) => settings.listen = listen,
+        other => {
+            return Err(SettingsError::NotABoolean {
+                value: other.type_name(),
+            });
+        }
+    }
+    Ok(settings)
 }
 
-/// The LÖVR name of the key a setting reserves.
-#[must_use]
-pub fn key_name(setting: ToggleSetting) -> &'static str {
-    lovr_name(setting.reserved_key()).unwrap_or("rctrl")
+fn parse_chord(value: &Value) -> Result<Chord, SettingsError> {
+    let not_a_chord = |value: &str| SettingsError::NotAChord {
+        value: value.to_owned(),
+    };
+    let Value::Table(list) = value else {
+        return Err(not_a_chord(&format!("a {}", value.type_name())));
+    };
+    let mut keys = Vec::new();
+    for entry in list.sequence_values::<Value>() {
+        keys.push(match entry? {
+            Value::String(name) => {
+                let name = name.to_string_lossy();
+                from_lovr_name(&name).ok_or(SettingsError::NotAKey {
+                    value: format!("'{name}'"),
+                })?
+            }
+            other => {
+                return Err(SettingsError::NotAKey {
+                    value: format!("a {}", other.type_name()),
+                });
+            }
+        });
+    }
+    if list.pairs::<Value, Value>().count() != keys.len() {
+        return Err(not_a_chord("a table with named fields"));
+    }
+    let named = keys.len();
+    let chord = Chord::new(keys).ok_or_else(|| not_a_chord("an empty list"))?;
+    if chord.keys().len() != named {
+        return Err(SettingsError::Repeated);
+    }
+    Ok(chord)
 }
 
-fn subtable(table: &Table, key: &str, field: &'static str) -> Result<Option<Table>, ToggleError> {
-    match table
-        .raw_get::<Value>(key)
-        .map_err(|error| ToggleError::Lua(error.to_string()))?
-    {
+fn subtable(table: &Table, key: &str, field: &'static str) -> Result<Option<Table>, SettingsError> {
+    match table.raw_get::<Value>(key)? {
         Value::Nil => Ok(None),
         Value::Table(table) => Ok(Some(table)),
-        _ => Err(ToggleError::NotATable { field }),
+        _ => Err(SettingsError::NotATable { field }),
     }
 }
 
-fn reject_unknown(table: &Table, name: &'static str, known: &[&str]) -> Result<(), ToggleError> {
+fn reject_unknown(table: &Table, name: &'static str, known: &[&str]) -> Result<(), SettingsError> {
     for pair in table.pairs::<Value, Value>() {
-        let (key, _) = pair.map_err(|error| ToggleError::Lua(error.to_string()))?;
+        let (key, _) = pair?;
         let field = match &key {
             Value::String(key) => key.to_string_lossy(),
             other => format!("[{}]", other.type_name()),
         };
         if !known.contains(&field.as_str()) {
-            return Err(ToggleError::UnknownField { table: name, field });
+            return Err(SettingsError::UnknownField { table: name, field });
         }
     }
     Ok(())
@@ -174,69 +188,89 @@ mod tests {
         reason = "a failed expectation is how a test reports a failure; the ban is on production code"
     )]
 
+    use lunette_capture::input_capture::KeyCode;
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    fn parsed(source: &str) -> Result<ToggleSetting, ToggleError> {
+    fn parsed(source: &str) -> Result<CaptureSettings, SettingsError> {
         let lua = Lua::new();
         let configuration: Table = lua.load(source).eval().expect("a configuration table");
         parse(&configuration)
     }
 
-    #[test]
-    fn an_unset_toggle_is_right_ctrl() {
-        assert_eq!(parsed("return {}"), Ok(ToggleSetting::DEFAULT));
-        assert_eq!(
-            parsed("return { lunette = {} }"),
-            Ok(ToggleSetting::DEFAULT)
-        );
-        assert_eq!(
-            parsed("return { lunette = { capture = {} } }"),
-            Ok(ToggleSetting::DEFAULT)
-        );
+    fn capture(fields: &str) -> Result<CaptureSettings, SettingsError> {
+        parsed(&format!(
+            "return {{ lunette = {{ capture = {{ {fields} }} }} }}"
+        ))
     }
 
     #[test]
-    fn a_key_name_sets_the_toggle() {
-        assert_eq!(
-            parsed("return { lunette = { capture = { toggle = 'scrolllock' } } }"),
-            Ok(ToggleSetting::Key(KeyCode::new(70)))
-        );
+    fn unset_settings_are_the_defaults_which_do_not_listen() {
+        for source in [
+            "return {}",
+            "return { lunette = {} }",
+            "return { lunette = { capture = {} } }",
+        ] {
+            assert_eq!(parsed(source), Ok(CaptureSettings::default()), "{source}");
+        }
+        assert!(!CaptureSettings::default().listen);
     }
 
     #[test]
-    fn false_disables_the_toggle_and_keeps_its_input_reserved() {
-        let setting = parsed("return { lunette = { capture = { toggle = false } } }");
-        assert_eq!(setting, Ok(ToggleSetting::Disabled));
-        assert_eq!(ToggleSetting::Disabled.toggle(), None);
-        assert_eq!(ToggleSetting::Disabled.reserved_key(), KeyCode::RIGHT_CTRL);
-    }
-
-    #[test]
-    fn malformed_settings_are_refused_with_their_field() {
+    fn a_list_of_key_names_sets_the_chord_and_a_boolean_makes_capture_listen() {
         assert_eq!(
-            parsed("return { lunette = { capture = { toggle = 'hyper' } } }"),
-            Err(ToggleError::NotAKey {
-                value: "'hyper'".to_owned()
+            capture("chord = { 'rctrl', 'scrolllock' }, listen = true"),
+            Ok(CaptureSettings {
+                chord: Chord::new([KeyCode::LEFT_CTRL, KeyCode::new(70)]).expect("a chord"),
+                listen: true,
             })
         );
-        assert_eq!(
-            parsed("return { lunette = { capture = { toggle = true } } }"),
-            Err(ToggleError::NotAKey {
-                value: "a boolean".to_owned()
+    }
+
+    #[test]
+    fn malformed_settings_are_refused_with_what_is_wrong() {
+        let not_a_chord = |value: &str| {
+            Err(SettingsError::NotAChord {
+                value: value.to_owned(),
             })
-        );
+        };
+        let not_a_key = |value: &str| {
+            Err(SettingsError::NotAKey {
+                value: value.to_owned(),
+            })
+        };
+        for (fields, error) in [
+            ("chord = false", not_a_chord("a boolean")),
+            ("chord = 'escape'", not_a_chord("a string")),
+            ("chord = {}", not_a_chord("an empty list")),
+            (
+                "chord = { 'escape', key = 'a' }",
+                not_a_chord("a table with named fields"),
+            ),
+            ("chord = { 'hyper' }", not_a_key("'hyper'")),
+            ("chord = { 1 }", not_a_key("a integer")),
+            (
+                "chord = { 'lshift', 'rshift' }",
+                Err(SettingsError::Repeated),
+            ),
+            (
+                "listen = 'yes'",
+                Err(SettingsError::NotABoolean { value: "string" }),
+            ),
+            (
+                "toggle = 'rctrl'",
+                Err(SettingsError::UnknownField {
+                    table: "lunette.capture",
+                    field: "toggle".to_owned(),
+                }),
+            ),
+        ] {
+            assert_eq!(capture(fields), error, "{fields}");
+        }
         assert_eq!(
             parsed("return { lunette = 1 }"),
-            Err(ToggleError::NotATable { field: "lunette" })
-        );
-        assert_eq!(
-            parsed("return { lunette = { capture = { toggel = 'rctrl' } } }"),
-            Err(ToggleError::UnknownField {
-                table: "lunette.capture",
-                field: "toggel".to_owned()
-            })
+            Err(SettingsError::NotATable { field: "lunette" })
         );
     }
 }

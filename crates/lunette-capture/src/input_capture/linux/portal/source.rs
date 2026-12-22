@@ -20,21 +20,18 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tracing::{info, warn};
 
 use crate::input_capture::{
-    linux::{
-        clock::ClockReference,
-        portal::{
-            dbus::DbusPortal,
-            ei::{self, Handshaken, ReisStream},
-            error::{PortalUnavailable, UnavailableKind},
-            session::{Control, Flow, Session, pump},
-            wait,
-        },
+    linux::portal::{
+        dbus::DbusPortal,
+        ei::{self, Handshaken, ReisStream},
+        error::{PortalUnavailable, UnavailableKind},
+        session::{Control, Flow, Session, pump},
+        wait,
     },
     source::{CaptureSource, Grab, Reporter, SourceError, SourceErrorKind},
     state::{Activation, SourceKind},
@@ -57,7 +54,8 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Creates a portal session, which may show the user a permission dialog;
 /// arms a barrier on the right edge of the rightmost screen; connects to the
 /// compositor's EIS server; and enables capture. Each portal response is
-/// awaited for at most 60 s, so startup cannot hang on an unanswered dialog.
+/// awaited for at most 60 s, so a start cannot wait forever on an unanswered
+/// dialog.
 ///
 /// # Errors
 ///
@@ -181,18 +179,15 @@ fn run(
     mut reporter: Reporter,
 ) {
     let mut ei = ReisStream::new(handshaken);
-    while pump(
-        &mut session,
-        &mut ei,
-        control,
-        &mut reporter,
-        ClockReference::now,
-    ) == Flow::Continue
-    {
+    while pump(&mut session, &mut ei, control, &mut reporter, Instant::now) == Flow::Continue {
         let fds = [session.bus().fd(), ei.fd(), woken.as_raw_fd()];
         if let Err(error) = wait::readable(fds, WAKE_INTERVAL) {
             warn!(
                 "input capture: waiting for the portal failed, so the portal source stops: {error}"
+            );
+            session.stop(
+                format!("waiting for the portal failed: {error}"),
+                &mut reporter,
             );
             break;
         }

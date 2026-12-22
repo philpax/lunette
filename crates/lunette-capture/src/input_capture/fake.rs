@@ -10,20 +10,32 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 
 use crate::input_capture::{
-    source::{CaptureSource, Grab, IdleInhibitor, InhibitError, SourceError},
-    state::{Activation, SourceKind},
+    source::{
+        CaptureSource, Grab, IdleInhibitor, InhibitError, Opened, Opener, Reporter, SourceError,
+    },
+    state::{Activation, HostCondition, Locks, Refused, SourceKind},
     worker::Clock,
 };
 
 /// What a [`FakeSource`] was asked to do, and what it answers next.
 #[derive(Debug, Default)]
 pub struct FakeSourceLog {
-    /// Grab answers to give, in order. An empty queue answers [`Grab::Grabbed`].
+    /// Grab answers to give, in order. An empty queue answers
+    /// [`Grab::Grabbed`] with no lock key on.
     pub answers: VecDeque<Result<Grab, SourceError>>,
     pub grabs: usize,
     pub releases: usize,
     /// Whether the devices are currently withheld.
     pub grabbed: bool,
+    /// How many times the source opened.
+    pub opens: usize,
+    pub open: bool,
+    /// Why the next opening is refused.
+    pub refused: Option<Refused>,
+    /// The host session as the source opens.
+    pub host: HostCondition,
+    /// Where the open source sends its input.
+    pub reporter: Option<Reporter>,
 }
 
 /// A source that records its calls in a shared log.
@@ -44,32 +56,66 @@ impl FakeSource {
         }
     }
 
-    /// The log a test reads after the worker has taken the source.
+    /// The log a test shares with the source.
     #[must_use]
     pub fn log(&self) -> Arc<Mutex<FakeSourceLog>> {
         Arc::clone(&self.log)
     }
+
+    /// Opens the source for the worker.
+    #[must_use]
+    pub fn opener(&self) -> Opener {
+        let source = self.clone();
+        Arc::new(move |reporter, _purpose| {
+            let mut log = source.log.lock();
+            log.opens += 1;
+            if let Some(refused) = log.refused.take() {
+                return Err(refused);
+            }
+            log.open = true;
+            log.reporter = Some(reporter);
+            Ok(Opened {
+                source: Box::new(OpenFake(source.clone())),
+                host: log.host,
+                guards: Vec::new(),
+            })
+        })
+    }
 }
 
-impl CaptureSource for FakeSource {
+/// A [`FakeSource`] the worker holds open, which closes when it drops.
+struct OpenFake(FakeSource);
+
+impl Drop for OpenFake {
+    fn drop(&mut self) {
+        let mut log = self.0.log.lock();
+        log.open = false;
+        log.grabbed = false;
+    }
+}
+
+impl CaptureSource for OpenFake {
     fn kind(&self) -> SourceKind {
-        self.kind
+        self.0.kind
     }
 
     fn activation(&self) -> Activation {
-        self.activation
+        self.0.activation
     }
 
     fn grab(&mut self) -> Result<Grab, SourceError> {
-        let mut log = self.log.lock();
+        let mut log = self.0.log.lock();
         log.grabs += 1;
-        let answer = log.answers.pop_front().unwrap_or(Ok(Grab::Grabbed));
-        log.grabbed = matches!(answer, Ok(Grab::Grabbed));
+        let answer = log
+            .answers
+            .pop_front()
+            .unwrap_or(Ok(Grab::Grabbed(Locks::default())));
+        log.grabbed = matches!(answer, Ok(Grab::Grabbed(_)));
         answer
     }
 
     fn release(&mut self) {
-        let mut log = self.log.lock();
+        let mut log = self.0.log.lock();
         log.releases += 1;
         log.grabbed = false;
     }

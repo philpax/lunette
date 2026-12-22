@@ -8,5 +8,4 @@ function lovr.conf(t: LovrConfiguration)
   t.window.width = 1280
   t.window.height = 800
   t.window.resizable = true
-  t.lunette = { capture = { toggle = 'rctrl' } }
 end

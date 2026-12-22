@@ -31,7 +31,7 @@ pub enum Product {
     Keyboard = 0x6c01,
     /// The absolute pointer that pointer mapping drives.
     Mouse = 0x6c02,
-    /// The relative pointer that mirror passthrough drives.
+    /// The relative pointer that relative mouse mode drives.
     RelativeMouse = 0x6c03,
 }
 

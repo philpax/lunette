@@ -1,17 +1,19 @@
 //! The input a capture source reports, in the evdev numbering every source shares.
 
-use std::{collections::BTreeSet, fmt, ops::RangeInclusive, time::Instant};
+use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 
 use crate::hid::{PointerButton, VirtualKey};
 
 /// An evdev key code, `KEY_*`, which every source reports keys as.
 ///
-/// A Windows source converts scan codes into this numbering, so the toggle and
+/// A Windows source converts scan codes into this numbering, so the chord and
 /// the delivery to Lua have one numbering on every host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KeyCode(u16);
 
 impl KeyCode {
+    /// `KEY_ESC`.
+    pub const ESCAPE: Self = Self(1);
     /// `KEY_LEFTCTRL`.
     pub const LEFT_CTRL: Self = Self(29);
     /// `KEY_LEFTSHIFT`.
@@ -24,7 +26,7 @@ impl KeyCode {
     pub const CAPS_LOCK: Self = Self(58);
     /// `KEY_NUMLOCK`.
     pub const NUM_LOCK: Self = Self(69);
-    /// `KEY_RIGHTCTRL`, the shipped capture toggle.
+    /// `KEY_RIGHTCTRL`.
     pub const RIGHT_CTRL: Self = Self(97);
     /// `KEY_RIGHTALT`.
     pub const RIGHT_ALT: Self = Self(100);
@@ -51,6 +53,20 @@ impl KeyCode {
     #[must_use]
     pub const fn get(self) -> u16 {
         self.0
+    }
+
+    /// The keys on the left and the right of the keyboard for a modifier, and
+    /// the key itself twice for every other key.
+    pub(crate) fn sides(self) -> [Self; 2] {
+        [
+            [Self::LEFT_CTRL, Self::RIGHT_CTRL],
+            [Self::LEFT_SHIFT, Self::RIGHT_SHIFT],
+            [Self::LEFT_ALT, Self::RIGHT_ALT],
+            [Self::LEFT_META, Self::RIGHT_META],
+        ]
+        .into_iter()
+        .find(|sides| sides.contains(&self))
+        .unwrap_or([self; 2])
     }
 }
 
@@ -135,24 +151,6 @@ pub enum CapturedEvent {
     },
 }
 
-/// A captured event and when its source received it.
-///
-/// The time is on the clock [`Instant`] reads. A source converts the stamp
-/// that the kernel, the compositor, or the Windows hook gave the event, so a
-/// backlog in the capture worker does not change how long a key was held.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TimedEvent {
-    pub event: CapturedEvent,
-    pub at: Instant,
-}
-
-impl TimedEvent {
-    #[must_use]
-    pub const fn new(event: CapturedEvent, at: Instant) -> Self {
-        Self { event, at }
-    }
-}
-
 impl CapturedEvent {
     /// Whether the event releases a key or a button.
     #[must_use]
@@ -235,9 +233,8 @@ impl HeldInputs {
         self.0.is_empty()
     }
 
-    /// Whether anything other than `key` is held.
-    pub(crate) fn any_besides(&self, key: KeyCode) -> bool {
-        self.0.iter().any(|held| *held != Held::Key(key))
+    pub(crate) fn contains(&self, held: Held) -> bool {
+        self.0.contains(&held)
     }
 
     /// The releases that would empty the set, keys first, each in code order.

@@ -15,7 +15,15 @@ function lovr.conf(t: LovrConfiguration)
   t.window.height = 800
   t.window.resizable = true
 
-  -- A lone tap of this key starts and ends host input capture, and releases it in an emergency. The native layer reads
-  -- it at startup, so no plugin can rebind it. Name another LÖVR key, or set false for no toggle.
-  t.lunette = { capture = { toggle = 'rctrl' } }
+  t.lunette = {
+    capture = {
+      -- Holding these keys together always ends host input capture, so it is the emergency release. The native layer
+      -- reads them at startup, so no plugin can rebind them. Name LÖVR keys; a modifier stands for either side.
+      chord = { 'lgui', 'lshift', 'escape' },
+
+      -- Off, lunette opens no input device until capture is started, from the wrist menu or with
+      -- `lunctl 'lunette.startInputCapture()'`. On, it reads the keyboard all the time, so the chord starts capture too.
+      listen = false,
+    },
+  }
 end

@@ -24,7 +24,7 @@ local descriptor = schema.object {
   offset = schema.default(schema.vector())(vector.pack(-0.03, -0.01, 0.125)),
   expanded = schema.default(expanded)(expanded.parse {}),
   -- Ids of menu actions shown as buttons above the menu button, left to right. An action that is not registered
-  -- shows no button. The host capture toggle's button shows the capture state.
+  -- shows no button. The host capture action's button shows the capture state.
   shortcuts = schema.default(schema.array(schema.string())) {
     'desktop/keyboard/toggle',
     'workspace-frame/recenter',

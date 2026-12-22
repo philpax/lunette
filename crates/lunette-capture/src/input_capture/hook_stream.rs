@@ -18,7 +18,7 @@ use std::{
 use crate::{
     hid::scancode::{self, Set1},
     input_capture::{
-        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
+        event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
         heartbeat::Heartbeat,
         hook_watch::{Device, HookWatch},
         source::SourceReport,
@@ -197,7 +197,7 @@ impl HookStream {
         let at = match item {
             Item::Key { at, key, swallowed } => {
                 self.watch.hook(Device::Keyboard, at);
-                self.key(key, at, swallowed, out);
+                self.key(key, swallowed, out);
                 Some(at)
             }
             Item::Button {
@@ -211,7 +211,7 @@ impl HookStream {
                     button: button.code(),
                     pressed,
                 };
-                out.push(Output::Report(report(event, at, swallowed)));
+                out.push(Output::Report(report(event, swallowed)));
                 Some(at)
             }
             Item::Wheel {
@@ -228,7 +228,6 @@ impl HookStream {
                 };
                 out.push(Output::Report(report(
                     CapturedEvent::Wheel { dx, dy },
-                    at,
                     swallowed,
                 )));
                 Some(at)
@@ -250,7 +249,6 @@ impl HookStream {
                 if let Some((dx, dy)) = self.motion(motion) {
                     out.push(Output::Report(report(
                         CapturedEvent::Motion { dx, dy },
-                        at,
                         grabbed,
                     )));
                 }
@@ -304,7 +302,7 @@ impl HookStream {
         });
     }
 
-    fn key(&mut self, key: HookKey, at: Instant, swallowed: bool, out: &mut Vec<Output>) {
+    fn key(&mut self, key: HookKey, swallowed: bool, out: &mut Vec<Output>) {
         if key.vk == VK_NONE {
             return;
         }
@@ -321,7 +319,7 @@ impl HookStream {
             KeyAction::Repeat
         };
         let event = CapturedEvent::Key { key: code, action };
-        out.push(Output::Report(report(event, at, swallowed)));
+        out.push(Output::Report(report(event, swallowed)));
     }
 
     fn motion(&mut self, motion: RawMotion) -> Option<(f64, f64)> {
@@ -337,13 +335,12 @@ impl HookStream {
     }
 }
 
-/// The report of an event the hook thread received at `at`.
-fn report(event: CapturedEvent, at: Instant, swallowed: bool) -> SourceReport {
-    let timed = TimedEvent::new(event, at);
+/// The report of an event the hook thread received.
+const fn report(event: CapturedEvent, swallowed: bool) -> SourceReport {
     if swallowed {
-        SourceReport::Captured(timed)
+        SourceReport::Captured(event)
     } else {
-        SourceReport::Observed(timed)
+        SourceReport::Observed(event)
     }
 }
 

@@ -195,21 +195,15 @@ fn motion_accumulates_into_a_position_and_buttons_take_lovr_numbers() {
 }
 
 #[test]
-fn a_reset_returns_the_position_and_locks_to_their_start() {
-    let mut keyboard = CaptureKeyboard::default();
-    keyboard.translate(CapturedEvent::Motion { dx: 3.0, dy: 4.0 }, &text);
+fn the_lock_keys_start_as_the_source_found_them() {
+    let mut keyboard = CaptureKeyboard::new(Locks {
+        caps: true,
+        num: false,
+    });
+    assert_eq!(typed(&press(&mut keyboard, A)), "A");
+    assert!(keyboard.modifiers().caps_lock);
+
+    release(&mut keyboard, A);
     press(&mut keyboard, KeyCode::CAPS_LOCK);
-
-    keyboard.reset();
-
-    assert_eq!(
-        keyboard.translate(CapturedEvent::Motion { dx: 1.0, dy: 0.0 }, &text),
-        [CapturedInput::MouseMoved {
-            x: 1.0,
-            y: 0.0,
-            dx: 1.0,
-            dy: 0.0,
-        }]
-    );
     assert_eq!(typed(&press(&mut keyboard, A)), "a");
 }

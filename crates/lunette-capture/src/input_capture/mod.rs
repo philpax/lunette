@@ -2,13 +2,15 @@
 //! desktop and delivers them to lunette.
 //!
 //! A [`CaptureSource`] withholds the devices from the host and reports their
-//! input. A worker thread runs the controller, which recognises the native
-//! toggle and decides every grab, release, and delivery, independently of the
+//! input. No source opens until a start is requested, unless the configuration
+//! asks capture to listen. A worker thread runs the controller, which recognises
+//! the native chord and decides every grab, release, and delivery, independently of the
 //! Lua frame, so a stalled or failed Lua state cannot hold the user's input.
 //! The frame thread holds a [`CaptureHandle`], reports each frame through it,
 //! and drains the deliveries. `docs/development/native/host-desktop.md#input-capture`
 //! specifies the sources and every release path.
 
+mod chord;
 mod controller;
 mod event;
 #[cfg(any(test, feature = "test-fakes"))]
@@ -31,7 +33,6 @@ mod hook_watch;
 mod inhibition;
 mod source;
 mod state;
-mod tap;
 #[cfg(windows)]
 mod windows;
 mod worker;
@@ -44,16 +45,18 @@ pub use crate::input_capture::linux::{
 #[cfg(windows)]
 pub use crate::input_capture::windows::{WindowsInhibitor, WindowsSource, WindowsUnavailable};
 pub use crate::input_capture::{
+    chord::Chord,
     controller::{PENDING_TIMEOUT, STALL_TIMEOUT},
-    event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode, TimedEvent},
+    event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
     heartbeat::WORKER_TIMEOUT,
     source::{
-        CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Reporter,
-        SourceError, SourceErrorKind, SourceReport,
+        CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Opened,
+        Opener, Purpose, Reporter, SourceError, SourceErrorKind, SourceReport,
     },
     state::{
-        Activation, Availability, CaptureChange, CaptureState, Delivery, EndReason, HostReport,
-        Presence, Refusal, SourceKind, Toggle, Unavailable,
+        Activation, CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason,
+        HostCondition, HostReport, Locks, Presence, Refusal, Refused, SourceKind, Unavailable,
+        Waiting,
     },
-    worker::{CaptureHandle, Clock, Inbox, SystemClock, WorkerConfig, channel},
+    worker::{CaptureHandle, Clock, SystemClock, WorkerConfig},
 };

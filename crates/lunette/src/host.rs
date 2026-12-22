@@ -20,10 +20,7 @@ use {
         hid::{DesktopLayout, HostInput, MonitorMapping, ProviderError, ProviderKind},
         monitor::Roster,
     },
-    std::{
-        cell::RefCell,
-        collections::{BTreeSet, VecDeque},
-    },
+    std::{cell::RefCell, collections::BTreeSet},
     tracing::{debug, warn},
 };
 
@@ -105,9 +102,6 @@ pub struct HostPointer {
 struct Held {
     keys: BTreeSet<VirtualKey>,
     buttons: BTreeSet<HostButton>,
-    /// Buttons waiting to be released, one per frame, because the provider
-    /// sends one button change per frame.
-    releasing: VecDeque<HostButton>,
 }
 
 #[cfg(target_os = "linux")]
@@ -233,11 +227,7 @@ impl HostSinks for HostPointer {
     }
 
     fn commit(&self) {
-        let mut input = self.input.borrow_mut();
-        if let Some(button) = self.held.borrow_mut().releasing.pop_front() {
-            input.provider().send_button(button, false);
-        }
-        input.commit();
+        self.input.borrow_mut().commit();
     }
 
     fn relative(&self, delta: RelativeMotion) -> bool {
@@ -254,12 +244,16 @@ impl HostSinks for HostPointer {
     }
 
     fn release_held(&self) {
-        let keys = {
+        let (buttons, keys) = {
             let mut held = self.held.borrow_mut();
-            let buttons = std::mem::take(&mut held.buttons);
-            held.releasing.extend(buttons);
-            held.keys.clone()
+            (std::mem::take(&mut held.buttons), held.keys.clone())
         };
+        for button in buttons {
+            self.input
+                .borrow_mut()
+                .provider()
+                .send_button(button, false);
+        }
         for key in keys {
             self.key(key, false);
         }
