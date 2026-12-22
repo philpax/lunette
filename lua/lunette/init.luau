@@ -128,12 +128,15 @@ export type Sink = {
   -- Scrolls by a distance in surface pixels.
   read scroll: (self: Sink, dx: number, dy: number, seat: Seat?) -> boolean,
   -- Moves the host cursor by raw relative motion in device units, x rightward
-  -- and y downward, which mirror passthrough sends so that an application
+  -- and y downward, which relative mouse mode sends so that an application
   -- locking the host pointer reads it. Only a host sink takes it, and a window
   -- sink answers false. Answers false as well when relative motion has no path
   -- to the host, which `lunette.relativeMotion()` explains.
   read moveRelative: (self: Sink, dx: number, dy: number) -> boolean,
-  -- Presses or releases an evdev keycode on the seat's keyboard.
+  -- Presses or releases an evdev keycode on the seat's keyboard. A pressed key
+  -- stays down until its release. A release is accepted after the window has
+  -- closed or the monitor has gone, because the seat or the host still holds
+  -- the key.
   read key: (self: Sink, key: number, pressed: boolean, seat: Seat?) -> boolean,
   -- Enters text, which the seat resolves to the strokes that produce it.
   read typeText: (self: Sink, text: string, seat: Seat?) -> boolean,
@@ -1054,11 +1057,11 @@ export type Lunette = {
   -- fresh on each call.
   read nativeBindings: () -> { NativeBinding },
   -- Whether host injection takes the raw relative motion `sink:moveRelative`
-  -- sends for mirror passthrough, and why not when it does not.
+  -- sends for relative mouse mode, and why not when it does not.
   read relativeMotion: () -> RelativeMotionSupport,
   -- The scroll distance in surface pixels that a host sink sends the host
   -- desktop as one wheel detent. A caller that counts a wheel in detents, as
-  -- mirror passthrough does, passes `sink:scroll` its detents times this.
+  -- relative mouse mode does, passes `sink:scroll` its detents times this.
   read scrollUnitsPerDetent: () -> number,
   -- Every modifier name a seat accepts, in the order a keymap numbers them.
   -- `sink:setModifiers` takes these names.

@@ -57,7 +57,7 @@ impl FakeMirrors {
     }
 
     /// Detaches every monitor, as unplugging them does.
-    fn detach_all(&self) {
+    pub(super) fn detach_all(&self) {
         self.states.borrow_mut().clear();
     }
 

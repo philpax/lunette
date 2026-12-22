@@ -802,10 +802,10 @@ module! {
     /// The native bindings, the capture toggle that `conf.luau` sets and the safe mode bindings, for binding inspection under the pseudo-entry ids `native/capture` and `native/safe-mode`. A plugin can neither rebind nor consume them, and their inputs stay reserved while disabled. The table is fresh on each call.
     fn nativeBindings(_lua, session) -> Vec<NativeBinding> { Ok(native_bindings(session)) }
 
-    /// Whether host injection takes the raw relative motion `sink:moveRelative` sends for mirror passthrough, and why not when it does not.
+    /// Whether host injection takes the raw relative motion `sink:moveRelative` sends for relative mouse mode, and why not when it does not.
     fn relativeMotion(_lua, session) -> RelativeMotionSupport { Ok(relative_motion_support(session)) }
 
-    /// The scroll distance in surface pixels that a host sink sends the host desktop as one wheel detent. A caller that counts a wheel in detents, as mirror passthrough does, passes `sink:scroll` its detents times this.
+    /// The scroll distance in surface pixels that a host sink sends the host desktop as one wheel detent. A caller that counts a wheel in detents, as relative mouse mode does, passes `sink:scroll` its detents times this.
     fn scrollUnitsPerDetent(_lua, _session) -> f64 { Ok(SURFACE_UNITS_PER_DETENT) }
 
     /// Every modifier name a seat accepts, in the order a keymap numbers them. `sink:setModifiers` takes these names.

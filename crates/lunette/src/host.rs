@@ -17,7 +17,7 @@ use lunette_compositor::protocol::{KeyModifier, Keycode, ModifierState, PointerB
 #[cfg(target_os = "linux")]
 use {
     lunette_capture::{
-        hid::{DesktopLayout, HostInput, MonitorMapping, ProviderError},
+        hid::{DesktopLayout, HostInput, MonitorMapping, ProviderError, ProviderKind},
         monitor::Roster,
     },
     std::{
@@ -47,6 +47,9 @@ pub trait HostSinks: fmt::Debug {
 
     /// Presses or releases a key on the host's keyboard.
     ///
+    /// A pressed key stays down until its release, and releasing a key that is
+    /// not held does nothing.
+    ///
     /// Reports whether the key is one the provider declared, because the kernel
     /// silently drops a key a uinput device did not declare. The key reaches
     /// whatever the host compositor focuses.
@@ -67,8 +70,8 @@ pub trait HostSinks: fmt::Debug {
     /// `HidProvider` sends one motion per frame however many moves accumulated.
     fn commit(&self);
 
-    /// Moves the host cursor by raw relative motion, which mirror passthrough
-    /// sends. Reports whether relative motion reaches the host.
+    /// Moves the host cursor by raw relative motion, which relative mouse
+    /// mode sends. Reports whether relative motion reaches the host.
     fn relative(&self, delta: RelativeMotion) -> bool;
 
     /// Whether relative motion reaches the host.
@@ -192,13 +195,26 @@ impl HostSinks for HostPointer {
     }
 
     fn key(&self, key: VirtualKey, pressed: bool) -> bool {
-        let sent = report("a key could not be sent to the host desktop", || {
-            self.input.borrow_mut().send_key(key, pressed)
-        });
         let mut held = self.held.borrow_mut();
-        if pressed && sent {
+        if pressed {
             held.keys.insert(key);
-        } else if !pressed {
+        } else if !held.keys.remove(&key) {
+            // Ending capture already released it.
+            return true;
+        }
+        let modifiers = held_modifiers(&held.keys);
+        let mut input = self.input.borrow_mut();
+        let sent = report("a key could not be sent to the host desktop", || {
+            // `zwp_virtual_keyboard_v1` leaves the modifier state to its
+            // client, so a modifier key goes as the state it brings about,
+            // which the provider sends with the key.
+            if input.kind() == ProviderKind::WlVirtual && modifier_of(key).is_some() {
+                input.set_modifiers(modifiers)
+            } else {
+                input.send_key(key, pressed)
+            }
+        });
+        if pressed && !sent {
             held.keys.remove(&key);
         }
         sent
@@ -242,19 +258,38 @@ impl HostSinks for HostPointer {
             let mut held = self.held.borrow_mut();
             let buttons = std::mem::take(&mut held.buttons);
             held.releasing.extend(buttons);
-            std::mem::take(&mut held.keys)
+            held.keys.clone()
         };
         for key in keys {
-            report(
-                "a held key could not be released on the host desktop",
-                || self.input.borrow_mut().send_key(key, false),
-            );
+            self.key(key, false);
         }
     }
 
     fn injection_grab(&self) -> InjectionGrab {
         self.input.borrow_mut().injection_grab()
     }
+}
+
+/// The modifier a key holds, or `None` for any other key. A lock toggles rather
+/// than holds, so it counts as an ordinary key.
+#[cfg(target_os = "linux")]
+const fn modifier_of(key: VirtualKey) -> Option<KeyModifiers> {
+    match key {
+        VirtualKey::LeftShift | VirtualKey::RightShift => Some(KeyModifiers::SHIFT),
+        VirtualKey::LeftCtrl | VirtualKey::RightCtrl => Some(KeyModifiers::CTRL),
+        VirtualKey::LeftAlt => Some(KeyModifiers::ALT),
+        VirtualKey::RightAlt => Some(KeyModifiers::ALT_GR),
+        VirtualKey::LeftMeta | VirtualKey::RightMeta => Some(KeyModifiers::SUPER),
+        _ => None,
+    }
+}
+
+/// The modifiers that a set of held keys brings about.
+#[cfg(target_os = "linux")]
+fn held_modifiers(keys: &BTreeSet<VirtualKey>) -> KeyModifiers {
+    keys.iter()
+        .filter_map(|key| modifier_of(*key))
+        .fold(KeyModifiers::NONE, KeyModifiers::union)
 }
 
 /// Runs a provider call, reporting a failure without propagating it.
@@ -363,4 +398,30 @@ pub fn host_modifiers(modifiers: &ModifierState) -> Option<KeyModifiers> {
             }))
         },
     )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn either_key_of_a_pair_holds_its_modifier_until_both_are_up() {
+        let mut keys = BTreeSet::from([VirtualKey::LeftCtrl, VirtualKey::RightCtrl, VirtualKey::C]);
+        assert_eq!(held_modifiers(&keys), KeyModifiers::CTRL);
+
+        keys.remove(&VirtualKey::LeftCtrl);
+        assert_eq!(held_modifiers(&keys), KeyModifiers::CTRL);
+
+        keys.remove(&VirtualKey::RightCtrl);
+        assert_eq!(held_modifiers(&keys), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn right_alt_is_the_third_level_and_a_lock_holds_nothing() {
+        let keys = BTreeSet::from([VirtualKey::RightAlt, VirtualKey::CapsLock]);
+
+        assert_eq!(held_modifiers(&keys), KeyModifiers::ALT_GR);
+    }
 }

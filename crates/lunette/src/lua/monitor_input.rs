@@ -19,7 +19,7 @@ pub(crate) enum WindowsCommand {
 #[derive(Debug)]
 pub(crate) enum MonitorInput {
     Point(PanelPoint),
-    /// Raw relative motion for mirror passthrough.
+    /// Raw relative motion for relative mouse mode.
     Relative(RelativeMotion),
     Button(PointerButton, bool),
     Leave,
