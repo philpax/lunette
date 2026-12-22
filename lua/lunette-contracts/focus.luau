@@ -33,6 +33,7 @@ export type LocalTarget = {
   read kind: 'local',
   read receiver: Receiver,
   read keymapSeat: lunette.Seat?,
+  -- Whether the virtual keyboard shows while the target holds focus. Keys reach the target either way.
   read wantsKeyboard: boolean,
   -- The surface that shows the receiver, so a consumer can mark which panel holds keyboard focus.
   read surface: vocabulary.Surface?,

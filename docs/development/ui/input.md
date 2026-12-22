@@ -86,7 +86,7 @@ Ray scroll input routes to the hit node and can bubble through its ancestors. Sc
 
 ## Focus
 
-Panel focus is separate from session focus. Focusing a text control by a press, traversal, or a focus request takes session focus and shows the shared keyboard. Leaving that text focus ends its keyboard request. Pointer-focus controls can become the panel's focused node without redirecting typing away from a client window. A `none` control, such as a virtual keyboard key, does not take focus. Hover alone never takes focus.
+Panel focus is separate from session focus. Focusing a text control by a press, traversal, or a focus request takes session focus. [UI host](../../../lua/lunette-contracts/panels-and-ui.md#ui-host) states when the control also shows the shared keyboard. Leaving that text focus ends its keyboard request. Pointer-focus controls can become the panel's focused node without redirecting typing away from a client window. A `none` control, such as a virtual keyboard key, does not take focus. Hover alone never takes focus.
 
 ### Focus traversal
 

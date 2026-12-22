@@ -296,8 +296,9 @@ export type Environment = {
   -- Opens or updates the overlay of a portal node with its children, and closes it.
   read portal: (Panel, Node) -> (),
   read unportal: (Node) -> (),
-  -- Reports a press on a panel, at the node under it, so overlays outside the press's chain are dismissed.
-  read pressed: (Panel, Node?) -> (),
+  -- Reports a press on a panel, at the node under it, with its input method. Overlays outside the press's chain are
+  -- dismissed, and a text field that takes focus next asks for the virtual keyboard unless the mouse pressed.
+  read pressed: (Panel, Node?, vocabulary.InteractorKind) -> (),
   -- Whether an open modal dialog blocks presses on the panel.
   read blocked: (Panel) -> boolean,
   -- A committed property change on a top-level panel: the properties listeners hear it, and the store saves from it.

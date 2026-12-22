@@ -28,7 +28,7 @@ Node coordinates are metres from the panel's top-left corner, with y down. Point
 
 ## Text fields
 
-Text fields accept single-line UTF-8 and edit whole grapheme clusters. A value set through props does not call `onChange`. With `desktop/keyboard` present, field focus shows the shared keyboard without a direct keyboard-display dependency; hiding the keyboard ends focus and keeps the text.
+Text fields accept single-line UTF-8 and edit whole grapheme clusters. A value set through props does not call `onChange`. With `desktop/keyboard` present, focusing a field with a controller or a hand shows the shared keyboard without a direct keyboard-display dependency; hiding the keyboard ends focus and keeps the text.
 
 ## Notifications and accessibility
 

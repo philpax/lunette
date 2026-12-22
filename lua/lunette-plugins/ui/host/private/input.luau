@@ -245,6 +245,10 @@ local function key(pointer: Pointer): vocabulary.Pointer | Pointer
   return if pointer.source == 'ray' then pointer.ray else pointer
 end
 
+local function method(pointer: Pointer): vocabulary.InteractorKind
+  return if pointer.source == 'ray' then pointer.ray.kind else 'hand'
+end
+
 -- A callback can route newer input through the same record, or remove it and create another one.
 local function currentState(router: Router, state: PointerState): () -> boolean
   local generation = state.generation
@@ -527,7 +531,7 @@ local function route(
     if env.blocked(panel) or not current() then
       return
     end
-    env.pressed(panel, input.deepest(panel, x, y))
+    env.pressed(panel, input.deepest(panel, x, y), method(event.pointer))
     -- A node takes one capture at a time, so a second pointer cannot press it while it is held.
     if not current() or panel.dead or state.capture or not target or target.dead or target.host.pressed then
       return

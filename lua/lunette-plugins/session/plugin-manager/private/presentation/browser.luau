@@ -14,7 +14,7 @@ local Search = ui.component('PluginSearch', function(): ui.Child
   local m = model.use()
   local state = m.state
   local field = ui.useRef(nil :: uiHost.Node?)
-  -- Opening the search focuses its field, which shows the shared keyboard, and closing it returns the keyboard.
+  -- Opening the search focuses its field, which takes the keys, and closing it returns them.
   ui.useEffect(function(): (() -> ())?
     local node = field.current
     if node and not node.dead then

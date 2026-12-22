@@ -238,7 +238,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     blurNode = function(node: records.Node): ()
       traversal.blurNode(traverse, node)
     end,
-    pressed = function(pressedPanel: records.Panel, node: records.Node?): ()
+    pressed = function(pressedPanel: records.Panel, node: records.Node?, method: vocabulary.InteractorKind): ()
+      traversal.pressed(traverse, method)
       for _, entry in table.clone(live) do
         local relation = entry.record.overlay
         -- Another panel's overlay may hold the field that an input method types into.
