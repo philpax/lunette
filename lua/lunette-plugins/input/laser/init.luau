@@ -179,6 +179,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         if role == 'lower' then settings.faceButtons.lower else settings.faceButtons.upper
       )
     end,
+    precision = function(_self: Service): number?
+      return if precise() then settings.precision.fraction else nil
+    end,
   }
   refreshStyle()
   return service

@@ -19,7 +19,7 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'suspend',
-    description = 'Suspends alignment snapping while held.',
+    description = 'Suspends alignment snapping while held, as the precision modifier does.',
     context = 'session',
     keyboardMouse = {
       label = 'Hold Alt during a mouse drag',

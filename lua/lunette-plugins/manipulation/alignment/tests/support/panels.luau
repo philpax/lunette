@@ -9,7 +9,8 @@ panels.FREE = table.freeze {
   translation = { panels.X, panels.Y, panels.Z },
   rotation = { panels.X, panels.Y, panels.Z },
 } :: alignment.Subspace
-panels.TUNING = table.freeze { distance = 0.03, angle = math.rad(3) } :: alignment.Tuning
+-- Snaps that hold everywhere within reach, among panels at any distance, so a case states where a snap lands alone.
+panels.TUNING = table.freeze { distance = 0.03, angle = math.rad(3), hold = 1, near = 100 } :: alignment.Tuning
 
 -- A flat panel a metre wide and half a metre high, at a position, turned by a yaw, a pitch, and a roll.
 function panels.panel(

@@ -33,26 +33,48 @@ function facing.orientation(pose: Mat4): Mat4
   return lovr.math.newMat4():rotate(pose:getOrientation())
 end
 
+-- The unit direction from the position to the head, or nil at the head.
+local function sight(position: vector, head: vector): vector?
+  local toward = head - position
+  local distance = vector.magnitude(toward)
+  return if distance < NEAR then nil else toward / distance
+end
+
+-- Whether the position lies within `cone` radians of `up` or of its opposite as seen from the head, where facing has
+-- no defined roll.
+function facing.overhead(position: vector, head: vector, up: vector, cone: number?): boolean
+  local front = sight(position, head)
+  return front ~= nil and math.abs(vector.dot(front, up)) > math.cos(cone or facing.CONE)
+end
+
+-- The orientation whose front faces `head` from `position`, and whose roll comes from `last`, the previous
+-- orientation. Answers nil for a position at the head, which has no direction to face.
+function facing.carried(position: vector, head: vector, last: Mat4): Mat4?
+  local front = sight(position, head)
+  if not front then
+    return nil
+  end
+  -- The last orientation's up keeps the roll it had, and its right takes over where that up is the front itself.
+  local reference = direction(last, 0, 1, 0)
+  if math.abs(vector.dot(front, reference)) > 0.999 then
+    reference = vector.cross(front, direction(last, 1, 0, 0))
+  end
+  return lovr.math.newMat4():target(vector.zero, -front, reference)
+end
+
 -- The orientation whose front, its +Z axis, faces `head` from `position`, and whose up lies towards `up`. Within
 -- `cone` radians of `up` or of its opposite, as seen from the head, facing has no defined roll, so the roll comes from
 -- `last`, the previous orientation. Answers nil for a position at the head, which has no direction to face.
 function facing.toward(position: vector, head: vector, up: vector, last: Mat4, cone: number?): Mat4?
-  local toward = head - position
-  local distance = vector.magnitude(toward)
-  if distance < NEAR then
+  if facing.overhead(position, head, up, cone) then
+    return facing.carried(position, head, last)
+  end
+  local front = sight(position, head)
+  if not front then
     return nil
   end
-  local front = toward / distance
-  local reference = up
-  if math.abs(vector.dot(front, up)) > math.cos(cone or facing.CONE) then
-    -- The last orientation's up keeps the roll it had, and its right takes over where that up is the front itself.
-    reference = direction(last, 0, 1, 0)
-    if math.abs(vector.dot(front, reference)) > 0.999 then
-      reference = vector.cross(front, direction(last, 1, 0, 0))
-    end
-  end
   -- A target matrix points its -Z at its destination, so the front faces the head when it targets away from it.
-  return lovr.math.newMat4():target(vector.zero, -front, reference)
+  return lovr.math.newMat4():target(vector.zero, -front, up)
 end
 
 -- The offset that turns a facing orientation into the target's orientation, so `facing:mul(offset)` gives it back.

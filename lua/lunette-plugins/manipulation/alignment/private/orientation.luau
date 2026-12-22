@@ -1,5 +1,5 @@
--- Orientation alignment: yaw that faces the head or matches another flat panel's heading, pitch that is upright, flat,
--- or matches another flat panel's tilt, level roll, and a curved panel's bend axis turned onto another's, each where
+-- Orientation alignment: yaw that faces the head or matches a nearby flat panel's heading, pitch that is upright, flat,
+-- or matches a nearby flat panel's tilt, level roll, and a curved panel's bend axis turned onto another's, each where
 -- the free rotation turns about its axis, and the guides of those that hold.
 local facing = require '@lunette-plugins/manipulation/facing'
 local shape = require './shape'
@@ -14,26 +14,40 @@ local UP = shape.UP
 local ROLL_PITCH = math.rad(60)
 -- The facing guide reaches no further than this many metres from the panel towards the head.
 local SIGHT = 0.3
+-- Alignments of one angle that lie within this many radians of each other are one.
+local SAME = math.rad(0.05)
+local FLAT = math.pi / 2
 
-type Candidate = { value: number, kind: shape.GuideKind, other: Shape? }
+-- The angle that an alignment gives, and the reach in radians that it pulls from.
+type Candidate = { value: number, reach: number }
 
 -- The private implementation below the public functions.
-local yaws: (vector, { Shape }, shape.View, boolean) -> { Candidate }
-local pitches: ({ Shape }, boolean) -> { Candidate }
-local holds: (Candidate, number, boolean) -> boolean
-local angled: (shape.Panel, { Shape }, shape.View, shape.Subspace, shape.Tuning) -> Mat4
-local bent: (shape.Panel, Mat4, { Shape }, shape.Subspace, shape.Tuning) -> Mat4
+local headYaw: (vector, shape.View) -> number?
+local holds: (number, number) -> boolean
+local pulled: (number, { Candidate }, boolean, shape.Tuning) -> number
+local angled: (Shape, { Shape }, { number }, shape.View, shape.Subspace, shape.Tuning) -> Mat4?
+local bent: (shape.Panel, Shape, Mat4?, { Shape }, { number }, shape.Subspace, shape.Tuning) -> Mat4?
 
--- The orientation with its yaw, pitch, and roll snapped within the tuning, and then its bend axis turned onto another
--- curved panel's, where the free rotation allows each.
+-- The orientation with its yaw, pitch, and roll pulled to those of the nearby panels and the frame within the tuning,
+-- and then its bend axis turned onto another curved panel's, where the free rotation allows each. `proposed` is the
+-- target's shape, and `nearness` scales each panel's reach. Answers nil when the orientation stays as it is.
 function orientation.snap(
   target: shape.Panel,
+  proposed: Shape,
   others: { Shape },
+  nearness: { number },
   view: shape.View,
   subspace: shape.Subspace,
   tuning: shape.Tuning
-): Mat4
-  return bent(target, angled(target, others, view, subspace, tuning), others, subspace, tuning)
+): Mat4?
+  if #subspace.rotation == 0 then
+    return nil
+  end
+  local turned = angled(proposed, others, nearness, view, subspace, tuning)
+  if target.curve == 0 then
+    return turned
+  end
+  return bent(target, proposed, turned, others, nearness, subspace, tuning)
 end
 
 -- The guides of the orientation alignments that hold at the final shape.
@@ -41,79 +55,66 @@ function orientation.guides(final: Shape, others: { Shape }, view: shape.View): 
   local guides: { Guide } = {}
   local centre = final.centre
   local flatTarget = final.curve == 0
-  local head = view.head
-  for _, candidate in yaws(centre, others, view, flatTarget) do
-    local other = candidate.other
-    if holds(candidate, final.yaw, true) then
-      if other then
-        guides[#guides + 1] = { kind = 'plane', from = centre, to = other.centre }
-      elseif head then
-        local toward = shape.flat(head - centre)
-        local length = vector.magnitude(toward)
-        local to = centre + toward / length * math.min(SIGHT, length / 2)
-        guides[#guides + 1] = { kind = 'facing', from = centre, to = to }
-      end
+  local head, toward = view.head, headYaw(centre, view)
+  if head and toward and holds(shape.wrap(toward - final.yaw), 0) then
+    local across = shape.flat(head - centre)
+    local length = vector.magnitude(across)
+    guides[#guides + 1] =
+      { kind = 'facing', from = centre, to = centre + across / length * math.min(SIGHT, length / 2) }
+  end
+  if holds(final.pitch, 0) or holds(final.pitch, FLAT) or holds(final.pitch, -FLAT) then
+    guides[#guides + 1] = { kind = 'level', from = centre - UP * final.height / 2, to = centre + UP * final.height / 2 }
+  end
+  for _, other in others do
+    if
+      flatTarget
+      and other.curve == 0
+      and (holds(shape.wrap(other.yaw - final.yaw), 0) or holds(other.pitch, final.pitch))
+    then
+      guides[#guides + 1] = { kind = 'plane', from = centre, to = other.centre }
     end
   end
-  for _, candidate in pitches(others, flatTarget) do
-    local other = candidate.other
-    if holds(candidate, final.pitch, false) then
-      guides[#guides + 1] = if other
-        then { kind = 'plane', from = centre, to = other.centre }
-        else { kind = 'level', from = centre - UP * final.height / 2, to = centre + UP * final.height / 2 }
-    end
-  end
-  if math.abs(final.pitch) <= ROLL_PITCH and math.abs(shape.wrap(final.roll)) < shape.HOLDS_ANGLE then
+  if math.abs(final.pitch) <= ROLL_PITCH and holds(shape.wrap(final.roll), 0) then
     local half = final.right * final.width / 2
     guides[#guides + 1] = { kind = 'level', from = centre - half, to = centre + half }
   end
   return guides
 end
 
-function yaws(centre: vector, others: { Shape }, view: shape.View, flatTarget: boolean): { Candidate }
-  local list: { Candidate } = {}
+-- The yaw that faces the head, or nil without a tracked head or straight above or below it.
+function headYaw(centre: vector, view: shape.View): number?
   local head = view.head
   local toward = if head then shape.flat(head - centre) else vector.zero
-  if vector.magnitude(toward) > 1e-6 then
-    list[#list + 1] = { value = math.atan2(toward.x, toward.z), kind = 'facing' }
-  end
-  for _, other in others do
-    if flatTarget and other.curve == 0 then
-      list[#list + 1] = { value = other.yaw, kind = 'plane', other = other }
-    end
-  end
-  return list
+  return if vector.magnitude(toward) > 1e-6 then math.atan2(toward.x, toward.z) else nil
 end
 
-function pitches(others: { Shape }, flatTarget: boolean): { Candidate }
-  local list: { Candidate } = {
-    { value = 0, kind = 'level' },
-    { value = math.pi / 2, kind = 'level' },
-    { value = -math.pi / 2, kind = 'level' },
-  }
-  for _, other in others do
-    if flatTarget and other.curve == 0 then
-      list[#list + 1] = { value = other.pitch, kind = 'plane', other = other }
-    end
-  end
-  return list
+function holds(first: number, second: number): boolean
+  return math.abs(first - second) < shape.HOLDS_ANGLE
 end
 
-function holds(candidate: Candidate, angle: number, wrapped: boolean): boolean
-  local difference = candidate.value - angle
-  return math.abs(if wrapped then shape.wrap(difference) else difference) < shape.HOLDS_ANGLE
-end
-
--- The candidate nearest the angle within the limit, or nil. An earlier candidate wins a tie.
-local function nearest(angle: number, candidates: { Candidate }, limit: number, wrapped: boolean): number?
-  local best: number?, gap = nil, limit
+-- The angle pulled towards the nearest candidate within its reach. The nearest candidate on the angle's other side
+-- shares the space between them, so the angle crosses from one to the other without a jump. An earlier candidate wins
+-- a tie.
+function pulled(angle: number, candidates: { Candidate }, wrapped: boolean, tuning: shape.Tuning): number
+  local best: Candidate?, offset = nil, math.huge
   for _, candidate in candidates do
-    local difference = math.abs(if wrapped then shape.wrap(candidate.value - angle) else candidate.value - angle)
-    if difference <= gap and (best == nil or difference < gap) then
-      best, gap = candidate.value, difference
+    local difference = if wrapped then shape.wrap(candidate.value - angle) else candidate.value - angle
+    if math.abs(difference) <= candidate.reach and math.abs(difference) < math.abs(offset) then
+      best, offset = candidate, difference
     end
   end
-  return best
+  if not best then
+    return angle
+  end
+  local reach, spacing = best.reach, math.huge
+  for _, candidate in candidates do
+    local difference = if wrapped then shape.wrap(candidate.value - angle) else candidate.value - angle
+    local apart = math.abs(difference - offset)
+    if difference * offset <= 0 and apart > SAME and apart < spacing then
+      reach, spacing = shape.shared(best.reach, candidate.reach, apart), apart
+    end
+  end
+  return angle + shape.pull(offset, reach, tuning.hold)
 end
 
 -- Whether the free rotation turns about the unit axis.
@@ -122,65 +123,91 @@ local function turnsAbout(subspace: shape.Subspace, about: vector): boolean
   return #rotation >= 3 or (#rotation == 1 and shape.parallel(rotation[1], about))
 end
 
+-- The orientation with its angles pulled, or nil when none moves.
 function angled(
-  target: shape.Panel,
+  proposed: Shape,
   others: { Shape },
+  nearness: { number },
   view: shape.View,
   subspace: shape.Subspace,
   tuning: shape.Tuning
-): Mat4
-  local turned = facing.orientation(target.pose)
-  local yaw, pitch, roll = facing.angles(turned)
-  local centre = facing.position(target.pose)
-  local flatTarget = target.curve == 0
-  local snapped = { yaw, pitch, roll }
+): Mat4?
+  local yaw, pitch, roll = proposed.yaw, proposed.pitch, proposed.roll
+  local flatTarget = proposed.curve == 0
+  local toYaw, toPitch, toRoll = yaw, pitch, roll
+  local reach = tuning.angle
   if turnsAbout(subspace, UP) then
-    snapped[1] = nearest(yaw, yaws(centre, others, view, flatTarget), tuning.angle, true) or yaw
+    local candidates: { Candidate } = {}
+    local toward = headYaw(proposed.centre, view)
+    if toward then
+      candidates[1] = { value = toward, reach = reach }
+    end
+    for index, other in others do
+      if flatTarget and other.curve == 0 then
+        candidates[#candidates + 1] = { value = other.yaw, reach = reach * nearness[index] }
+      end
+    end
+    toYaw = pulled(yaw, candidates, true, tuning)
   end
-  if turnsAbout(subspace, vector.pack(math.cos(yaw), 0, -math.sin(yaw))) then
-    snapped[2] = nearest(pitch, pitches(others, flatTarget), tuning.angle, false) or pitch
+  if turnsAbout(subspace, vector.create(math.cos(yaw), 0, -math.sin(yaw))) then
+    local candidates: { Candidate } = {
+      { value = 0, reach = reach },
+      { value = FLAT, reach = reach },
+      { value = -FLAT, reach = reach },
+    }
+    for index, other in others do
+      if flatTarget and other.curve == 0 then
+        candidates[#candidates + 1] = { value = other.pitch, reach = reach * nearness[index] }
+      end
+    end
+    toPitch = pulled(pitch, candidates, false, tuning)
   end
-  local fx, fy, fz = turned:mul(0, 0, 1, 0)
-  local front = vector.normalize(vector.pack(fx, fy, fz))
-  if math.abs(pitch) <= ROLL_PITCH and turnsAbout(subspace, front) then
-    snapped[3] = nearest(roll, { { value = 0, kind = 'level' } }, tuning.angle, true) or roll
+  if math.abs(pitch) <= ROLL_PITCH and turnsAbout(subspace, proposed.front) then
+    toRoll = roll + shape.pull(shape.wrap(-roll), reach, tuning.hold)
   end
-  if snapped[1] == yaw and snapped[2] == pitch and snapped[3] == roll then
-    return turned
+  if toYaw == yaw and toPitch == pitch and toRoll == roll then
+    return nil
   end
-  return facing.fromAngles(snapped[1], snapped[2], snapped[3])
+  return facing.fromAngles(toYaw, toPitch, toRoll)
 end
 
--- A curved target's bend axis turned onto another curved panel's bend axis of the same radius, so the two can share
--- one cylinder.
+-- A curved target's bend axis pulled onto a nearby curved panel's bend axis of the same radius, so the two can share
+-- one cylinder. Answers the given orientation when no bend axis is within reach.
 function bent(
   target: shape.Panel,
-  turned: Mat4,
+  proposed: Shape,
+  turned: Mat4?,
   others: { Shape },
+  nearness: { number },
   subspace: shape.Subspace,
   tuning: shape.Tuning
-): Mat4
-  if target.curve == 0 then
-    return turned
-  end
-  local own = shape.of(target, shape.posed(facing.position(target.pose), turned))
+): Mat4?
+  local own = if turned then shape.of(target, shape.posed(proposed.centre, turned)) else proposed
   local bend = own.bend
   if not bend then
     return turned
   end
-  local best: Mat4?, smallest = nil, tuning.angle
-  for _, other in others do
+  local best: vector?, smallest, reach = nil, math.huge, 0
+  for index, other in others do
     local otherBend = other.bend
     if otherBend and shape.sameRadius(own, other) then
       local about = vector.cross(bend, otherBend)
       local angle = math.atan2(vector.magnitude(about), vector.dot(bend, otherBend))
-      if angle > shape.HOLDS_ANGLE and angle <= smallest and turnsAbout(subspace, vector.normalize(about)) then
-        local ax, ay, az = vector.unpack(vector.normalize(about))
-        best, smallest = lovr.math.newMat4():rotate(angle, ax, ay, az):mul(turned), angle
+      local limit = tuning.angle * nearness[index]
+      if angle > shape.HOLDS_ANGLE and angle <= limit and angle < smallest then
+        local axis = vector.normalize(about)
+        if turnsAbout(subspace, axis) then
+          best, smallest, reach = axis, angle, limit
+        end
       end
     end
   end
-  return best or turned
+  if not best then
+    return turned
+  end
+  local angle = shape.pull(smallest, reach, tuning.hold)
+  local from = turned or facing.orientation(target.pose)
+  return lovr.math.newMat4():rotate(angle, vector.unpack(best)):mul(from)
 end
 
 return table.freeze(orientation)

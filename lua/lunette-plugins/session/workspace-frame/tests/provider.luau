@@ -92,6 +92,13 @@ local function recenter(env: Environment): ()
   env.session:update()
 end
 
+-- Recenters with the lying-down setting on, whose countdown runs out before the head is sampled.
+local function recenterLying(env: Environment): ()
+  recenter(env)
+  expect.equal(#env.changes, 0, 'the frame waits for the countdown')
+  env.session:update(3)
+end
+
 local function same(actual: Mat4, expected: Mat4, label: string, tolerance: number?): ()
   local wanted = { expected:unpack(true) }
   for index, value in { actual:unpack(true) } do
@@ -177,7 +184,7 @@ test('the lying-down toggle takes effect at the next recenter, and the default a
   expect.truthy(env.frames:lyingDown(), 'the service answers it')
   env.session:update()
   expect.equal(#env.changes, 0, 'the frame does not move until the next recenter')
-  recenter(env)
+  recenterLying(env)
   local frame = env.frames:current()
   local centre = arcConfig.schema.parse({}).tuning.center
   local head = vector.pack(HEAD:getPosition())
@@ -195,7 +202,7 @@ test('a lying-down recenter uses the eye height the last gravity-aligned recente
   local lying = lovr.math.newMat4():translate(0.5, 0.4, -1):rotate(1.4, 1, 0, 0)
   env.native.events.headPose:set(lying)
   table.clear(env.changes)
-  recenter(env)
+  recenterLying(env)
   local landed = landing(env.frames:current(), vector.pack(0, 1.8, -1))
   expect.near(vector.magnitude(landed - ahead(lying)), 0, 1e-5, 'a point a metre ahead at eye height is on the view')
   env.session:close()
@@ -212,7 +219,7 @@ test('lying down with a runtime recenter takes the frame from a fresh head sampl
     local origin = lovr.math.newMat4():translate(x, 0, z):rotate(0.8, 0, 1, 0)
     return lovr.math.newMat4(origin):invert():mul(head)
   end
-  recenter(env)
+  recenterLying(env)
   expect.equal(env.runtime.calls, 1, 'the runtime recenters')
   expect.equal(table.concat(env.changes, ' '), 'origin', 'the origin change cancels sessions at once')
   same(env.frames:current(), lovr.math.newMat4(), 'the frame waits for a head sample in the new space')

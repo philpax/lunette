@@ -44,8 +44,9 @@ export type Panel = {
   read dispose: (Panel) -> (),
 }
 
--- A pose `distance` metres ahead of the head along its horizontal facing and `drop` metres below it, turned to face
--- the head. A head looking straight up or down faces the panel along -z.
+-- A pose `distance` metres ahead of the head along its level facing and `drop` metres below it, turned to face the
+-- head, with level and below taken from the space of the head's pose. A head looking straight up or down faces the
+-- panel along -z.
 function panel.placement(head: Mat4, distance: number, drop: number): Mat4
   local x, y, z = head:getPosition()
   local fx, _, fz = head:mul(0, 0, -1, 0)
@@ -165,8 +166,9 @@ function panel.new(settings: Settings, options: Options): Panel
         return
       end
       if not shown then
-        local placed = panel.placement(headPose(), settings.distance, settings.drop)
-        surface.pose:set(workspaceFrame.toFrame(options.workspaceFrame(), placed))
+        -- The panel stands upright in the workspace frame, so a reclined user whose frame reclines sees it ahead.
+        local head = workspaceFrame.toFrame(options.workspaceFrame(), headPose())
+        surface.pose:set(panel.placement(head, settings.distance, settings.drop))
         shown = true
       end
       current = layout.build(content, limits)

@@ -63,6 +63,11 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/simulator.rise'] = { 'Q, with no modifier held other than Shift or Ctrl', 'None', 'None' },
   ['desktop/simulator.slower'] = { 'Hold Ctrl', 'None', 'None' },
+  ['desktop/grab.cancel'] = {
+    'None',
+    'Double-tap the upper face button of a hand that holds the panel',
+    'None',
+  },
   ['desktop/snapping.increment'] = {
     'Hold Ctrl during a mouse drag',
     "Hold either hand's upper face button during a controller grab",

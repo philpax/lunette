@@ -2,7 +2,9 @@
 -- direction and roll from the input pose's up. The effective ray picks and draws, and the same correction carries the
 -- input pose to the effective pose that a grab beyond reach follows. The direct pose, which a grab within reach
 -- follows, passes the precision stage alone, and starts again at the interactor's pose while the pointer drives no
--- session. docs/development/ui/manipulation.md#gain-and-filtering specifies the pipeline.
+-- session. Speed-based gain applies only while the pointer drives a session, so a pointing ray is the filtered pose,
+-- and an offset left outside a session eases away.
+-- docs/development/ui/manipulation.md#gain-and-filtering specifies the pipeline.
 local schema = require '@lunette-plugin/schema'
 local contracts = require '@lunette-contracts/laser'
 local gain = require '@lunette-plugins/manipulation/gain'
@@ -20,6 +22,18 @@ export type State = {
   read stages: Stages,
   effective: gain.Follower?,
   direct: gain.Follower?,
+  -- Seconds since the effective ray's offset began to ease away.
+  easing: number,
+}
+
+-- One frame of a hand. `precise` is whether the precision modifier is held, `driving` is whether the pointer drives a
+-- session, during which the effective and direct poses keep their offsets, and `easeOut` is the seconds that an offset
+-- takes to ease away outside a session.
+export type Frame = {
+  read input: contracts.Input,
+  read precise: boolean,
+  read driving: boolean,
+  read easeOut: number,
 }
 
 local ray = schema.object { origin = schema.vector(), direction = schema.vector() }
@@ -30,6 +44,7 @@ local rolled: (vector, vector, vector) -> Mat4?
 local scaled: (Stages, gain.Step, boolean) -> gain.Scale
 local checkScale: (number, string, boolean) -> ()
 local corrected: (Mat4, Mat4, Mat4) -> Mat4
+local eased: (State, number, number) -> gain.Follower?
 
 -- Checks the stages that the stages hook answered.
 function pipeline.new(stages: Stages): State
@@ -49,7 +64,7 @@ function pipeline.new(stages: Stages): State
   end
   checkStage(stages.gain, 'gain')
   checkStage(stages.precision, 'precision')
-  return { stages = stages, effective = nil, direct = nil }
+  return { stages = stages, effective = nil, direct = nil, easing = 0 }
 end
 
 -- Forgets the motion and every offset, so the next ray passes through at the interactor's pose.
@@ -60,11 +75,12 @@ function pipeline.reset(state: State): ()
   end
   state.effective = nil
   state.direct = nil
+  state.easing = 0
 end
 
--- Answers the effective frame for a frame of input. `precise` is whether the precision modifier is held, and
--- `driving` is whether the pointer drives a session, during which the direct pose keeps its offset.
-function pipeline.update(state: State, frame: contracts.Input, precise: boolean, driving: boolean): contracts.Input
+-- Answers the effective input for a frame.
+function pipeline.update(state: State, given: Frame): contracts.Input
+  local frame, precise, driving = given.input, given.precise, given.driving
   -- The schema reports a malformed ray. A well-formed one, as every tracked frame's is, skips the tables it builds.
   if not finite(frame.origin) or not finite(frame.direction) then
     ray.parse({ origin = frame.origin, direction = frame.direction }, 'laser input')
@@ -78,37 +94,42 @@ function pipeline.update(state: State, frame: contracts.Input, precise: boolean,
     pipeline.reset(state)
     return frame
   end
-  local given = frame.pose
-  local aimed = aimPose(frame.origin, frame.direction / length, given)
+  local held = frame.pose
+  local aimed = aimPose(frame.origin, frame.direction / length, held)
   local elapsed = dt or 0
   local stages = state.stages
   local filter = stages.filter
   local filtered = if filter then filter:step(aimed, elapsed) else aimed
+  if driving or precise then
+    state.easing = 0
+  else
+    state.effective = eased(state, elapsed, given.easeOut)
+  end
   local step = gain.step(state.effective, filtered, elapsed, precise)
-  local effective, follower = gain.follow(state.effective, filtered, scaled(stages, step, true))
+  local effective, follower = gain.follow(state.effective, filtered, scaled(stages, step, driving))
   state.effective = follower
   local direct: Mat4? = nil
   -- The inverse of the ray's pose, which both corrections share.
   local inverse: Mat4? = nil
-  if given then
-    local held = if driving then state.direct else nil
-    local directStep = gain.step(held, aimed, elapsed, precise)
-    local directRay, directFollower = gain.follow(held, aimed, scaled(stages, directStep, false))
+  if held then
+    local last = if driving then state.direct else nil
+    local directStep = gain.step(last, aimed, elapsed, precise)
+    local directRay, directFollower = gain.follow(last, aimed, scaled(stages, directStep, false))
     state.direct = directFollower
-    direct = given
+    direct = held
     if not directRay:equals(aimed) then
       inverse = lovr.math.newMat4(aimed):invert()
-      direct = corrected(directRay, inverse, given)
+      direct = corrected(directRay, inverse, held)
     end
   else
     state.direct = nil
   end
-  local origin, direction, pose = frame.origin, frame.direction, given
+  local origin, direction, pose = frame.origin, frame.direction, held
   if not effective:equals(aimed) then
     local x, y, z = effective:mul(0, 0, -1, 0)
     origin = vector.create(effective:getPosition())
     direction = vector.normalize(vector.create(x, y, z))
-    pose = if given then corrected(effective, inverse or lovr.math.newMat4(aimed):invert(), given) else nil
+    pose = if held then corrected(effective, inverse or lovr.math.newMat4(aimed):invert(), held) else nil
   end
   return {
     origin = origin,
@@ -122,6 +143,23 @@ function pipeline.update(state: State, frame: contracts.Input, precise: boolean,
     scrollY = frame.scrollY,
     dt = frame.dt,
   }
+end
+
+-- The effective ray's follower after `dt` seconds of easing its offset away over `duration` seconds, along a smooth
+-- step, so that the ray leaves its offset and reaches the interactor's pose without a jolt.
+eased = function(state: State, dt: number, duration: number): gain.Follower?
+  local follower = state.effective
+  if not follower then
+    return nil
+  end
+  local function remaining(elapsed: number): number
+    local t = if duration > 0 then math.min(elapsed / duration, 1) else 1
+    return 1 - t * t * (3 - 2 * t)
+  end
+  local before = state.easing
+  state.easing = before + dt
+  local left = remaining(before)
+  return gain.ease(follower, if left > 0 then remaining(state.easing) / left else 0)
 end
 
 -- Whether a value is a vector with finite components, which the ray schema accepts.

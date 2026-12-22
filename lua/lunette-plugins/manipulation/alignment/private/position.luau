@@ -12,9 +12,9 @@ type Alignment = alignments.Alignment
 local UP = shape.UP
 
 -- The private implementation below the public functions.
-local edges: ({ Alignment }, Shape, Shape, vector, number) -> ()
-local touching: ({ Alignment }, Shape, Shape, number) -> ()
-local cylinder: ({ Alignment }, Shape, Shape, number) -> ()
+local edges: ({ Alignment }, Shape, Shape, vector, number, number) -> ()
+local touching: ({ Alignment }, Shape, Shape, number, number) -> ()
+local cylinder: ({ Alignment }, Shape, Shape, number, number) -> ()
 
 -- The move that brings a gap, `now` at the target's centre, to the wanted length: its unit normal and its offset, or
 -- nil when the change exceeds the limit. A closed gap has no direction of its own, so it takes `across`.
@@ -34,32 +34,38 @@ function position.coplanar(target: Shape, other: Shape): boolean
   return target.curve == 0 and other.curve == 0 and shape.parallel(target.front, other.front)
 end
 
--- Adds every alignment of the target against the other panel within the limit.
-function position.against(list: { Alignment }, target: Shape, other: Shape, limit: number): ()
-  edges(list, target, other, UP, limit)
+-- Adds every alignment of the target against the other panel within the limit, with the reach they pull from.
+function position.against(list: { Alignment }, target: Shape, other: Shape, limit: number, reach: number): ()
+  edges(list, target, other, UP, limit, reach)
   if position.coplanar(target, other) then
-    edges(list, target, other, other.right, limit)
+    edges(list, target, other, other.right, limit, reach)
     if not shape.parallel(other.up, UP) then
-      edges(list, target, other, other.up, limit)
+      edges(list, target, other, other.up, limit, reach)
     end
     local normal = other.front
     local offset = vector.dot(other.centre, normal) - vector.dot(target.centre, normal)
     if math.abs(offset) <= limit then
-      alignments.add(
-        list,
-        { kind = 'plane', normal = normal, offset = offset, start = target.centre, other = other.centre }
-      )
+      alignments.add(list, {
+        kind = 'plane',
+        normal = normal,
+        offset = offset,
+        reach = reach,
+        start = target.centre,
+        other = other.centre,
+      })
     end
   else
     -- Panels that face different ways, such as on an arc, touch at their side edges. Coplanar panels touch through
     -- their edges in the plane instead.
-    touching(list, target, other, limit)
+    touching(list, target, other, limit, reach)
   end
-  cylinder(list, target, other, limit)
+  cylinder(list, target, other, limit, reach)
 end
 
--- Each of the target's lowest, middle, and highest along the direction against each of the other's.
-function edges(list: { Alignment }, target: Shape, other: Shape, direction: vector, limit: number): ()
+-- The target's lowest, middle, and highest along the direction against the other's: like with like, and an edge
+-- against the opposite edge, where the panels abut. An edge does not align with a centre, which reads as no alignment
+-- and would only make snaps more frequent.
+function edges(list: { Alignment }, target: Shape, other: Shape, direction: vector, limit: number, reach: number): ()
   local low, middle, high = shape.extent(target, direction)
   local otherLow, otherMiddle, otherHigh = shape.extent(other, direction)
   for index = 1, 3 do
@@ -67,11 +73,12 @@ function edges(list: { Alignment }, target: Shape, other: Shape, direction: vect
     for otherIndex = 1, 3 do
       local value = if otherIndex == 1 then otherLow elseif otherIndex == 2 then otherMiddle else otherHigh
       local offset = value - mine
-      if math.abs(offset) <= limit then
+      if math.abs(offset) <= limit and (index == 2) == (otherIndex == 2) then
         alignments.add(list, {
           kind = 'edge',
           normal = direction,
           offset = offset,
+          reach = reach,
           start = target.centre,
           value = value,
           other = other.centre,
@@ -83,7 +90,7 @@ function edges(list: { Alignment }, target: Shape, other: Shape, direction: vect
 end
 
 -- The target's left edge against the other's right, and its right edge against the other's left.
-function touching(list: { Alignment }, target: Shape, other: Shape, limit: number): ()
+function touching(list: { Alignment }, target: Shape, other: Shape, limit: number, reach: number): ()
   local across = shape.flat(other.right)
   if vector.magnitude(across) < 1e-9 then
     return
@@ -94,13 +101,16 @@ function touching(list: { Alignment }, target: Shape, other: Shape, limit: numbe
     local theirs = if side == 1 then other.rightEdge else other.left
     local normal, moved = position.gap(0, alignments.sideGap(target.centre, offset, theirs), across, limit)
     if normal then
-      alignments.add(list, { kind = 'touching', normal = normal, offset = moved, side = offset, theirs = theirs })
+      alignments.add(
+        list,
+        { kind = 'touching', normal = normal, offset = moved, reach = reach, side = offset, theirs = theirs }
+      )
     end
   end
 end
 
 -- A curved target on the other curved panel's cylinder: the same radius and bend axis.
-function cylinder(list: { Alignment }, target: Shape, other: Shape, limit: number): ()
+function cylinder(list: { Alignment }, target: Shape, other: Shape, limit: number, reach: number): ()
   local bend, otherBend, bendPoint, otherPoint = target.bend, other.bend, target.bendPoint, other.bendPoint
   if
     not bend
@@ -120,6 +130,7 @@ function cylinder(list: { Alignment }, target: Shape, other: Shape, limit: numbe
       kind = 'cylinder',
       normal = normal,
       offset = moved,
+      reach = reach,
       side = offset,
       point = otherPoint,
       axis = otherBend,

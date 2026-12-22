@@ -1,5 +1,6 @@
 -- Covers the gain stages: the adaptive filter's smoothing and lag bounds, speed-based gain and its convergence, the
--- precision reduction, the PRISM stage, and the follower that turns their scale into an effective pose.
+-- precision reduction, the PRISM stage, the follower that turns their scale into an effective pose, and the easing of
+-- its offset.
 local testing = require '@testing'
 local gain = require '@lunette-plugins/manipulation/gain'
 local expect = testing.expect
@@ -198,6 +199,24 @@ test('the precision stage answers its fraction of full gain and holds the offset
   expect.equal(still.positionConvergence + still.rotationConvergence, 0, 'and none of it while the modifier is held')
   local alone = follow(slow, { precision }, false)
   same(alone, slow[#slow], 'without the modifier the precision stage leaves the motion')
+end)
+
+test('easing keeps a fraction of the offset, and keeping none passes the pose through exactly', function()
+  local precision = gain.precision { fraction = 0.25 }
+  local follower: gain.Follower? = nil
+  for _, each in { pose(0, 0), pose(0.1, 0.2) } do
+    local step = gain.step(follower, each, DT, true)
+    local _, following = gain.follow(follower, each, precision(gain.FULL, step))
+    follower = following
+  end
+  local offset = assert(follower)
+  local half = gain.follow(gain.ease(offset, 0.5), pose(0.1, 0.2), gain.FULL)
+  expect.near(xOf(half), 0.1 - 0.075 / 2, 1e-6, 'half of the position offset stays')
+  expect.near(yawOf(half), 0.2 - 0.15 / 2, 1e-5, 'and half of the turn')
+  same(gain.follow(gain.ease(offset, 0), pose(0.1, 0.2), gain.FULL), pose(0.1, 0.2), 'without an offset')
+  expect.raises(function()
+    gain.ease(offset, 1.5)
+  end, 'the kept fraction ranges from 0 to 1')
 end)
 
 test('the PRISM stage holds still below its minimum speed and scales by speed below its scaling speed', function()

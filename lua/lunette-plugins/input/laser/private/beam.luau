@@ -180,9 +180,6 @@ function beam.new(
       end
       error(failure, 0)
     end
-    -- Whether the pointer drove a session at the last tracked update, so the update after the session ends discards
-    -- the offset that the session accumulated, even when tracking was lost in between.
-    local drove = false
     local previousRaw: triggerLock.RawAim? = nil
     local lockState: triggerLock.State = triggerLock.ready()
     -- The pointers withdrawn since they last updated.
@@ -214,7 +211,6 @@ function beam.new(
         end
       else
         pipeline.reset(gains)
-        drove = false
       end
       previousRaw = nil
       lockState = triggerLock.ready()
@@ -289,11 +285,15 @@ function beam.new(
         end
         local driving = self.pointer.session ~= nil
         local dt = sampled.dt
-        if (drove and not driving) or (type(dt) == 'number' and dt > settings.resetAfter) then
+        if type(dt) == 'number' and dt > settings.resetAfter then
           pipeline.reset(gains)
         end
-        drove = driving
-        local filtered = pipeline.update(gains, sampled, state.precise(), driving)
+        local filtered = pipeline.update(gains, {
+          input = sampled,
+          precise = state.precise(),
+          driving = driving,
+          easeOut = settings.easeOut,
+        })
         -- A trigger press on a drag control, such as a slider or a dial, must keep moving the ray, so the press never
         -- locks. The hit is the one the pointer last reported, which is the surface the press starts on. The query
         -- runs only where a lock could begin, so a held drag never repeats the tree walk.
