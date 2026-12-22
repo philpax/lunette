@@ -1,7 +1,7 @@
 -- Covers the laser's gain pipeline: a press right after a fast re-aim, the precision modifier on the ray that picks and
 -- draws and its fraction of full gain for slow motion, the direct pose that a grab within reach follows, the offset
--- that the end of a session discards, the offset and grip that a brief tracking loss keeps during a session, the
--- stages hook, the check of the input ray, and the migration of saved aim settings.
+-- that eases away after a session, the offset and grip that a brief tracking loss keeps during a session, the stages
+-- hook, the check of the input ray, and the migration of saved aim settings.
 local testing = require '@testing'
 local expect = testing.expect
 local laserContract = require '@lunette-contracts/laser'
@@ -50,6 +50,17 @@ end
 local function poseYaw(pose: Mat4): number
   local x, y, z = pose:mul(0, 0, -1, 0)
   return yawOf(vector.create(x, y, z))
+end
+
+-- Begins a session that the right pointer drives, during which speed-based gain applies.
+local function drive(env: Env): interactionContract.SessionControl
+  local interactions = env.session:observe(interactionContract.capability)
+  local plate = { dead = false, pose = lovr.math.newMat4(), setPose = function() end }
+  local service = assert(interactions.service)
+  return assert(service:begin(assert(interactions.context), {
+    target = assert(service:targetFor(plate :: any)),
+    interactor = env.right.pointer,
+  }))
 end
 
 local function update(env: Env, surfaces: { any }, frames: number?): ()
@@ -145,47 +156,45 @@ test("holding either hand's lower face button slows the ray to a quarter, and th
   env.session:close()
 end)
 
-test(
-  'during a session the direct pose applies only the modifier, and the end of the session discards offsets',
-  function()
-    local env = start()
-    local interactions = env.session:observe(interactionContract.capability)
-    local service = assert(interactions.service)
-    local plate = {
-      dead = false,
-      pose = lovr.math.newMat4():translate(0, 1.5, -2),
-      setPose = function(self: any, pose: Mat4): ()
-        self.pose:set(pose)
-      end,
-    }
-    aim(env, 0)
-    update(env, {}, 10)
-    env.controls:button('right', 'a', true)
-    for frame = 1, 5 do
-      aim(env, 0.02 * frame)
-      update(env, {})
-    end
-    expect.near(poseYaw(env.right.input.directPose), 0.1, 1e-5, 'outside a session the direct pose is the controller')
-    local control = assert(service:begin(assert(interactions.context), {
-      target = assert(service:targetFor(plate :: any)),
-      interactor = env.right.pointer,
-    }))
-    for frame = 6, 15 do
-      aim(env, 0.02 * frame)
-      update(env, {})
-    end
-    expect.near(poseYaw(env.right.input.directPose), 0.1 + 0.2 * 0.25, 1e-4, 'the direct pose turns at the fraction')
-    expect.near(poseYaw(env.right.input.pose), yawOf(env.right.input.direction), 1e-5, 'the pose follows the ray')
-    env.controls:button('right', 'a', false)
+test('during a session the direct pose applies only the modifier, and after it the offset eases away', function()
+  local env = start()
+  local interactions = env.session:observe(interactionContract.capability)
+  local service = assert(interactions.service)
+  local plate = {
+    dead = false,
+    pose = lovr.math.newMat4():translate(0, 1.5, -2),
+    setPose = function(self: any, pose: Mat4): ()
+      self.pose:set(pose)
+    end,
+  }
+  aim(env, 0)
+  update(env, {}, 10)
+  env.controls:button('right', 'a', true)
+  for frame = 1, 5 do
+    aim(env, 0.02 * frame)
     update(env, {})
-    expect.truthy(0.3 - yawOf(env.right.input.direction) > 0.1, 'the offset stays while the session lasts')
-    control:commit()
-    update(env, {})
-    expect.near(yawOf(env.right.input.direction), 0.3, 1e-5, 'the update after the session ends discards the offset')
-    expect.near(poseYaw(env.right.input.directPose), 0.3, 1e-5, 'and the direct pose is the controller again')
-    env.session:close()
   end
-)
+  expect.near(poseYaw(env.right.input.directPose), 0.1, 1e-5, 'outside a session the direct pose is the controller')
+  local control = assert(service:begin(assert(interactions.context), {
+    target = assert(service:targetFor(plate :: any)),
+    interactor = env.right.pointer,
+  }))
+  for frame = 6, 15 do
+    aim(env, 0.02 * frame)
+    update(env, {})
+  end
+  expect.near(poseYaw(env.right.input.directPose), 0.1 + 0.2 * 0.25, 1e-4, 'the direct pose turns at the fraction')
+  expect.near(poseYaw(env.right.input.pose), yawOf(env.right.input.direction), 1e-5, 'the pose follows the ray')
+  env.controls:button('right', 'a', false)
+  update(env, {})
+  expect.truthy(0.3 - yawOf(env.right.input.direction) > 0.1, 'the offset stays while the session lasts')
+  control:commit()
+  update(env, {})
+  expect.near(poseYaw(env.right.input.directPose), 0.3, 1e-5, 'after the session the direct pose is the controller')
+  update(env, {}, 20)
+  expect.near(yawOf(env.right.input.direction), 0.3, 1e-3, 'and the ray eases back to it')
+  env.session:close()
+end)
 
 test('tracking that returns within the grace period keeps a session its gain offset and its held grip', function()
   local env = start()
@@ -227,8 +236,8 @@ test('tracking that returns within the grace period keeps a session its gain off
   expect.near(yawOf(env.right.input.direction), before, 1e-3, 'the ray keeps its offset, so the target does not jump')
   expect.equal(grips[#grips], true, 'and the held grip still drives the session')
   control:commit()
-  update(env, {})
-  expect.near(yawOf(env.right.input.direction), 0.2, 1e-4, 'the end of the session discards the offset')
+  update(env, {}, 20)
+  expect.near(yawOf(env.right.input.direction), 0.2, 1e-3, 'after the session the offset eases away')
   env.controls:tracked('right', false)
   update(env, {})
   env.controls:tracked('right', true)
@@ -258,12 +267,14 @@ test('the stages hook replaces a stage, and a stage that answers a negative gain
   local env = start(prism)
   aim(env, 0)
   update(env, {}, 3)
+  local control = drive(env)
   -- A turn of under two hundredths of a radian per second is below the minimum rate.
   for frame = 1, 30 do
     aim(env, 0.0003 * frame)
     update(env, {})
   end
   expect.near(yawOf(env.right.input.direction), 0, 1e-5, 'a turn below the minimum rate holds the ray still')
+  control:commit()
   env.session:close()
 
   local broken = laser.define {
@@ -282,6 +293,7 @@ test('the stages hook replaces a stage, and a stage that answers a negative gain
     end,
   }
   local failing = start(broken)
+  drive(failing)
   expect.raises(function()
     failing.service:update {}
   end, 'a gain stage answers a positionGain')

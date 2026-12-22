@@ -281,6 +281,27 @@ function gain.follow(follower: Follower?, pose: Mat4, scale: Scale): (Mat4, Foll
   return matrix(position + offset, multiply(turn.x, turn.y, turn.z, turn.w, x, y, z, w)), next
 end
 
+-- The follower with the fraction `kept` of its offset, so a caller eases an offset away over several frames. A follower
+-- that keeps nothing has no offset.
+function gain.ease(follower: Follower, kept: number): Follower
+  if type(kept) ~= 'number' or not (kept >= 0 and kept <= 1) then
+    error('gain ease: the kept fraction ranges from 0 to 1', 2)
+  end
+  local offset, turn = follower.offset, follower.turn
+  if offset == ZERO and turn == IDENTITY then
+    return follower
+  end
+  if kept == 0 then
+    return table.freeze { input = follower.input, offset = ZERO, turn = IDENTITY }
+  end
+  local x, y, z, w, none = power(turn.x, turn.y, turn.z, turn.w, kept)
+  return table.freeze {
+    input = follower.input,
+    offset = offset * kept,
+    turn = if none then IDENTITY else table.freeze { x = x, y = y, z = z, w = w },
+  }
+end
+
 smooth = function(state: FilterState, pose: Mat4, dt: number, settings: FilterSettings): Mat4
   finiteStep(dt, 'gain filter')
   local position, x, y, z, w = decompose(pose)
@@ -428,4 +449,5 @@ return {
   precision = gain.precision,
   step = gain.step,
   follow = gain.follow,
+  ease = gain.ease,
 }

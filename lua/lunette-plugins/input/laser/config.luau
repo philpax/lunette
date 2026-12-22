@@ -98,8 +98,9 @@ local FILTER = schema.object {
   lagDistance = schema.default(POSITIVE)(0.003),
   lagAngle = schema.default(POSITIVE)(0.005),
 }
--- Speed-based gain: the gain at and below the slow speeds, the speeds in metres per second and turns in radians per
--- second, and the fraction of the motion beyond the fast speeds that returns the offset.
+-- Speed-based gain, which applies while the hand's pointer drives a session: the gain at and below the slow speeds, the
+-- speeds in metres per second and turns in radians per second, and the fraction of the motion beyond the fast speeds
+-- that returns the offset.
 local GAIN = schema.object {
   enabled = schema.default(schema.boolean())(true),
   minimum = schema.default(FRACTION)(0.4),
@@ -121,6 +122,7 @@ type ConfigurationShape<R, D, S> = {
   filter: schema.Schema<schema.Input<typeof(FILTER)>?, schema.Output<typeof(FILTER)>>,
   gain: schema.Schema<schema.Input<typeof(GAIN)>?, schema.Output<typeof(GAIN)>>,
   precision: schema.Schema<schema.Input<typeof(PRECISION)>?, schema.Output<typeof(PRECISION)>>,
+  easeOut: schema.Schema<number?, number>,
   resetAfter: schema.Schema<number?, number>,
   triggerLock: schema.Schema<schema.Input<typeof(triggerLock.schema)>?, schema.Output<typeof(triggerLock.schema)>>,
   buttons: schema.Schema<{ schema.Input<typeof(MAPPING)> }?, { read [number]: schema.Output<typeof(MAPPING)> }>,
@@ -144,6 +146,9 @@ local function configuration<R, D, S>(
     filter = schema.default(FILTER)(FILTER.parse {}),
     gain = schema.default(GAIN)(GAIN.parse {}),
     precision = schema.default(PRECISION)(PRECISION.parse {}),
+    -- Seconds over which the offset that the precision modifier or a session leaves between a ray and its interactor
+    -- eases away once neither holds it.
+    easeOut = schema.default(NONNEGATIVE)(0.25),
     -- Seconds between samples after which the pipeline starts again and the trigger lock releases.
     resetAfter = schema.default(POSITIVE)(0.2),
     triggerLock = schema.default(triggerLock.schema)(triggerLock.schema.parse {}),
