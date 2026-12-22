@@ -60,9 +60,9 @@ impl EvdevUnavailable {
             }
             Cause::NoNodes => format!("{directory} has no event devices"),
             Cause::AccessDenied => format!(
-                "the event devices in {directory} refuse read access; membership of the input \
-                 group grants it, and also grants read access to every input device on the \
-                 machine, which is a keylogging surface"
+                "lunette may not read the devices in {directory}. To allow it, run \
+                 `sudo usermod -aG input $USER`, then log out and in. Every program you run can \
+                 then read every keyboard and mouse"
             ),
             Cause::Open(source) => {
                 format!("could not open any event device in {directory}: {source}")
@@ -176,13 +176,15 @@ mod tests {
     }
 
     #[test]
-    fn refused_access_names_the_input_group_and_what_it_grants() {
+    fn refused_access_names_the_steps_that_grant_it_and_what_they_open_up() {
         let reason = decision(vec![ScanOutcome::Refused, ScanOutcome::Ignored])
             .err()
             .unwrap_or_default();
-        assert!(reason.contains("refuse read access"), "{reason}");
-        assert!(reason.contains("input group"), "{reason}");
-        assert!(reason.contains("every input device"), "{reason}");
+        assert!(
+            reason.contains("run `sudo usermod -aG input $USER`, then log out and in"),
+            "{reason}"
+        );
+        assert!(reason.contains("read every keyboard and mouse"), "{reason}");
     }
 
     #[test]

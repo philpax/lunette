@@ -62,7 +62,7 @@ fn changed_zones_move_the_barrier_and_the_release_position() {
 
     bus.clear_calls();
     session.signal(activated(3), &mut out);
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(
         bus.calls(),
         vec![Call::Release(Some(3), Some((4480.0, 600.0)))]
@@ -141,6 +141,6 @@ fn zones_with_no_room_for_a_barrier_clear_it_and_release_without_a_position() {
     );
     bus.clear_calls();
     session.signal(activated(1), &mut out);
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(bus.calls(), vec![Call::Release(Some(1), None)]);
 }

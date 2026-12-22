@@ -1,6 +1,6 @@
 //! The frame thread's side of host input capture.
 //!
-//! The capture worker in `lunette-capture` owns the devices, the native toggle,
+//! The capture worker in `lunette-capture` owns the devices, the native chord,
 //! and every release. This module reports each frame's XR presence to it,
 //! keeps the capture state Lua reads, and translates captured input into
 //! LÖVR's key, text, and mouse callbacks, which reach the frame dispatch tagged
@@ -13,7 +13,6 @@ pub mod conf;
 mod keys;
 pub(crate) mod translate;
 
-mod lazy;
 mod open;
 
 use std::{cell::RefCell, collections::VecDeque, fmt, ptr, rc::Rc};
@@ -21,26 +20,21 @@ use std::{cell::RefCell, collections::VecDeque, fmt, ptr, rc::Rc};
 use lunette_capture::{
     hid::identity::InjectionGrab,
     input_capture::{
-        Activation, Availability, CaptureChange, CaptureHandle, CaptureState, Delivery, Presence,
-        SourceKind, Toggle, Unavailable,
+        CaptureChange, CaptureHandle, CaptureSettings, CaptureState, Delivery, Presence,
+        SourceKind, Unavailable, Waiting,
     },
 };
 use lunette_lovr::raw;
 use tracing::warn;
 
+pub use crate::capture::open::{CaptureConfig, start};
 use crate::capture::translate::{CaptureKeyboard, CapturedInput};
-pub use crate::capture::{
-    conf::ToggleSetting,
-    lazy::{CaptureOpener, LazyCapture, OpenedCapture},
-    open::{CaptureConfig, opener},
-};
 
 /// What the frame thread asks of capture, so tests can stand in for the worker.
 pub trait CaptureControl: fmt::Debug {
-    fn availability(&self) -> Availability;
     fn request_start(&self);
     fn request_stop(&self);
-    fn set_toggle(&self, toggle: Option<Toggle>);
+    fn configure(&self, settings: CaptureSettings);
     /// Reports a frame and the XR session's presence.
     fn frame(&self, presence: Presence);
     /// Everything delivered since the last drain, in order.
@@ -48,10 +42,6 @@ pub trait CaptureControl: fmt::Debug {
 }
 
 impl CaptureControl for CaptureHandle {
-    fn availability(&self) -> Availability {
-        Self::availability(self).clone()
-    }
-
     fn request_start(&self) {
         Self::request_start(self);
     }
@@ -60,8 +50,8 @@ impl CaptureControl for CaptureHandle {
         Self::request_stop(self);
     }
 
-    fn set_toggle(&self, toggle: Option<Toggle>) {
-        Self::set_toggle(self, toggle);
+    fn configure(&self, settings: CaptureSettings) {
+        Self::configure(self, settings);
     }
 
     fn frame(&self, presence: Presence) {
@@ -73,62 +63,28 @@ impl CaptureControl for CaptureHandle {
     }
 }
 
-/// Capture with no worker, for tests that do not exercise capture. Every start
-/// is refused as unavailable, and every stop answered unchanged.
+/// Capture with no worker, for tests that do not exercise capture. It answers
+/// nothing.
 #[cfg(test)]
 #[derive(Debug)]
-pub struct NoCapture {
-    availability: Availability,
-    answers: RefCell<Vec<Delivery>>,
-}
-
-#[cfg(test)]
-impl NoCapture {
-    #[must_use]
-    pub fn new(unavailable: Vec<Unavailable>) -> Self {
-        Self {
-            availability: Availability {
-                source: None,
-                unavailable,
-            },
-            answers: RefCell::default(),
-        }
-    }
-}
+pub struct NoCapture;
 
 #[cfg(test)]
 impl CaptureControl for NoCapture {
-    fn availability(&self) -> Availability {
-        self.availability.clone()
-    }
+    fn request_start(&self) {}
 
-    fn request_start(&self) {
-        self.answers
-            .borrow_mut()
-            .push(Delivery::Changed(CaptureChange::Refused {
-                reason: lunette_capture::input_capture::Refusal::Unavailable,
-            }));
-    }
+    fn request_stop(&self) {}
 
-    fn request_stop(&self) {
-        self.answers
-            .borrow_mut()
-            .push(Delivery::Changed(CaptureChange::Unchanged {
-                state: CaptureState::Inactive,
-                source: None,
-            }));
-    }
-
-    fn set_toggle(&self, _toggle: Option<Toggle>) {}
+    fn configure(&self, _settings: CaptureSettings) {}
 
     fn frame(&self, _presence: Presence) {}
 
     fn drain(&self) -> Vec<Delivery> {
-        std::mem::take(&mut self.answers.borrow_mut())
+        Vec::new()
     }
 }
 
-/// Capture as the main Lua state sees it: the reported state, the toggle that
+/// Capture as the main Lua state sees it: the reported state, the settings that
 /// `conf.luau` set, and the captured input waiting for dispatch.
 #[derive(Debug)]
 pub struct CaptureSession {
@@ -136,26 +92,26 @@ pub struct CaptureSession {
     view: RefCell<View>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct View {
-    state: CaptureState,
-    /// The source the last change named, which the availability supplies
-    /// until one does.
-    source: Option<SourceKind>,
+    status: Status,
     /// Whether another process grabbed host injection's devices when capture
     /// last started.
     injection: InjectionGrab,
-    toggle: ToggleSetting,
+    settings: CaptureSettings,
     keyboard: CaptureKeyboard,
     inputs: VecDeque<CapturedInput>,
 }
 
 /// What `lunette.inputCapture()` answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Status {
     pub state: CaptureState,
+    /// What a pending start waits for.
+    pub waiting: Option<Waiting>,
+    /// The source that captures, while capture is active.
     pub source: Option<SourceKind>,
-    pub activation: Option<Activation>,
+    /// Why each source could not capture, when that refused the last start.
     pub unavailable: Vec<Unavailable>,
 }
 
@@ -163,31 +119,13 @@ impl CaptureSession {
     #[must_use]
     pub fn new(control: Rc<dyn CaptureControl>) -> Self {
         Self {
-            view: RefCell::new(View {
-                state: CaptureState::Inactive,
-                source: None,
-                injection: InjectionGrab::Free,
-                toggle: ToggleSetting::DEFAULT,
-                keyboard: CaptureKeyboard::default(),
-                inputs: VecDeque::new(),
-            }),
+            view: RefCell::default(),
             control,
         }
     }
 
-    /// The state, and the availability as of now, because capture opens its
-    /// sources only once the session presents its first frame.
     pub(crate) fn status(&self) -> Status {
-        let view = self.view.borrow();
-        let availability = self.control.availability();
-        Status {
-            state: view.state,
-            source: view
-                .source
-                .or_else(|| availability.source.map(|(kind, _)| kind)),
-            activation: availability.source.map(|(_, activation)| activation),
-            unavailable: availability.unavailable,
-        }
+        self.view.borrow().status.clone()
     }
 
     /// Whether host injection is refused, because injected input would return
@@ -203,10 +141,10 @@ impl CaptureSession {
     /// device of its own, which capture takes.
     pub(crate) fn host_refusal(&self) -> Option<String> {
         let view = self.view.borrow();
-        if view.state != CaptureState::Active {
+        if view.status.state != CaptureState::Active {
             return None;
         }
-        if view.source == Some(SourceKind::Portal) {
+        if view.status.source == Some(SourceKind::Portal) {
             return Some(
                 "portal capture is active, and the host compositor sends lunette's injected input \
                  back to capture rather than to the host desktop"
@@ -249,14 +187,14 @@ impl CaptureSession {
         self.control.request_stop();
     }
 
-    /// Applies the toggle `conf.luau` set.
-    pub fn configure(&self, setting: ToggleSetting) {
-        self.view.borrow_mut().toggle = setting;
-        self.control.set_toggle(setting.toggle());
+    /// Applies the settings `conf.luau` set.
+    pub fn configure(&self, settings: CaptureSettings) {
+        self.view.borrow_mut().settings = settings.clone();
+        self.control.configure(settings);
     }
 
-    pub(crate) fn toggle(&self) -> ToggleSetting {
-        self.view.borrow().toggle
+    pub(crate) fn settings(&self) -> CaptureSettings {
+        self.view.borrow().settings.clone()
     }
 
     pub(crate) fn take_input(&self) -> Option<CapturedInput> {
@@ -294,33 +232,31 @@ impl CaptureSession {
         count
     }
 
-    /// Records a change, and answers whether it ended capture.
+    /// Records a change, and answers whether it ended active capture.
     pub(crate) fn apply(&self, change: &CaptureChange) -> bool {
-        let mut view = self.view.borrow_mut();
-        view.state = change.state();
-        match change {
-            CaptureChange::Pending { source } => {
-                view.source = Some(*source);
-                false
-            }
-            CaptureChange::Started { source } => {
-                view.source = Some(*source);
-                view.keyboard.reset();
-                false
-            }
-            CaptureChange::Ended { source, .. } => {
-                view.source = Some(*source);
-                view.injection = InjectionGrab::Free;
-                true
-            }
-            CaptureChange::Refused { .. } => false,
-            CaptureChange::Unchanged { source, .. } => {
-                if let Some(source) = source {
-                    view.source = Some(*source);
-                }
-                false
-            }
+        if matches!(change, CaptureChange::Unchanged(_)) {
+            return false;
         }
+        let mut view = self.view.borrow_mut();
+        let mut status = Status {
+            state: change.state(),
+            ..Status::default()
+        };
+        match change {
+            CaptureChange::Pending(waiting) => status.waiting = Some(*waiting),
+            CaptureChange::Started { source, locks } => {
+                status.source = Some(*source);
+                view.keyboard = CaptureKeyboard::new(*locks);
+            }
+            CaptureChange::Refused(refused) => status.unavailable.clone_from(&refused.unavailable),
+            CaptureChange::Ended { .. } | CaptureChange::Unchanged(_) => {}
+        }
+        let previous = std::mem::replace(&mut view.status, status);
+        let ended = previous.state == CaptureState::Active;
+        if ended {
+            view.injection = InjectionGrab::Free;
+        }
+        ended
     }
 }
 

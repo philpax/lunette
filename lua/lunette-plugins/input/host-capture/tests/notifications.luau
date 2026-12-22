@@ -7,7 +7,7 @@ local RELEASED = 'The mouse and keyboard control the host desktop again.'
 
 -- Each reason capture can end with, and what its notification says.
 local ENDINGS: { { reason: string, body: string, level: string } } = {
-  { reason = 'toggle', body = RELEASED, level = 'info' },
+  { reason = 'chord', body = RELEASED, level = 'info' },
   { reason = 'request', body = RELEASED, level = 'info' },
   { reason = 'stall', body = `lunette stopped responding. {RELEASED}`, level = 'warning' },
   { reason = 'hidden', body = `The headset runtime stopped showing lunette. {RELEASED}`, level = 'warning' },
@@ -24,7 +24,7 @@ local ENDINGS: { { reason: string, body: string, level: string } } = {
 }
 
 local function start(env: environment.Environment): ()
-  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'held' }
   env.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
 end
 
@@ -36,8 +36,8 @@ test('a start that takes effect at once notifies only the start, naming how to e
   expect.equal(
     started.body,
     'The mouse and keyboard control lunette, and the host desktop receives none of their input. '
-      .. 'Tap Right Ctrl alone, or use the wrist menu, to end it.',
-    'the body names the capture toggle as the bindings reference does'
+      .. 'Press Super+Shift+Escape, or use the wrist menu, to end it.',
+    'the body names the capture chord as the bindings reference does'
   )
   expect.equal(started.level, 'info')
   env.running:step(2)
@@ -52,7 +52,6 @@ test('each end notifies its reason, and only the latest capture toast shows', fu
     env.native.changeCapture {
       change = 'ended',
       state = 'inactive',
-      source = 'evdev',
       reason = ending.reason :: any,
     }
     local notice = environment.latest(env)
@@ -65,7 +64,6 @@ test('each end notifies its reason, and only the latest capture toast shows', fu
   env.native.changeCapture {
     change = 'ended',
     state = 'inactive',
-    source = 'evdev',
     reason = 'failed',
     detail = 'the device vanished',
   }
@@ -78,31 +76,60 @@ end)
 
 test('refused starts explain why', function()
   local env = environment.boot()
-  env.native.changeCapture { change = 'refused', state = 'inactive', reason = 'hidden' }
-  local refused = environment.latest(env)
-  expect.equal(refused.title, 'Capture did not start')
-  expect.equal(refused.body, 'The headset runtime is not showing lunette.')
+  local bodies: { [string]: string } = {
+    hidden = 'The headset runtime is not showing lunette.',
+    locked = 'The host screen is locked. Unlock it, and start capture again.',
+    inactive = 'Another virtual terminal or user session is in front on the host.',
+  }
+  for reason, body in bodies do
+    env.native.changeCapture { change = 'refused', state = 'inactive', reason = reason :: any }
+    local refused = environment.latest(env)
+    expect.equal(refused.title, 'Capture did not start', reason)
+    expect.equal(refused.body, body, reason)
+  end
+  env.running:close()
+end)
 
-  env.native.changeCapture { change = 'refused', state = 'inactive', reason = 'barrier' }
-  refused = environment.latest(env)
-  expect.equal(refused.title, 'Capture starts at the screen edge', 'a toggle tap under the portal explains it')
-  expect.equal(refused.body, 'Capture starts when the host pointer crosses the right edge of the rightmost screen.')
-
-  env.native.events.capture.status = {
-    state = 'inactive',
-    available = false,
-    unavailable = { { source = 'evdev', reason = '/dev/input has no event devices' } },
+test('a start that no source could take names what to do for each source', function()
+  local env = environment.boot()
+  env.native.events.capture.status.unavailable = {
+    {
+      source = 'evdev',
+      reason = 'lunette may not read the devices in /dev/input. To allow it, run `sudo usermod -aG input $USER`, '
+        .. 'then log out and in',
+    },
+    { source = 'portal', reason = 'the desktop portal backend has no InputCapture interface.' },
   }
   env.native.changeCapture { change = 'refused', state = 'inactive', reason = 'unavailable' }
-  refused = environment.latest(env)
+  local refused = environment.latest(env)
   expect.equal(refused.title, 'Capture is unavailable')
-  expect.equal(refused.body, 'Input devices: /dev/input has no event devices.', 'each source with its reason')
+  expect.equal(
+    refused.body,
+    'Input devices: lunette may not read the devices in /dev/input. To allow it, run '
+      .. '`sudo usermod -aG input $USER`, then log out and in. '
+      .. 'Desktop portal: the desktop portal backend has no InputCapture interface.',
+    'each source as one sentence'
+  )
+  env.running:close()
+end)
+
+test('a portal start says at once that the screen edge starts capture', function()
+  local env = environment.boot()
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'opening' }
+  env.running:step(1.1)
+  expect.equal(environment.latest(env).title, 'Capture is opening its input source', 'a dialog can take a while')
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'barrier' }
+  local armed = environment.latest(env)
+  expect.equal(armed.title, 'Capture starts at the screen edge')
+  expect.equal(armed.body, 'Move the host pointer past the right edge of the rightmost screen to start capture.')
+  env.native.changeCapture { change = 'started', state = 'active', source = 'portal' }
+  expect.equal(environment.toasts(env), 'Capture started', 'the crossing replaces it')
   env.running:close()
 end)
 
 test('a start that waits for held keys says so after a moment, until it takes effect', function()
   local env = environment.boot()
-  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'held' }
   env.running:step(0.5)
   expect.equal(#environment.history(env), 0, 'a brief wait posts nothing')
   env.running:step(0.6)
@@ -116,7 +143,7 @@ end)
 
 test('a request that changes nothing keeps the wait and posts nothing', function()
   local env = environment.boot()
-  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'held' }
   env.running:step(0.5)
   env.native.changeCapture { change = 'unchanged', state = 'pending', source = 'evdev' }
   expect.equal(#environment.history(env), 0, 'the answer posts nothing')
@@ -129,11 +156,10 @@ end)
 
 test('a start that gives up names what stayed held and does not claim a release', function()
   local env = environment.boot()
-  env.native.changeCapture { change = 'pending', state = 'pending', source = 'evdev' }
+  env.native.changeCapture { change = 'pending', state = 'pending', reason = 'held' }
   env.native.changeCapture {
     change = 'ended',
     state = 'inactive',
-    source = 'evdev',
     reason = 'held',
     detail = 'A (evdev 30) stayed held for 10 s',
   }
@@ -144,10 +170,34 @@ test('a start that gives up names what stayed held and does not claim a release'
   env.running:close()
 end)
 
-test('without the capture toggle, the start names only the wrist menu', function()
+test('a start that ends before it takes the devices claims no release', function()
+  local env = environment.boot()
+  local endings: { { reason: string, title: string, body: string } } = {
+    {
+      reason = 'request',
+      title = 'Capture start cancelled',
+      body = 'The mouse and keyboard still control the host desktop.',
+    },
+    {
+      reason = 'locked',
+      title = 'Capture did not start',
+      body = 'The host locked its screen. The mouse and keyboard still control the host desktop.',
+    },
+  }
+  for _, ending in endings do
+    env.native.changeCapture { change = 'pending', state = 'pending', reason = 'barrier' }
+    env.native.changeCapture { change = 'ended', state = 'inactive', reason = ending.reason :: any }
+    local notice = environment.latest(env)
+    expect.equal(notice.title, ending.title, ending.reason)
+    expect.equal(notice.body, ending.body, ending.reason)
+  end
+  env.running:close()
+end)
+
+test('while nothing names the chord, the start names only the wrist menu', function()
   local env = environment.boot {
     setup = function(native: testing.Native)
-      native.events.capture.bindings[1].enabled = false
+      native.events.capture.bindings = {}
     end,
   }
   start(env)

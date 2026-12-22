@@ -4,7 +4,7 @@
 use std::{ffi::c_ulong, fmt, ops::RangeInclusive};
 
 use crate::{
-    hid::evdev::{ABS_CNT, EV_CNT, KEY_CNT, REL_CNT},
+    hid::evdev::{ABS_CNT, EV_CNT, KEY_CNT, LED_CNT, REL_CNT},
     input_capture::event::Held,
 };
 
@@ -16,6 +16,9 @@ pub(crate) type KeyBits = Bits<{ words(KEY_CNT) }>;
 pub(crate) type RelBits = Bits<{ words(REL_CNT) }>;
 /// The absolute axes a device reports.
 pub(crate) type AbsBits = Bits<{ words(ABS_CNT) }>;
+
+/// The LEDs lit on a device.
+pub(crate) type LedBits = Bits<{ words(LED_CNT) }>;
 
 /// What a device reports it can emit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

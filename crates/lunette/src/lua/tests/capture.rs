@@ -14,9 +14,9 @@ use lunette_capture::{
         identity::{InjectionGrab, Product},
     },
     input_capture::{
-        Activation, Availability, ButtonCode, CaptureChange, CaptureHandle, CapturedEvent,
-        Delivery, EndReason, KeyAction, KeyCode, Presence, Refusal, SourceKind, SystemClock,
-        TimedEvent, Toggle, Unavailable, WorkerConfig, channel,
+        Activation, ButtonCode, CaptureChange, CaptureHandle, CaptureSettings, CaptureState,
+        CapturedEvent, Chord, Delivery, EndReason, KeyAction, KeyCode, Locks, Presence, Refusal,
+        Refused, SourceKind, SourceReport, SystemClock, Unavailable, Waiting, WorkerConfig,
         fake::{FakeInhibitor, FakeSource},
     },
 };
@@ -32,34 +32,19 @@ use crate::{
 /// A capture control that records requests and hands back scripted deliveries.
 #[derive(Debug, Default)]
 struct ScriptedCapture {
-    availability: Availability,
     requests: RefCell<Vec<&'static str>>,
-    toggles: RefCell<Vec<Option<Toggle>>>,
+    settings: RefCell<Vec<CaptureSettings>>,
     frames: RefCell<Vec<Presence>>,
     pending: RefCell<Vec<Delivery>>,
 }
 
 impl ScriptedCapture {
-    fn evdev() -> Rc<Self> {
-        Rc::new(Self {
-            availability: Availability {
-                source: Some((SourceKind::Evdev, Activation::Request)),
-                unavailable: Vec::new(),
-            },
-            ..Self::default()
-        })
-    }
-
     fn deliver(&self, delivery: Delivery) {
         self.pending.borrow_mut().push(delivery);
     }
 }
 
 impl CaptureControl for ScriptedCapture {
-    fn availability(&self) -> Availability {
-        self.availability.clone()
-    }
-
     fn request_start(&self) {
         self.requests.borrow_mut().push("start");
     }
@@ -68,8 +53,8 @@ impl CaptureControl for ScriptedCapture {
         self.requests.borrow_mut().push("stop");
     }
 
-    fn set_toggle(&self, toggle: Option<Toggle>) {
-        self.toggles.borrow_mut().push(toggle);
+    fn configure(&self, settings: CaptureSettings) {
+        self.settings.borrow_mut().push(settings);
     }
 
     fn frame(&self, presence: Presence) {
@@ -157,9 +142,17 @@ impl Harness {
     }
 }
 
-fn started() -> Delivery {
+fn started(source: SourceKind) -> Delivery {
     Delivery::Changed(CaptureChange::Started {
-        source: SourceKind::Evdev,
+        source,
+        locks: Locks::default(),
+    })
+}
+
+fn ended(reason: EndReason) -> Delivery {
+    Delivery::Changed(CaptureChange::Ended {
+        reason,
+        detail: None,
     })
 }
 
@@ -170,80 +163,59 @@ fn key(code: u16, action: KeyAction) -> Delivery {
     })
 }
 
-#[test]
-fn the_status_reports_the_source_and_why_others_are_unavailable() {
-    let capture = Rc::new(ScriptedCapture {
-        availability: Availability {
-            source: Some((SourceKind::Portal, Activation::Barrier)),
-            unavailable: vec![Unavailable {
-                source: SourceKind::Evdev,
-                reason: "no read access to /dev/input".to_owned(),
-            }],
-        },
-        ..ScriptedCapture::default()
-    });
-    let harness = Harness::new(capture);
-
-    let (state, source, activation, available, unavailable_source, reason): (
-        String,
-        String,
-        String,
-        bool,
-        String,
-        String,
-    ) = run(
+/// The status as `state waiting source unavailable…`.
+fn status(harness: &Harness) -> String {
+    run(
         &harness.lua,
         "local status = lunette.inputCapture()
-         return status.state, status.source, status.activation, status.available,
-           status.unavailable[1].source, status.unavailable[1].reason",
-    );
-    assert_eq!(
-        (
-            state.as_str(),
-            source.as_str(),
-            activation.as_str(),
-            available,
-            unavailable_source.as_str(),
-            reason.as_str()
-        ),
-        (
-            "inactive",
-            "portal",
-            "barrier",
-            true,
-            "evdev",
-            "no read access to /dev/input"
-        )
-    );
+         local parts = { status.state, status.waiting or '-', status.source or '-' }
+         for _, unavailable in status.unavailable do
+           parts[#parts + 1] = unavailable.source .. ': ' .. unavailable.reason
+         end
+         return table.concat(parts, ' ')",
+    )
 }
 
 #[test]
-fn a_host_without_a_source_refuses_a_start_as_unavailable() {
-    let harness = Harness::new(Rc::new(NoCapture::new(vec![Unavailable {
-        source: SourceKind::Portal,
-        reason: "the desktop portal backend has no InputCapture interface".to_owned(),
-    }])));
-    run::<()>(
-        &harness.lua,
-        "changes = {}
-         lunette.onInputCaptureChanged(function(event) changes[#changes + 1] = event end)
-         lunette.startInputCapture()",
-    );
-    harness.frame(Presence::Visible);
+fn the_status_follows_each_change() {
+    let capture = Rc::new(ScriptedCapture::default());
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    assert_eq!(status(&harness), "inactive - -");
 
-    let (available, change, reason): (bool, String, String) = run(
-        &harness.lua,
-        "return lunette.inputCapture().available, changes[1].change, changes[1].reason",
-    );
-    assert_eq!(
-        (available, change.as_str(), reason.as_str()),
-        (false, "refused", "unavailable")
-    );
+    for (delivery, expected) in [
+        (
+            Delivery::Changed(CaptureChange::Refused(Refused::unavailable(vec![
+                Unavailable {
+                    source: SourceKind::Evdev,
+                    reason: "no read access".to_owned(),
+                },
+            ]))),
+            "inactive - - evdev: no read access",
+        ),
+        (
+            Delivery::Changed(CaptureChange::Pending(Waiting::Opening)),
+            "pending opening -",
+        ),
+        (
+            Delivery::Changed(CaptureChange::Pending(Waiting::Barrier)),
+            "pending barrier -",
+        ),
+        (started(SourceKind::Portal), "active - portal"),
+        (
+            Delivery::Changed(CaptureChange::Unchanged(CaptureState::Active)),
+            "active - portal",
+        ),
+        (ended(EndReason::Chord), "inactive - -"),
+    ] {
+        capture.deliver(delivery);
+        harness.frame(Presence::Visible);
+        assert_eq!(status(&harness), expected);
+    }
 }
 
 #[test]
 fn requests_reach_capture_and_each_frame_reports_its_presence() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
 
     run::<()>(
@@ -258,7 +230,7 @@ fn requests_reach_capture_and_each_frame_reports_its_presence() {
 
 #[test]
 fn changes_reach_listeners_and_the_status_follows_them() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
     run::<()>(
         &harness.lua,
@@ -266,7 +238,7 @@ fn changes_reach_listeners_and_the_status_follows_them() {
          lunette.onInputCaptureChanged(function(event) changes[#changes + 1] = event end)",
     );
 
-    capture.deliver(started());
+    capture.deliver(started(SourceKind::Evdev));
     harness.frame(Presence::Visible);
     assert_eq!(
         run::<String>(&harness.lua, "return lunette.inputCapture().state"),
@@ -274,13 +246,13 @@ fn changes_reach_listeners_and_the_status_follows_them() {
     );
 
     capture.deliver(Delivery::Changed(CaptureChange::Ended {
-        source: SourceKind::Evdev,
         reason: EndReason::Failed,
         detail: Some("every device vanished".to_owned()),
     }));
-    capture.deliver(Delivery::Changed(CaptureChange::Refused {
-        reason: Refusal::Hidden,
-    }));
+    capture.deliver(Delivery::Changed(CaptureChange::Pending(Waiting::Held)));
+    capture.deliver(Delivery::Changed(CaptureChange::Refused(
+        Refusal::Locked.into(),
+    )));
     harness.frame(Presence::Visible);
 
     let summary: String = run(
@@ -294,8 +266,8 @@ fn changes_reach_listeners_and_the_status_follows_them() {
     );
     assert_eq!(
         summary,
-        "started active evdev - -; ended inactive evdev failed every device vanished; \
-         refused inactive - hidden -"
+        "started active evdev - -; ended inactive - failed every device vanished; \
+         pending pending - held -; refused inactive - locked -"
     );
     assert_eq!(
         run::<String>(&harness.lua, "return lunette.inputCapture().state"),
@@ -305,9 +277,9 @@ fn changes_reach_listeners_and_the_status_follows_them() {
 
 #[test]
 fn captured_keys_reach_lovrs_callbacks_tagged_with_their_source() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(started());
+    capture.deliver(started(SourceKind::Evdev));
     capture.deliver(key(42, KeyAction::Press));
     capture.deliver(key(42, KeyAction::Release));
     harness.frame(Presence::Visible);
@@ -335,9 +307,9 @@ fn captured_keys_reach_lovrs_callbacks_tagged_with_their_source() {
 
 #[test]
 fn captured_mouse_input_reaches_lovrs_mouse_callbacks() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(started());
+    capture.deliver(started(SourceKind::Evdev));
     capture.deliver(Delivery::Input(CapturedEvent::Motion { dx: 3.0, dy: -2.0 }));
     capture.deliver(Delivery::Input(CapturedEvent::Button {
         button: ButtonCode::RIGHT,
@@ -364,9 +336,9 @@ fn captured_mouse_input_reaches_lovrs_mouse_callbacks() {
 
 #[test]
 fn a_frame_boundary_discards_captured_input_left_undispatched() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(started());
+    capture.deliver(started(SourceKind::Evdev));
     capture.deliver(Delivery::Input(CapturedEvent::Motion { dx: 1.0, dy: 0.0 }));
     harness.session.begin(snapshot(Vec::new(), Vec::new()));
     harness.session.pump_capture(Some(Presence::Visible));
@@ -378,65 +350,91 @@ fn a_frame_boundary_discards_captured_input_left_undispatched() {
 }
 
 #[test]
-fn an_ended_capture_releases_what_host_injection_holds() {
-    let capture = ScriptedCapture::evdev();
+fn a_start_that_gives_up_leaves_what_host_injection_holds() {
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(started());
+    capture.deliver(Delivery::Changed(CaptureChange::Pending(Waiting::Barrier)));
+    capture.deliver(ended(EndReason::Request));
+    harness.frame(Presence::Visible);
+
+    assert!(!harness.host.events().contains(&HostEvent::ReleasedHeld));
+}
+
+#[test]
+fn an_ended_capture_releases_what_host_injection_holds() {
+    let capture = Rc::new(ScriptedCapture::default());
+    let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
+    capture.deliver(started(SourceKind::Evdev));
     harness.frame(Presence::Visible);
     assert!(!harness.host.events().contains(&HostEvent::ReleasedHeld));
 
-    capture.deliver(Delivery::Changed(CaptureChange::Ended {
-        source: SourceKind::Evdev,
-        reason: EndReason::Stall,
-        detail: None,
-    }));
+    capture.deliver(ended(EndReason::Stall));
     harness.frame(Presence::Visible);
 
     assert!(harness.host.events().contains(&HostEvent::ReleasedHeld));
 }
 
-#[test]
-fn the_native_bindings_report_the_configured_toggle_and_safe_mode() {
-    let capture = ScriptedCapture::evdev();
-    let harness = Harness::configured(
-        Rc::clone(&capture) as Rc<_>,
-        Some("return { lunette = { capture = { toggle = 'scrolllock' } } }"),
-    );
-
-    assert_eq!(
-        *capture.toggles.borrow(),
-        [Some(Toggle::new(KeyCode::new(70)))]
-    );
-    let summary: String = run(
+/// The native bindings' ids, contexts, keys, and controller holds.
+fn bindings(harness: &Harness) -> String {
+    run(
         &harness.lua,
         "local parts = {}
          for _, binding in lunette.nativeBindings() do
            parts[#parts + 1] = table.concat({ binding.entry, binding.id, binding.context,
-             tostring(binding.enabled), binding.keyboard.key, binding.keyboard.gesture,
+             table.concat(binding.keys, '+'),
              binding.controllers and (binding.controllers.button .. ' ' .. binding.controllers.hold) or '-' }, ' ')
          end
          return table.concat(parts, '; ')",
+    )
+}
+
+#[test]
+fn the_configured_chord_and_listening_reach_capture_and_the_native_bindings() {
+    let capture = Rc::new(ScriptedCapture::default());
+    let harness = Harness::configured(
+        Rc::clone(&capture) as Rc<_>,
+        Some("return { lunette = { capture = { chord = { 'rctrl', 'f12' }, listen = true } } }"),
+    );
+
+    assert_eq!(
+        *capture.settings.borrow(),
+        [CaptureSettings {
+            chord: Chord::new([KeyCode::LEFT_CTRL, KeyCode::new(88)]).expect("a chord"),
+            listen: true,
+        }]
     );
     assert_eq!(
-        summary,
-        "native/capture native/capture.toggle always true scrolllock tap -; \
-         native/safe-mode native/safe-mode.reload safe-mode true f5 press trigger 2"
+        bindings(&harness),
+        "native/capture native/capture.toggle always lctrl+f12 -; \
+         native/safe-mode native/safe-mode.reload safe-mode f5 trigger 2"
     );
 }
 
 #[test]
-fn the_toggle_is_read_once_per_state_and_not_again_on_reload() {
-    let capture = ScriptedCapture::evdev();
+fn a_malformed_chord_keeps_the_default_emergency_release_and_does_not_listen() {
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::configured(
         Rc::clone(&capture) as Rc<_>,
-        Some("return { lunette = { capture = { toggle = 'scrolllock' } } }"),
+        Some("return { lunette = { capture = { chord = { 'hyper' }, listen = true } } }"),
+    );
+
+    assert_eq!(*capture.settings.borrow(), [CaptureSettings::default()]);
+    assert!(bindings(&harness).contains("always escape+lshift+lgui"));
+}
+
+#[test]
+fn the_settings_are_read_once_per_state_and_not_again_on_reload() {
+    let capture = Rc::new(ScriptedCapture::default());
+    let harness = Harness::configured(
+        Rc::clone(&capture) as Rc<_>,
+        Some("return { lunette = { capture = { chord = { 'f12' } } } }"),
     );
 
     // Lua changes the resolved configuration, and a source reload requires
     // the module again in the same state.
     let changed: Table = harness
         .lua
-        .load("return { lunette = { capture = { toggle = 'f1' } } }")
+        .load("return { lunette = { capture = { chord = { 'f1' } } } }")
         .eval()
         .expect("a configuration table");
     harness
@@ -448,37 +446,13 @@ fn the_toggle_is_read_once_per_state_and_not_again_on_reload() {
         "package.loaded['@lunette'] = nil lunette = require '@lunette'",
     );
 
-    assert_eq!(
-        *capture.toggles.borrow(),
-        [Some(Toggle::new(KeyCode::new(70)))]
-    );
-    let key: String = run(
-        &harness.lua,
-        "return lunette.nativeBindings()[1].keyboard.key",
-    );
-    assert_eq!(key, "scrolllock");
-}
-
-#[test]
-fn a_disabled_toggle_is_reported_disabled_with_its_input_reserved() {
-    let capture = ScriptedCapture::evdev();
-    let harness = Harness::configured(
-        Rc::clone(&capture) as Rc<_>,
-        Some("return { lunette = { capture = { toggle = false } } }"),
-    );
-
-    assert_eq!(*capture.toggles.borrow(), [None]);
-    let (enabled, key): (bool, String) = run(
-        &harness.lua,
-        "local binding = lunette.nativeBindings()[1]
-         return binding.enabled, binding.keyboard.key",
-    );
-    assert_eq!((enabled, key.as_str()), (false, "rctrl"));
+    assert_eq!(capture.settings.borrow().len(), 1);
+    assert!(bindings(&harness).contains("always f12 "));
 }
 
 #[test]
 fn relative_motion_reaches_a_host_sink_and_not_a_window_sink() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
 
     let (available, moved): (bool, bool) = run(
@@ -502,17 +476,9 @@ fn relative_motion_reaches_a_host_sink_and_not_a_window_sink() {
 
 #[test]
 fn host_sinks_refuse_input_while_portal_capture_is_active() {
-    let capture = Rc::new(ScriptedCapture {
-        availability: Availability {
-            source: Some((SourceKind::Portal, Activation::Barrier)),
-            unavailable: Vec::new(),
-        },
-        ..ScriptedCapture::default()
-    });
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(Delivery::Changed(CaptureChange::Started {
-        source: SourceKind::Portal,
-    }));
+    capture.deliver(started(SourceKind::Portal));
     harness.frame(Presence::Visible);
 
     let (pointed, moved, available, dead): (bool, bool, bool, bool) = run(
@@ -525,11 +491,7 @@ fn host_sinks_refuse_input_while_portal_capture_is_active() {
         (false, false, false, false)
     );
 
-    capture.deliver(Delivery::Changed(CaptureChange::Ended {
-        source: SourceKind::Portal,
-        reason: EndReason::Deactivated,
-        detail: None,
-    }));
+    capture.deliver(ended(EndReason::Deactivated));
     harness.frame(Presence::Visible);
     let (pointed, available): (bool, bool) = run(
         &harness.lua,
@@ -540,12 +502,10 @@ fn host_sinks_refuse_input_while_portal_capture_is_active() {
 
 #[test]
 fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
     *harness.host.grab.borrow_mut() = InjectionGrab::Grabbed(vec![Product::Keyboard]);
-    capture.deliver(Delivery::Changed(CaptureChange::Started {
-        source: SourceKind::Evdev,
-    }));
+    capture.deliver(started(SourceKind::Evdev));
     harness.frame(Presence::Visible);
 
     let (pointed, available, reason): (bool, bool, String) = run(
@@ -556,11 +516,7 @@ fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
     assert_eq!((pointed, available), (false, false));
     assert!(reason.contains("lunette Keyboard"), "{reason}");
 
-    capture.deliver(Delivery::Changed(CaptureChange::Ended {
-        source: SourceKind::Evdev,
-        reason: EndReason::Request,
-        detail: None,
-    }));
+    capture.deliver(ended(EndReason::Request));
     harness.frame(Presence::Visible);
     let pointed: bool = run(
         &harness.lua,
@@ -571,11 +527,9 @@ fn host_sinks_refuse_input_while_a_remapper_grabs_the_injection_devices() {
 
 #[test]
 fn host_sinks_take_input_during_capture_when_nothing_grabs_the_injection_devices() {
-    let capture = ScriptedCapture::evdev();
+    let capture = Rc::new(ScriptedCapture::default());
     let harness = Harness::new(Rc::clone(&capture) as Rc<_>);
-    capture.deliver(Delivery::Changed(CaptureChange::Started {
-        source: SourceKind::Evdev,
-    }));
+    capture.deliver(started(SourceKind::Evdev));
     harness.frame(Presence::Visible);
 
     let pointed: bool = run(
@@ -601,44 +555,35 @@ fn relative_motion_is_unavailable_when_host_input_is_off() {
 }
 
 #[test]
-fn a_start_through_lua_captures_through_the_worker_and_its_fake_source() {
-    let (reporter, inbox) = channel();
+fn a_start_through_lua_captures_and_the_chord_ends_it_without_lua() {
     let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
     let log = source.log();
     let handle = CaptureHandle::spawn(WorkerConfig {
-        inbox,
-        availability: Availability {
-            source: Some((SourceKind::Evdev, Activation::Request)),
-            unavailable: Vec::new(),
-        },
-        source: Some(Box::new(source)),
+        opener: source.opener(),
         inhibitor: Box::new(FakeInhibitor::default()),
         clock: Box::new(SystemClock),
-        toggle: Some(Toggle::new(KeyCode::RIGHT_CTRL)),
     })
     .expect("the worker thread");
     let harness = Harness::new(Rc::new(handle));
 
     // The first frame reports the simulator, so the start is not refused.
     harness.frame(Presence::Simulator);
+    assert_eq!(log.lock().opens, 0, "nothing opens before the request");
     run::<()>(&harness.lua, "lunette.startInputCapture()");
     wait_for(&harness, "active");
     assert!(log.lock().grabbed);
 
-    // The toggle ends capture from captured input alone, without Lua.
-    let pressed = Instant::now();
-    for action in [KeyAction::Press, KeyAction::Release] {
-        assert!(
-            reporter.source(lunette_capture::input_capture::SourceReport::Captured(
-                TimedEvent::new(
-                    CapturedEvent::Key {
-                        key: KeyCode::RIGHT_CTRL,
-                        action,
-                    },
-                    pressed,
-                )
-            ))
-        );
+    let reporter = log.lock().reporter.clone().expect("an open source");
+    for key in Chord::default().keys() {
+        for event in [
+            CapturedEvent::Motion { dx: 1.0, dy: 0.0 },
+            CapturedEvent::Key {
+                key,
+                action: KeyAction::Press,
+            },
+        ] {
+            assert!(reporter.source(SourceReport::Captured(event)));
+        }
     }
     wait_for(&harness, "inactive");
     assert!(!log.lock().grabbed);

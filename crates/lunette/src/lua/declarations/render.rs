@@ -9,7 +9,7 @@ use crate::{
         audio::{AudioBlock, AudioCapture, AudioSnapshot, AudioSource, AudioState},
         capture::{
             InputCaptureStatus, InputCaptureUnavailable, NativeBinding, NativeControllerInput,
-            NativeKeyInput, RelativeMotionSupport,
+            RelativeMotionSupport,
         },
         capture_window::CaptureWindow,
         claim::ClaimLayer,
@@ -114,7 +114,6 @@ fn surface() -> Vec<Item> {
         Item::Record(ReportError::RECORD),
         Item::Record(InputCaptureUnavailable::RECORD),
         Item::Record(InputCaptureStatus::RECORD),
-        Item::Record(NativeKeyInput::RECORD),
         Item::Record(NativeControllerInput::RECORD),
         Item::Record(NativeBinding::RECORD),
         Item::Record(RelativeMotionSupport::RECORD),

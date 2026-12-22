@@ -1,16 +1,20 @@
-//! Linux-only: the D-Bus signals that release capture, and the match rules
-//! that subscribe to them.
+//! Linux-only: what the host session's D-Bus signals say about whether it can
+//! spare its input, and the match rules that subscribe to them.
 //!
-//! logind reports sleep on its manager object, and the lock request and the
-//! session's activity on the session object, all on the system bus. The
-//! freedesktop and GNOME screen savers report their activation on the session
-//! bus, which covers a desktop whose locker does not set logind's lock hint.
-//! Any session-bus client can emit a signal on a screen saver's interface, so
-//! the watcher follows which unique name owns each screen saver's well-known
-//! name and counts a signal only from that owner. Classification is pure, so
-//! each mapping is tested with messages built offline.
+//! logind reports sleep on its manager object, and the lock request, the lock
+//! hint, and the session's activity on the session object, all on the system
+//! bus. The freedesktop and GNOME screen savers report their activation on the
+//! session bus, which covers a desktop whose locker does not set logind's lock
+//! hint. Any session-bus client can emit a signal on a screen saver's
+//! interface, so the watcher follows which unique name owns each screen
+//! saver's well-known name and counts a signal only from that owner. Reading a
+//! message is pure, so each mapping is tested with messages built offline.
+//!
+//! The lock hint, the activity, and a screen saver's activation are levels,
+//! which refuse a start for as long as they hold. The lock request is not: the
+//! locker that answers it may never tell logind when the user unlocks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dbus::{
     Message, MessageType, Path,
@@ -18,14 +22,14 @@ use dbus::{
     message::MatchRule,
 };
 
-use crate::input_capture::state::HostReport;
+use crate::input_capture::state::{HostCondition, HostReport};
 
 /// logind's bus name.
 pub(crate) const LOGIND: &str = "org.freedesktop.login1";
 /// The path of logind's manager object.
 pub(crate) const LOGIND_PATH: &str = "/org/freedesktop/login1";
 pub(crate) const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
-const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
+pub(crate) const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// The bus driver, which alone sends `NameOwnerChanged`, and its interface.
@@ -70,48 +74,120 @@ impl Subscription {
     }
 }
 
-/// The unique name that owns each followed well-known name.
+/// The host session as its signals describe it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Owners(BTreeMap<&'static str, String>);
+pub(crate) struct HostSession {
+    /// The logind session whose signals count.
+    pub(crate) path: Option<Path<'static>>,
+    /// logind's `LockedHint` of the session.
+    pub(crate) hinted: bool,
+    /// Whether logind says that the session is not the active one.
+    pub(crate) inactive: bool,
+    /// The unique name that owns each screen saver's well-known name.
+    owners: BTreeMap<&'static str, String>,
+    /// The screen savers that are active.
+    savers: BTreeSet<&'static str>,
+}
 
-impl Owners {
-    /// Records the owner of a followed name, or that it has none.
-    pub(crate) fn set(&mut self, name: &'static str, owner: Option<String>) {
-        match owner {
-            Some(owner) if !owner.is_empty() => {
-                self.0.insert(name, owner);
-            }
-            _ => {
-                self.0.remove(name);
+impl HostSession {
+    pub(crate) fn condition(&self) -> HostCondition {
+        HostCondition {
+            locked: self.hinted || !self.savers.is_empty(),
+            inactive: self.inactive,
+        }
+    }
+
+    /// Records who owns a screen saver's name, and whether it is active.
+    pub(crate) fn set_saver(&mut self, name: &'static str, owner: String, active: bool) {
+        self.savers.remove(name);
+        self.owners.remove(name);
+        if !owner.is_empty() {
+            self.owners.insert(name, owner);
+            if active {
+                self.savers.insert(name);
             }
         }
     }
 
-    /// Follows a change of a followed name's owner, which only the bus driver
-    /// reports.
-    pub(crate) fn follow(&mut self, message: &Message) {
-        if message.msg_type() != MessageType::Signal
-            || message.interface().as_deref() != Some(BUS)
-            || message.member().as_deref() != Some("NameOwnerChanged")
-            || message.sender().as_deref() != Some(BUS)
-        {
-            return;
+    /// Follows one message, and answers what the worker needs to know of it:
+    /// a request to lock, the host going to sleep, or a changed condition.
+    pub(crate) fn receive(&mut self, message: &Message) -> Option<HostReport> {
+        if message.msg_type() != MessageType::Signal {
+            return None;
         }
-        let Ok((name, _, owner)) = message.read3::<&str, &str, &str>() else {
-            return;
-        };
-        if let Some(followed) = FOLLOWED.iter().find(|followed| **followed == name) {
-            self.set(followed, Some(owner.to_owned()));
+        let before = self.condition();
+        let interface = message.interface()?;
+        let member = message.member()?;
+        match (&*interface, &*member) {
+            (LOGIND_MANAGER, "PrepareForSleep") => {
+                return message
+                    .read1::<bool>()
+                    .ok()?
+                    .then_some(HostReport::Sleeping);
+            }
+            (LOGIND_SESSION, "Lock") => {
+                return self.is_own(message).then_some(HostReport::LockRequested);
+            }
+            (PROPERTIES, "PropertiesChanged") if self.is_own(message) => {
+                self.properties_changed(message)?;
+            }
+            (BUS, "NameOwnerChanged") => self.owner_changed(message)?,
+            (interface, "ActiveChanged") => self.saver_changed(interface, message)?,
+            _ => return None,
         }
+        let condition = self.condition();
+        (condition != before).then_some(HostReport::Condition(condition))
     }
 
-    /// Whether the message comes from the unique name that owns `name`.
-    fn sent(&self, message: &Message, name: &str) -> bool {
-        match (message.sender(), self.0.get(name)) {
-            (Some(sender), Some(owner)) => *sender == **owner,
+    /// Whether the signal comes from the session object the watcher follows.
+    fn is_own(&self, message: &Message) -> bool {
+        match (message.path(), &self.path) {
+            (Some(path), Some(own)) => path == *own,
             _ => false,
         }
     }
+
+    fn properties_changed(&mut self, message: &Message) -> Option<()> {
+        let (interface, changed): (&str, PropMap) = message.read2().ok()?;
+        if interface != LOGIND_SESSION {
+            return None;
+        }
+        if let Some(active) = prop_cast::<bool>(&changed, "Active") {
+            self.inactive = !active;
+        }
+        if let Some(hinted) = prop_cast::<bool>(&changed, "LockedHint") {
+            self.hinted = *hinted;
+        }
+        Some(())
+    }
+
+    /// Follows a change of a screen saver's owner, which only the bus driver
+    /// reports. A screen saver that left is no longer active, and a new owner
+    /// says when it is.
+    fn owner_changed(&mut self, message: &Message) -> Option<()> {
+        if message.sender().as_deref() != Some(BUS) {
+            return None;
+        }
+        let (name, _, owner) = message.read3::<&str, &str, &str>().ok()?;
+        self.set_saver(followed(name)?, owner.to_owned(), false);
+        Some(())
+    }
+
+    /// Follows a screen saver's activation, which counts only from the unique
+    /// name that owns its well-known name.
+    fn saver_changed(&mut self, interface: &str, message: &Message) -> Option<()> {
+        let name = followed(interface)?;
+        let owner = self.owners.get(name)?.clone();
+        if *message.sender()? != *owner {
+            return None;
+        }
+        self.set_saver(name, owner, message.read1::<bool>().ok()?);
+        Some(())
+    }
+}
+
+fn followed(name: &str) -> Option<&'static str> {
+    FOLLOWED.into_iter().find(|followed| *followed == name)
 }
 
 /// The system-bus subscriptions: logind's sleep signal and, once the session
@@ -150,7 +226,7 @@ pub(crate) fn system_subscriptions(session: Option<&Path<'static>>) -> Vec<Subsc
 /// the bus delivers only what that name's owner emits, and no path, because
 /// KDE Plasma emits on `/ScreenSaver` as well as on the specified path. A
 /// signal addressed to the watcher's connection bypasses match rules, so
-/// [`classify`] checks the sender as well.
+/// [`HostSession::receive`] checks the sender as well.
 pub(crate) fn session_bus_subscriptions() -> Vec<Subscription> {
     SCREEN_SAVERS
         .iter()
@@ -171,67 +247,6 @@ pub(crate) fn session_bus_subscriptions() -> Vec<Subscription> {
             ]
         })
         .collect()
-}
-
-/// The host report a signal carries, if any.
-///
-/// `session` is the path of the logind session the watcher follows, and
-/// signals from other sessions are ignored. A screen saver's signal counts
-/// only from the owner of its name in `owners`. When one property change both
-/// deactivates and locks the session, the deactivation is reported: either
-/// releases capture, and the lost seat is the stronger condition.
-pub(crate) fn classify(
-    message: &Message,
-    session: Option<&Path<'_>>,
-    owners: &Owners,
-) -> Option<HostReport> {
-    if message.msg_type() != MessageType::Signal {
-        return None;
-    }
-    let interface = message.interface()?;
-    let member = message.member()?;
-    match (&*interface, &*member) {
-        (LOGIND_MANAGER, "PrepareForSleep") => message
-            .read1::<bool>()
-            .ok()?
-            .then_some(HostReport::Sleeping),
-        (LOGIND_SESSION, "Lock") => from_session(message, session).then_some(HostReport::Locked),
-        (PROPERTIES, "PropertiesChanged") if from_session(message, session) => {
-            session_change(message)
-        }
-        (interface, "ActiveChanged")
-            if SCREEN_SAVERS
-                .iter()
-                .any(|&(screen_saver, _)| screen_saver == interface)
-                && owners.sent(message, interface) =>
-        {
-            message.read1::<bool>().ok()?.then_some(HostReport::Locked)
-        }
-        _ => None,
-    }
-}
-
-/// Whether the signal comes from the session object the watcher follows.
-fn from_session(message: &Message, session: Option<&Path<'_>>) -> bool {
-    match (message.path(), session) {
-        (Some(path), Some(session)) => *path == **session,
-        _ => false,
-    }
-}
-
-/// The report a change of the session's properties carries.
-fn session_change(message: &Message) -> Option<HostReport> {
-    let (interface, changed): (&str, PropMap) = message.read2().ok()?;
-    if interface != LOGIND_SESSION {
-        return None;
-    }
-    if prop_cast::<bool>(&changed, "Active") == Some(&false) {
-        Some(HostReport::SessionInactive)
-    } else if prop_cast::<bool>(&changed, "LockedHint") == Some(&true) {
-        Some(HostReport::Locked)
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -283,12 +298,24 @@ mod tests {
     /// The unique name of the process that owns both screen savers' names.
     const SCREEN_SAVER: &str = ":1.42";
 
-    fn owners() -> Owners {
-        let mut owners = Owners::default();
+    const UNLOCKED: HostCondition = HostCondition {
+        locked: false,
+        inactive: false,
+    };
+    const LOCKED: HostCondition = HostCondition {
+        locked: true,
+        inactive: false,
+    };
+
+    fn followed_session() -> HostSession {
+        let mut host = HostSession {
+            path: Some(session()),
+            ..HostSession::default()
+        };
         for name in FOLLOWED {
-            owners.set(name, Some(SCREEN_SAVER.to_owned()));
+            host.set_saver(name, SCREEN_SAVER.to_owned(), false);
         }
-        owners
+        host
     }
 
     fn active_changed(path: &str, interface: &str, active: bool) -> Message {
@@ -303,235 +330,144 @@ mod tests {
         message
     }
 
-    fn name_owner_changed(name: &str, old: &str, new: &str) -> Message {
-        signal(BUS_PATH, BUS, "NameOwnerChanged").append3(name, old, new)
+    fn name_owner_changed(name: &str, new: &str) -> Message {
+        signal(BUS_PATH, BUS, "NameOwnerChanged").append3(name, "", new)
     }
 
-    fn classified(message: &Message) -> Option<HostReport> {
-        classify(message, Some(&session()), &owners())
+    fn received(message: &Message) -> Option<HostReport> {
+        followed_session().receive(message)
     }
 
     #[test]
-    fn sleep_starting_reports_sleeping() {
+    fn sleep_starting_is_reported_and_waking_is_not() {
         assert_eq!(
-            classified(&prepare_for_sleep(true)),
+            received(&prepare_for_sleep(true)),
             Some(HostReport::Sleeping)
         );
-    }
-
-    #[test]
-    fn waking_from_sleep_is_ignored() {
-        assert_eq!(classified(&prepare_for_sleep(false)), None);
-    }
-
-    #[test]
-    fn sleep_is_reported_without_a_resolved_session() {
+        assert_eq!(received(&prepare_for_sleep(false)), None);
         assert_eq!(
-            classify(&prepare_for_sleep(true), None, &owners()),
-            Some(HostReport::Sleeping)
+            HostSession::default().receive(&prepare_for_sleep(true)),
+            Some(HostReport::Sleeping),
+            "without a resolved session too"
         );
     }
 
     #[test]
-    fn the_session_lock_request_reports_locked() {
-        assert_eq!(classified(&lock(SESSION)), Some(HostReport::Locked));
-    }
-
-    #[test]
-    fn another_session_lock_request_is_ignored() {
-        assert_eq!(classified(&lock(OTHER_SESSION)), None);
-    }
-
-    #[test]
-    fn a_lock_request_without_a_resolved_session_is_ignored() {
-        assert_eq!(classify(&lock(SESSION), None, &owners()), None);
-    }
-
-    #[test]
-    fn the_session_unlock_request_is_ignored() {
-        assert_eq!(classified(&signal(SESSION, LOGIND_SESSION, "Unlock")), None);
-    }
-
-    #[test]
-    fn an_inactive_session_reports_session_inactive() {
-        let message = session_properties(&[("Active", Box::new(false))]);
-        assert_eq!(classified(&message), Some(HostReport::SessionInactive));
-    }
-
-    #[test]
-    fn an_active_session_is_ignored() {
-        let message = session_properties(&[("Active", Box::new(true))]);
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn a_set_lock_hint_reports_locked() {
-        let message = session_properties(&[("LockedHint", Box::new(true))]);
-        assert_eq!(classified(&message), Some(HostReport::Locked));
-    }
-
-    #[test]
-    fn a_cleared_lock_hint_is_ignored() {
-        let message = session_properties(&[("LockedHint", Box::new(false))]);
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn unrelated_session_properties_are_ignored() {
-        let message = session_properties(&[
-            ("IdleHint", Box::new(true)),
-            ("IdleSinceHint", Box::new(1_u64)),
-        ]);
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn a_property_with_an_unexpected_type_is_ignored() {
-        let message = session_properties(&[("Active", Box::new(0_u32))]);
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn deactivation_takes_precedence_over_the_lock_hint() {
-        let message =
-            session_properties(&[("LockedHint", Box::new(true)), ("Active", Box::new(false))]);
-        assert_eq!(classified(&message), Some(HostReport::SessionInactive));
-    }
-
-    #[test]
-    fn another_session_property_change_is_ignored() {
-        let message = properties_changed(
-            OTHER_SESSION,
-            LOGIND_SESSION,
-            &[("Active", Box::new(false))],
+    fn a_lock_request_is_an_event_that_leaves_the_levels_alone() {
+        let mut host = followed_session();
+        assert_eq!(
+            host.receive(&lock(SESSION)),
+            Some(HostReport::LockRequested)
         );
-        assert_eq!(classified(&message), None);
+        assert_eq!(host.condition(), UNLOCKED);
+        assert_eq!(received(&lock(OTHER_SESSION)), None);
+        assert_eq!(HostSession::default().receive(&lock(SESSION)), None);
+        assert_eq!(received(&signal(SESSION, LOGIND_SESSION, "Unlock")), None);
     }
 
     #[test]
-    fn a_property_change_of_another_interface_is_ignored() {
-        let message = properties_changed(
-            SESSION,
-            "org.freedesktop.DBus.Peer",
-            &[("Active", Box::new(false))],
+    fn the_lock_hint_and_the_activity_are_levels_that_hold_until_they_change() {
+        let mut host = followed_session();
+        assert_eq!(
+            host.receive(&session_properties(&[("LockedHint", Box::new(true))])),
+            Some(HostReport::Condition(LOCKED))
         );
-        assert_eq!(classified(&message), None);
+        assert_eq!(
+            host.receive(&session_properties(&[("IdleHint", Box::new(true))])),
+            None,
+            "an unrelated property changes nothing"
+        );
+        assert_eq!(
+            host.receive(&session_properties(&[
+                ("LockedHint", Box::new(true)),
+                ("Active", Box::new(false)),
+            ])),
+            Some(HostReport::Condition(HostCondition {
+                locked: true,
+                inactive: true,
+            }))
+        );
+        assert_eq!(
+            host.receive(&session_properties(&[
+                ("LockedHint", Box::new(false)),
+                ("Active", Box::new(true)),
+            ])),
+            Some(HostReport::Condition(UNLOCKED))
+        );
     }
 
     #[test]
-    fn a_property_change_without_a_resolved_session_is_ignored() {
-        let message = session_properties(&[("Active", Box::new(false))]);
-        assert_eq!(classify(&message, None, &owners()), None);
+    fn properties_of_another_session_or_interface_or_type_are_ignored() {
+        let locked: &[(&str, Box<dyn RefArg>)] = &[("LockedHint", Box::new(true))];
+        for message in [
+            properties_changed(OTHER_SESSION, LOGIND_SESSION, locked),
+            properties_changed(SESSION, "org.freedesktop.DBus.Peer", locked),
+            session_properties(&[("Active", Box::new(0_u32))]),
+        ] {
+            assert_eq!(received(&message), None, "{message:?}");
+        }
+        assert_eq!(
+            HostSession::default().receive(&session_properties(locked)),
+            None,
+            "without a resolved session"
+        );
     }
 
     #[test]
-    fn each_screen_saver_activating_reports_locked() {
+    fn a_screen_saver_locks_the_host_until_it_deactivates() {
         for (interface, _) in SCREEN_SAVERS {
-            let message = active_changed("/org/freedesktop/ScreenSaver", interface, true);
-            assert_eq!(
-                classified(&message),
-                Some(HostReport::Locked),
-                "{interface}"
-            );
+            let mut host = followed_session();
+            for (active, condition) in [(true, LOCKED), (false, UNLOCKED)] {
+                // KDE Plasma emits on a path other than the specified one.
+                assert_eq!(
+                    host.receive(&active_changed("/ScreenSaver", interface, active)),
+                    Some(HostReport::Condition(condition)),
+                    "{interface}"
+                );
+            }
         }
     }
 
     #[test]
-    fn a_screen_saver_on_any_path_reports_locked() {
-        let message = active_changed("/ScreenSaver", "org.freedesktop.ScreenSaver", true);
-        assert_eq!(classified(&message), Some(HostReport::Locked));
-    }
-
-    #[test]
-    fn a_screen_saver_signal_from_another_process_is_ignored() {
+    fn a_screen_saver_signal_counts_only_from_the_owner_of_its_name() {
         for (interface, _) in SCREEN_SAVERS {
-            let message = from(
-                ":1.99",
-                signal("/org/freedesktop/ScreenSaver", interface, "ActiveChanged").append1(true),
-            );
-            assert_eq!(classified(&message), None, "{interface}");
-            let unsent =
-                signal("/org/freedesktop/ScreenSaver", interface, "ActiveChanged").append1(true);
-            assert_eq!(classified(&unsent), None, "{interface}");
+            let unsent = || signal("/ScreenSaver", interface, "ActiveChanged").append1(true);
+            assert_eq!(received(&unsent()), None, "{interface}");
+            assert_eq!(received(&from(":1.99", unsent())), None, "{interface}");
         }
+        let gnome = active_changed("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", true);
+        assert_eq!(HostSession::default().receive(&gnome), None);
     }
 
     #[test]
-    fn a_screen_saver_signal_while_nothing_owns_its_name_is_ignored() {
-        let message = active_changed("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", true);
-        assert_eq!(classify(&message, None, &Owners::default()), None);
+    fn a_locked_screen_saver_that_leaves_the_bus_no_longer_locks() {
+        const GNOME: &str = "org.gnome.ScreenSaver";
+        let mut host = followed_session();
+        host.receive(&active_changed("/ScreenSaver", GNOME, true));
+        assert_eq!(host.condition(), LOCKED);
+
+        // A client cannot claim a name by emitting the driver's signal, and
+        // another name's change is not followed.
+        host.receive(&from(":1.99", name_owner_changed(GNOME, ":1.99")));
+        host.receive(&from(BUS, name_owner_changed("org.example.Locker", "")));
+        assert_eq!(host.condition(), LOCKED);
+
+        assert_eq!(
+            host.receive(&from(BUS, name_owner_changed(GNOME, ""))),
+            Some(HostReport::Condition(UNLOCKED))
+        );
+        host.receive(&from(BUS, name_owner_changed(GNOME, ":1.7")));
+        let locked = signal("/ScreenSaver", GNOME, "ActiveChanged").append1(true);
+        assert_eq!(
+            host.receive(&from(":1.7", locked)),
+            Some(HostReport::Condition(LOCKED)),
+            "the new owner counts"
+        );
     }
 
     #[test]
-    fn the_owner_follows_the_bus_drivers_name_owner_changes_only() {
-        let mut owners = Owners::default();
-        let locker = |owners: &Owners, sender: &str| {
-            let message = from(
-                sender,
-                signal(
-                    "/org/gnome/ScreenSaver",
-                    "org.gnome.ScreenSaver",
-                    "ActiveChanged",
-                )
-                .append1(true),
-            );
-            classify(&message, None, owners)
-        };
-
-        owners.follow(&from(
-            BUS,
-            name_owner_changed("org.gnome.ScreenSaver", "", ":1.7"),
-        ));
-        assert_eq!(locker(&owners, ":1.7"), Some(HostReport::Locked));
-
-        // A client cannot claim a name by emitting the driver's signal.
-        owners.follow(&from(
-            ":1.99",
-            name_owner_changed("org.gnome.ScreenSaver", ":1.7", ":1.99"),
-        ));
-        assert_eq!(locker(&owners, ":1.99"), None);
-
-        // Another name's change is not followed.
-        owners.follow(&from(
-            BUS,
-            name_owner_changed("org.example.Locker", "", ":1.99"),
-        ));
-        assert_eq!(locker(&owners, ":1.99"), None);
-
-        owners.follow(&from(
-            BUS,
-            name_owner_changed("org.gnome.ScreenSaver", ":1.7", ""),
-        ));
-        assert_eq!(locker(&owners, ":1.7"), None);
-    }
-
-    #[test]
-    fn each_screen_saver_deactivating_is_ignored() {
-        for (interface, _) in SCREEN_SAVERS {
-            let message = active_changed("/org/freedesktop/ScreenSaver", interface, false);
-            assert_eq!(classified(&message), None, "{interface}");
-        }
-    }
-
-    #[test]
-    fn an_unrelated_interface_is_ignored() {
-        let message = active_changed("/org/example/Saver", "org.example.ScreenSaver", true);
-        assert_eq!(classified(&message), None);
-        let message = signal(LOGIND_PATH, "org.example.Manager", "PrepareForSleep").append1(true);
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn a_signal_with_unexpected_arguments_is_ignored() {
-        let message = signal(LOGIND_PATH, LOGIND_MANAGER, "PrepareForSleep").append1("yes");
-        assert_eq!(classified(&message), None);
-        let message = signal(LOGIND_PATH, LOGIND_MANAGER, "PrepareForSleep");
-        assert_eq!(classified(&message), None);
-    }
-
-    #[test]
-    fn a_method_call_is_not_a_signal() {
-        let message = Message::new_method_call(
+    fn unrelated_and_malformed_messages_are_ignored() {
+        let call = Message::new_method_call(
             "org.freedesktop.ScreenSaver",
             "/org/freedesktop/ScreenSaver",
             "org.freedesktop.ScreenSaver",
@@ -539,7 +475,15 @@ mod tests {
         )
         .expect("a valid method call")
         .append1(true);
-        assert_eq!(classified(&message), None);
+        for message in [
+            active_changed("/org/example/Saver", "org.example.ScreenSaver", true),
+            signal(LOGIND_PATH, "org.example.Manager", "PrepareForSleep").append1(true),
+            signal(LOGIND_PATH, LOGIND_MANAGER, "PrepareForSleep").append1("yes"),
+            signal(LOGIND_PATH, LOGIND_MANAGER, "PrepareForSleep"),
+            call,
+        ] {
+            assert_eq!(received(&message), None, "{message:?}");
+        }
     }
 
     /// Every signal that releases capture reaches the watcher through a
@@ -561,16 +505,16 @@ mod tests {
             session_properties(&[("LockedHint", Box::new(true))]),
         ];
         for message in &system_signals {
-            assert!(classified(message).is_some());
+            assert!(received(message).is_some());
             assert!(admitted(&system, message), "{message:?}");
             assert!(!admitted(&session_bus, message), "{message:?}");
         }
         for (interface, _) in SCREEN_SAVERS {
             let message = active_changed("/org/freedesktop/ScreenSaver", interface, true);
-            assert!(classified(&message).is_some());
+            assert!(received(&message).is_some());
             assert!(admitted(&session_bus, &message), "{interface}");
             assert!(!admitted(&system, &message), "{interface}");
-            let owner = from(BUS, name_owner_changed(interface, "", ":1.7"));
+            let owner = from(BUS, name_owner_changed(interface, ":1.7"));
             assert!(admitted(&session_bus, &owner), "{interface}");
         }
         let followed: Vec<_> = session_bus

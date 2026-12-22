@@ -52,12 +52,12 @@ fn up(key: HookKey) -> HookKey {
     HookKey { up: true, ..key }
 }
 
-fn observed(event: CapturedEvent, at: Instant) -> Output {
-    Output::Report(SourceReport::Observed(TimedEvent::new(event, at)))
+fn observed(event: CapturedEvent) -> Output {
+    Output::Report(SourceReport::Observed(event))
 }
 
-fn captured(event: CapturedEvent, at: Instant) -> Output {
-    Output::Report(SourceReport::Captured(TimedEvent::new(event, at)))
+fn captured(event: CapturedEvent) -> Output {
+    Output::Report(SourceReport::Captured(event))
 }
 
 fn key_event(key: KeyCode, action: KeyAction) -> CapturedEvent {
@@ -69,19 +69,19 @@ fn a_press_a_repeat_and_a_release_are_told_apart() {
     let mut harness = Harness::new();
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Press))]
     );
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Repeat), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Repeat))]
     );
     assert_eq!(
         harness.key(up(A), false),
-        [observed(key_event(KEY_A, KeyAction::Release), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Release))]
     );
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Press))]
     );
 }
 
@@ -90,12 +90,12 @@ fn the_hooks_decision_makes_an_event_captured() {
     let mut harness = Harness::new();
     assert_eq!(
         harness.key(down(A), true),
-        [captured(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [captured(key_event(KEY_A, KeyAction::Press))]
     );
     // A repeat stays a repeat across the grab, because the hook saw the press.
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Repeat), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Repeat))]
     );
     assert_eq!(
         harness.push(|at| Item::Button {
@@ -104,13 +104,10 @@ fn the_hooks_decision_makes_an_event_captured() {
             pressed: true,
             swallowed: true,
         }),
-        [captured(
-            CapturedEvent::Button {
-                button: ButtonCode::LEFT,
-                pressed: true,
-            },
-            harness.now
-        )]
+        [captured(CapturedEvent::Button {
+            button: ButtonCode::LEFT,
+            pressed: true,
+        })]
     );
 }
 
@@ -131,13 +128,10 @@ fn every_hook_button_has_its_evdev_button() {
                 pressed: false,
                 swallowed: false,
             }),
-            [observed(
-                CapturedEvent::Button {
-                    button: code,
-                    pressed: false,
-                },
-                harness.now
-            )],
+            [observed(CapturedEvent::Button {
+                button: code,
+                pressed: false,
+            })],
             "{button:?}"
         );
     }
@@ -153,10 +147,7 @@ fn a_wheel_turn_is_measured_in_detents() {
             delta: 120,
             swallowed: true,
         }),
-        [captured(
-            CapturedEvent::Wheel { dx: 0.0, dy: 1.0 },
-            harness.now
-        )]
+        [captured(CapturedEvent::Wheel { dx: 0.0, dy: 1.0 })]
     );
     assert_eq!(
         harness.push(|at| Item::Wheel {
@@ -165,10 +156,7 @@ fn a_wheel_turn_is_measured_in_detents() {
             delta: -60,
             swallowed: false,
         }),
-        [observed(
-            CapturedEvent::Wheel { dx: -0.5, dy: 0.0 },
-            harness.now
-        )]
+        [observed(CapturedEvent::Wheel { dx: -0.5, dy: 0.0 })]
     );
 }
 
@@ -182,10 +170,7 @@ fn raw_input_reports_relative_motion() {
             motion: RawMotion::Relative { dx: 3, dy: -4 },
             grabbed: true,
         }),
-        [captured(
-            CapturedEvent::Motion { dx: 3.0, dy: -4.0 },
-            harness.now
-        )]
+        [captured(CapturedEvent::Motion { dx: 3.0, dy: -4.0 })]
     );
     assert_eq!(
         harness.push(|at| Item::RawMouse {
@@ -219,18 +204,12 @@ fn absolute_motion_is_the_distance_from_the_same_devices_last_position() {
     assert_eq!(absolute(&mut harness, 1, 100.0, 100.0), []);
     assert_eq!(
         absolute(&mut harness, 1, 110.0, 95.0),
-        [observed(
-            CapturedEvent::Motion { dx: 10.0, dy: -5.0 },
-            harness.now
-        )]
+        [observed(CapturedEvent::Motion { dx: 10.0, dy: -5.0 })]
     );
     assert_eq!(absolute(&mut harness, 2, 500.0, 500.0), []);
     assert_eq!(
         absolute(&mut harness, 1, 110.0, 100.0),
-        [observed(
-            CapturedEvent::Motion { dx: 0.0, dy: 5.0 },
-            harness.now
-        )]
+        [observed(CapturedEvent::Motion { dx: 0.0, dy: 5.0 })]
     );
 }
 
@@ -257,7 +236,7 @@ fn a_silent_hook_ends_capture_and_is_installed_again() {
     // The hook missed the release, so the next press is a press.
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Press))]
     );
 }
 
@@ -296,7 +275,7 @@ fn withheld_input_is_not_hook_loss_and_forgets_held_keys() {
     assert_eq!(harness.push(|at| Item::Tick { at }), []);
     assert_eq!(
         harness.key(down(A), false),
-        [observed(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [observed(key_event(KEY_A, KeyAction::Press))]
     );
 }
 
@@ -316,8 +295,8 @@ fn a_secure_desktop_ends_capture() {
 fn host_reports_pass_through() {
     let mut harness = Harness::new();
     assert_eq!(
-        harness.push(|_| Item::Host(HostReport::Locked)),
-        [Output::Host(HostReport::Locked)]
+        harness.push(|_| Item::Host(HostReport::LockRequested)),
+        [Output::Host(HostReport::LockRequested)]
     );
 }
 
@@ -336,7 +315,7 @@ fn an_overflow_ends_capture_as_failed() {
     ));
     assert_eq!(
         harness.key(down(A), true),
-        [captured(key_event(KEY_A, KeyAction::Press), harness.now)]
+        [captured(key_event(KEY_A, KeyAction::Press))]
     );
 }
 

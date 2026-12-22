@@ -1,5 +1,4 @@
--- Boots the capture plugin in VR with the notifications provider, the bindings service that names the capture toggle,
--- and, when asked, the wrist menu at its default configuration.
+-- Boots the capture plugin in VR with the notifications provider, the bindings service that names the capture chord, and, when asked, the wrist menu at its default configuration.
 local testing = require '@testing'
 local notifications = require '@lunette-contracts/notifications'
 local vrUi = require '@testing/vr-ui'

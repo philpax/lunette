@@ -9,15 +9,15 @@ use std::{error, fmt, process, time::Duration};
 
 use dbus::{
     Message, Path,
-    blocking::{Connection, Proxy},
+    blocking::{Connection, Proxy, stdintf::org_freedesktop_dbus::Properties},
     channel::default_reply,
 };
 use tracing::{debug, warn};
 
 use crate::input_capture::linux::session::{
     signal::{
-        BUS, FOLLOWED, LOGIND, LOGIND_MANAGER, LOGIND_PATH, Owners, Subscription,
-        session_bus_subscriptions, system_subscriptions,
+        BUS, FOLLOWED, HostSession, LOGIND, LOGIND_MANAGER, LOGIND_PATH, LOGIND_SESSION,
+        Subscription, session_bus_subscriptions, system_subscriptions,
     },
     watcher::{SessionConfig, SignalBus, Watched, describe},
 };
@@ -30,15 +30,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 /// caller is in none, such as a user service, the user's display session.
 const AUTO_SESSION: &str = "auto";
 
-/// The system bus, and the logind session the watcher follows on it.
-pub(crate) struct System {
-    pub(crate) watched: Watched,
-    pub(crate) session: Option<Path<'static>>,
-}
-
-/// Connects to the system bus, resolves the session, and subscribes to
-/// logind's signals. `None` when nothing on the system bus can be watched.
-pub(crate) fn system(config: &SessionConfig) -> Option<System> {
+/// Connects to the system bus, resolves the session, subscribes to logind's
+/// signals, and reads into `host` whether the session is locked or inactive
+/// now. `None` when nothing on the system bus can be watched.
+pub(crate) fn system(config: &SessionConfig, host: &mut HostSession) -> Option<Watched> {
     let connection = match Connection::new_system() {
         Ok(connection) => connection,
         Err(error) => {
@@ -52,37 +47,48 @@ pub(crate) fn system(config: &SessionConfig) -> Option<System> {
     let lookup = LogindLookup {
         connection: &connection,
     };
-    let session = match resolve_session(&lookup, config.session_id.as_deref(), process::id()) {
+    match resolve_session(&lookup, config.session_id.as_deref(), process::id()) {
         Ok(session) => {
             debug!(
                 session = &*session,
                 "host session watcher: following the logind session"
             );
-            Some(session)
+            host.path = Some(session);
         }
         Err(error) => {
-            warn!(
-                "host session watcher: {error}, so its lock and activity signals are not watched"
-            );
-            None
+            warn!("host session watcher: {error}, so its lock and activity signals are not watched")
         }
-    };
-    if subscribe(&connection, system_subscriptions(session.as_ref())) == 0 {
+    }
+    if subscribe(&connection, system_subscriptions(host.path.as_ref())) == 0 {
         return None;
     }
-    Some(System {
-        watched: Watched {
-            bus: Box::new(DbusSignals { connection }),
-            owners: Owners::default(),
-            covers: "logind's sleep, lock, and session activity",
-        },
-        session,
+    // After subscribing, so a change after this reading arrives as a signal.
+    if let Some(session) = &host.path {
+        let session = connection.with_proxy(LOGIND, session.clone(), CALL_TIMEOUT);
+        let property = |name: &str| -> Option<bool> {
+            session
+                .get(LOGIND_SESSION, name)
+                .inspect_err(|error| {
+                    warn!(
+                        "host session watcher: could not read the session's {name} ({}), so only a later change of it is known",
+                        describe(error)
+                    );
+                })
+                .ok()
+        };
+        host.hinted = property("LockedHint").unwrap_or(false);
+        host.inactive = !property("Active").unwrap_or(true);
+    }
+    Some(Watched {
+        bus: Box::new(DbusSignals { connection }),
+        covers: "logind's sleep, lock, and session activity",
     })
 }
 
-/// Connects to the session bus and subscribes to the screen savers. `None`
-/// when nothing on the session bus can be watched.
-pub(crate) fn session_bus() -> Option<Watched> {
+/// Connects to the session bus, subscribes to the screen savers, and reads
+/// into `host` which of them are active now. `None` when nothing on the
+/// session bus can be watched.
+pub(crate) fn session_bus(host: &mut HostSession) -> Option<Watched> {
     let connection = match Connection::new_session() {
         Ok(connection) => connection,
         Err(error) => {
@@ -96,17 +102,38 @@ pub(crate) fn session_bus() -> Option<Watched> {
     if subscribe(&connection, session_bus_subscriptions()) == 0 {
         return None;
     }
-    // After subscribing, so an owner change after this lookup arrives as a
-    // signal, which the watcher reads after the lookup's answer.
-    let mut owners = Owners::default();
+    // After subscribing, so a change after this lookup arrives as a signal,
+    // which the watcher reads after the lookup's answer.
     for name in FOLLOWED {
-        owners.set(name, name_owner(&connection, name));
+        if let Some(owner) = name_owner(&connection, name) {
+            let active = saver_active(&connection, name, &owner);
+            host.set_saver(name, owner, active);
+        }
     }
     Some(Watched {
         bus: Box::new(DbusSignals { connection }),
-        owners,
         covers: "the screen savers' activation",
     })
+}
+
+/// Whether a screen saver is active now. A process that owns the name only to
+/// take idle inhibitions does not answer, and never locks.
+fn saver_active(connection: &Connection, name: &str, owner: &str) -> bool {
+    let path = format!("/{}", name.replace('.', "/"));
+    let answer: Result<(bool,), dbus::Error> = connection
+        .with_proxy(owner, path, CALL_TIMEOUT)
+        .method_call(name, "GetActive", ());
+    match answer {
+        Ok((active,)) => active,
+        Err(error) => {
+            debug!(
+                name,
+                "host session watcher: the screen saver does not tell whether it is active ({})",
+                describe(&error)
+            );
+            false
+        }
+    }
 }
 
 /// The unique name that owns `name` now, or `None` when nothing does.

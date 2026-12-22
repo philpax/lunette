@@ -32,22 +32,19 @@ use std::{
 use tracing::{debug, error, info, warn};
 
 use crate::input_capture::{
-    event::TimedEvent,
-    linux::{
-        clock::ClockReference,
-        portal::{
-            bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
-            error::{PortalUnavailable, UnavailableKind},
-            input::{EiInput, EiStream, translate},
-            zones::{Placement, place},
-        },
+    event::CapturedEvent,
+    linux::portal::{
+        bus::{BusError, Capabilities, PortalBus, PortalSignal, SessionHandle},
+        error::{PortalUnavailable, UnavailableKind},
+        input::{EiInput, EiStream, translate},
+        zones::{Placement, place},
     },
     source::{Reporter, SourceReport, Unsent},
     state::EndReason,
 };
 
 /// The capabilities the source asks for. Without the keyboard, the native
-/// toggle, which is the emergency release, could not be captured.
+/// chord, which is the emergency release, could not be captured.
 const CAPABILITIES: Capabilities = Capabilities::KEYBOARD.union(Capabilities::POINTER);
 
 /// The bound on each portal response while the source opens. `CreateSession`
@@ -191,7 +188,7 @@ pub(crate) struct Session<B: PortalBus> {
     /// The EI devices that are emulating.
     emulating: BTreeSet<u64>,
     /// Input that arrived before the worker was told about the activation.
-    pending: VecDeque<TimedEvent>,
+    pending: VecDeque<CapturedEvent>,
     /// The end of capture that a stale worker could not take, which the
     /// session sends once the worker responds.
     owed: Option<SourceReport>,
@@ -274,23 +271,16 @@ impl<B: PortalBus> Session<B> {
                 warn!(
                     "input capture: the desktop portal closed the session, so the portal source stops"
                 );
-                self.end(
-                    EndReason::Failed,
-                    Some("the desktop portal closed the input capture session".to_owned()),
+                self.stop(
+                    "the desktop portal closed the input capture session".to_owned(),
                     out,
-                );
-                Flow::Stop
+                )
             }
         }
     }
 
-    /// Handles what the EIS connection reported, stamping input by `clock`.
-    pub(crate) fn ei(
-        &mut self,
-        input: EiInput,
-        clock: &ClockReference,
-        out: &mut impl Report,
-    ) -> Flow {
+    /// Handles what the EIS connection reported by `now`.
+    pub(crate) fn ei(&mut self, input: EiInput, now: Instant, out: &mut impl Report) -> Flow {
         match input {
             EiInput::StartEmulating { device } => {
                 self.emulating.insert(device);
@@ -306,11 +296,10 @@ impl<B: PortalBus> Session<B> {
                     }
                 }
             }
-            EiInput::Input { raw, time } => {
+            EiInput::Input(raw) => {
                 let Some(event) = translate(raw) else {
                     return Flow::Continue;
                 };
-                let event = TimedEvent::new(event, clock.instant_of(time));
                 match self.capture {
                     Capture::Active { .. } => match out.report(SourceReport::Captured(event)) {
                         Ok(()) => {}
@@ -325,11 +314,11 @@ impl<B: PortalBus> Session<B> {
                         step,
                         since,
                     } => {
-                        if clock.instant().saturating_duration_since(since) >= RELEASE_GRACE {
+                        if now.saturating_duration_since(since) >= RELEASE_GRACE {
                             warn!(
                                 "input capture: the host compositor still sends input after lunette released capture, so lunette asks more firmly"
                             );
-                            return self.let_go(activation_id, step.next(), clock.instant(), out);
+                            return self.let_go(activation_id, step.next(), now, out);
                         }
                     }
                     Capture::Idle if !self.emulating.is_empty() => {
@@ -349,12 +338,10 @@ impl<B: PortalBus> Session<B> {
                     detail,
                     "input capture: the EIS connection ended, so the portal source stops"
                 );
-                self.end(
-                    EndReason::Failed,
-                    Some(format!("the compositor's EIS connection ended: {detail}")),
+                return self.stop(
+                    format!("the compositor's EIS connection ended: {detail}"),
                     out,
                 );
-                return Flow::Stop;
             }
         }
         Flow::Continue
@@ -462,7 +449,15 @@ impl<B: PortalBus> Session<B> {
     /// Ends capture because the session bus failed.
     pub(crate) fn lost(&mut self, error: &BusError, out: &mut impl Report) -> Flow {
         warn!("input capture: {error}; the portal source stops");
-        self.end(EndReason::Failed, Some(error.to_string()), out);
+        self.stop(error.to_string(), out)
+    }
+
+    /// Reports that the source failed and stops, whether or not capture is
+    /// active, because a start may wait for a barrier that is no longer armed.
+    pub(crate) fn stop(&mut self, detail: String, out: &mut impl Report) -> Flow {
+        self.pending.clear();
+        self.capture = Capture::Idle;
+        self.report_ended(EndReason::Failed, Some(detail), out);
         Flow::Stop
     }
 
@@ -651,25 +646,25 @@ impl<B: PortalBus> Drop for Session<B> {
 /// The bus is dispatched last before returning, so no signal waits in its
 /// buffer while the caller waits for the descriptors.
 ///
-/// `clock` reads the clocks that stamp the input, once per read of the EIS
+/// `clock` reads the time that a release waits by, once per read of the EIS
 /// connection.
 pub(crate) fn pump<B: PortalBus>(
     session: &mut Session<B>,
     ei: &mut impl EiStream,
     control: &Control,
     out: &mut impl Report,
-    clock: impl Fn() -> ClockReference,
+    clock: impl Fn() -> Instant,
 ) -> Flow {
     loop {
         let mut progressed = false;
         if session.deliver_owed(out) == Flow::Stop {
             return Flow::Stop;
         }
-        if out.worker_stale() && session.take_back(clock().instant(), out) == Flow::Stop {
+        if out.worker_stale() && session.take_back(clock(), out) == Flow::Stop {
             return Flow::Stop;
         }
         if control.take_release() {
-            if session.release(clock().instant(), out) == Flow::Stop {
+            if session.release(clock(), out) == Flow::Stop {
                 return Flow::Stop;
             }
             progressed = true;
@@ -688,10 +683,10 @@ pub(crate) fn pump<B: PortalBus>(
             }
         }
         let inputs = ei.read();
-        let clock = clock();
+        let now = clock();
         for input in inputs {
             progressed = true;
-            if session.ei(input, &clock, out) == Flow::Stop {
+            if session.ei(input, now, out) == Flow::Stop {
                 return Flow::Stop;
             }
         }

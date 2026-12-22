@@ -660,25 +660,16 @@ export type InputCaptureUnavailable = {
 -- Host input capture's state and source.
 export type InputCaptureStatus = {
   state: 'inactive' | 'pending' | 'active',
-  -- The source capture uses, or nil on a host where no source works.
+  -- What a pending start waits for: `opening` for the source, which can show a
+  -- permission dialog, `held` for every key and button to be released, and
+  -- `barrier` for the host pointer to cross the right edge of the rightmost
+  -- screen, which starts portal capture.
+  waiting: ('opening' | 'held' | 'barrier')?,
+  -- The source that captures, while capture is active.
   source: ('evdev' | 'portal' | 'windows')?,
-  -- How the source starts capture: `request` when the toggle and
-  -- `lunette.startInputCapture` start it, and `barrier` when only the host
-  -- pointer crossing the portal's barrier does. Nil without a source.
-  activation: ('request' | 'barrier')?,
-  -- Whether a source works on this host.
-  available: boolean,
-  -- Why each source tried before the one in use, or every source when none
-  -- works, cannot capture.
+  -- Why each source could not capture, when that refused the last start. Empty
+  -- otherwise.
   unavailable: { InputCaptureUnavailable },
-}
-
--- A key that triggers a native binding.
-export type NativeKeyInput = {
-  key: KeyCode,
-  -- `tap` for a lone press and release with nothing else between, and `press`
-  -- for a press.
-  gesture: 'tap' | 'press',
 }
 
 -- A controller button held on both hands together.
@@ -700,9 +691,9 @@ export type NativeBinding = {
   -- `always` for a binding reserved in every context, and `safe-mode` for one
   -- reserved only within safe mode.
   context: 'always' | 'safe-mode',
-  -- False when configuration disables the binding. Its input stays reserved.
-  enabled: boolean,
-  keyboard: NativeKeyInput?,
+  -- The keys held together, which trigger the binding as the last of them goes
+  -- down. A modifier stands for either side.
+  keys: { KeyCode },
   controllers: NativeControllerInput?,
 }
 
@@ -759,22 +750,24 @@ export type ProcessOutputEvent = {
 }
 
 -- Host input capture changes state, refuses a start, or answers a request that
--- changes nothing, whether Lua asked, the native toggle acted, or the native
+-- changes nothing, whether Lua asked, the native chord acted, or the native
 -- layer released capture on its own.
 export type InputCaptureChangedEvent = {
-  -- What happened: `pending` when a start waits until no key or button is held,
-  -- `started`, `ended`, `refused`, or `unchanged` when a start finds capture
-  -- pending or active, or a stop finds it inactive.
+  -- What happened: `pending` when a start was accepted and waits, and again
+  -- when it waits for something else, `started`, `ended`, `refused`, or
+  -- `unchanged` when a start finds capture pending or active, or a stop finds
+  -- it inactive.
   change: 'pending' | 'started' | 'ended' | 'refused' | 'unchanged',
   -- The state capture is in now.
   state: 'inactive' | 'pending' | 'active',
-  -- The source, which a refusal does not name, nor an unchanged answer on a
-  -- host without a source.
+  -- The source that captures, when capture started.
   source: ('evdev' | 'portal' | 'windows')?,
-  -- Why capture ended or a start was refused. Every reason but `toggle` and
-  -- `request` is an automatic release or a refusal.
-  reason: ('toggle' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'held' | 'unavailable' | 'barrier')?,
-  -- What failed, when the reason is `failed`.
+  -- What a pending start waits for, or why capture ended or a start was
+  -- refused. Every reason to end but `chord` and `request` is an automatic
+  -- release.
+  reason: ('chord' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'held' | 'unavailable' | 'opening' | 'barrier')?,
+  -- What failed, when the reason to end is `failed`, or what stayed held, when
+  -- it is `held`.
   detail: string?,
 }
 
@@ -1033,25 +1026,28 @@ export type Lunette = {
   -- dispatcher that protects each of several handlers reports one handler's
   -- error with it and continues with the next.
   read reportError: (options: ReportErrorOptions) -> (),
-  -- Host input capture's state, its source, and why each source that could not
-  -- open is unavailable. The state is the one the last delivered
+  -- Host input capture's state, what a start waits for, the source while
+  -- capture is active, and why each source could not capture when that refused
+  -- the last start. Nothing opens before a start, so a host's sources are
+  -- unknown until one. The state is the one the last delivered
   -- `lunette.onInputCaptureChanged` event reported.
   read inputCapture: () -> InputCaptureStatus,
-  -- Asks host input capture to start. A start takes effect once no key or
-  -- button is held, and the native layer refuses it while the XR session is not
-  -- visible, while no source is available, and with the portal source, which
-  -- only the host pointer crossing its barrier starts.
+  -- Asks host input capture to start, which opens its source. A start takes
+  -- effect once no key or button is held, or with the portal source once the
+  -- host pointer crosses the right edge of the rightmost screen. The native
+  -- layer refuses it while the XR session is not visible, while the host is
+  -- locked or its session inactive, and when no source works.
   -- `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged`
   -- while a start waits or capture is active.
   read startInputCapture: () -> (),
-  -- Asks host input capture to end. `lunette.onInputCaptureChanged` reports the
-  -- outcome, which is `unchanged` while capture is inactive.
+  -- Asks host input capture to end, or a waiting start to give up.
+  -- `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged`
+  -- while capture is inactive.
   read stopInputCapture: () -> (),
-  -- The native bindings, the capture toggle that `conf.luau` sets and the safe
+  -- The native bindings, the capture chord that `conf.luau` sets and the safe
   -- mode bindings, for binding inspection under the pseudo-entry ids
   -- `native/capture` and `native/safe-mode`. A plugin can neither rebind nor
-  -- consume them, and their inputs stay reserved while disabled. The table is
-  -- fresh on each call.
+  -- consume them. The table is fresh on each call.
   read nativeBindings: () -> { NativeBinding },
   -- Whether host injection takes the raw relative motion `sink:moveRelative`
   -- sends for mirror passthrough, and why not when it does not.

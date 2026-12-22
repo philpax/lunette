@@ -4,10 +4,7 @@
 )]
 
 use std::{
-    sync::{
-        OnceLock,
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 
@@ -17,7 +14,8 @@ use super::*;
 use crate::{
     hid::identity::Product,
     input_capture::{
-        event::{CapturedEvent, KeyAction, KeyCode, TimedEvent},
+        CaptureHandle, NoInhibitor, SystemClock, WorkerConfig,
+        event::{CapturedEvent, KeyAction, KeyCode},
         heartbeat::{Heartbeat, WORKER_TIMEOUT},
         linux::evdev::{
             fake::{
@@ -26,8 +24,10 @@ use crate::{
             hotplug::NodeChange,
             reader::Ready,
         },
-        source::{SourceErrorKind, SourceReport},
-        state::EndReason,
+        source::{Opened, Report, SourceErrorKind, SourceReport},
+        state::{
+            CaptureChange, Delivery, EndReason, HostCondition, Locks, Presence, Refused, Waiting,
+        },
         worker::Message,
     },
 };
@@ -49,7 +49,7 @@ fn start_beating(
     Source::start(
         host.platform(),
         Path::new("/dev/input"),
-        Reporter::new(sender, heartbeat),
+        Reporter::new(sender, heartbeat, 1),
     )
     .map(|source| (source, receiver))
     .map_err(|unavailable| unavailable.reason())
@@ -59,28 +59,14 @@ fn started(host: &FakeHost) -> (Source<FakePlatform>, Receiver<Message>) {
     start(host).expect("the source starts")
 }
 
-/// The next report, with each event's time replaced by [`epoch`]: the reading
-/// thread stamps the fake's unstamped events with the time it read them.
 fn next(receiver: &Receiver<Message>) -> SourceReport {
     match receiver.recv_timeout(PATIENCE).expect("a report") {
-        Message::Source(SourceReport::Observed(timed)) => observed(timed.event),
-        Message::Source(SourceReport::Captured(timed)) => captured(timed.event),
-        Message::Source(report) => report,
+        Message::Report {
+            report: Report::Source(report),
+            ..
+        } => report,
         other => panic!("not a source report: {other:?}"),
     }
-}
-
-fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
-}
-
-fn observed(event: CapturedEvent) -> SourceReport {
-    SourceReport::Observed(TimedEvent::new(event, epoch()))
-}
-
-fn captured(event: CapturedEvent) -> SourceReport {
-    SourceReport::Captured(TimedEvent::new(event, epoch()))
 }
 
 fn key(code: u16, action: KeyAction) -> CapturedEvent {
@@ -111,7 +97,7 @@ fn opening_reports_refused_access_as_unavailable() {
     host.refuse("event1");
     host.plug("event2", &lid());
     let reason = start(&host).err().unwrap_or_default();
-    assert!(reason.contains("input group"), "{reason}");
+    assert!(reason.contains("sudo usermod -aG input"), "{reason}");
 }
 
 #[test]
@@ -145,7 +131,7 @@ fn opening_leaves_unwanted_and_lunette_devices_unread() {
     assert!(host.key(&keyboard).is_some());
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
 }
 
@@ -156,17 +142,26 @@ fn events_reach_the_worker_tagged_by_the_grab() {
     let (mut source, receiver) = started(&host);
 
     host.input(&keyboard, &press(KEY_A, true));
-    assert_eq!(next(&receiver), observed(key(KEY_A, KeyAction::Press)));
+    assert_eq!(
+        next(&receiver),
+        SourceReport::Observed(key(KEY_A, KeyAction::Press))
+    );
     host.input(&keyboard, &press(KEY_A, false));
-    assert_eq!(next(&receiver), observed(key(KEY_A, KeyAction::Release)));
+    assert_eq!(
+        next(&receiver),
+        SourceReport::Observed(key(KEY_A, KeyAction::Release))
+    );
 
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
     assert!(keyboard.grabbed());
     host.input(&keyboard, &press(KEY_A, true));
-    assert_eq!(next(&receiver), captured(key(KEY_A, KeyAction::Press)));
+    assert_eq!(
+        next(&receiver),
+        SourceReport::Captured(key(KEY_A, KeyAction::Press))
+    );
 
     source.release();
     assert!(!keyboard.grabbed());
@@ -179,7 +174,7 @@ fn a_device_plugged_in_during_capture_is_grabbed_and_one_unplugged_is_dropped() 
     let (mut source, receiver) = started(&host);
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
 
     let mouse = host.plug("event5", &mouse());
@@ -188,7 +183,7 @@ fn a_device_plugged_in_during_capture_is_grabbed_and_one_unplugged_is_dropped() 
     host.input(&mouse, &motion(3));
     assert_eq!(
         next(&receiver),
-        captured(CapturedEvent::Motion { dx: 3.0, dy: 0.0 })
+        SourceReport::Captured(CapturedEvent::Motion { dx: 3.0, dy: 0.0 })
     );
 
     // This instance's own relative mouse, created for mirror passthrough.
@@ -258,7 +253,7 @@ fn a_device_that_will_not_let_go_is_closed_and_opened_again() {
     let (mut source, _receiver) = started(&host);
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
     keyboard.state().stuck = true;
 
@@ -271,7 +266,7 @@ fn a_device_that_will_not_let_go_is_closed_and_opened_again() {
     keyboard.state().stuck = false;
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
     assert!(keyboard.grabbed());
 }
@@ -285,7 +280,7 @@ fn a_worker_that_stops_responding_gets_the_devices_taken_back() {
         start_beating(&host, Heartbeat::new(Instant::now(), Duration::ZERO)).expect("the source");
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
 
     // The thread checks the heartbeat whenever it wakes.
@@ -311,7 +306,7 @@ fn a_full_inbox_does_not_keep_the_thread_from_stopping() {
     let source = Source::start(
         host.platform(),
         Path::new("/dev/input"),
-        Reporter::new(sender, Heartbeat::new(Instant::now(), WORKER_TIMEOUT)),
+        Reporter::new(sender, Heartbeat::new(Instant::now(), WORKER_TIMEOUT), 1),
     )
     .map_err(|unavailable| unavailable.reason())
     .expect("the source");
@@ -330,7 +325,7 @@ fn a_failed_wait_ends_capture_and_refuses_later_grabs() {
     let (mut source, receiver) = started(&host);
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
 
     host.fail_wait();
@@ -371,11 +366,156 @@ fn dropping_the_source_releases_the_devices_and_joins_the_thread() {
     let (mut source, _receiver) = started(&host);
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
-        Ok(Grab::Grabbed)
+        Ok(Grab::Grabbed(Locks::default()))
     );
 
     drop(source);
     assert!(!keyboard.grabbed());
     // The thread dropped its platform before the join returned.
     host.exited();
+}
+
+/// The capture worker over the source on `host`, reading as the platform's
+/// opener does.
+fn worker(host: &FakeHost) -> CaptureHandle {
+    let host = host.clone();
+    let handle = CaptureHandle::spawn(WorkerConfig {
+        opener: Arc::new(move |reporter, _purpose| {
+            let source = Source::start(host.platform(), Path::new("/dev/input"), reporter)
+                .map_err(|unavailable| Refused::unavailable(vec![unavailable.into()]))?;
+            Ok(Opened {
+                source: Box::new(source),
+                host: HostCondition::default(),
+                guards: Vec::new(),
+            })
+        }),
+        inhibitor: Box::new(NoInhibitor),
+        clock: Box::new(SystemClock),
+    })
+    .expect("the worker thread");
+    handle.frame(Presence::Visible);
+    handle
+}
+
+/// Runs frames until capture delivers a change that `done` accepts, and
+/// answers everything delivered up to it.
+fn frames_until(handle: &CaptureHandle, done: impl Fn(&CaptureChange) -> bool) -> Vec<Delivery> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut seen = Vec::new();
+    loop {
+        handle.frame(Presence::Visible);
+        seen.extend(handle.drain());
+        if seen
+            .iter()
+            .any(|delivery| matches!(delivery, Delivery::Changed(change) if done(change)))
+        {
+            return seen;
+        }
+        assert!(Instant::now() < deadline, "never delivered: {seen:?}");
+        thread::yield_now();
+    }
+}
+
+const fn is_start(change: &CaptureChange) -> bool {
+    matches!(change, CaptureChange::Started { .. })
+}
+
+const fn is_chord_end(change: &CaptureChange) -> bool {
+    matches!(
+        change,
+        CaptureChange::Ended {
+            reason: EndReason::Chord,
+            ..
+        }
+    )
+}
+
+const KEY_ESC: u16 = 1;
+const KEY_LEFTSHIFT: u16 = 42;
+const KEY_LEFTMETA: u16 = 125;
+
+#[test]
+fn no_device_opens_before_a_request_and_every_device_closes_after_capture() {
+    let host = FakeHost::default();
+    host.plug("event3", &keyboard());
+    host.plug("event4", &mouse());
+    let handle = worker(&host);
+    for _ in 0..100 {
+        handle.frame(Presence::Visible);
+    }
+    // The answer to the stop shows that the worker handled every frame.
+    handle.request_stop();
+    frames_until(&handle, |change| {
+        matches!(change, CaptureChange::Unchanged(_))
+    });
+    assert_eq!(host.opens(), 0);
+
+    handle.request_start();
+    frames_until(&handle, is_start);
+    assert_eq!(host.opens(), 2);
+
+    handle.request_stop();
+    host.exited();
+    assert_eq!(host.opens(), 2);
+}
+
+#[test]
+fn the_chord_ends_capture_with_a_stuck_key_and_a_moving_mouse() {
+    let host = FakeHost::default();
+    let keyboard = host.plug("event3", &keyboard());
+    let mouse = host.plug("event4", &mouse());
+    let handle = worker(&host);
+    handle.request_start();
+    frames_until(&handle, is_start);
+    assert!(keyboard.grabbed() && mouse.grabbed());
+
+    // The release of A never comes.
+    host.input(&keyboard, &press(KEY_A, true));
+    for code in [KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC] {
+        host.input(&mouse, &motion(3));
+        host.input(&keyboard, &press(code, true));
+    }
+    let seen = frames_until(&handle, is_chord_end);
+
+    assert!(!keyboard.grabbed() && !mouse.grabbed());
+    for code in [KEY_A, KEY_LEFTMETA, KEY_LEFTSHIFT] {
+        assert!(seen.contains(&Delivery::Input(key(code, KeyAction::Release))));
+    }
+    assert!(
+        !seen.contains(&Delivery::Input(key(KEY_ESC, KeyAction::Press))),
+        "Lua never sees the key that completed the chord"
+    );
+    host.exited();
+}
+
+#[test]
+fn a_start_requested_by_a_key_binding_waits_for_its_keys_and_reads_the_lock_keys() {
+    let host = FakeHost::default();
+    let keyboard = host.plug("event3", &keyboard());
+    let locks = Locks {
+        caps: true,
+        num: false,
+    };
+    keyboard.state().locks = locks;
+    // The host compositor runs the command while the binding is still held.
+    keyboard.emit(&press(KEY_LEFTMETA, true));
+    keyboard.emit(&press(KEY_ESC, true));
+    keyboard.state().pending.clear();
+    let handle = worker(&host);
+    handle.request_start();
+    frames_until(&handle, |change| {
+        *change == CaptureChange::Pending(Waiting::Held)
+    });
+    assert!(!keyboard.grabbed());
+
+    host.input(&keyboard, &press(KEY_ESC, false));
+    host.input(&keyboard, &press(KEY_LEFTMETA, false));
+    let seen = frames_until(&handle, is_start);
+    assert_eq!(
+        seen.last(),
+        Some(&Delivery::Changed(CaptureChange::Started {
+            source: SourceKind::Evdev,
+            locks,
+        }))
+    );
 }

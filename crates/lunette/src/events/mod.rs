@@ -292,19 +292,19 @@ events! {
         text: String = lua.create_string(bytes)?,
     }
 
-    /// Host input capture changes state, refuses a start, or answers a request that changes nothing, whether Lua asked, the native toggle acted, or the native layer released capture on its own.
+    /// Host input capture changes state, refuses a start, or answers a request that changes nothing, whether Lua asked, the native chord acted, or the native layer released capture on its own.
     INPUT_CAPTURE_CHANGED = luninputcapturechanged(_lua, _session) as InputCaptureChangedEvent via onInputCaptureChanged
         from LuaEvent::InputCaptureChanged(change) =>
     {
-        /// What happened: `pending` when a start waits until no key or button is held, `started`, `ended`, `refused`, or `unchanged` when a start finds capture pending or active, or a stop finds it inactive.
+        /// What happened: `pending` when a start was accepted and waits, and again when it waits for something else, `started`, `ended`, `refused`, or `unchanged` when a start finds capture pending or active, or a stop finds it inactive.
         change: ChangeName = ChangeName::of(change),
         /// The state capture is in now.
         state: CaptureStateName = CaptureStateName(change.state()),
-        /// The source, which a refusal does not name, nor an unchanged answer on a host without a source.
+        /// The source that captures, when capture started.
         source: Option<CaptureSourceName> = change_source(change),
-        /// Why capture ended or a start was refused. Every reason but `toggle` and `request` is an automatic release or a refusal.
+        /// What a pending start waits for, or why capture ended or a start was refused. Every reason to end but `chord` and `request` is an automatic release.
         reason: Option<ReasonName> = ReasonName::of(change),
-        /// What failed, when the reason is `failed`.
+        /// What failed, when the reason to end is `failed`, or what stayed held, when it is `held`.
         detail: Option<String> = change_detail(change),
     }
 }

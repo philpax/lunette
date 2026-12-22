@@ -1,10 +1,10 @@
 //! The vocabulary capture reports to the frame thread and to Lua.
 
-use std::{fmt, time::Duration};
+use std::fmt;
 
 use lunette_luau::closed_set;
 
-use crate::input_capture::event::{CapturedEvent, KeyCode};
+use crate::input_capture::{chord::Chord, event::CapturedEvent};
 
 closed_set! {
     /// Whether capture holds the devices.
@@ -12,9 +12,22 @@ closed_set! {
     pub enum CaptureState {
         #[default]
         Inactive = "inactive",
-        /// A start waits until no key or button is held.
+        /// A start waits, as [`Waiting`] says for what.
         Pending = "pending",
         Active = "active",
+    }
+}
+
+closed_set! {
+    /// What an accepted start waits for.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum Waiting {
+        /// The source to open, which can show a permission dialog.
+        Opening = "opening",
+        /// Every key and button to be released.
+        Held = "held",
+        /// The host pointer to cross the portal's barrier.
+        Barrier = "barrier",
     }
 }
 
@@ -32,11 +45,11 @@ closed_set! {
 }
 
 closed_set! {
-    /// Why capture ended.
+    /// Why capture, or a start that waited, ended.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum EndReason {
-        /// The native capture toggle.
-        Toggle = "toggle",
+        /// The native capture chord.
+        Chord = "chord",
         /// A request from Lua.
         Request = "request",
         /// The Lua frame stopped running or stopped reading input.
@@ -70,18 +83,20 @@ closed_set! {
         Unavailable = "unavailable",
         /// The XR session is not visible.
         Hidden = "hidden",
-        /// The portal source starts only when the host pointer crosses its barrier.
-        Barrier = "barrier",
+        /// The host's screen is locked.
+        Locked = "locked",
+        /// The host session is not the active one.
+        Inactive = "inactive",
     }
 }
 
 /// How a source starts capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activation {
-    /// The toggle and a request start capture.
+    /// The source grabs the devices when asked.
     Request,
-    /// Only the host pointer crossing a barrier starts capture; the toggle and
-    /// a request only end it.
+    /// The host pointer crossing a barrier starts capture once the source is
+    /// open.
     Barrier,
 }
 
@@ -99,24 +114,48 @@ pub enum Presence {
     Hidden,
 }
 
-/// The native capture toggle: a lone tap of one key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Toggle {
-    pub key: KeyCode,
-    /// The longest press that still counts as a tap.
-    pub tap: Duration,
+/// What `conf.luau` sets for capture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaptureSettings {
+    /// The keys that end capture, and start it while the source is open.
+    pub chord: Chord,
+    /// Keeps the source open while capture is off, so the chord, or the
+    /// portal's barrier, also starts capture. Off by default, when nothing
+    /// opens before a start is requested.
+    pub listen: bool,
 }
 
-impl Toggle {
-    /// The longest press that counts as a tap of the toggle.
-    pub const TAP: Duration = Duration::from_millis(500);
+/// The lock keys that were on when capture started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Locks {
+    pub caps: bool,
+    pub num: bool,
+}
 
-    /// A toggle on `key` with the standard tap duration.
+/// Why a start was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub reason: Refusal,
+    /// Why each source cannot capture, for [`Refusal::Unavailable`].
+    pub unavailable: Vec<Unavailable>,
+}
+
+impl Refused {
+    /// A refusal because no source works on this host.
     #[must_use]
-    pub const fn new(key: KeyCode) -> Self {
+    pub const fn unavailable(unavailable: Vec<Unavailable>) -> Self {
         Self {
-            key,
-            tap: Self::TAP,
+            reason: Refusal::Unavailable,
+            unavailable,
+        }
+    }
+}
+
+impl From<Refusal> for Refused {
+    fn from(reason: Refusal) -> Self {
+        Self {
+            reason,
+            unavailable: Vec::new(),
         }
     }
 }
@@ -124,31 +163,24 @@ impl Toggle {
 /// A capture transition reported to the frame thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureChange {
-    /// A start was accepted and waits until no key or button is held.
-    Pending {
-        source: SourceKind,
-    },
+    /// A start was accepted and waits. A start that then waits for something
+    /// else reports again.
+    Pending(Waiting),
     Started {
         source: SourceKind,
+        locks: Locks,
     },
     Ended {
-        source: SourceKind,
         reason: EndReason,
         /// What failed, for [`EndReason::Failed`], or what stayed held, for
         /// [`EndReason::Held`].
         detail: Option<String>,
     },
-    Refused {
-        reason: Refusal,
-    },
+    Refused(Refused),
     /// A request found capture already in the state it asks for: a start
     /// while a start waits or capture is active, or a stop while capture is
     /// inactive.
-    Unchanged {
-        state: CaptureState,
-        /// The source, which a host without one cannot name.
-        source: Option<SourceKind>,
-    },
+    Unchanged(CaptureState),
 }
 
 impl CaptureChange {
@@ -156,10 +188,10 @@ impl CaptureChange {
     #[must_use]
     pub const fn state(&self) -> CaptureState {
         match self {
-            Self::Pending { .. } => CaptureState::Pending,
+            Self::Pending(_) => CaptureState::Pending,
             Self::Started { .. } => CaptureState::Active,
-            Self::Ended { .. } | Self::Refused { .. } => CaptureState::Inactive,
-            Self::Unchanged { state, .. } => *state,
+            Self::Ended { .. } | Self::Refused(_) => CaptureState::Inactive,
+            Self::Unchanged(state) => *state,
         }
     }
 }
@@ -184,30 +216,52 @@ impl fmt::Display for Unavailable {
     }
 }
 
-/// The source capture uses, and why each source tried before it is unusable.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Availability {
-    /// The source in use, or `None` when no source works on this host.
-    pub source: Option<(SourceKind, Activation)>,
-    pub unavailable: Vec<Unavailable>,
+/// Whether the host session can spare its input: the levels that refuse a
+/// start for as long as they hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostCondition {
+    pub locked: bool,
+    /// Another virtual terminal or user session is in front.
+    pub inactive: bool,
+}
+
+impl HostCondition {
+    /// Why the condition refuses a start, if it does.
+    #[must_use]
+    pub const fn refusal(self) -> Option<Refusal> {
+        if self.inactive {
+            Some(Refusal::Inactive)
+        } else if self.locked {
+            Some(Refusal::Locked)
+        } else {
+            None
+        }
+    }
 }
 
 /// A host event that releases capture, so the lock screen or the other session
 /// receives the input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostReport {
-    Locked,
-    /// A virtual terminal switch or logind made the session inactive.
-    SessionInactive,
+    /// The host session's levels changed.
+    Condition(HostCondition),
+    /// Something asked the host to lock. A locker that does not say when it
+    /// has locked and unlocked leaves the level alone.
+    LockRequested,
     Sleeping,
 }
 
 impl HostReport {
-    pub(crate) const fn reason(self) -> EndReason {
+    /// Why the report ends capture, if it does.
+    pub(crate) const fn end(self) -> Option<EndReason> {
         match self {
-            Self::Locked => EndReason::Locked,
-            Self::SessionInactive => EndReason::Inactive,
-            Self::Sleeping => EndReason::Sleep,
+            Self::Condition(condition) => match condition.refusal() {
+                Some(Refusal::Inactive) => Some(EndReason::Inactive),
+                Some(_) => Some(EndReason::Locked),
+                None => None,
+            },
+            Self::LockRequested => Some(EndReason::Locked),
+            Self::Sleeping => Some(EndReason::Sleep),
         }
     }
 }

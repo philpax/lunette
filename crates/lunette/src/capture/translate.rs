@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use lunette_capture::input_capture::{ButtonCode, CapturedEvent, KeyAction, KeyCode};
+use lunette_capture::input_capture::{ButtonCode, CapturedEvent, KeyAction, KeyCode, Locks};
 use lunette_compositor::protocol::{KeyModifier, ModifierState};
 
 use crate::capture::keys::{lovr_name, scancode};
@@ -89,17 +89,18 @@ pub(crate) struct Modifiers {
 #[derive(Debug, Default)]
 pub(crate) struct CaptureKeyboard {
     held: BTreeSet<KeyCode>,
-    caps_lock: bool,
-    num_lock: bool,
+    locks: Locks,
     x: f64,
     y: f64,
 }
 
 impl CaptureKeyboard {
-    /// Forgets everything, when capture starts. The host's lock state is not
-    /// visible to capture, so Caps Lock and Num Lock start off.
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+    /// The keyboard as capture starts, with the lock keys the source found on.
+    pub(crate) fn new(locks: Locks) -> Self {
+        Self {
+            locks,
+            ..Self::default()
+        }
     }
 
     /// Translates one event. `text` answers what a key produces under the
@@ -144,8 +145,8 @@ impl CaptureKeyboard {
             KeyAction::Press => {
                 self.held.insert(key);
                 match key {
-                    KeyCode::CAPS_LOCK => self.caps_lock = !self.caps_lock,
-                    KeyCode::NUM_LOCK => self.num_lock = !self.num_lock,
+                    KeyCode::CAPS_LOCK => self.locks.caps = !self.locks.caps,
+                    KeyCode::NUM_LOCK => self.locks.num = !self.locks.num,
                     _ => {}
                 }
             }
@@ -200,8 +201,8 @@ impl CaptureKeyboard {
             control: self.holds(&[KeyCode::LEFT_CTRL, KeyCode::RIGHT_CTRL]),
             alt: self.holds(&[KeyCode::LEFT_ALT, KeyCode::RIGHT_ALT]),
             super_: self.holds(&[KeyCode::LEFT_META, KeyCode::RIGHT_META]),
-            caps_lock: self.caps_lock,
-            num_lock: self.num_lock,
+            caps_lock: self.locks.caps,
+            num_lock: self.locks.num,
         }
     }
 
@@ -226,10 +227,10 @@ impl CaptureKeyboard {
         if self.holds(&[KeyCode::RIGHT_ALT]) {
             state.insert(KeyModifier::Mod5);
         }
-        if self.caps_lock {
+        if self.locks.caps {
             state.insert(KeyModifier::CapsLock);
         }
-        if self.num_lock {
+        if self.locks.num {
             state.insert(KeyModifier::NumLock);
         }
         state

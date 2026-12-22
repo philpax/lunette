@@ -151,6 +151,8 @@ const NAMES: &[(u16, &str)] = &[
 mod tests {
     use std::collections::HashSet;
 
+    use lunette_capture::input_capture::Chord;
+
     use super::*;
 
     #[test]
@@ -170,8 +172,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_toggle_is_right_ctrl() {
-        assert_eq!(from_lovr_name("rctrl"), Some(KeyCode::RIGHT_CTRL));
+    fn every_key_of_the_shipped_chord_has_a_name() {
+        let names: Vec<_> = Chord::default().keys().map(lovr_name).collect();
+        assert_eq!(names, [Some("escape"), Some("lshift"), Some("lgui")]);
     }
 
     #[test]

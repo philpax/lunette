@@ -8,7 +8,7 @@ fn a_failed_release_is_retried_then_disabled_and_enabled_again() {
     let mut out = Reports::default();
     let mut session = capturing(&bus, &mut out);
 
-    assert_eq!(session.release(clock().instant(), &mut out), Flow::Continue);
+    assert_eq!(session.release(clock(), &mut out), Flow::Continue);
     let release = Call::Release(Some(5), Some((2880.0, 540.0)));
     assert_eq!(
         bus.calls(),
@@ -25,7 +25,7 @@ fn a_release_that_nothing_takes_closes_the_session() {
     let mut out = Reports::default();
     let mut session = capturing(&bus, &mut out);
 
-    assert_eq!(session.release(clock().instant(), &mut out), Flow::Stop);
+    assert_eq!(session.release(clock(), &mut out), Flow::Stop);
     let release = Call::Release(Some(5), Some((2880.0, 540.0)));
     assert_eq!(
         bus.calls(),
@@ -57,19 +57,19 @@ fn input_that_keeps_arriving_after_a_release_asks_ever_more_firmly() {
     let mut session = capturing(&bus, &mut out);
     let release = Call::Release(Some(5), Some((2880.0, 540.0)));
 
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(bus.calls(), std::slice::from_ref(&release));
 
     // Input the compositor sent before it let go arrives at once.
-    session.ei(key(30, true), &later(Duration::from_millis(20)), &mut out);
+    session.ei(key(30, true), later(Duration::from_millis(20)), &mut out);
     assert_eq!(bus.calls(), std::slice::from_ref(&release));
 
     // Input well after the release shows that the compositor still captures.
     let mut at = Duration::from_millis(600);
-    session.ei(key(30, false), &later(at), &mut out);
+    session.ei(key(30, false), later(at), &mut out);
     assert_eq!(bus.calls(), [release.clone(), release.clone()]);
     at += Duration::from_millis(600);
-    session.ei(key(31, true), &later(at), &mut out);
+    session.ei(key(31, true), later(at), &mut out);
     assert_eq!(
         bus.calls(),
         [
@@ -80,7 +80,7 @@ fn input_that_keeps_arriving_after_a_release_asks_ever_more_firmly() {
         ]
     );
     at += Duration::from_millis(600);
-    assert_eq!(session.ei(key(31, false), &later(at), &mut out), Flow::Stop);
+    assert_eq!(session.ei(key(31, false), later(at), &mut out), Flow::Stop);
     assert_eq!(bus.calls().last(), Some(&Call::Close));
     assert_eq!(
         out.take().len(),
@@ -95,9 +95,9 @@ fn a_release_the_devices_confirm_asks_nothing_more() {
     let mut out = Reports::default();
     let mut session = capturing(&bus, &mut out);
 
-    session.release(clock().instant(), &mut out);
-    session.ei(EiInput::StopEmulating { device: 3 }, &clock(), &mut out);
-    session.ei(key(30, true), &later(Duration::from_secs(5)), &mut out);
+    session.release(clock(), &mut out);
+    session.ei(EiInput::StopEmulating { device: 3 }, clock(), &mut out);
+    session.ei(key(30, true), later(Duration::from_secs(5)), &mut out);
 
     assert_eq!(bus.calls(), [Call::Release(Some(5), Some((2880.0, 540.0)))]);
     assert_eq!(out.take(), Vec::new());
@@ -109,23 +109,14 @@ fn input_held_during_a_failed_release_never_reaches_the_next_activation() {
     let mut out = Reports::default();
     let mut session = capturing(&bus, &mut out);
 
-    session.release(clock().instant(), &mut out);
-    session.ei(key(30, true), &later(Duration::from_millis(10)), &mut out);
+    session.release(clock(), &mut out);
+    session.ei(key(30, true), later(Duration::from_millis(10)), &mut out);
     session.signal(activated(6), &mut out);
-    session.ei(key(31, true), &later(Duration::from_millis(20)), &mut out);
+    session.ei(key(31, true), later(Duration::from_millis(20)), &mut out);
 
     assert_eq!(
         out.take(),
-        vec![
-            SourceReport::Activated,
-            SourceReport::Captured(TimedEvent::new(
-                CapturedEvent::Key {
-                    key: KeyCode::new(31),
-                    action: KeyAction::Press,
-                },
-                later(Duration::from_millis(20)).instant(),
-            )),
-        ]
+        vec![SourceReport::Activated, captured_key(31, KeyAction::Press),]
     );
 }
 
@@ -134,11 +125,11 @@ fn a_release_names_the_activation_and_places_the_cursor_on_the_barrier_zone() {
     let bus = FakeBus::default();
     let mut session = open(&bus);
     let mut out = Reports::default();
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(bus.calls(), Vec::new(), "nothing to release while idle");
     session.signal(activated(9), &mut out);
-    session.release(clock().instant(), &mut out);
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(
         bus.calls(),
         vec![Call::Release(Some(9), Some((2880.0, 540.0)))]
@@ -159,7 +150,7 @@ fn an_activation_without_an_id_releases_without_one() {
         },
         &mut out,
     );
-    session.release(clock().instant(), &mut out);
+    session.release(clock(), &mut out);
     assert_eq!(
         bus.calls(),
         vec![Call::Release(None, Some((2880.0, 540.0)))]

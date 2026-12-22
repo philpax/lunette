@@ -16,14 +16,11 @@ use parking_lot::Mutex;
 
 use super::*;
 use crate::input_capture::{
-    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode, TimedEvent},
-    linux::{
-        clock::MonotonicTime,
-        portal::{
-            bus::{BusErrorKind, Created, Method, Response, Zones},
-            input::RawInput,
-            zones::{BARRIER_ID, Barrier, Zone},
-        },
+    event::{ButtonCode, CapturedEvent, KeyAction, KeyCode},
+    linux::portal::{
+        bus::{BusErrorKind, Created, Method, Response, Zones},
+        input::RawInput,
+        zones::{BARRIER_ID, Barrier, Zone},
     },
 };
 
@@ -322,30 +319,18 @@ fn deactivated(id: u32) -> PortalSignal {
     }
 }
 
-/// The clocks every test reads, fixed so that the reports compare equal.
-fn clock() -> ClockReference {
+/// The time every test reads, which stands still.
+fn clock() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
-    ClockReference::new(
-        *EPOCH.get_or_init(Instant::now),
-        MonotonicTime::new(Duration::from_secs(100)),
-    )
-}
-
-/// Input the compositor stamped with nothing, which converts to the clock's
-/// instant.
-fn input(raw: RawInput) -> EiInput {
-    EiInput::Input {
-        raw,
-        time: MonotonicTime::default(),
-    }
+    *EPOCH.get_or_init(Instant::now)
 }
 
 fn key(code: u32, pressed: bool) -> EiInput {
-    input(RawInput::Key { key: code, pressed })
+    EiInput::Input(RawInput::Key { key: code, pressed })
 }
 
 fn captured(event: CapturedEvent) -> SourceReport {
-    SourceReport::Captured(TimedEvent::new(event, clock().instant()))
+    SourceReport::Captured(event)
 }
 
 fn captured_key(code: u16, action: KeyAction) -> SourceReport {
@@ -388,16 +373,13 @@ fn failing(method: Method) -> (Method, BusErrorKind) {
 fn capturing(bus: &FakeBus, out: &mut Reports) -> Session<FakeBus> {
     let mut session = open(bus);
     session.signal(activated(5), out);
-    session.ei(EiInput::StartEmulating { device: 3 }, &clock(), out);
+    session.ei(EiInput::StartEmulating { device: 3 }, clock(), out);
     out.take();
     bus.clear_calls();
     session
 }
 
-/// The clocks read `after` past [`clock`].
-fn later(after: Duration) -> ClockReference {
-    ClockReference::new(
-        clock().instant() + after,
-        MonotonicTime::new(Duration::from_secs(100) + after),
-    )
+/// `after` past [`clock`].
+fn later(after: Duration) -> Instant {
+    clock() + after
 }

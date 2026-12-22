@@ -11,7 +11,7 @@ export type Runs = {
 }
 
 -- The chord that starts mirror passthrough over a monitor mirror and ends it again.
-specs.PASSTHROUGH_KEY = 'escape' :: KeyCode
+specs.PASSTHROUGH_KEY = 'p' :: KeyCode
 specs.PASSTHROUGH_INPUT = table.freeze {
   kind = 'key',
   controls = table.freeze { specs.PASSTHROUGH_KEY },
@@ -66,7 +66,7 @@ function specs.list(runs: Runs): { bindings.Spec }
       description = 'Starts mirror passthrough: hides the cursor and sends raw relative mouse motion and every key to the '
         .. 'host desktop.',
       context = 'always',
-      keyboardMouse = { label = 'Super+Shift+Escape over a monitor mirror', inputs = { specs.PASSTHROUGH_INPUT } },
+      keyboardMouse = { label = 'Super+Shift+P over a monitor mirror', inputs = { specs.PASSTHROUGH_INPUT } },
       run = runs.startPassthrough,
     },
     -- Mirror passthrough takes every key before the broker, so the plugin matches this chord itself.

@@ -90,6 +90,13 @@ pub const REL_HWHEEL_HI_RES: u16 = 0x0c;
 /// `REL_CNT`, the number of relative axes an axis bitmap holds.
 pub const REL_CNT: u16 = 0x10;
 
+/// `LED_NUML`, the Num Lock LED.
+pub const LED_NUML: u16 = 0x00;
+/// `LED_CAPSL`, the Caps Lock LED.
+pub const LED_CAPSL: u16 = 0x01;
+/// `LED_CNT`, the number of LEDs an LED bitmap holds.
+pub const LED_CNT: u16 = 0x10;
+
 /// How many units one wheel detent is, on the high-resolution axes.
 pub const WHEEL_HI_RES_PER_DETENT: f64 = 120.0;
 
@@ -202,10 +209,6 @@ pub const EVIOCGID: ReadRequest<libc::input_id> = ior(EVDEV_IOCTL_TYPE, 0x02);
 /// other reader, and zero returns them.
 pub const EVIOCGRAB: IntRequest = iow_int(EVDEV_IOCTL_TYPE, 0x90);
 
-/// `EVIOCSCLOCKID`: the clock the device stamps its events with, read from a
-/// pointer to a clock id.
-pub const EVIOCSCLOCKID: StructRequest<libc::c_int> = iow(EVDEV_IOCTL_TYPE, 0xa0);
-
 /// `EVIOCGNAME(sizeof(T))`: the device's name, written into a byte buffer.
 #[must_use]
 pub const fn eviocgname<T>() -> ReadRequest<T> {
@@ -223,6 +226,12 @@ pub const fn eviocgphys<T>() -> ReadRequest<T> {
 #[must_use]
 pub const fn eviocgkey<T>() -> ReadRequest<T> {
     ior(EVDEV_IOCTL_TYPE, 0x18)
+}
+
+/// `EVIOCGLED(sizeof(T))`: the bitmap of the LEDs lit now.
+#[must_use]
+pub const fn eviocgled<T>() -> ReadRequest<T> {
+    ior(EVDEV_IOCTL_TYPE, 0x19)
 }
 
 /// `EVIOCGBIT(event_type, sizeof(T))`: the bitmap of the codes a device
@@ -332,13 +341,13 @@ mod tests {
         assert_eq!(EVIOCGRAB.code(), 0x4004_4590);
         assert_eq!(EVIOCGID.code(), 0x8008_4502);
         // `_IOW('E', 0xa0, int)`.
-        assert_eq!(EVIOCSCLOCKID.code(), 0x4004_45a0);
         // `EVIOCGNAME(256)`, the buffer size every evdev client uses, and
         // `EVIOCGPHYS(256)`.
         assert_eq!(eviocgname::<[u8; 256]>().code(), 0x8100_4506);
         assert_eq!(eviocgphys::<[u8; 256]>().code(), 0x8100_4507);
         // `EVIOCGKEY(96)` and `EVIOCGBIT(EV_KEY, 96)`: `KEY_CNT` bits are 96 bytes.
         assert_eq!(eviocgkey::<[u8; 96]>().code(), 0x8060_4518);
+        assert_eq!(eviocgled::<[u8; 8]>().code(), 0x8008_4519);
         assert_eq!(eviocgbit::<[u8; 96]>(EV_KEY).code(), 0x8060_4521);
         assert_eq!(eviocgbit::<[u8; 4]>(0).code(), 0x8004_4520);
     }

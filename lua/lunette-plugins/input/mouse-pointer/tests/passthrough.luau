@@ -42,20 +42,20 @@ local function boot(options: { read capture: boolean? }?): Setup
   return setup
 end
 
--- Presses Super+Shift+Escape and releases it, through capture or the desktop window.
+-- Presses Super+Shift+P and releases it, through capture or the desktop window.
 local function chord(state: scene.Scene, window: boolean?): ()
   if window then
     state.native.events.held.lgui = true
     state.native.events.held.lshift = true
-    lovr.keypressed('escape', 0, false)
+    lovr.keypressed('p', 0, false)
     state.native.events.held.lgui = nil
     state.native.events.held.lshift = nil
     return
   end
   state.native.captureKey('lgui', 'press', { super = true })
   state.native.captureKey('lshift', 'press', { super = true, shift = true })
-  state.native.captureKey('escape', 'press', { super = true, shift = true })
-  state.native.captureKey('escape', 'release', { super = true, shift = true })
+  state.native.captureKey('p', 'press', { super = true, shift = true })
+  state.native.captureKey('p', 'release', { super = true, shift = true })
   state.native.captureKey('lshift', 'release', { super = true })
   state.native.captureKey('lgui', 'release')
 end
