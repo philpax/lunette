@@ -28,6 +28,8 @@ Restore tokens are versioned state under the XDG state directory, not configurat
 
 `HidProvider` isolates host input. Opening tries uinput, then Wayland virtual input, then a dummy that injects nothing. Failures are reported. uinput works broadly but needs `/dev/uinput` access; membership of the input group also grants access to other input devices. Virtual input needs no device permission but depends on host protocols.
 
+A provider sends what accumulated once per frame. Button changes queue in order and are never dropped. The second change of one button waits for the next frame, and the cursor and the wheel wait with it, so a click shorter than a frame reaches the host as a press and then a release at the place it was made.
+
 Virtual keyboards must receive a valid keymap before any key. The binary supplies the default seat layout; later host events upload their seat's layout first. Missing seats and failed uploads refuse keys. uinput uses the host's layout instead. Fatal connection loss replaces the provider with the dummy; nonfatal failures reach the caller and permit retry. Host injection does not use libei or the RemoteDesktop portal. libei is part of [input capture](#input-capture), where it carries the InputCapture portal's events to lunette.
 
 ### Relative injection
