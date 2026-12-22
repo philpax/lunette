@@ -110,17 +110,25 @@ test('an orientation turned onto the up or down axis in single-precision steps r
     for _ = 1, 100 do
       turned = facing.turn(turned, right, side * 0.003)
     end
-    local front = vector.normalize(axis(turned, 0, 0, 1))
-    expect.truthy(math.abs(front.y) < 1, 'the turns leave the front a rounding error off the axis')
-    local yaw, pitch, roll = facing.angles(turned)
-    expect.near(yaw, 3, 1e-3, 'the turn is all yaw')
-    expect.near(pitch, side * math.pi / 2, 1e-3, 'the pitch is a quarter turn')
-    expect.equal(roll, 0, 'and there is no roll')
-    local again = facing.fromAngles(yaw, pitch, roll)
-    for _, unit in { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) } do
-      local x, y, z = vector.unpack(unit)
-      expect.near(vector.magnitude(axis(again, x, y, z) - axis(turned, x, y, z)), 0, 2e-3, 'the angles compose back')
+    -- Whether a front reads as the axis itself or as a rounding error off it depends on its length, so the case takes
+    -- the pose at many scales.
+    local strayed = 0
+    for step = 0, 100 do
+      local scaled = lovr.math.newMat4(turned):scale(1 + step / 100)
+      if math.abs(vector.normalize(axis(scaled, 0, 0, 1)).y) < 1 then
+        strayed += 1
+      end
+      local yaw, pitch, roll = facing.angles(scaled)
+      expect.near(yaw, 3, 1e-3, 'the turn is all yaw')
+      expect.near(pitch, side * math.pi / 2, 1e-3, 'the pitch is a quarter turn')
+      expect.equal(roll, 0, 'and there is no roll')
+      local again = facing.fromAngles(yaw, pitch, roll)
+      for _, unit in { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) } do
+        local x, y, z = vector.unpack(unit)
+        expect.near(vector.magnitude(axis(again, x, y, z) - axis(turned, x, y, z)), 0, 2e-3, 'the angles compose back')
+      end
     end
+    expect.truthy(strayed > 0, 'some scales leave the front a rounding error off the axis')
   end
 end)
 
