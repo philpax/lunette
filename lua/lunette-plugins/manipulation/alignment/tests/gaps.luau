@@ -1,5 +1,5 @@
--- Covers the sorted gaps that equal spacing searches: the nearest gap is the one that a scan in pairing order finds,
--- and centring pairs exactly the panels that a check of every pair finds, over random rows of panels.
+-- Covers the gaps that equal spacing repeats: each panel keeps the gap to its nearest neighbour on each side, and a
+-- target centred between its nearest panels has equal gaps to both, over random rows of panels.
 local testing = require '@testing'
 local facing = require '@lunette-plugins/manipulation/facing'
 local shape = require '../private/shape'
@@ -10,7 +10,6 @@ local expect = testing.expect
 local test = testing.suite()
 
 type Shape = shape.Shape
-type Gap = gaps.Gap
 
 -- A row of panels on a quarter-metre grid with random widths and slight turns, so that some gaps repeat.
 -- It answers the panels out of their order along the row, as a desktop lists them, and the row's length.
@@ -33,94 +32,57 @@ local function row(random: RandomGenerator, count: number): ({ Shape }, number)
   return shapes, x
 end
 
--- The gap nearest the length, the first in pairing order of those equally near.
-local function scanned(rows: { Gap }, length: number): Gap?
-  local ordered = table.clone(rows)
-  table.sort(ordered, function(first: Gap, second: Gap): boolean
-    return first.order < second.order
-  end)
-  local best: Gap? = nil
-  for _, candidate in ordered do
-    if best == nil or math.abs(candidate.length - length) < math.abs(best.length - length) then
-      best = candidate
-    end
-  end
-  return best
-end
-
-test('the nearest gap is the one that a scan in pairing order finds', function()
-  expect.equal(gaps.nearest({}, 1), nil, 'no gap is nearest without a gap')
+test('no panel lies in the gap that a panel keeps, and a panel alone keeps none', function()
+  local alone = row(lovr.math.newRandomGenerator(1), 1)
+  expect.equal(next(gaps.of(alone)[alone[1]]), nil, 'a panel alone has no gap')
   local random = lovr.math.newRandomGenerator(20261220)
+  local kept = 0
   for trial = 1, 60 do
-    local found = gaps.of(row(random, random:random(1, 7)))
-    local rows = found.rows
-    local queries = { 0, -1, found.longestRow + 1, random:random() * 4 }
-    for index, gap in rows do
-      queries[#queries + 1] = gap.length
-      local following = rows[index + 1]
-      if following then
-        queries[#queries + 1] = (gap.length + following.length) / 2
-      end
-    end
-    for index = 2, #rows do
-      expect.truthy(rows[index - 1].length <= rows[index].length, 'the rows are sorted by length')
-    end
-    for _, length in queries do
-      expect.equal(gaps.nearest(rows, length), scanned(rows, length), 'trial ' .. trial .. ' at ' .. length)
-    end
-  end
-end)
-
--- The target centred between each two panels beside each other that it lies between, checking every pair.
-local function centred(
-  target: Shape,
-  others: { Shape },
-  limit: number
-): { { first: vector, second: vector, offset: number } }
-  local found = {}
-  local left, right = target.left - target.centre, target.rightEdge - target.centre
-  for _, first in others do
-    for _, second in others do
-      local span = shape.flat(second.left - first.rightEdge)
-      if
-        first ~= second
-        and gaps.beside(first, span, 1)
-        and gaps.beside(second, span, 1)
-        and gaps.beside(first, shape.flat(target.left - first.rightEdge), 1)
-        and gaps.beside(second, shape.flat(second.left - target.rightEdge), 1)
-      then
-        local before = alignments.leftSpace(target.centre, left, first.rightEdge)
-        local offset = (alignments.rightSpace(target.centre, right, second.left) - before) / 2
-        if math.abs(offset) <= limit then
-          found[#found + 1] = { first = first.rightEdge, second = second.left, offset = offset }
+    local shapes = row(random, random:random(2, 7))
+    local found = gaps.of(shapes)
+    for _, given in shapes do
+      local right = found[given].right
+      if right then
+        kept += 1
+        expect.equal(right.from, given.rightEdge, 'the gap starts at the panel')
+        for _, other in shapes do
+          local across = shape.flat(other.left - given.rightEdge)
+          if
+            other ~= given
+            and gaps.level(given, other)
+            and gaps.beside(given, across, 1)
+            and gaps.beside(other, across, 1)
+          then
+            expect.truthy(vector.magnitude(across) >= right.length, `trial {trial}: no neighbour is nearer`)
+          end
         end
       end
     end
   end
-  return found
-end
+  expect.truthy(kept > 50, 'the rows have gaps')
+end)
 
-test('centring pairs the panels that a check of every pair finds', function()
+test('a target centred between its nearest panels has equal gaps to both', function()
   local random = lovr.math.newRandomGenerator(20261221)
-  local paired = 0
+  local centred = 0
   for trial = 1, 120 do
     local others, length = row(random, random:random(2, 7))
+    local nearness = table.create(#others, 1)
     local pose = lovr.math.newMat4():translate(random:random() * length, 0.25, -2)
     local target = shape.of({ pose = pose, width = 0.5, height = 0.5, curve = 0, curveAxis = 0 }, pose)
-    local limit = if random:random() < 0.5 then 0.5 else 0.03
     local list: { alignments.Alignment } = {}
-    spacing.between(list, target, others, gaps.of(others), limit)
-    local wanted = centred(target, others, limit)
-    expect.equal(#list, #wanted, 'trial ' .. trial .. ' pairs')
-    for index, found in list do
+    spacing.between(list, target, others, nearness, 0.5, 0.5)
+    expect.truthy(#list <= 1, `trial {trial}: at most one centring`)
+    local found = list[1]
+    if found then
       assert(found.kind == 'between', 'centring finds only centring')
-      expect.equal(found.first, wanted[index].first, 'trial ' .. trial .. ' the left panel')
-      expect.equal(found.second, wanted[index].second, 'trial ' .. trial .. ' the right panel')
-      expect.equal(found.offset, wanted[index].offset, 'trial ' .. trial .. ' the offset')
+      -- Panels in a row that turn slightly leave the gaps equal to within the square of their turn.
+      local left = alignments.residual(found, target.centre + found.normal * found.offset)
+      expect.near(left, 0, 0.02, `trial {trial}: the gaps are equal once it has moved`)
+      centred += 1
     end
-    paired += #list
   end
-  expect.truthy(paired > 50, 'the rows centre the target often')
+  expect.truthy(centred > 20, 'the rows centre the target often')
 end)
 
 return test

@@ -11,12 +11,12 @@ test("a resize drag snaps the edge it moves to a neighbour's edge, with a guide"
   f:panel('neighbour', 2, 0, -2)
   local resized = f:resizable('resized', 0, 0, -2)
   local control = f:resize(resized, f:pointer 'mouse', { horizontal = 'right' })
-  -- Growing about its centre, the right edge reaches 1.49 at a width of 2.98 metres.
-  control:propose { contentSize = { width = 2980, height = 500 } }
+  -- Growing about its centre, the right edge reaches 1.495 at a width of 2.99 metres.
+  control:propose { contentSize = { width = 2990, height = 500 } }
   expect.near(resized.width, 3, 1e-3, "the moved edge meets the neighbour's left edge")
   expect.near(resized.height, 0.5, 1e-9, 'the height the drag does not move stays')
   expect.truthy(#f:guides() > 0, 'the alignment draws a guide')
-  control:propose { contentSize = { width = 2980, height = 520 } }
+  control:propose { contentSize = { width = 2990, height = 520 } }
   expect.near(resized.height, 0.52, 1e-9, 'an edge the drag does not move is not snapped')
   control:commit()
   f:close()

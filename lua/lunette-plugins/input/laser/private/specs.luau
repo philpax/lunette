@@ -25,7 +25,12 @@ function specs.of(buttons: { read [number]: input.Mapping }, faces: input.FaceBu
     controllers = if #controls > 0
       then {
         inputs = {
-          { kind = 'controller', controls = controls, gestures = { 'tap', 'drag' }, surfaces = { 'content' } },
+          {
+            kind = 'controller',
+            controls = controls,
+            gestures = { 'tap', 'drag' },
+            surfaces = { 'content' },
+          },
         },
       }
       else nil,
@@ -55,7 +60,8 @@ function specs.of(buttons: { read [number]: input.Mapping }, faces: input.FaceBu
   }
   local precision: bindings.Spec = {
     name = 'precision',
-    description = 'Reduces the gain of the ray, and of a grab, while held.',
+    description = 'Reduces the gain of the ray, of a grab, and of its thumbstick axes, and suspends alignment snapping, '
+      .. 'while held.',
     context = 'always',
     controllers = {
       label = "Hold either hand's lower face button",

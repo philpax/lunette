@@ -22,11 +22,16 @@ export type Subspace = {
   read rotation: { read [number]: vector },
 }
 
--- The largest distance in metres that a position snap moves a panel, and the largest angle in radians that an
--- orientation snap turns it.
+-- How far snaps reach. `distance` is the furthest in metres that an alignment pulls a panel's position from, and `angle`
+-- the furthest in radians that it pulls an orientation from. Within the `hold` fraction of that reach the panel holds
+-- the alignment exactly, and from there the pull eases to nothing at the reach, so a panel that moves slowly through an
+-- alignment never jumps. A `hold` of one holds everywhere within reach. Only panels within `near` metres of the target
+-- are aligned with, and their reach shrinks over the outer half of that distance.
 export type Tuning = {
   read distance: number,
   read angle: number,
+  read hold: number,
+  read near: number,
 }
 
 -- The head's position, which facing turns towards, or nil when the head is not tracked.
@@ -59,7 +64,7 @@ export type Shape = {
   rightEdge: vector,
   top: vector,
   bottom: vector,
-  points: { vector },
+  read points: { vector },
   lowest: number,
   highest: number,
   curve: number,
@@ -135,6 +140,75 @@ function shape.of(panel: Panel, pose: Mat4): Shape
     result.radius = math.abs(1 / surface.curve)
   end
   return result
+end
+
+-- Moves a shape in place, which costs no new shape for each alignment that a snap applies.
+function shape.move(given: Shape, by: vector): ()
+  given.centre += by
+  given.left += by
+  given.rightEdge += by
+  given.top += by
+  given.bottom += by
+  local points = given.points
+  for index = 1, #points do
+    points[index] += by
+  end
+  local rise = vector.dot(by, UP)
+  given.lowest += rise
+  given.highest += rise
+  local bendPoint = given.bendPoint
+  if bendPoint then
+    given.bendPoint = bendPoint + by
+  end
+end
+
+-- The half of a flat rectangle's extent along a unit direction.
+local function half(given: Shape, direction: vector): number
+  return (
+    math.abs(vector.dot(given.right, direction)) * given.width
+    + math.abs(vector.dot(given.up, direction)) * given.height
+  ) / 2
+end
+
+-- The gap between two flat rectangles along a unit direction, or zero where they overlap along it.
+local function gapAlong(first: Shape, second: Shape, direction: vector): number
+  local between = math.abs(vector.dot(second.centre - first.centre, direction))
+  return math.max(between - half(first, direction) - half(second, direction), 0)
+end
+
+-- The gap in metres between two panels, measured along the second one's axes, or zero where they overlap. A curved
+-- panel counts as flat.
+function shape.apart(first: Shape, second: Shape): number
+  local across, along = gapAlong(first, second, second.right), gapAlong(first, second, second.up)
+  return vector.magnitude(vector.create(across, along, gapAlong(first, second, second.front)))
+end
+
+-- The fraction of the full reach at which another panel's alignments pull the target: whole up to half the near
+-- distance, and shrinking to nothing at it, so a panel that comes near never starts to pull at once.
+function shape.nearness(target: Shape, other: Shape, near: number): number
+  return math.clamp(2 * (1 - shape.apart(target, other) / near), 0, 1)
+end
+
+-- The part of the offset to an alignment that the target moves: all of it within the hold fraction of the reach, and
+-- from there a part that eases to nothing at the reach.
+function shape.pull(offset: number, reach: number, hold: number): number
+  local size = math.abs(offset)
+  if size > reach then
+    return 0
+  end
+  local held = reach * hold
+  if size <= held then
+    return offset
+  end
+  return math.sign(offset) * (size - (size - held) / (1 - hold))
+end
+
+-- The reach of an alignment whose neighbour on the other side of the target lies `spacing` away with its own reach.
+-- Two alignments that would overlap share the space between them, so the target crosses from one to the other without
+-- a jump.
+function shape.shared(reach: number, neighbour: number, spacing: number): number
+  local both = reach + neighbour
+  return if both > spacing then reach * spacing / both else reach
 end
 
 -- The pose at a centre with an orientation, without scale.

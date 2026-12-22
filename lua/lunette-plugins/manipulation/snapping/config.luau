@@ -7,12 +7,18 @@ local ANGLE = schema.number { minimum = 0, maximum = 45 }
 local ALIGNMENT = schema.object {
   -- Whether alignment snapping applies. With it off, increment snapping still applies while its modifier is held.
   enabled = schema.default(schema.boolean())(true),
-  -- The widest gap that a position snap closes, as the angle in degrees that the gap subtends at the head, so a snap
-  -- reaches as far by eye near and far. Without a tracked head the gap is measured at one metre. Headset trials tune
-  -- it.
-  gap = schema.default(ANGLE)(1),
-  -- The largest turn, in degrees, that an orientation snap makes. Headset trials tune it.
-  turn = schema.default(ANGLE)(3),
+  -- The widest gap that a position snap pulls across, as the angle in degrees that the gap subtends at the head, so a
+  -- snap reaches as far by eye near and far. Without a tracked head the gap is measured at one metre. Headset trials
+  -- tune it.
+  gap = schema.default(ANGLE)(0.5),
+  -- The largest turn, in degrees, that an orientation snap pulls across. Headset trials tune it.
+  turn = schema.default(ANGLE)(1),
+  -- The fraction of each reach within which a snap holds the alignment exactly. Beyond it the pull eases to nothing,
+  -- so a slow drag never jumps into or out of a snap. At one, a snap holds everywhere within reach.
+  hold = schema.default(schema.number { minimum = 0, maximum = 1 })(0.5),
+  -- How near another panel must be to align with, as the angle in degrees that the gap between the two subtends at the
+  -- head. Its pull weakens over the outer half of that angle.
+  near = schema.default(ANGLE)(8),
 }
 
 local INCREMENT = schema.object {

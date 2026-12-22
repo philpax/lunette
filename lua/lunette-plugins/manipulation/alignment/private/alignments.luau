@@ -1,7 +1,7 @@
 -- The position alignments that a snap chooses among. Each is a move of the target's centre along a unit normal by an
--- offset, with a residual that measures it at a target centre, which is zero where it holds, and guides that show it at
--- the final shape. An alignment records the geometry that its residual and guides read rather than closing over it, so
--- finding the alignments of a proposal creates no functions.
+-- offset, with the reach that it pulls from, a residual that measures it at a target centre, which is zero where it
+-- holds, and guides that show it at the final shape. An alignment records the geometry that its residual and guides
+-- read rather than closing over it, so finding the alignments of a proposal creates no functions.
 local shape = require './shape'
 local gaps = require './gaps'
 
@@ -14,21 +14,57 @@ type Gap = gaps.Gap
 -- move exactly. The others measure a gap, whose residual turns with the move, so a move is checked against it.
 export type Alignment =
   -- An edge or the centre of the target meets the other panel's at `value` along the normal.
-  { kind: 'edge', normal: vector, offset: number, start: vector, value: number, other: vector, guide: shape.GuideKind }
+  {
+    kind: 'edge',
+    normal: vector,
+    offset: number,
+    reach: number,
+    start: vector,
+    value: number,
+    other: vector,
+    guide: shape.GuideKind,
+  }
   -- The target's centre meets the plane of a flat panel centred at `other`.
-  | { kind: 'plane', normal: vector, offset: number, start: vector, other: vector }
+  | { kind: 'plane', normal: vector, offset: number, reach: number, start: vector, other: vector }
   -- The target over or under another panel, whose facing edge is at `from`, by a column's gap that ends at `value`.
-  | { kind: 'column', normal: vector, offset: number, start: vector, gap: Gap, from: vector, value: number }
+  | {
+    kind: 'column',
+    normal: vector,
+    offset: number,
+    reach: number,
+    start: vector,
+    gap: Gap,
+    from: vector,
+    value: number,
+  }
   -- The target's side edge, `side` from its centre, touches the other panel's side edge at `theirs`.
-  | { kind: 'touching', normal: vector, offset: number, side: vector, theirs: vector }
+  | { kind: 'touching', normal: vector, offset: number, reach: number, side: vector, theirs: vector }
   -- The target's side edge, `side` from its centre, lies a row's gap from the other panel's side edge at `theirs`.
-  | { kind: 'row', normal: vector, offset: number, side: vector, theirs: vector, gap: Gap }
+  | { kind: 'row', normal: vector, offset: number, reach: number, side: vector, theirs: vector, gap: Gap }
   -- The point on the target's bend axis `side` from its centre lies on the bend axis of a curved panel centred at
   -- `other`, which runs through `point` along `axis`.
-  | { kind: 'cylinder', normal: vector, offset: number, side: vector, point: vector, axis: vector, other: vector }
+  | {
+    kind: 'cylinder',
+    normal: vector,
+    offset: number,
+    reach: number,
+    side: vector,
+    point: vector,
+    axis: vector,
+    other: vector,
+  }
   -- The target, whose side edges are `left` and `right` from its centre, centred between the right edge `first` of the
   -- panel on its left and the left edge `second` of the panel on its right.
-  | { kind: 'between', normal: vector, offset: number, left: vector, right: vector, first: vector, second: vector }
+  | {
+    kind: 'between',
+    normal: vector,
+    offset: number,
+    reach: number,
+    left: vector,
+    right: vector,
+    first: vector,
+    second: vector,
+  }
 
 local UP = shape.UP
 

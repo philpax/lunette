@@ -88,4 +88,43 @@ test('a snap moves only along the directions that the subspace leaves free', fun
   expect.near(vector.magnitude(position(fixed.pose) - position(given.pose)), 0, 1e-6, 'a fixed position stays')
 end)
 
+test('beyond the hold a snap pulls more weakly, so a panel slides through it without a jump', function()
+  local soft: alignment.Tuning = { distance = 0.03, angle = math.rad(3), hold = 0.5, near = 100 }
+  local others = { panel(0, 0, -2) }
+  local function heightAt(y: number): number
+    return position(alignment.snap(panel(2, y, -2), others, NONE, support.FREE, soft).pose).y
+  end
+  expect.near(heightAt(0.014), 0, 1e-5, 'within the hold the panel is aligned')
+  expect.near(heightAt(0.031), 0.031, 1e-6, 'beyond the reach it stays')
+  local last = heightAt(-0.05)
+  for step = -49, 50 do
+    local now = heightAt(step / 1000)
+    expect.truthy(now >= last - 1e-6 and now - last < 2.1e-3, 'each millimetre moves the panel two at most')
+    last = now
+  end
+end)
+
+test('two alignments closer than their reaches share the space between them', function()
+  local soft: alignment.Tuning = { distance = 0.03, angle = math.rad(3), hold = 0.5, near = 100 }
+  -- The two panels' heights differ by two centimetres, less than the reach of either.
+  local others = { panel(0, 0, -2, 0.3), panel(2.4, 0.02, -2, -0.3) }
+  local last = -math.huge
+  for step = -40, 60 do
+    local snapped = alignment.snap(panel(1.2, step / 1000, -1), others, NONE, support.FREE, soft)
+    local now = position(snapped.pose).y
+    expect.truthy(now - last < 3e-3 or step == -40, 'the panel crosses from one to the other without a jump')
+    last = now
+  end
+end)
+
+test('only panels near the target align with it', function()
+  local near: alignment.Tuning = { distance = 0.03, angle = math.rad(3), hold = 1, near = 0.3 }
+  local function heightBeside(gap: number): number
+    local snapped = alignment.snap(panel(1 + gap, 0.01, -2), { panel(0, 0, -2) }, NONE, support.FREE, near)
+    return position(snapped.pose).y
+  end
+  expect.near(heightBeside(0.1), 0, 1e-5, 'a panel beside it does')
+  expect.near(heightBeside(0.31), 0.01, 1e-6, 'one across the room does not')
+end)
+
 return test

@@ -1,7 +1,8 @@
 -- Alignment of a resize that keeps the target's centre: each edge that the resize moves meets an edge or the centre of
 -- another panel. A side edge aligns within the plane of a parallel flat panel, and a top or bottom edge along the
 -- frame's up with any panel and within the plane of a parallel flat panel that is not upright. A curved target's edge
--- moves along its arc, so the size that aligns it is found by successive secants of the edge's position.
+-- moves along its arc, so the size that aligns it is found by successive secants of the edge's position. The size is
+-- pulled towards that one as a pose is towards its alignment.
 local shape = require './shape'
 local alignments = require './alignments'
 local position = require './position'
@@ -27,30 +28,40 @@ export type Resized = {
 }
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
--- One value along a direction that a moved edge can meet: another panel's edge or centre.
-type Candidate = { direction: vector, value: number, other: vector }
--- A candidate within reach, and how far the moved edge is from it.
+-- One value along a direction that a moved edge can meet, another panel's edge or centre, and the reach that it pulls
+-- from.
+type Candidate = { direction: vector, value: number, other: vector, reach: number }
+-- A candidate within reach, and the signed distance from the moved edge to it.
 type Near = { gap: number, candidate: Candidate }
 
 -- How far a trial size differs when a secant measures how the edge moves with it, in metres.
 local STEP = 1e-3
 -- How many secants a curved edge takes at most to reach its value.
 local SECANTS = 4
+-- Values along one direction that lie within this many metres of each other are one.
+local SAME = 1e-3
 
 -- The private implementation below the public function.
 local edgePoint: (Shape, Side) -> vector
 local edgeAlong: (Panel, number, number, Side, vector) -> number
-local candidates: (Shape, { read [number]: Shape }, boolean) -> { Candidate }
+local candidates: (Shape, { Shape }, { number }, boolean, number) -> { Candidate }
+local shared: ({ Candidate }, Near, vector) -> number
 local solve: (Panel, Side, boolean, Candidate, number) -> number?
 
 local function sized(target: Panel, width: number, height: number): Panel
   return { pose = target.pose, width = width, height = height, curve = target.curve, curveAxis = target.curveAxis }
 end
 
--- Snaps the moved edges of a resize of the target to the other panels' shapes. The target's width and height are the
--- proposed size, about its unchanged centre. The side edge snaps first, and the top or bottom edge then snaps at the
--- snapped width. Each takes the alignment that needs the smallest move within the limit.
-function resize.snap(target: Panel, others: { read [number]: Shape }, edges: Edges, limit: number): Resized
+-- Snaps the moved edges of a resize of the target to the nearby panels' shapes, whose reach `nearness` scales. The
+-- target's width and height are the proposed size, about its unchanged centre. The side edge snaps first, and the top
+-- or bottom edge then snaps at the snapped width. Each takes the alignment that needs the smallest move within reach.
+function resize.snap(
+  target: Panel,
+  others: { Shape },
+  nearness: { number },
+  edges: Edges,
+  tuning: shape.Tuning
+): Resized
   local width, height = target.width, target.height
   local here = shape.of(target, target.pose)
   local moved: { { side: Side, list: { Candidate } } } = {}
@@ -58,27 +69,31 @@ function resize.snap(target: Panel, others: { read [number]: Shape }, edges: Edg
     if side == nil then
       return
     end
-    local list = candidates(here, others, horizontal)
+    local list = candidates(here, others, nearness, horizontal, tuning.distance)
     table.insert(moved, { side = side, list = list })
     local proposed = sized(target, width, height)
     local point = edgePoint(shape.of(proposed, target.pose), side)
     local near: { Near } = {}
     for _, candidate in list do
-      local gap = math.abs(vector.dot(point, candidate.direction) - candidate.value)
-      if gap <= limit then
+      local gap = candidate.value - vector.dot(point, candidate.direction)
+      if math.abs(gap) <= candidate.reach then
         near[#near + 1] = { gap = gap, candidate = candidate }
       end
     end
     table.sort(near, function(first: Near, second: Near): boolean
-      return first.gap < second.gap
+      return math.abs(first.gap) < math.abs(second.gap)
     end)
     for _, entry in near do
-      local size = solve(proposed, side, horizontal, entry.candidate, if horizontal then width else height)
+      local start = if horizontal then width else height
+      local size = solve(proposed, side, horizontal, entry.candidate, start)
       if size then
+        local gap = math.abs(entry.gap)
+        local part = if gap > 0 then shape.pull(gap, shared(list, entry, point), tuning.hold) / gap else 1
+        local pulled = start + (size - start) * part
         if horizontal then
-          width = size
+          width = pulled
         else
-          height = size
+          height = pulled
         end
         return
       end
@@ -96,6 +111,7 @@ function resize.snap(target: Panel, others: { read [number]: Shape }, edges: Edg
           kind = 'edge',
           normal = candidate.direction,
           offset = 0,
+          reach = candidate.reach,
           start = final.centre,
           value = candidate.value,
           other = candidate.other,
@@ -122,26 +138,50 @@ function edgeAlong(target: Panel, width: number, height: number, side: Side, dir
   return vector.dot(edgePoint(shape.of(sized(target, width, height), target.pose), side), direction)
 end
 
--- The edges and centres of the other panels that a moved edge can meet: along the right of a parallel flat panel for a
--- side edge, and along the frame's up, or the up of a parallel flat panel that is not upright, for a top or bottom edge.
-function candidates(target: Shape, others: { read [number]: Shape }, horizontal: boolean): { Candidate }
-  local list: { Candidate } = {}
-  local function along(other: Shape, direction: vector): ()
-    local low, middle, high = shape.extent(other, direction)
-    for _, value in { low, middle, high } do
-      list[#list + 1] = { direction = direction, value = value, other = other.centre }
+-- The reach of the nearest value, which it shares with the nearest value on the moved edge's other side along the same
+-- direction.
+function shared(list: { Candidate }, nearest: Near, point: vector): number
+  local best = nearest.candidate
+  local reach, spacing = best.reach, math.huge
+  for _, candidate in list do
+    if candidate.direction == best.direction then
+      local gap = candidate.value - vector.dot(point, candidate.direction)
+      local apart = math.abs(gap - nearest.gap)
+      if gap * nearest.gap <= 0 and apart > SAME and apart < spacing then
+        reach, spacing = shape.shared(best.reach, candidate.reach, apart), apart
+      end
     end
   end
-  for _, other in others do
+  return reach
+end
+
+-- The edges and centres of the other panels that a moved edge can meet: along the right of a parallel flat panel for a
+-- side edge, and along the frame's up, or the up of a parallel flat panel that is not upright, for a top or bottom edge.
+function candidates(
+  target: Shape,
+  others: { Shape },
+  nearness: { number },
+  horizontal: boolean,
+  distance: number
+): { Candidate }
+  local list: { Candidate } = {}
+  local function along(other: Shape, direction: vector, reach: number): ()
+    local low, middle, high = shape.extent(other, direction)
+    for _, value in { low, middle, high } do
+      list[#list + 1] = { direction = direction, value = value, other = other.centre, reach = reach }
+    end
+  end
+  for index, other in others do
+    local reach = distance * nearness[index]
     local coplanar = position.coplanar(target, other)
     if horizontal then
       if coplanar then
-        along(other, other.right)
+        along(other, other.right, reach)
       end
     else
-      along(other, shape.UP)
+      along(other, shape.UP, reach)
       if coplanar and not shape.parallel(other.up, shape.UP) then
-        along(other, other.up)
+        along(other, other.up, reach)
       end
     end
   end

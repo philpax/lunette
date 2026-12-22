@@ -108,12 +108,12 @@ test('alignment snapping moves the mouse motion but leaves a typed value exactly
   env:chord 'g'
   env:point(mouse, AHEAD)
   env:press { 'x' }
-  env:point(mouse, vector.pack(0.004, 0, -1))
+  env:point(mouse, vector.pack(0.007, 0, -1))
   near(position(panel.pose), vector.pack(0.01, 0, -1), "the mouse's motion snaps the edges together")
-  env:type '0.004'
-  near(position(panel.pose), vector.pack(0.004, 0, -1), 'a typed value stays as typed')
+  env:type '0.007'
+  near(position(panel.pose), vector.pack(0.007, 0, -1), 'a typed value stays as typed')
   env:press { 'return' }
-  near(position(panel.pose), vector.pack(0.004, 0, -1), 'and commits as typed')
+  near(position(panel.pose), vector.pack(0.007, 0, -1), 'and commits as typed')
   env:close()
 end)
 

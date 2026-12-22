@@ -1,7 +1,7 @@
 -- Registers alignment snapping and increment snapping as assist stages with the interaction service, and draws a guide
--- for each active alignment. Increment snapping applies while its modifier is held and replaces alignment snapping, and
--- the suspension modifier turns alignment snapping off during a mouse drag. A resize drag snaps the edges it moves. See
--- README.md.
+-- for each active alignment. Increment snapping applies while its modifier is held and replaces alignment snapping. The
+-- precision modifier suspends alignment snapping, as does the suspension modifier during a mouse drag. A resize drag
+-- snaps the edges it moves. See README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local frameContract = require '@lunette-contracts/frame'
@@ -26,6 +26,8 @@ export type Settings = config.Settings
 
 local CONTROL: { KeyCode } = { 'lctrl', 'rctrl' }
 local ALT: { KeyCode } = { 'lalt', 'ralt' }
+-- The mouse pointer's precision modifier, which slows the cursor during a mouse drag.
+local SHIFT: { KeyCode } = { 'lshift', 'rshift' }
 
 -- The panels that a target aligns with: every other live, visible surface that is posed on its own. A surface that
 -- directs its grab elsewhere is attached to another panel and moves with it, so it is not a reference.
@@ -101,8 +103,26 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     return false
   end
+  -- A user who slows a manipulation places the target by eye, and a snap would undo the small motion. A hand has no
+  -- precision modifier.
   local function suspended(session: Session): boolean
-    return session.kind == 'mouse' and bound:applies('suspend', 'keyboardMouse') and down(ALT)
+    if session.kind == 'mouse' then
+      return down(SHIFT) or (bound:applies('suspend', 'keyboardMouse') and down(ALT))
+    elseif session.kind == 'controller' then
+      local connection = lasers()
+      return connection ~= nil and connection.service:precision() ~= nil
+    end
+    return false
+  end
+  -- The reaches of a snap for a target `distance` metres from the head.
+  local function tuning(distance: number): alignment.Tuning
+    local given = settings.alignment
+    return {
+      distance = math.tan(math.rad(given.gap)) * distance,
+      angle = math.rad(given.turn),
+      hold = given.hold,
+      near = math.tan(math.rad(given.near)) * distance,
+    }
   end
   local function head(): vector?
     local headset = lovr.headset
@@ -141,18 +161,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local eyes = head()
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
-    local resized = alignment.resize(
-      {
-        pose = pose,
-        width = size.width / units,
-        height = size.height / units,
-        curve = surface.curve or 0,
-        curveAxis = surface.curveAxis or 0,
-      },
-      sceneOf(session, surface),
-      edges,
-      { distance = math.tan(math.rad(settings.alignment.gap)) * distance, angle = math.rad(settings.alignment.turn) }
-    )
+    local resized = alignment.resize({
+      pose = pose,
+      width = size.width / units,
+      height = size.height / units,
+      curve = surface.curve or 0,
+      curveAxis = surface.curveAxis or 0,
+    }, sceneOf(session, surface), edges, tuning(distance))
     active[session] = if #resized.guides > 0 then resized.guides else nil
     return {
       pose = nil,
@@ -173,22 +188,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     local scale = state.scale or width
     local eyes = head()
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
-    local snapped = alignment.snapIn(
-      {
-        pose = pose,
-        width = scale,
-        height = height * scale / width,
-        curve = surface.curve or 0,
-        curveAxis = surface.curveAxis or 0,
-      },
-      sceneOf(session, surface),
-      { head = eyes },
-      session.subspace,
-      {
-        distance = math.tan(math.rad(settings.alignment.gap)) * distance,
-        angle = math.rad(settings.alignment.turn),
-      }
-    )
+    local snapped = alignment.snapIn({
+      pose = pose,
+      width = scale,
+      height = height * scale / width,
+      curve = surface.curve or 0,
+      curveAxis = surface.curveAxis or 0,
+    }, sceneOf(session, surface), { head = eyes }, session.subspace, tuning(distance))
     active[session] = if #snapped.guides > 0 then snapped.guides else nil
     return { pose = snapped.pose, scale = state.scale, contentSize = state.contentSize, curvature = state.curvature }
   end
