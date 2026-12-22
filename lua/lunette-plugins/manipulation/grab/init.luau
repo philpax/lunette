@@ -7,6 +7,7 @@ local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local bindings = require '@lunette-contracts/bindings'
 local frameContract = require '@lunette-contracts/frame'
+local laser = require '@lunette-contracts/laser'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local facing = require '@lunette-plugins/manipulation/facing'
@@ -16,6 +17,7 @@ local hold = require '@self/private/hold'
 local pair = require '@self/private/pair'
 local mouse = require '@self/private/mouse'
 local face = require '@self/private/face'
+local controls = require '@self/private/controls'
 local wheel = require '@self/private/wheel'
 
 type Pointer = interaction.Pointer
@@ -41,6 +43,7 @@ type Reach = 'within' | 'beyond'
 type Hand = {
   holding: Holding,
   pose: Mat4,
+  controls: controls.State,
   hold: hold.Hold?,
   pair: pair.Pair?,
   partner: Pointer?,
@@ -99,6 +102,11 @@ local function init(context: plugin.Context, settings: Settings): ()
   local service: interaction.Service = context:require(interaction.capability)
   local frames: frameContract.Service = context:require(frameContract.capability)
   local bound = registrations.connect(context, 'desktop/grab/bindings', specs)
+  local connected = plugin.connectOptional(context, 'desktop/grab/laser', laser.capability)
+  local function lasers(): laser.Service?
+    local connection = connected()
+    return if connection then connection.service else nil
+  end
   local function applies(binding: string, pointer: Pointer): boolean
     return bound:applies(binding, METHODS[pointer.kind] or 'controllers')
   end
@@ -224,15 +232,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     local current: hold.Hold = kept
     local seen = view()
     local dt = input.dt or 0
-    if pointer.kind == 'controller' and applies('yaw-axis', pointer) then
-      local deflection = input.scrollX or 0
-      if math.abs(deflection) > pointer.tuning.scrollDeadZone then
-        -- The thumbstick turned right turns the target clockwise seen from above, as a knob turns.
-        current = hold.turn(current, hand.pose, seen, -deflection * settings.yawSpeed * dt)
-      end
+    local depth, yaw = controls.axes(hand.controls, lasers(), pointer, input)
+    if yaw ~= 0 and applies('yaw-axis', pointer) then
+      -- The thumbstick turned right turns the target clockwise seen from above, as a knob turns.
+      current = hold.turn(current, hand.pose, seen, -yaw * settings.yawSpeed * dt)
     end
-    if pointer.kind ~= 'hand' and applies('depth-axis', pointer) then
-      current = hold.push(current, input.scrollY or 0, dt, pointer.tuning)
+    if depth ~= 0 and applies('depth-axis', pointer) then
+      current = hold.push(current, depth, dt, pointer.tuning)
     end
     local moved: Mat4?
     current, moved = hold.follow(current, hand.pose, seen, pointer.tuning, grab.homer)
@@ -262,6 +268,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not holding or (surface ~= nil and not offered(surfaces, surface)) then
       release(grab, pointer)
       return
+    elseif controls.cancelled(hand.controls, lasers(), pointer, applies('cancel', pointer), input.dt or 0) then
+      control:cancel 'user'
+      return
     end
     local pose = poseOf(input, grab.reach)
     if not pose then
@@ -286,7 +295,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     local session = grab.control.session
-    local hand: Hand = { holding = holding, pose = pose }
+    local hand: Hand = { holding = holding, pose = pose, controls = controls.new() }
     local partner = session.interactors[1]
     local partnerHand = if partner and partner ~= pointer then grab.hands[partner] else nil
     local width = grab.width
@@ -362,6 +371,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         [pointer] = {
           holding = given.holding,
           pose = pose,
+          controls = controls.new(),
           hold = if startPose then hold.start(pose, startPose, seen, given.mode) else nil,
         },
       },

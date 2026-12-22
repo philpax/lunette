@@ -71,11 +71,14 @@ export type Service = {
   -- Whether the hand's face button of the role is down now, through the configured profile buttons. Tracking is not
   -- consulted, so a hold that spans a tracking loss stays one hold.
   read faceButton: (Service, Hand, FaceButton) -> boolean,
+  -- The fraction of full gain that the held precision modifier leaves both hands' rays, or nil while it is not held. A
+  -- mechanism slows an axis that the rays do not carry, such as the thumbstick's, by the same fraction.
+  read precision: (Service) -> number?,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 6 }
+local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 7 }
 
 laser.capability = capability
 

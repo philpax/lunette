@@ -158,15 +158,15 @@ function hold.follow(current: Hold, interactor: Mat4, view: View, tuning: Tuning
   return holdOf(next), facing.place(position, next.orientation, current.scale)
 end
 
--- Moves the hold along the interactor's ray, its -Z axis, by the depth axis's deflection over `dt` seconds, at a speed
--- proportional to the target's depth and within the reach limits. A deflection within the dead zone leaves the hold.
-function hold.push(current: Hold, deflection: number, dt: number, tuning: Tuning): Hold
-  if dt <= 0 or math.abs(deflection) <= tuning.scrollDeadZone then
+-- Moves the hold along the interactor's ray, its -Z axis, by the depth axis's output over `dt` seconds, at a speed
+-- proportional to the target's depth and within the reach limits.
+function hold.push(current: Hold, output: number, dt: number, tuning: Tuning): Hold
+  if dt <= 0 or output == 0 then
     return current
   end
   local depth = if current.mode == 'rigid' then -select(3, current.relative:getPosition()) else -current.anchor.z
   local base = math.max(depth, tuning.reachMinimum)
-  local wanted = base * math.exp(deflection * tuning.reachScale * dt)
+  local wanted = base * math.exp(output * tuning.reachScale * dt)
   local moved = facing.reach(depth, wanted, tuning.reachMinimum, tuning.reachMaximum) - depth
   if moved == 0 then
     return current

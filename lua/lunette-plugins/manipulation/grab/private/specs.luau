@@ -35,7 +35,9 @@ local specs: { bindings.Spec } = {
     },
     controllers = {
       label = 'Trigger on a titlebar outside its buttons',
-      inputs = { { kind = 'controller', controls = { 'trigger' }, gestures = { 'drag' }, surfaces = { 'titlebar' } } },
+      inputs = {
+        { kind = 'controller', controls = { 'trigger' }, gestures = { 'drag' }, surfaces = { 'titlebar' } },
+      },
     },
     hands = {
       label = 'Pinch on a titlebar outside its buttons',
@@ -75,7 +77,9 @@ local specs: { bindings.Spec } = {
     context = 'always',
     keyboardMouse = {
       label = 'Super+Shift+wheel over a panel',
-      inputs = { { kind = 'mouse', controls = { 'wheel' }, modifiers = { 'lunette', 'shift' }, surfaces = PANEL } },
+      inputs = {
+        { kind = 'mouse', controls = { 'wheel' }, modifiers = { 'lunette', 'shift' }, surfaces = PANEL },
+      },
     },
   },
   {
@@ -85,7 +89,9 @@ local specs: { bindings.Spec } = {
     keyboardMouse = { label = 'Wheel', inputs = { { kind = 'mouse', controls = { 'wheel' } } } },
     controllers = {
       label = 'Thumbstick up and down',
-      inputs = { { kind = 'controller', controls = { 'thumbstick-up', 'thumbstick-down' }, gestures = { 'hold' } } },
+      inputs = {
+        { kind = 'controller', controls = { 'thumbstick-up', 'thumbstick-down' }, gestures = { 'hold' } },
+      },
     },
   },
   {
@@ -111,13 +117,26 @@ local specs: { bindings.Spec } = {
       inputs = { { kind = 'hand', controls = { 'pinch' }, gestures = { 'hold' }, surfaces = PANEL } },
     },
   },
+  -- The binding shares the session context with the increment hold of the same button, because a binding of the more
+  -- specific session context would shadow it in the grab context.
+  {
+    name = 'cancel',
+    description = 'Cancels a grab and returns the panel to where it was.',
+    context = 'session',
+    controllers = {
+      label = 'Double-tap the upper face button of a hand that holds the panel',
+      inputs = { { kind = 'controller', controls = { 'upper-face' }, gestures = { 'double-tap' } } },
+    },
+  },
   {
     name = 'yaw-axis',
     description = "Turns the held panel about the workspace frame's up.",
     context = 'grab',
     controllers = {
       label = 'Thumbstick left and right',
-      inputs = { { kind = 'controller', controls = { 'thumbstick-left', 'thumbstick-right' }, gestures = { 'hold' } } },
+      inputs = {
+        { kind = 'controller', controls = { 'thumbstick-left', 'thumbstick-right' }, gestures = { 'hold' } },
+      },
     },
   },
 }
