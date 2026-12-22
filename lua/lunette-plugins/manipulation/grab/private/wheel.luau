@@ -2,7 +2,6 @@
 -- its scale, through one coalescing session that holds key routing. Inside that session a notch matches without the
 -- lunette modifier. A burst keeps the pose and the width that its notches reached before any assist, so a snap does
 -- not hold back the next notch. docs/development/ui/manipulation.md#coarse-manipulation specifies the mapping.
-local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local mouse = require './mouse'
@@ -18,20 +17,18 @@ export type Host = {
   read service: interaction.Service,
   read owner: plugin.Context,
   read scaleStep: number,
-  -- The target that a step over the edge's surface acts on, or nil when a transform lock refuses it.
-  read target: (Pointer, interaction.Edge) -> Target?,
   -- The cursor's position in the workspace frame, or nil without a pose.
   read origin: (interaction.Input) -> vector?,
-  read applies: (string, Pointer) -> boolean,
-  read held: () -> mouse.Held,
-  read modifier: () -> lunette.ModifierName,
+  -- Whether a notch inside a live burst scales, when the lunette modifier no longer says so.
+  read scaling: () -> boolean,
 }
 
 -- The coalescing session of the wheel gestures, which at most one target has, because it holds key routing.
 type Burst = { control: Control, target: Target, pose: Mat4?, width: number? }
 
--- Answers the step of one notch over a panel, which answers whether it acted.
-function wheel.new(host: Host): (Pointer, interaction.Input, interaction.Edge) -> boolean
+-- Answers the step of one notch over a target, given the gesture that the held modifiers make. The step answers whether
+-- it took the notch, so a gesture that it leaves was refused.
+function wheel.new(host: Host): (Pointer, interaction.Input, Target?, interaction.RefusedAction?) -> boolean
   local current: Burst? = nil
 
   local function begin(target: Target): Burst?
@@ -58,26 +55,27 @@ function wheel.new(host: Host): (Pointer, interaction.Input, interaction.Edge) -
     return made
   end
 
-  return function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): boolean
+  return function(
+    pointer: Pointer,
+    input: interaction.Input,
+    target: Target?,
+    action: interaction.RefusedAction?
+  ): boolean
     local steps = (input.scrollY or 0) * (input.dt or 0)
-    local origin = if steps ~= 0 then host.origin(input) else nil
-    local target = if origin then host.target(pointer, edge) else nil
+    if steps == 0 then
+      -- A sideways movement steps nothing, and with the lunette modifier it scrolls nothing either.
+      return action ~= nil
+    end
+    local origin = host.origin(input)
     if not target or not origin then
       return false
     end
-    local keys, modifier = host.held(), host.modifier()
     local burst = current
     local live = burst ~= nil and burst.control.session.live and host.service:sessionOf(target) == burst.control.session
-    local scaling: boolean
-    if mouse.exactly(keys, { 'lunette', 'shift' }, modifier) and host.applies('scale', pointer) then
-      scaling = true
-    elseif mouse.exactly(keys, { 'lunette' }, modifier) and host.applies('depth', pointer) then
-      scaling = false
-    elseif live then
-      scaling = keys.shift == true
-    else
+    if not action and not live then
       return false
     end
+    local scaling = if action then action == 'scale' else host.scaling()
     local gesture = if live and burst then burst else begin(target)
     if not gesture then
       return false

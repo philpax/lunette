@@ -173,4 +173,90 @@ test(
   end
 )
 
+test('a claimed edge reaches later observers, and its claim runs only when none of them takes it', function()
+  local f = fixture()
+  local surface = f:surface()
+  local pointer = f:pointer()
+  local unclaimed, later, takes = 0, 0, true
+  f.service:onEdge(f.owner, {
+    run = function(_pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge)
+      edge.claim(function(): ()
+        unclaimed += 1
+      end)
+    end,
+  })
+  f.service:onEdge(f.other, {
+    run = function(_pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge)
+      later += 1
+      if takes then
+        edge.consume()
+      end
+    end,
+  })
+  pointer:update(frame { left = true }, { surface :: any })
+  expect.equal(`{later} {unclaimed}`, '1 0', 'a later observer takes it')
+  pointer:update(frame(), { surface :: any })
+  takes = false
+  pointer:update(frame { left = true }, { surface :: any })
+  expect.equal(`{later} {unclaimed}`, '2 1', 'nobody takes it')
+  expect.equal(count(f.events, 'press'), 0, 'and the surface receives neither press')
+  f:close()
+end)
+
+test('until a taken press is released, the surface receives hover alone', function()
+  local f = fixture()
+  local surface = f:surface()
+  local pointer = f:pointer()
+  local edges = 0
+  f.service:onEdge(f.owner, {
+    run = function(_pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge)
+      edges += 1
+      if edge.primary then
+        edge.consume()
+      end
+    end,
+  })
+  local function hold(buttons: { [string]: boolean }, scrollY: number?): ()
+    local given: any = table.clone(frame(buttons))
+    given.scrollY = scrollY
+    pointer:update(given, { surface :: any })
+  end
+  pointer:update(frame(), { surface :: any })
+  table.clear(f.events)
+  hold { left = true }
+  hold { left = true, middle = true }
+  hold({ left = true }, 5)
+  hold { left = true, right = true }
+  expect.equal(table.concat(f.events, ' '), '', 'no press, scroll, or motion')
+  expect.equal(edges, 1, 'and no observer hears another edge')
+  hold {}
+  hold { middle = true }
+  expect.equal(count(f.events, 'press'), 1, 'the next press is the surface again')
+  f:close()
+end)
+
+test('an observer hears a press or a scroll that hits nothing', function()
+  local f = fixture()
+  local pointer = f:pointer()
+  local missed: { string } = {}
+  f.service:onEdge(f.owner, {
+    run = function(): ()
+      table.insert(missed, 'edge')
+    end,
+    miss = function(_pointer: interaction.Pointer, _input: interaction.Input, miss: interaction.Miss): ()
+      table.insert(missed, if miss.primary then 'primary' elseif miss.scroll then 'scroll' else 'other')
+    end,
+  })
+  pointer:update(frame { left = true }, {})
+  pointer:update(frame { left = true }, {})
+  local scrolled: any = table.clone(frame())
+  scrolled.scrollY = 5
+  pointer:update(scrolled, {})
+  expect.equal(table.concat(missed, ' '), 'primary scroll', 'once for each')
+  expect.raises(function()
+    f.service:onEdge(f.owner, { run = function() end, miss = true } :: any)
+  end, 'miss')
+  f:close()
+end)
+
 return test

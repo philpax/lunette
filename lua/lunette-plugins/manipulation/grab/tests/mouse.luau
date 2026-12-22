@@ -188,4 +188,28 @@ test('Super+Z during a wheel burst commits the burst and reaches its binding', f
   f:close()
 end)
 
+test(
+  'the lunette modifier on a surface that does not move presses nothing, unless the surface has a drag of its own',
+  function()
+    local f = fixture()
+    local cursor = f:pointer('mouse', TUNING)
+    local panel = f:surface 'panel'
+    panel.grabbable = false
+    f:keys { 'lgui' }
+    f:update(cursor, { panel }, { buttons = { left = true } })
+    f:update(cursor, { panel }, {})
+    expect.equal(#f:matching('press', cursor, panel), 0, 'the content receives no press')
+    local dragged = 0
+    f.service:onEdge(f.owner, {
+      run = function(_pointer: any, _input: any, edge: any): ()
+        dragged += 1
+        edge.consume()
+      end,
+    })
+    f:update(cursor, { panel }, { buttons = { left = true } })
+    expect.equal(dragged, 1, 'a later mechanism, such as a handle, still takes it')
+    f:close()
+  end
+)
+
 return test

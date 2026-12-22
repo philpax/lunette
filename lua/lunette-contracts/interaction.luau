@@ -72,15 +72,34 @@ export type Edge = {
   read secondary: boolean,
   read scroll: boolean,
   read offered: (Surface) -> boolean,
-  -- Withholds the edge from the remaining observers and the surface: a consumed press waits for its release, and a
-  -- consumed scroll scrolls nothing. Hover and motion still reach the surface.
+  -- Withholds the edge from the remaining observers and the surface. A consumed scroll scrolls nothing. Until a consumed
+  -- press is released, the pointer hovers and does nothing else, so no part of the gesture reaches the content.
   read consume: () -> (),
+  -- Withholds the edge from the surface as `consume` does, and leaves it to the remaining observers. The function runs
+  -- when none of them takes it, so a mechanism that cannot act on its own gesture reports that there.
+  read claim: (() -> ()) -> (),
+}
+
+-- What a pointer pressed or scrolled where it hit no surface.
+export type Miss = {
+  read grip: boolean,
+  read primary: boolean,
+  read secondary: boolean,
+  read scroll: boolean,
 }
 
 -- Observers run in the composition order of their owners' entries, then in registration order. A pointer that an
 -- observer attaches to a session skips the remaining observers and delivers nothing for the frame. An observer that
 -- raises is reported, and the edge reaches the remaining observers and then the surface.
-export type EdgeObserver = { read run: (Pointer, Input, Edge) -> () }
+export type EdgeObserver = {
+  read run: (Pointer, Input, Edge) -> (),
+  -- Hears a press or a scroll over empty space.
+  read miss: ((Pointer, Input, Miss) -> ())?,
+}
+
+-- What a gesture or a chord would have done, and the target that it would have acted on, or nil when it found none.
+export type RefusedAction = 'move' | 'rotate' | 'scale' | 'adjust'
+export type Refusal = { read action: RefusedAction, read target: Target? }
 
 -- A motion proposal passes every stage, and an exact one, such as a typed value, skips the registered assists. A
 -- restore skips every stage and passes only the target's limits; it is reserved for undo, redo, the revert of a
@@ -192,6 +211,9 @@ export type Service = {
   -- A target is identified by its surface where it has one, so two targets for one surface share one session. The
   -- session cancels with the owner reason when its owner ends.
   read begin: (Service, Owner, SessionRequest) -> SessionControl?,
+  -- Tells the user that a gesture or a chord did nothing, with the reason that the target's state gives: the transform
+  -- lock, another manipulation, or no target. The notifications are limited, so repeated refusals show one.
+  read refused: (Service, Owner, Refusal) -> (),
   -- Registered stages run in composition order of their owners' entries, then in registration order.
   read addStage: (Service, Owner, Stage) -> plugin.Effect,
   -- Observers run under a protected call, which reports what they raise, and hear every session's phases.
@@ -200,7 +222,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 15 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 16 }
 
 interaction.capability = capability
 

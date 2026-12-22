@@ -190,6 +190,8 @@ The menu opens in front of the user with keyboard focus on its first action, so 
 
 During a keyboard or mouse manipulation, every key goes to the manipulation, and Escape cancels it and returns the panel to where it started.
 
+A chord or a mouse gesture can be refused because the panel's transform lock is on, another manipulation holds the panel, or no panel is selected or under the cursor. A notification then gives the reason, at most once every few seconds. The application under the cursor receives no part of the gesture. After a refused G, R, or S, a value and Return typed straight away reach no application either; the keyboard types again after a second without a key.
+
 The `bindings` entry's settings choose the leader and the modifier. The [bindings reference](bindings/README.md) lists every default. Without capture, the host desktop receives keys before the lunette desktop window, so in the desktop simulator the host can take chords with Super for itself.
 
 ### Mouse gestures

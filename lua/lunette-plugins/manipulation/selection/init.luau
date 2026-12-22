@@ -121,6 +121,8 @@ local function build(context: plugin.Context): contract.Service
         local target = if hovered then service:targetFor(panelOf(hovered)) else nil
         if target then
           adjust(target)
+        elseif context:active() then
+          service:refused(context, { action = 'adjust' })
         end
       end,
     },

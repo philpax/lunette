@@ -20,6 +20,7 @@ local specs = require '@self/private/specs'
 local modal = require '@self/private/modal'
 local motion = require '@self/private/motion'
 local readout = require '@self/private/readout'
+local refusal = require '@self/private/refusal'
 
 type Pointer = interaction.Pointer
 type Surface = interaction.Surface
@@ -63,6 +64,10 @@ local UP = vector.pack(0, 1, 0)
 -- The least width in metres that a session without the mouse scales its target to, the interaction service's default
 -- for a pointer.
 local LEAST = 0.15
+
+-- The order in the binding phase at which the keys after a refused manipulation are withheld: before the bindings broker,
+-- which takes the default order.
+local REFUSED_ORDER = -50
 
 -- The keys whose repeats act again. A held axis, commit, or cancel key acts once, and the text of a held key types as
 -- `onText` states.
@@ -110,6 +115,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local bound: registrations.Set
   local current: Modal? = nil
   local nudges: { [Target]: Nudge } = {}
+  local refused = refusal.new()
 
   local function applies(name: string): boolean
     return bound:applies(name, 'keyboardMouse')
@@ -288,16 +294,16 @@ local function init(context: plugin.Context, settings: Settings): ()
     })
   end
 
-  local function start(mode: modal.Mode): ()
-    local target = if context:active() then chosen() else nil
+  -- Answers whether the manipulation started.
+  local function start(mode: modal.Mode, target: Target?): boolean
     local component: interaction.Component = if mode == 'scale' then 'scale' else 'pose'
     if target == nil or target.supports[component] ~= true then
-      return
+      return false
     end
     local state = modal.new(mode)
     local pose = target:state().pose
     if pose == nil then
-      return
+      return false
     end
     -- Without a tracked head, or with the head at the target, the target's front stands for the direction to the head.
     local pivot = facing.position(pose)
@@ -308,7 +314,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       view = facing.view(pivot, pivot + vector.pack(x, y, z))
     end
     if view == nil then
-      return
+      return false
     end
     local mouse = service:pointerOf 'mouse'
     if mouse and mouse.session then
@@ -317,12 +323,12 @@ local function init(context: plugin.Context, settings: Settings): ()
     -- A mouse that cannot join, such as one withdrawn this frame, leaves the session to the keyboard.
     local control = begin(target, mouse) or (if mouse then begin(target, nil) else nil)
     if control == nil then
-      return
+      return false
     end
     local geometry = motion.geometry(mode, state.constraint, control.session.start, view)
     if geometry == nil then
       control:cancel 'user'
-      return
+      return false
     end
     control:setConstraints { geometry.constraint }
     current = {
@@ -334,7 +340,43 @@ local function init(context: plugin.Context, settings: Settings): ()
       amount = 0,
       repeating = false,
     }
+    return true
   end
+
+  -- A user types a manipulation's keys without waiting to see it start, so those that follow a refused one are withheld
+  -- from the content too.
+  local function run(mode: modal.Mode): ()
+    if not context:active() then
+      return
+    end
+    local target = chosen()
+    if start(mode, target) then
+      refusal.clear(refused)
+    else
+      refusal.begin(refused)
+      service:refused(context, { action = mode, target = target })
+    end
+  end
+  frames:onKey(context, {
+    phase = 'binding',
+    order = REFUSED_ORDER,
+    run = function(event: frameContract.HostKeyEvent): boolean?
+      return refusal.key(refused, event)
+    end,
+  })
+  frames:onMouse(context, {
+    phase = 'binding',
+    order = REFUSED_ORDER,
+    run = function(event: frameContract.HostMouseEvent): boolean?
+      return refusal.mouse(refused, event)
+    end,
+  })
+  frames:onUpdate(context, {
+    phase = 'input',
+    run = function(dt: number): ()
+      refusal.tick(refused, dt)
+    end,
+  })
 
   -- Moves each selected target by one increment along a direction in its own axes, through a coalescing session that a
   -- burst of nudges extends. The session stays open while the key stays held, so a held key whose first repeat comes
@@ -357,6 +399,7 @@ local function init(context: plugin.Context, settings: Settings): ()
           end,
         })
         if control == nil then
+          service:refused(context, { action = 'move', target = target })
           continue
         end
         local made: Nudge = { control = control, offset = vector.zero, key = nil }
@@ -391,7 +434,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  bound = registrations.connect(context, 'desktop/chords/bindings', specs.list { start = start, nudge = nudge })
+  bound = registrations.connect(context, 'desktop/chords/bindings', specs.list { start = run, nudge = nudge })
 
   frames:onDraw(context, {
     phase = 'feedback',

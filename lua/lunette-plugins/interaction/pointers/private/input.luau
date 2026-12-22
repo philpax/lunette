@@ -35,6 +35,8 @@ export type State = {
   held: { [Button]: boolean },
   pressed: { [Button]: boolean },
   blocked: { [Button]: boolean },
+  -- The buttons whose held press a mechanism took.
+  taken: { [Button]: boolean },
   quarantined: boolean,
   captures: { [Button]: Capture },
   pendingCaptures: { [Capture]: { reason: contracts.CancelReason? } },
@@ -326,7 +328,7 @@ function input.sample(state: State, held: { read [Button]: boolean }): Sample
         sample.down[button] = true
       end
     else
-      state.blocked[button] = nil
+      state.blocked[button], state.taken[button] = nil, nil
     end
     state.held[button] = if down then true else nil
   end
@@ -334,6 +336,18 @@ function input.sample(state: State, held: { read [Button]: boolean }): Sample
     state.quarantined = false
   end
   return sample
+end
+
+-- Gives the buttons that went down in the sample to the mechanism that took their edge, until they are released.
+function input.take(state: State, sample: Sample): ()
+  for button in sample.down do
+    state.blocked[button], state.taken[button] = true, true
+  end
+end
+
+-- Whether a mechanism holds the press of a button that is still down.
+function input.taken(state: State): boolean
+  return next(state.taken) ~= nil
 end
 
 local function hoverInverses(state: State, pointer: Pointer, previous: Surface, host: Host): { Inverse }
@@ -572,7 +586,7 @@ function input.setButton(state: State, pointer: Pointer, given: contracts.Button
   local wasHeld = state.held[button] == true
   state.held[button] = if given.pressed then true else nil
   if not given.pressed then
-    state.blocked[button] = nil
+    state.blocked[button], state.taken[button] = nil, nil
     cleanup.run(CLEANUP, detachButton(state, pointer, button, nil, true, true))
   elseif not wasHeld and not state.blocked[button] and not state.quarantined then
     press(state, pointer, button, given.sink, given.surface, host)

@@ -87,11 +87,10 @@ test('a trigger on a titlebar grabs the surface it names, and a lock or a withdr
   expect.equal(pointer.session, nil, 'a locked target refuses the grab')
   f:update(pointer, { titlebar, panel }, {})
   panel.transformLocked = false
-  local presses = #f:matching('press', pointer)
-  expect.equal(presses, 3, 'each refused grab presses the titlebar instead')
+  expect.equal(#f:matching('press', pointer), 0, 'and no refused grab presses the titlebar instead')
   f:update(pointer, { titlebar, panel }, { buttons = { left = true } })
   expect.equal(pointer.session and pointer.session.target.surface, panel, 'the trigger grabs the named surface')
-  expect.equal(#f:matching('press', pointer), presses, 'the grabbing press reaches no surface')
+  expect.equal(#f:matching('press', pointer), 0, 'the grabbing press reaches no surface')
   f:update(pointer, { titlebar }, { buttons = { left = true }, x = 0.3 })
   expect.equal(pointer.session, nil, 'a target that is no longer offered ends the grab')
   expect.equal(#f.drops, 1, 'and commits it')

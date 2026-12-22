@@ -2,7 +2,6 @@
 -- grabbable surface, the primary control on a surface that answers `triggerGrabs`, or a mouse gesture with the
 -- lunette modifier starts the session, and the release commits it. The mouse wheel with the lunette modifier changes
 -- the depth or the scale of the panel under the cursor through a coalescing session. See README.md.
-local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local bindings = require '@lunette-contracts/bindings'
@@ -25,6 +24,9 @@ type Session = interaction.Session
 type Control = interaction.SessionControl
 type Surface = interaction.Surface
 type Target = interaction.Target
+type Gesture = interaction.RefusedAction
+-- The part of an edge or a miss that says what the pointer pressed.
+type Pressed = { read primary: boolean, read secondary: boolean, read scroll: boolean }
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -323,7 +325,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     read rotate: boolean,
   }
 
-  local function start(given: Start): ()
+  -- Answers whether the grab started.
+  local function start(given: Start): boolean
     local pointer = given.pointer
     local begun = service:begin(context, {
       target = given.target,
@@ -341,7 +344,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       end,
     })
     if not begun then
-      return
+      return false
     end
     local startPose = begun.session.start.pose
     local position = facing.position(given.direct)
@@ -378,70 +381,100 @@ local function init(context: plugin.Context, settings: Settings): ()
       },
     }
     holdContext()
+    return true
   end
 
-  -- The surface a grab or a wheel gesture on a hit acts on, or nil when a transform lock refuses it.
-  local function grabbed(pointer: Pointer, hit: Surface, edge: interaction.Edge): Surface?
-    local grabTarget: Surface? = hit
+  -- The target a grab or a wheel gesture on a hit acts on, or nil when the hit moves nothing that is offered.
+  local function grabbed(pointer: Pointer, hit: Surface, edge: interaction.Edge): Target?
+    local surface: Surface? = hit
     local redirect = hit.grabTarget
     if redirect then
-      grabTarget = redirect(hit)
+      surface = redirect(hit)
       if pointer.dead or pointer.session then
         return nil
       end
     end
-    if
-      not grabTarget
-      or hit.transformLocked == true
-      or grabTarget.transformLocked == true
-      or not edge.offered(grabTarget)
-    then
+    return if surface and edge.offered(surface) then service:targetFor(surface) else nil
+  end
+
+  -- The gestures that the mouse makes with the lunette modifier, or nil for any other input. The bindings service has
+  -- taken the input for lunette by then, so the content receives no part of it, whether or not the gesture acts.
+  local function pressGesture(pointer: Pointer, pressed: Pressed): Gesture?
+    if pointer.kind == 'mouse' and mouse.exactly(held(), { 'lunette' }, bound:modifier()) then
+      if pressed.primary and applies('grab', pointer) then
+        return 'move'
+      elseif pressed.secondary and applies('rotate', pointer) then
+        return 'rotate'
+      end
+    end
+    return nil
+  end
+  local function wheelGesture(pointer: Pointer, pressed: Pressed): Gesture?
+    if pointer.kind ~= 'mouse' or not pressed.scroll then
       return nil
     end
-    return grabTarget
+    local keys, modifier = held(), bound:modifier()
+    if mouse.exactly(keys, { 'lunette', 'shift' }, modifier) and applies('scale', pointer) then
+      return 'scale'
+    elseif mouse.exactly(keys, { 'lunette' }, modifier) and applies('depth', pointer) then
+      return 'move'
+    end
+    return nil
   end
 
   local wheelStep = wheel.new {
     service = service,
     owner = context,
     scaleStep = settings.scaleStep,
-    target = function(pointer: Pointer, edge: interaction.Edge): Target?
-      local surface = grabbed(pointer, edge.surface, edge)
-      return if surface then service:targetFor(surface) else nil
-    end,
     origin = function(input: interaction.Input): vector?
       local pose = poseOf(input, 'beyond')
       return if pose then facing.position(pose) else nil
     end,
-    applies = applies,
-    held = held,
-    modifier = function(): lunette.ModifierName
-      return bound:modifier()
+    scaling = function(): boolean
+      return held().shift == true
     end,
   }
 
   service:onEdge(context, {
+    miss = function(pointer: Pointer, _input: interaction.Input, missed: interaction.Miss): ()
+      local gesture = pressGesture(pointer, missed) or wheelGesture(pointer, missed)
+      if gesture then
+        service:refused(context, { action = gesture })
+      end
+    end,
     run = function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): ()
       if pointer.session then
         return
       end
-      if edge.scroll and pointer.kind == 'mouse' and wheelStep(pointer, input, edge) then
-        edge.consume()
-        return
-      end
       local hit = edge.surface
-      local isMouse = pointer.kind == 'mouse'
-      local withModifier = isMouse and mouse.exactly(held(), { 'lunette' }, bound:modifier())
+      -- Another observer can still take a refused press: a handle that the lunette modifier is held over drags as it does
+      -- without it.
+      local function refuse(gesture: Gesture, target: Target?): ()
+        edge.claim(function(): ()
+          service:refused(context, { action = gesture, target = target })
+        end)
+      end
+      if edge.scroll and pointer.kind == 'mouse' then
+        local gesture, target = wheelGesture(pointer, edge), grabbed(pointer, hit, edge)
+        if wheelStep(pointer, input, target, gesture) then
+          edge.consume()
+          return
+        elseif gesture then
+          refuse(gesture, target)
+          return
+        end
+      end
+      local gesture = pressGesture(pointer, edge)
       local holding: Holding? = nil
       local mode: hold.Mode = 'facing'
-      local rotate = false
+      local rotate = gesture == 'rotate'
       if edge.grip and pointer.kind == 'controller' and hit.grabbable ~= false and applies('grab', pointer) then
         holding = 'grip' :: Holding
-      elseif edge.primary and withModifier and hit.grabbable ~= false and applies('grab', pointer) then
+      elseif rotate then
+        holding = 'secondary' :: Holding
+      elseif gesture then
         holding = 'primary' :: Holding
-      elseif edge.secondary and withModifier and applies('rotate', pointer) then
-        holding, rotate = 'secondary' :: Holding, true
-      elseif edge.primary and not withModifier and edge.x ~= nil and edge.y ~= nil then
+      elseif edge.primary and edge.x ~= nil and edge.y ~= nil then
         local triggerGrabs = hit.triggerGrabs
         if triggerGrabs and applies('titlebar-grab', pointer) then
           local answer = triggerGrabs(hit, edge.x, edge.y)
@@ -458,11 +491,11 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       local grip: Holding = holding
-      local surface = grabbed(pointer, hit, edge)
-      local effective = if surface then poseOf(input, 'beyond') else nil
-      local direct = if surface then poseOf(input, 'within') else nil
-      local target = if surface and effective then service:targetFor(surface) else nil
-      if not effective or not direct or not target then
+      local action: Gesture = if rotate then 'rotate' else 'move'
+      local target = grabbed(pointer, hit, edge)
+      local effective, direct = poseOf(input, 'beyond'), poseOf(input, 'within')
+      if not effective or not direct or not target or (gesture == 'move' and hit.grabbable == false) then
+        refuse(action, target)
         return
       end
       local existing = service:sessionOf(target)
@@ -471,18 +504,26 @@ local function init(context: plugin.Context, settings: Settings): ()
         if not grab.rotate and grip ~= 'secondary' and applies('two-handed-scale', pointer) then
           join(grab, pointer, grip, if grab.reach == 'within' then direct else effective)
         end
+        if not pointer.session then
+          refuse(action, target)
+        end
         return
       end
-      start {
-        target = target,
-        pointer = pointer,
-        holding = grip,
-        effective = effective,
-        direct = direct,
-        distance = edge.distance,
-        mode = mode,
-        rotate = rotate,
-      }
+      if
+        hit.transformLocked == true
+        or not start {
+          target = target,
+          pointer = pointer,
+          holding = grip,
+          effective = effective,
+          direct = direct,
+          distance = edge.distance,
+          mode = mode,
+          rotate = rotate,
+        }
+      then
+        refuse(action, target)
+      end
     end,
   })
 

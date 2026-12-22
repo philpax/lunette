@@ -9,6 +9,7 @@ local focus = require '@lunette-contracts/focus'
 local interaction = require '@lunette-contracts/interaction'
 local panels = require '@lunette-contracts/panels'
 local menu = require '@lunette-contracts/menu'
+local notifications = require '@lunette-contracts/notifications'
 
 local physical = {}
 
@@ -25,6 +26,7 @@ export type Fixture = {
   focus: focus.Service,
   interaction: interaction.Service,
   menu: menu.Service,
+  notifications: notifications.Service,
   owner: adapter.Context,
 }
 
@@ -46,6 +48,9 @@ for _, pair in
   }
 do
   NAMES[(keys.CODES :: any)[pair[1]]] = pair[2]
+end
+for digit = 0, 9 do
+  NAMES[(keys.CODES :: any)['digit' .. digit]] = tostring(digit)
 end
 for letter = string.byte 'a', string.byte 'z' do
   local name = string.char(letter)
@@ -91,12 +96,19 @@ function physical.boot(): Fixture
           id = 'testing/observer',
           definition = adapter.define {
             name = 'testing/observer',
-            requires = { focus.capability, interaction.capability, panels.capability, menu.capability },
+            requires = {
+              focus.capability,
+              interaction.capability,
+              panels.capability,
+              menu.capability,
+              notifications.capability,
+            },
             init = function(context: adapter.Context): ()
               f.owner = context
               f.focus = context:require(focus.capability)
               f.interaction = context:require(interaction.capability)
               f.menu = context:require(menu.capability)
+              f.notifications = context:require(notifications.capability)
               service = context:require(panels.capability)
             end,
           },
@@ -234,6 +246,17 @@ function physical.point(f: Fixture, name: Name): ()
   error('the cursor never reached ' .. name, 2)
 end
 
+-- Moves the cursor up until it rests on nothing.
+function physical.away(f: Fixture): ()
+  for _ = 1, 40 do
+    physical.move(f, 0, -45)
+    if f.interaction:hoveredBy 'mouse' == nil then
+      return
+    end
+  end
+  error('the cursor never left the panels', 2)
+end
+
 -- Clicks a panel's content to focus it, and forgets what the sinks received so far.
 function physical.focus(f: Fixture, name: Name): ()
   physical.point(f, name)
@@ -281,6 +304,16 @@ end
 function physical.turn(f: Fixture, name: Name): number
   local x, y = f.panels[name].pose:mul(0, 1, 0, 0)
   return math.deg(math.atan2(-x, y))
+end
+
+-- The body of each notification since the last call, in order.
+function physical.notices(f: Fixture): string
+  local bodies: { string } = {}
+  for _, entry in f.notifications.history:get() do
+    table.insert(bodies, entry.notification.body or entry.notification.title)
+  end
+  f.notifications:clearHistory()
+  return table.concat(bodies, ' ')
 end
 
 -- Whether the desktop draws a line of text with these words.

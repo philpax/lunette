@@ -109,7 +109,7 @@ test('a chord reaches another session that holds key routing, and a coalescing h
 end)
 
 test(
-  'a panel in another live session takes no keyboard manipulation, and keys keep reaching the focused route',
+  'a panel in another live session takes no keyboard manipulation, and later keys reach the focused route again',
   function()
     local env = fixture.new()
     local panel = env:window(1)
@@ -119,7 +119,10 @@ test(
     env:chord 'g'
     expect.equal(fixture.sessionOf(env, panel), grab.session, 'the chord leaves the live session alone')
     env:press { 'x' }
-    expect.equal(table.concat(env.delivered, ','), 'x', 'and no session holds key routing')
+    env:press { 'return' }
+    expect.equal(table.concat(env.delivered, ','), '', 'the keys meant for the manipulation reach nothing')
+    env:press { 'x' }
+    expect.equal(table.concat(env.delivered, ','), 'x', 'and Return ends that')
     grab:commit()
     env:close()
   end

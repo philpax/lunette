@@ -15,6 +15,7 @@ local nativeFocus = require '@self/private/native-focus'
 local sessions = require '@self/private/sessions'
 local surfaceTarget = require '@self/private/surface-target'
 local manipulationHistory = require '@self/private/manipulation-history'
+local refusals = require '@self/private/refusals'
 local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
@@ -242,6 +243,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
   }
   context:child(producer.definition)
+  local refused = refusals.new(context, manipulation.sessionOf)
   local edges = plugin.ordered<<contracts.EdgeObserver>>(context)
 
   -- Press observers, oldest first; each ends with its owner.
@@ -391,12 +393,30 @@ local function build(context: plugin.Context, settings: Settings): Service
     end
     local gripDown = gripped and not state.gripped
     state.gripped = gripped
+    -- The rest of a gesture whose press a mechanism took is that mechanism's, whether or not a session came of it.
+    if input.taken(state) then
+      cleanup.run(CLEANUP, input.releases(state, pointer, sample))
+      return
+    end
     local primaryDown = sample.down.left == true
     local secondaryDown = sample.down.right == true
     local deadZone = state.tuning.scrollDeadZone
     local scrolled = math.abs(frame.scrollX or 0) > deadZone or math.abs(frame.scrollY or 0) > deadZone
     local consumed = false
-    if hit and (gripDown or primaryDown or secondaryDown or scrolled) then
+    local unclaimed: (() -> ())? = nil
+    local pressed = gripDown or primaryDown or secondaryDown or scrolled
+    if pressed and not hit then
+      local miss: contracts.Miss =
+        table.freeze { grip = gripDown, primary = primaryDown, secondary = secondaryDown, scroll = scrolled }
+      for _, entry in edges:list() do
+        local observer = entry.value.miss
+        if observer and entry.active and context:owns(entry.owner) and current() then
+          protected.call('interaction: edge observer', function(): ()
+            observer(pointer, frame, miss)
+          end)
+        end
+      end
+    elseif pressed and hit then
       local edge: contracts.Edge = table.freeze {
         surface = hit,
         x = x,
@@ -412,6 +432,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         consume = function(): ()
           consumed = true
         end,
+        claim = function(run: () -> ()): ()
+          unclaimed = unclaimed or run
+        end,
       }
       for _, entry in edges:list() do
         if state.session or consumed or not current() then
@@ -424,14 +447,21 @@ local function build(context: plugin.Context, settings: Settings): Service
           end)
         end
       end
+      local report = unclaimed
+      if report and not state.session and not consumed then
+        consumed = true
+        protected.call('interaction: claimed edge', report)
+      end
       -- A pointer that joined a session delivers nothing this frame, and the edge it pressed waits for a release, as a
       -- consumed press does.
       if state.session or consumed then
-        for button in sample.down do
-          state.blocked[button] = true
-        end
+        input.take(state, sample)
       end
       if state.session then
+        return
+      end
+      if input.taken(state) then
+        cleanup.run(CLEANUP, input.releases(state, pointer, sample))
         return
       end
       if not current() or hit.dead then
@@ -553,6 +583,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         run = function(dt: number): ()
           if active then
             manipulation.tick(dt)
+            refused:tick(dt)
           end
         end,
       })
@@ -622,6 +653,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       held = {},
       pressed = {},
       blocked = {},
+      taken = {},
       quarantined = false,
       captures = {},
       pendingCaptures = {},
@@ -908,9 +940,12 @@ local function build(context: plugin.Context, settings: Settings): Service
       if type(observer) ~= 'table' then
         error('interaction: onEdge takes an observer table, not a ' .. type(observer), 2)
       end
-      plugin.rejectUnknownFields('interaction: onEdge', observer, { 'run' }, 2)
+      plugin.rejectUnknownFields('interaction: onEdge', observer, { 'run', 'miss' }, 2)
       if type(observer.run) ~= 'function' then
         error('interaction: an edge observer has a run function, not a ' .. type(observer.run), 2)
+      end
+      if observer.miss ~= nil and type(observer.miss) ~= 'function' then
+        error('interaction: miss is a function, not a ' .. type(observer.miss), 2)
       end
       return edges:add(owner, observer)
     end,
@@ -932,6 +967,12 @@ local function build(context: plugin.Context, settings: Settings): Service
         return nil
       end
       return manipulation.begin(owner, request)
+    end,
+    refused = function(_self: Service, owner: contracts.Owner, refusal: contracts.Refusal): ()
+      context:checkOwner(owner)
+      if active then
+        refused:report(refusal)
+      end
     end,
     addStage = function(_self: Service, owner: contracts.Owner, stage: contracts.Stage): plugin.Effect
       return manipulation.addStage(owner, stage)

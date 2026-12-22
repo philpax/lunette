@@ -201,6 +201,8 @@ The lunette modifier marks chords and mouse gestures that belong to lunette. The
 
 The leader is the one exception, a chord that is lunette's on every route. It arms lunette for the next chord or mouse gesture, so every lunette binding stays reachable from inside a mirror. It is a chord to press and release rather than a second modifier to hold, because a keyboard can lack a spare modifier key, and because the keys after it then need no particular hand position. The armed state would be a hidden mode, so a readout shows it in the scene. The leader pressed twice reaches the target, so an application that binds the same chord stays usable.
 
+A gesture or a chord that lunette takes stays lunette's when it is refused, for example by the transform lock. A refused drag that fell through would click in the host application under the cursor, and a value typed for a refused keyboard manipulation would type into it. The refusal shows its reason in a notification instead, because silence would leave the user to guess.
+
 The broker withholds a pressed Super or Alt until the next key or gesture shows whose it is, because a stray tap of either opens a launcher or a menu in many targets. Ctrl and Shift go to the target at once, because a game or a drawing application reads them alone. A live session that holds key routing receives every key before the broker, as [Sessions](#sessions) describes.
 
 ### Cursor

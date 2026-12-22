@@ -54,6 +54,8 @@ The leader is one chord, which the bindings entry's settings choose, and it is l
 
 A plugin can spend a press of the leader itself through the `spendsLeader` operation. A spent press arms nothing and reaches no target. The mouse pointer spends the press that ends relative mouse mode.
 
+A chord or a gesture that lunette takes reaches no target, whether or not it succeeds. [Refused gestures and chords](manipulation.md#refused-gestures-and-chords) states what follows a refusal.
+
 ### Withheld modifiers
 
 The broker withholds a Super or a left Alt press, and any modifier pressed after it, while the leader or a lunette chord or gesture could still follow. A lunette chord or gesture spends the withheld presses, so the target receives no part of it. When the modifier is released with nothing in between, the target receives a tap. Any other key or gesture ends the wait, and delivery presses the held modifiers before it, so an unbound chord such as Super+Return reaches the target as Super down, Return down, Return up, and Super up. Ctrl and Shift alone are never withheld, because an application may read them as input of their own and a tap of either does nothing. A modifier withheld when its source ends reaches no target.
