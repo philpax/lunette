@@ -387,7 +387,7 @@ local function nativeBindings(): { lunette.NativeBinding }
   return {
     {
       entry = 'native/capture',
-      id = 'native/capture.toggle',
+      id = 'native/capture.chord',
       description = 'Ends host input capture, whatever else is held.',
       context = 'always',
       keys = { 'escape', 'lshift', 'lgui' },

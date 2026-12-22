@@ -58,7 +58,7 @@ local function reservations(): { resolution.Reserved }
       input = method('controllers', { contract.DEFAULT_APPEARANCE }).inputs[1],
     },
     {
-      id = 'native/capture.toggle',
+      id = 'native/capture.chord',
       where = 'every-context',
       method = 'keyboardMouse',
       input = method('keyboardMouse', { key { 'rctrl' } }).inputs[1],
@@ -160,7 +160,7 @@ test('reserved inputs refuse every overlapping binding where the reservation app
   )
   expect.equal(
     outcome({ candidate('a.toggle', 'selection', { keyboardMouse = { key { 'rctrl' } } }) }, 1),
-    'its input overlaps the reserved input of native/capture.toggle',
+    'its input overlaps the reserved input of native/capture.chord',
     'the capture chord is reserved in every context'
   )
   expect.equal(

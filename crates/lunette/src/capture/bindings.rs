@@ -48,7 +48,7 @@ pub(crate) fn native_bindings(settings: &CaptureSettings) -> [NativeBinding; 2] 
     [
         NativeBinding {
             entry: "native/capture",
-            id: "native/capture.toggle",
+            id: "native/capture.chord",
             description: if settings.listen {
                 "Starts or ends host input capture, and releases capture in an emergency."
             } else {

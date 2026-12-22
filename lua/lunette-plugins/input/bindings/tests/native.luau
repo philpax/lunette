@@ -52,13 +52,13 @@ test(
       registrant({ key('toggle', 'escape', { 'logo', 'shift' }), key('escape', 'escape'), key('reload', 'f5') }, into)
     )
     local service = assert(into.service)
-    local toggle = find(service, 'native/capture.toggle')
-    expect.equal(toggle.entry, 'native/capture', 'the pseudo-entry id')
-    expect.equal(toggle.name, 'toggle', 'the name under it')
-    expect.equal(toggle.executor, 'native', 'the native layer executes it')
-    expect.equal(toggle.context, 'always', 'in every context')
-    expect.equal(toggle.reserved, 'every-context', 'and reserved in every context')
-    expect.equal(assert(toggle.keyboardMouse).label, 'Super+Shift+Escape', 'the configured chord')
+    local chord = find(service, 'native/capture.chord')
+    expect.equal(chord.entry, 'native/capture', 'the pseudo-entry id')
+    expect.equal(chord.name, 'chord', 'the name under it')
+    expect.equal(chord.executor, 'native', 'the native layer executes it')
+    expect.equal(chord.context, 'always', 'in every context')
+    expect.equal(chord.reserved, 'every-context', 'and reserved in every context')
+    expect.equal(assert(chord.keyboardMouse).label, 'Super+Shift+Escape', 'the configured chord')
     local reload = find(service, 'native/safe-mode.reload')
     expect.equal(reload.availability, 'safe-mode', 'the safe mode binding exists only in safe mode')
     expect.equal(reload.reserved, 'safe-mode', 'and is reserved there')
@@ -70,7 +70,7 @@ test(
     expect.equal(service:inspect().state.native, 2, 'inspection counts both')
     expect.equal(
       find(service, 'hotkeys.toggle').refused,
-      'its input overlaps the reserved input of native/capture.toggle',
+      'its input overlaps the reserved input of native/capture.chord',
       'a plugin binding cannot take the capture chord'
     )
     expect.truthy(into.registered['hotkeys.escape']:accepted(), 'and its keys apart stay free')
@@ -101,7 +101,7 @@ test('a chord of any shape reserves each key that can complete it, under one lab
     local session = testing.boot({ 'frame', 'bindings' }, { native = native })
     local into: Seen = { service = nil, registered = {} }
     session:use(registrant({ shape.taken, shape.free }, into))
-    local listed = find(assert(into.service), 'native/capture.toggle')
+    local listed = find(assert(into.service), 'native/capture.chord')
     expect.equal(assert(listed.keyboardMouse).label, shape.label)
     expect.falsy(into.registered['hotkeys.taken']:accepted(), shape.label .. ' is reserved')
     expect.truthy(into.registered['hotkeys.free']:accepted(), shape.label .. ' reserves nothing else')

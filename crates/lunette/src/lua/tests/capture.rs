@@ -439,7 +439,7 @@ fn the_configured_chord_and_listening_reach_capture_and_the_native_bindings() {
     );
     assert_eq!(
         bindings(&harness),
-        "native/capture native/capture.toggle always lctrl+f12 -; \
+        "native/capture native/capture.chord always lctrl+f12 -; \
          native/safe-mode native/safe-mode.reload safe-mode f5 trigger 2"
     );
 }
