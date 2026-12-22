@@ -8,7 +8,6 @@ Each entry's file lists the bindings that the plugin entry registers, grouped by
 
 The contexts are listed from most to least specific, matching the [context order](../../../lua/lunette-contracts/docs/manipulation.md#contexts).
 
-- During mirror passthrough: while the mouse and keyboard pass through to the host desktop from a monitor mirror. Only the binding that ends mirror passthrough applies, and every other key and mouse event goes to the host desktop.
 - During a manipulation that holds key routing: while a manipulation that holds key routing is in progress, such as a keyboard manipulation or any manipulation that the mouse drives. The manipulation receives every key before any other binding. Applies to mouse and keyboard bindings.
 - During a manipulation: while a manipulation of a panel is in progress. Applies to the bindings of the input method that drives the manipulation.
 - While grabbing: while a grab holds a panel. Applies to the bindings of the input method that grabs.
@@ -31,6 +30,7 @@ The contexts are listed from most to least specific, matching the [context order
 - [`desktop/simulator`](desktop/simulator.md)
 - [`desktop/snapping`](desktop/snapping.md)
 - [`history`](history.md)
+- [`interaction`](interaction.md)
 - [`laser`](laser.md)
 - [`native/capture`](native/capture.md)
 - [`native/safe-mode`](native/safe-mode.md)
