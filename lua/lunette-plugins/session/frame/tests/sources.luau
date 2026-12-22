@@ -72,6 +72,7 @@ test('captured modifiers come from the keys capture holds, not from the desktop 
   env.native.captureKey('ralt', 'press', { alt = true })
   env.native.captureKey('e', 'press', { alt = true })
   env.native.captureText('€', { alt = true })
+  env.native.captureKey('e', 'release', { alt = true })
   env.native.captureKey('ralt', 'release')
   env.native.captureKey('lalt', 'press', { alt = true })
   env.native.captureKey('e', 'press', { alt = true })

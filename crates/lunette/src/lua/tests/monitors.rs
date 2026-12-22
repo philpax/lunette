@@ -176,10 +176,11 @@ impl HostSinks for RecordingHost {
         true
     }
 
-    fn button(&self, button: HostButton, pressed: bool) {
+    fn button(&self, button: HostButton, pressed: bool) -> bool {
         self.events
             .borrow_mut()
             .push(HostEvent::Button { button, pressed });
+        true
     }
 
     fn wheel(&self, delta: WheelDelta) {
@@ -223,6 +224,8 @@ impl HostSinks for RecordingHost {
     fn release_held(&self) {
         self.events.borrow_mut().push(HostEvent::ReleasedHeld);
     }
+
+    fn capture_end_applied(&self) {}
 
     fn injection_grab(&self) -> InjectionGrab {
         self.grab.borrow().clone()
@@ -497,6 +500,32 @@ fn an_unplugged_monitor_and_its_sink_go_inert_rather_than_raising() {
     assert!(
         host.events().is_empty(),
         "a monitor that has gone must not reach the host desktop at all",
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_monitor_that_goes_mid_drag_still_releases_the_button_on_the_host() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    let lua = lua(&session);
+    lua.load("sink = lunette.monitors()[1].sink sink:button('left', true)")
+        .exec()
+        .expect("the press is sent");
+
+    mirrors.detach_all();
+
+    let (released, pressed): (bool, bool) = lua
+        .load("return sink:button('left', false), sink:button('left', true)")
+        .eval()
+        .expect("a dead sink answers rather than raising");
+    assert_eq!((released, pressed), (true, false));
+    assert_eq!(
+        host.events(),
+        [true, false].map(|pressed| HostEvent::Button {
+            button: HostButton::Left,
+            pressed,
+        }),
+        "the host holds the button, so only its release is taken",
     );
 }
 

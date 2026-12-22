@@ -187,6 +187,7 @@ fn a_start_opens_the_source_grabs_and_closes_it_once_capture_ends() {
     assert_eq!(
         harness.step(Input::Stop),
         [
+            Effect::ReleaseInjection,
             Effect::Release,
             Effect::Inhibit(false),
             ended(EndReason::Request),
@@ -227,13 +228,12 @@ fn the_chord_releases_at_its_last_press_while_the_mouse_moves() {
         assert_eq!(harness.captured(MOTION), [delivered(MOTION)]);
     }
 
-    // Lua sees no press of the last key, and the releases of the others.
+    // Lua sees no press of the last key, and no release of the others.
     assert_eq!(
         harness.captured(press(ESCAPE)),
         [
+            Effect::ReleaseInjection,
             Effect::Release,
-            delivered(release(SHIFT)),
-            delivered(release(SUPER)),
             Effect::Inhibit(false),
             ended(EndReason::Chord),
             Effect::Close,
@@ -373,6 +373,7 @@ fn a_host_lock_session_switch_or_sleep_each_release_with_their_reason() {
         assert_eq!(
             Harness::started().step(Input::Host(report)),
             [
+                Effect::ReleaseInjection,
                 Effect::Release,
                 Effect::Inhibit(false),
                 ended(reason),
@@ -594,7 +595,7 @@ fn a_start_that_waits_too_long_ends_naming_what_stayed_held() {
 }
 
 #[test]
-fn a_release_delivers_the_releases_of_every_held_key_and_button() {
+fn an_end_delivers_no_release_of_what_the_user_still_holds() {
     let mut harness = Harness::started();
     harness.captured(press(A));
     harness.captured(CapturedEvent::Button {
@@ -603,14 +604,13 @@ fn a_release_delivers_the_releases_of_every_held_key_and_button() {
     });
 
     assert_eq!(
-        harness.step(Input::Stop)[..3],
+        harness.step(Input::Stop),
         [
+            Effect::ReleaseInjection,
             Effect::Release,
-            delivered(release(A)),
-            delivered(CapturedEvent::Button {
-                button: ButtonCode::RIGHT,
-                pressed: false,
-            }),
+            Effect::Inhibit(false),
+            ended(EndReason::Request),
+            Effect::Close,
         ]
     );
 }
@@ -707,6 +707,7 @@ fn a_portal_start_arms_the_barrier_and_the_crossing_starts_capture() {
             detail: None,
         })),
         [
+            Effect::ReleaseInjection,
             Effect::Release,
             Effect::Inhibit(false),
             ended(EndReason::Deactivated),
@@ -726,7 +727,7 @@ fn the_chord_releases_portal_capture_and_disarms_the_barrier() {
     harness.captured(press(SHIFT));
 
     let effects = harness.captured(press(ESCAPE));
-    assert_eq!(effects.first(), Some(&Effect::Release));
+    assert_eq!(effects[..2], [Effect::ReleaseInjection, Effect::Release]);
     assert_eq!(
         effects[effects.len() - 2..],
         [ended(EndReason::Chord), Effect::Close]

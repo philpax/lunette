@@ -58,6 +58,22 @@ test('the end of capture releases what capture held, and forwards no withheld mo
   f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
 end)
 
+test('the capture chord sends a window nothing, and a mirror only its own keys, each let go once', function()
+  for _, case in
+    {
+      { target = 'window', received = '' },
+      { target = 'mirror', received = 'mirror +super, mirror +shift, mirror -shift, mirror -super' },
+    } :: { { target: physical.Name, received: string } }
+  do
+    physical.focus(f, case.target)
+    physical.settle(f)
+    f.native.captureChord()
+    physical.step()
+    expect.equal(physical.received(f), case.received, case.target)
+    f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  end
+end)
+
 test('a window that closes with a key held releases it, and the next target takes keys', function()
   physical.focus(f, 'window')
   physical.press(f, 'lctrl', 'w')

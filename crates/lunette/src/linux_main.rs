@@ -7,6 +7,7 @@ use std::{
     path::{self, Path, PathBuf},
     process::ExitCode,
     rc::Rc,
+    sync::Arc,
 };
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -28,6 +29,7 @@ use lunette_capture::{
     audio::{AudioService, PipeWireAudioBackend, PipeWireAudioConfig, SourceLimits},
     clipboard::DataControlSource,
     hid::{self, HidConfig, XkbKeymap},
+    input_capture::{InjectionHold, NoInjection},
     mirror::{MirrorSet, NoNodeWatch, NodeWatch, PipewireNodeWatch, screencopy::WlxClient},
     monitor::OutputWatcher,
     portal::{
@@ -209,6 +211,10 @@ pub(super) fn run() -> ExitCode {
         ),
         None => (Rc::new(NoMonitors) as _, Rc::new(NoHostSinks) as _, None),
     };
+    let injection: Arc<dyn InjectionHold> = match &desktop {
+        Some(desktop) => desktop.pointer.hold(),
+        None => Arc::new(NoInjection),
+    };
 
     let startup = Startup {
         socket,
@@ -245,11 +251,14 @@ pub(super) fn run() -> ExitCode {
             .filter(|name| !name.is_empty()),
         ..PipeWireAudioConfig::default()
     });
-    let input_capture = match capture::start(CaptureConfig {
-        session_id: env::var(XDG_SESSION_ID)
-            .ok()
-            .filter(|session| !session.is_empty()),
-    }) {
+    let input_capture = match capture::start(
+        CaptureConfig {
+            session_id: env::var(XDG_SESSION_ID)
+                .ok()
+                .filter(|session| !session.is_empty()),
+        },
+        injection,
+    ) {
         Ok(input_capture) => input_capture,
         Err(error) => {
             error!("host input capture: could not start its threads: {error}");

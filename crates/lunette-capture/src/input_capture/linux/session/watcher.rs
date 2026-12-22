@@ -244,7 +244,10 @@ mod tests {
         cell::{Cell, RefCell},
         collections::VecDeque,
         rc::Rc,
-        sync::mpsc::{self, Receiver},
+        sync::{
+            Arc,
+            mpsc::{self, Receiver},
+        },
     };
 
     use dbus::Path;
@@ -252,6 +255,7 @@ mod tests {
 
     use super::*;
     use crate::input_capture::{
+        NoInjection,
         heartbeat::{Heartbeat, WORKER_TIMEOUT},
         linux::session::signal::FOLLOWED,
         source::Report,
@@ -358,6 +362,7 @@ mod tests {
             Reporter::new(
                 sender,
                 Heartbeat::new(std::time::Instant::now(), WORKER_TIMEOUT),
+                Arc::new(NoInjection),
                 1,
             ),
             receiver,

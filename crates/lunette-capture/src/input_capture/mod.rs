@@ -50,8 +50,9 @@ pub use crate::input_capture::{
     event::{ButtonCode, CapturedEvent, Held, KeyAction, KeyCode},
     heartbeat::WORKER_TIMEOUT,
     source::{
-        CaptureSource, Grab, IdleInhibitor, InhibitError, InhibitErrorKind, NoInhibitor, Opened,
-        Opener, Purpose, Reporter, SourceError, SourceErrorKind, SourceReport,
+        CaptureSource, Grab, INJECTION_PATIENCE, IdleInhibitor, InhibitError, InhibitErrorKind,
+        InjectionHold, NoInhibitor, NoInjection, Opened, Opener, Purpose, Reporter, SourceError,
+        SourceErrorKind, SourceReport,
     },
     state::{
         Activation, CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason,

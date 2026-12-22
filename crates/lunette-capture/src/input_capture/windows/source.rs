@@ -394,6 +394,8 @@ fn deliver(output: Output, reporter: &Reporter, shared: &Shared, hook_thread: u3
         Output::Report(report) => reporter.source(report),
         Output::Host(report) => reporter.host(report),
         Output::End { reason, detail } => {
+            // The worker releases it too, unless it has stopped responding.
+            reporter.release_injection();
             shared.release();
             if reason == EndReason::HookRemoved {
                 warn!(

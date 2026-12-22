@@ -10,8 +10,8 @@
 use std::{io, sync::Arc};
 
 use lunette_capture::input_capture::{
-    CaptureHandle, CaptureSource, HostCondition, IdleInhibitor, Opened, Opener, Purpose, Refused,
-    Reporter, SystemClock, Unavailable, WorkerConfig,
+    CaptureHandle, CaptureSource, HostCondition, IdleInhibitor, InjectionHold, Opened, Opener,
+    Purpose, Refused, Reporter, SystemClock, Unavailable, WorkerConfig,
 };
 use tracing::info;
 #[cfg(target_os = "linux")]
@@ -30,12 +30,16 @@ pub struct CaptureConfig {
     pub session_id: Option<String>,
 }
 
-/// Starts the capture worker, which opens nothing yet.
+/// Starts the capture worker, which opens nothing yet. It releases what
+/// `injection` holds as capture ends.
 ///
 /// # Errors
 ///
 /// The operating system's error when a thread cannot be created.
-pub fn start(config: CaptureConfig) -> io::Result<CaptureHandle> {
+pub fn start(
+    config: CaptureConfig,
+    injection: Arc<dyn InjectionHold>,
+) -> io::Result<CaptureHandle> {
     let opener: Opener = Arc::new(move |reporter, purpose| open(&config, reporter, purpose));
     #[cfg(target_os = "linux")]
     let inhibitor: Box<dyn IdleInhibitor> = Box::new(DbusInhibitor::new());
@@ -45,6 +49,7 @@ pub fn start(config: CaptureConfig) -> io::Result<CaptureHandle> {
     CaptureHandle::spawn(WorkerConfig {
         opener,
         inhibitor,
+        injection,
         clock: Box::new(SystemClock),
     })
 }

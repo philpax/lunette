@@ -14,7 +14,8 @@ use std::{
 use lunette_capture::{
     FrameTransform,
     audio::WindowsAudioTargets,
-    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Window},
+    input_capture::InjectionHold,
+    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, DesktopInjection, Window},
 };
 use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
@@ -205,10 +206,16 @@ impl FrameDriver {
         for monitor in monitors {
             self.session.push_event(LuaEvent::MonitorAdded { monitor });
         }
-        // Every frame, so the stall watchdog sees the frame run. An ended capture also releases
-        // what monitor injection holds, so the desktop keeps no stuck key.
-        if self.session.pump_capture(crate::capture::presence()) {
+        // Every frame, so the stall watchdog sees the frame run. The capture worker releases what
+        // injection holds as capture ends, and this covers a worker that died. The desktop seat
+        // then forgets what it held, which injection no longer does.
+        let ended = self.session.pump_capture(crate::capture::presence());
+        if ended {
+            DesktopInjection.release();
             self.input.release_held();
+        }
+        if ended || !self.session.capture().active() {
+            DesktopInjection.capture_end_applied();
         }
         self.session.audio().begin_frame(&self.snapshot);
 
@@ -387,13 +394,8 @@ impl FrameDriver {
     }
 
     pub fn end_frame(&mut self) {
-        let target = |sink| {
-            self.captures
-                .iter()
-                .find(|capture| capture.snapshot.sink == sink && capture.snapshot.size != NO_PIXELS)
-                .map(|capture| (capture.window, capture.snapshot.size))
-        };
-        self.input.check_focus(target, &self.mirrors);
+        self.input
+            .check_focus(|sink| input_target(&self.captures, sink), &self.mirrors);
         for command in self.session.flush_windows() {
             let command = match command {
                 WindowsCommand::Native(command) => command,
@@ -459,11 +461,14 @@ impl FrameDriver {
                         }
                     }
                 }
-                other => self
-                    .input
-                    .apply(other, target, |seat| known_seat(&self.snapshot, seat)),
+                other => self.input.apply(
+                    other,
+                    |sink| input_target(&self.captures, sink),
+                    |seat| known_seat(&self.snapshot, seat),
+                ),
             }
         }
+        DesktopInjection.frame_ended();
     }
 
     pub fn quiesce(&mut self) {
@@ -499,6 +504,17 @@ impl FrameDriver {
             }
         }
     }
+}
+
+/// The native window behind a sink, and its size, once it has a frame.
+fn input_target(
+    captures: &[WindowCapture],
+    sink: SinkId,
+) -> Option<(windows::WindowId, PixelSize)> {
+    captures
+        .iter()
+        .find(|capture| capture.snapshot.sink == sink && capture.snapshot.size != NO_PIXELS)
+        .map(|capture| (capture.window, capture.snapshot.size))
 }
 
 fn known_seat(snapshot: &Snapshot, seat: SeatId) -> bool {

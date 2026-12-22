@@ -165,7 +165,7 @@ impl CapturedEvent {
     }
 }
 
-/// One held key or button, ordered so that releases synthesise in a stable order.
+/// One held key or button, ordered so that a list of them reads the same each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Held {
     Key(KeyCode),
@@ -235,23 +235,6 @@ impl HeldInputs {
 
     pub(crate) fn contains(&self, held: Held) -> bool {
         self.0.contains(&held)
-    }
-
-    /// The releases that would empty the set, keys first, each in code order.
-    pub(crate) fn releases(&self) -> Vec<CapturedEvent> {
-        self.0
-            .iter()
-            .map(|held| match *held {
-                Held::Key(key) => CapturedEvent::Key {
-                    key,
-                    action: KeyAction::Release,
-                },
-                Held::Button(button) => CapturedEvent::Button {
-                    button,
-                    pressed: false,
-                },
-            })
-            .collect()
     }
 
     pub(crate) fn clear(&mut self) {

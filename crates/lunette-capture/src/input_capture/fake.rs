@@ -11,7 +11,8 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::input_capture::{
     source::{
-        CaptureSource, Grab, IdleInhibitor, InhibitError, Opened, Opener, Reporter, SourceError,
+        CaptureSource, Grab, IdleInhibitor, InhibitError, InjectionHold, Opened, Opener, Reporter,
+        SourceError,
     },
     state::{Activation, HostCondition, Locks, Refused, SourceKind},
     worker::Clock,
@@ -36,6 +37,9 @@ pub struct FakeSourceLog {
     pub host: HostCondition,
     /// Where the open source sends its input.
     pub reporter: Option<Reporter>,
+    /// Whether the devices were still withheld at each release of what
+    /// [`FakeSource::injection`] holds.
+    pub injection_released: Vec<bool>,
 }
 
 /// A source that records its calls in a shared log.
@@ -62,6 +66,12 @@ impl FakeSource {
         Arc::clone(&self.log)
     }
 
+    /// Injection whose releases the log records.
+    #[must_use]
+    pub fn injection(&self) -> Arc<dyn InjectionHold> {
+        Arc::new(FakeInjection(self.log()))
+    }
+
     /// Opens the source for the worker.
     #[must_use]
     pub fn opener(&self) -> Opener {
@@ -80,6 +90,18 @@ impl FakeSource {
                 guards: Vec::new(),
             })
         })
+    }
+}
+
+/// See [`FakeSource::injection`].
+#[derive(Debug)]
+struct FakeInjection(Arc<Mutex<FakeSourceLog>>);
+
+impl InjectionHold for FakeInjection {
+    fn release(&self) {
+        let mut log = self.0.lock();
+        let withheld = log.grabbed;
+        log.injection_released.push(withheld);
     }
 }
 

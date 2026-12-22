@@ -9,7 +9,10 @@
 //!
 //! Nothing here does I/O.
 
-use std::{collections::VecDeque, fmt};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    fmt,
+};
 
 use crate::hid::key::PointerButton;
 
@@ -150,6 +153,8 @@ pub struct PendingPointer {
     position: Option<DesktopPoint>,
     /// The button changes not sent yet, oldest first.
     buttons: VecDeque<ButtonChange>,
+    /// The buttons that what was sent leaves pressed on the host.
+    pressed: BTreeSet<PointerButton>,
     wheel: Option<WheelDelta>,
 }
 
@@ -161,6 +166,7 @@ impl PendingPointer {
             last_requested: None,
             position: None,
             buttons: VecDeque::new(),
+            pressed: BTreeSet::new(),
             wheel: None,
         }
     }
@@ -224,6 +230,26 @@ impl PendingPointer {
         }
     }
 
+    /// Drops everything not sent yet, and releases every button the host has
+    /// seen pressed, where the cursor is.
+    ///
+    /// Capture ends with this. The devices are on their way back to the host,
+    /// so a press that waited would reach it late, beside the user's own input.
+    pub fn release(&mut self) {
+        self.relative = RelativeMotion::ZERO;
+        self.position = None;
+        self.wheel = None;
+        self.buttons = self
+            .pressed
+            .iter()
+            .map(|button| ButtonChange {
+                position: None,
+                button: *button,
+                down: false,
+            })
+            .collect();
+    }
+
     /// Takes what this frame sends, and keeps the last requested position.
     ///
     /// A press and a release of one button in the same frame would be a click
@@ -237,6 +263,11 @@ impl PendingPointer {
             .buttons
             .pop_front_if(|change| buttons.iter().all(|sent| sent.button != change.button))
         {
+            if change.down {
+                self.pressed.insert(change.button);
+            } else {
+                self.pressed.remove(&change.button);
+            }
             buttons.push(change);
         }
         let relative = std::mem::replace(&mut self.relative, RelativeMotion::ZERO);
@@ -409,6 +440,40 @@ mod tests {
             ]
         );
         assert_eq!(pending.take(), PointerBatch::default());
+    }
+
+    #[test]
+    fn a_release_ends_what_the_host_saw_pressed_and_drops_what_it_did_not() {
+        use PointerButton::{Left, Middle, Right};
+        let mut pending = PendingPointer::new();
+        pending.press(Left, true);
+        pending.press(Middle, true);
+        pending.press(Middle, false);
+        let _ = pending.take();
+        let _ = pending.take();
+        // A stalled frame left all of this unsent.
+        pending.press(Right, true);
+        pending.press(Left, false);
+        pending.press(Left, true);
+        pending.move_to(DesktopPoint::new(10.0, 10.0));
+        pending.move_by(RelativeMotion { dx: 1.0, dy: 0.0 });
+        pending.scroll(WheelDelta::new(0.0, 1.0));
+
+        pending.release();
+
+        assert_eq!(
+            pending.take(),
+            PointerBatch {
+                buttons: vec![ButtonChange {
+                    position: None,
+                    button: Left,
+                    down: false,
+                }],
+                ..PointerBatch::default()
+            }
+        );
+        pending.release();
+        assert_eq!(pending.take(), PointerBatch::default(), "released once");
     }
 
     #[test]

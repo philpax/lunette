@@ -205,7 +205,7 @@ handle! {
         Ok(pointer(this, seat, position))
     }
 
-    /// Presses or releases a pointer button.
+    /// Presses or releases a pointer button. A release is accepted after the window has closed or the monitor has gone, as a key's is, because the seat or the host still holds the button.
     method button(
         _lua,
         this,
@@ -214,7 +214,7 @@ handle! {
         seat: Option<UserDataRef<Seat<T>>>,
     ) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.accepts() {
+        if pressed && !this.accepts() {
             return Ok(false);
         }
         Ok(button_pressed(this, seat, button.0, pressed))
@@ -360,10 +360,7 @@ fn button_pressed<T>(sink: &Sink<T>, seat: SeatId, button: PointerButton, presse
             queue_monitor(sink, monitor, seat, MonitorInput::Button(button, pressed))
         }
         #[cfg(not(windows))]
-        SinkTarget::Host(_) => {
-            sink.session.host().button(host_button(button), pressed);
-            true
-        }
+        SinkTarget::Host(_) => sink.session.host().button(host_button(button), pressed),
     }
 }
 

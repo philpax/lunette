@@ -61,6 +61,9 @@ pub(crate) enum Effect {
     Close,
     /// Call [`crate::input_capture::CaptureSource::grab`] and feed the answer back as [`Input::Grabbed`].
     Grab,
+    /// Call [`crate::input_capture::InjectionHold::release`], before the
+    /// devices go back.
+    ReleaseInjection,
     /// Call [`crate::input_capture::CaptureSource::release`].
     Release,
     /// Inhibit, or stop inhibiting, the host's idle handling.
@@ -225,10 +228,10 @@ impl Controller {
     }
 
     fn captured_event(&mut self, event: CapturedEvent, effects: &mut Vec<Effect>) {
-        // A source can report input it read just before a release. The
-        // releases capture synthesised already account for it in Lua, but the
-        // user let go of the key, which the stream the host receives never
-        // shows, so a later start would wait for that release forever.
+        // A source can report input it read just before a release. The end of
+        // capture already accounts for it in Lua, but the user let go of the
+        // key, which the stream the host receives never shows, so a later
+        // start would wait for that release forever.
         if self.phase != Phase::Active {
             if event.is_release() {
                 self.observed.apply(&event);
@@ -390,21 +393,20 @@ impl Controller {
         );
     }
 
-    /// Ends a waiting start or active capture: the devices go back first, then
-    /// the releases of everything capture delivered as held, then the change,
-    /// and then the source closes.
+    /// Ends a waiting start or active capture: injection lets go of the host's
+    /// keys first, then the devices go back, then the change goes out, and then
+    /// the source closes.
+    ///
+    /// Nothing delivers a release of what the user still holds, because a
+    /// release acts: it taps a modifier, or activates a pressed button. The
+    /// change alone tells Lua to let go.
     fn end(&mut self, reason: EndReason, detail: Option<String>, effects: &mut Vec<Effect>) {
         match std::mem::replace(&mut self.phase, Phase::Inactive) {
             Phase::Inactive => return,
             Phase::Opening | Phase::Held { .. } | Phase::Barrier => {}
             Phase::Active => {
+                effects.push(Effect::ReleaseInjection);
                 effects.push(Effect::Release);
-                effects.extend(
-                    self.captured
-                        .releases()
-                        .into_iter()
-                        .map(|event| Effect::Deliver(Delivery::Input(event))),
-                );
                 // The user still holds what capture took, and the host sees
                 // only its release, so a later start waits for it beside what
                 // a device that stayed with the host shows held.

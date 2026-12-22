@@ -1,6 +1,8 @@
 -- Provides fake native APIs for tests. The plugin runtime, key and scale vocabularies, and `lovr.math` remain real.
 -- Host input capture is scripted: changeCapture reports a transition, and captureKey, captureText, and captureMouse
--- call LÖVR's callbacks as the native dispatcher does, with the source 'capture'.
+-- call LÖVR's callbacks as the native dispatcher does, with the source 'capture'. As the native layer does, the fake
+-- delivers a release or a repeat only of what capture delivered as held, and nothing once capture has ended, so what is
+-- still held then gets no release. captureChord ends capture as the user does.
 -- setAudioState and pushAudio queue source publications; advanceFrame publishes them without running lovr.update.
 -- Audio handle, stream, snapshot, and sample-copy counts are recorded on events.
 
@@ -362,6 +364,7 @@ export type Fake = {
   captureKey: (KeyCode, 'press' | 'release' | 'repeat', CaptureModifiers?) -> (),
   captureText: (string, CaptureModifiers?) -> (),
   captureMouse: (MouseInput) -> (),
+  captureChord: () -> (),
 }
 -- A captured mouse event, as LÖVR's mouse callbacks receive it.
 export type MouseInput =
@@ -384,7 +387,7 @@ local function nativeBindings(): { lunette.NativeBinding }
   return {
     {
       entry = 'native/capture',
-      id = 'native/capture.toggle',
+      id = 'native/capture.chord',
       description = 'Ends host input capture, whatever else is held.',
       context = 'always',
       keys = { 'escape', 'lshift', 'lgui' },
@@ -664,9 +667,26 @@ function native.new(): Fake
     events.render:assertResourcesReleased()
   end
 
+  -- What capture delivered a press for and not yet a release.
+  local captured: { [KeyCode | number]: boolean } = {}
+  local captureEnded = false
+
+  -- Whether the native layer delivers a change of a captured key or button.
+  local function captures(input: KeyCode | number, action: 'press' | 'release' | 'repeat'): boolean
+    if captureEnded or (captured[input] == true) == (action == 'press') then
+      return false
+    end
+    captured[input] = if action == 'release' then nil else true
+    return true
+  end
+
   -- Reports a capture transition: the status follows it, and every listener receives it.
   function fake.changeCapture(event: lunette.InputCaptureChangedEvent)
     local status = events.capture.status
+    if event.change == 'started' or event.change == 'ended' then
+      captureEnded = event.change == 'ended'
+      table.clear(captured)
+    end
     status.state = event.state
     status.source = event.source
     status.waiting = if event.change == 'pending' then event.reason :: any else nil
@@ -686,6 +706,9 @@ function native.new(): Fake
   end
 
   function fake.captureKey(key: KeyCode, action: 'press' | 'release' | 'repeat', modifiers: CaptureModifiers?)
+    if not captures(key, action) then
+      return
+    end
     local held = modifierTable(modifiers)
     if action == 'release' then
       local callback = lovr.keyreleased
@@ -701,6 +724,9 @@ function native.new(): Fake
   end
 
   function fake.captureText(text: string, modifiers: CaptureModifiers?)
+    if captureEnded then
+      return
+    end
     local callback = lovr.textinput
     if callback then
       callback(text, utf8.codepoint(text, 1), modifierTable(modifiers) :: any, 'capture')
@@ -708,6 +734,11 @@ function native.new(): Fake
   end
 
   function fake.captureMouse(event: MouseInput)
+    if
+      captureEnded or ((event.kind == 'press' or event.kind == 'release') and not captures(event.button, event.kind))
+    then
+      return
+    end
     if event.kind == 'move' then
       local callback = lovr.mousemoved
       if callback then
@@ -724,6 +755,13 @@ function native.new(): Fake
         callback(event.x, event.y, event.button, 'capture')
       end
     end
+  end
+
+  -- The user presses the capture chord. Its last press ends capture and is not delivered.
+  function fake.captureChord()
+    fake.captureKey('lgui', 'press', { super = true })
+    fake.captureKey('lshift', 'press', { super = true, shift = true })
+    fake.changeCapture { change = 'ended', state = 'inactive', reason = 'chord' }
   end
 
   installNative(fake, events, subscribe, clearSubscriptions)

@@ -121,7 +121,9 @@ export type Sink = {
   -- Moves the pointer to a pixel of the surface. The seat argument defaults to
   -- the seat every session starts with.
   read pointer: (self: Sink, x: number, y: number, seat: Seat?) -> boolean,
-  -- Presses or releases a pointer button.
+  -- Presses or releases a pointer button. A release is accepted after the
+  -- window has closed or the monitor has gone, as a key's is, because the seat
+  -- or the host still holds the button.
   read button: (self: Sink, button: PointerButton, pressed: boolean, seat: Seat?) -> boolean,
   -- Takes the pointer off this sink, ending a hover.
   read leave: (self: Sink, seat: Seat?) -> boolean,

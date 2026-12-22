@@ -37,6 +37,8 @@ impl HidProvider for DummyProvider {
 
     fn send_button(&mut self, _button: PointerButton, _down: bool) {}
 
+    fn release_buttons(&mut self) {}
+
     fn wheel(&mut self, _delta: WheelDelta) {}
 
     fn set_desktop_extent(&mut self, _extent: DesktopExtent) {}

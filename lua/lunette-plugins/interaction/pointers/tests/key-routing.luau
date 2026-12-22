@@ -121,8 +121,8 @@ test('a captured key the session consumed stays consumed while capture holds it'
   expect.equal(#seen.keys, 0, 'the desktop window does not hold the key, but capture does')
   f.native.captureKey('x', 'release')
   f.session:update(0.01)
-  f.native.captureKey('x', 'repeat')
-  expect.equal(table.concat(seen.keys, ','), 'x+', 'after the captured release, the key is no longer consumed')
+  f.native.captureKey('x', 'press')
+  expect.equal(table.concat(seen.keys, ','), 'x', 'after the captured release, the key is no longer consumed')
   f:close()
 end)
 

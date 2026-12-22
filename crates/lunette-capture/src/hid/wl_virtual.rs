@@ -10,11 +10,12 @@
 //! Both protocols are wlroots extensions. KWin and mutter do not implement them,
 //! so uinput remains the portable provider.
 //!
-//! # Thread affinity
+//! # Threads
 //!
 //! [`WlVirtualProvider`] owns a `wayland_client::EventQueue`, and `commit`
-//! performs a roundtrip on it. The provider must stay on one thread: dispatching
-//! its queue from another thread could interleave event handling.
+//! performs a roundtrip on it. Every call takes the provider mutably, so the
+//! frame thread and the capture worker, which share it behind a lock, never
+//! dispatch the queue at once.
 //!
 //! # Disconnection
 //!
@@ -28,7 +29,7 @@ use std::{
     io::{self, Write},
     ops::RangeInclusive,
     os::{
-        fd::{AsFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
@@ -53,13 +54,17 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{
-        DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
+use crate::{
+    crash::{CloseOnCrash, Returns},
+    hid::{
+        HidProvider,
+        key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
+        pointer::{
+            DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport,
+            WheelDelta,
+        },
+        selection::{ProviderError, ProviderKind},
     },
-    selection::{ProviderError, ProviderKind},
 };
 
 /// The host compositor's Wayland socket and keyboard layout.
@@ -77,6 +82,9 @@ pub struct WlVirtualConfig {
 }
 
 pub struct WlVirtualProvider {
+    /// Has a crash end the connection, which removes the virtual devices.
+    /// Dropped before the connection closes its socket.
+    _crash: CloseOnCrash,
     connection: Connection,
     queue: EventQueue<Registry>,
     registry: Registry,
@@ -115,6 +123,7 @@ impl WlVirtualProvider {
             path: Some(config.socket.clone()),
             source,
         })?;
+        let crash = CloseOnCrash::new(stream.as_raw_fd(), Returns::Injection);
         let connection =
             Connection::from_socket(stream).map_err(|error| ProviderError::Disconnected {
                 detail: error.to_string(),
@@ -139,6 +148,7 @@ impl WlVirtualProvider {
         let keyboard = keyboard_manager.create_virtual_keyboard(&seat, &handle, ());
 
         let mut provider = Self {
+            _crash: crash,
             connection,
             queue,
             registry: Registry,
@@ -231,6 +241,10 @@ impl HidProvider for WlVirtualProvider {
 
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.pending.press(button, down);
+    }
+
+    fn release_buttons(&mut self) {
+        self.pending.release();
     }
 
     fn wheel(&mut self, delta: WheelDelta) {

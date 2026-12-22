@@ -20,6 +20,8 @@ mod variants;
 pub mod audio;
 #[cfg(target_os = "linux")]
 pub mod clipboard;
+#[cfg(target_os = "linux")]
+pub mod crash;
 pub mod hid;
 pub mod input_capture;
 pub mod mirror;

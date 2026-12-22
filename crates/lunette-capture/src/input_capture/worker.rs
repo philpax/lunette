@@ -25,11 +25,12 @@ use tracing::{debug, info, warn};
 
 use crate::input_capture::{
     controller::{Controller, Effect, Input, SourceInfo},
-    event::{CapturedEvent, HeldInputs},
+    event::CapturedEvent,
     heartbeat::{Heartbeat, WORKER_TIMEOUT},
     inhibition::InhibitionThread,
     source::{
-        IdleInhibitor, Opened, Opener, Purpose, Report, Reporter, SourceError, SourceErrorKind,
+        IdleInhibitor, InjectionHold, Opened, Opener, Purpose, Report, Reporter, SourceError,
+        SourceErrorKind,
     },
     state::{CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason, Presence, Refused},
 };
@@ -81,6 +82,9 @@ impl Clock for SystemClock {
 pub struct WorkerConfig {
     pub opener: Opener,
     pub inhibitor: Box<dyn IdleInhibitor>,
+    /// What host injection holds down, which the worker releases as capture
+    /// ends.
+    pub injection: Arc<dyn InjectionHold>,
     pub clock: Box<dyn Clock>,
 }
 
@@ -93,8 +97,7 @@ impl fmt::Debug for WorkerConfig {
 /// The frame thread's side of capture.
 ///
 /// Dropping it stops the worker, which releases the devices. A worker that
-/// dies cannot deliver the end of capture, so the handle delivers it: the
-/// releases of every key and button delivered as held, then an end with the
+/// dies cannot deliver the end of capture, so the handle delivers it, with the
 /// failed reason.
 pub struct CaptureHandle {
     inbox: SyncSender<Message>,
@@ -108,8 +111,6 @@ pub struct CaptureHandle {
 #[derive(Debug, Default)]
 struct Told {
     state: CaptureState,
-    /// What the frame thread was told is held.
-    held: HeldInputs,
     /// Whether the worker's inbox closed. A drain then ends capture, once
     /// what the worker delivered before it died has been applied.
     worker_died: bool,
@@ -119,35 +120,23 @@ struct Told {
 const WORKER_DIED: &str = "the capture worker stopped";
 
 impl Told {
-    fn apply(&mut self, delivery: &Delivery) {
-        match delivery {
-            Delivery::Input(event) => {
-                self.held.apply(event);
-            }
-            Delivery::Changed(change) => self.state = change.state(),
+    const fn apply(&mut self, delivery: &Delivery) {
+        if let Delivery::Changed(change) = delivery {
+            self.state = change.state();
         }
     }
 
-    /// The deliveries that end capture for a worker that died, once: the end
-    /// leaves the state inactive, which nothing changes afterwards.
-    fn end_for_dead_worker(&mut self) -> Vec<Delivery> {
+    /// The change that ends capture for a worker that died, once: it leaves the
+    /// state inactive, which nothing changes afterwards.
+    fn end_for_dead_worker(&mut self) -> Option<Delivery> {
         if !self.worker_died || self.state == CaptureState::Inactive {
-            return Vec::new();
+            return None;
         }
-        let mut ending: Vec<Delivery> = self
-            .held
-            .releases()
-            .into_iter()
-            .map(Delivery::Input)
-            .collect();
-        ending.push(Delivery::Changed(CaptureChange::Ended {
+        self.state = CaptureState::Inactive;
+        Some(Delivery::Changed(CaptureChange::Ended {
             reason: EndReason::Failed,
             detail: Some(WORKER_DIED.to_owned()),
-        }));
-        for delivery in &ending {
-            self.apply(delivery);
-        }
-        ending
+        }))
     }
 }
 
@@ -251,6 +240,9 @@ impl fmt::Debug for CaptureHandle {
 
 /// The worker's state: the controller and the things its effects act on.
 pub(crate) struct Worker {
+    /// Before the source, so that a worker that panics releases what injection
+    /// holds before it drops the source, which returns the devices.
+    injection: ReleasedInjection,
     controller: Controller,
     source: Slot,
     opener: Opener,
@@ -263,6 +255,15 @@ pub(crate) struct Worker {
     heartbeat: Heartbeat,
     clock: Box<dyn Clock>,
     pub(crate) deliveries: Arc<DeliveryQueue>,
+}
+
+/// What host injection holds, released when the worker goes.
+struct ReleasedInjection(Arc<dyn InjectionHold>);
+
+impl Drop for ReleasedInjection {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 /// The source, as the worker holds it.
@@ -286,6 +287,7 @@ impl Worker {
     pub(crate) fn new(config: WorkerConfig) -> io::Result<(Self, Receiver<Message>)> {
         let (sender, receiver) = mpsc::sync_channel(INBOX_CAPACITY);
         let worker = Self {
+            injection: ReleasedInjection(config.injection),
             controller: Controller::new(config.clock.now()),
             source: Slot::Closed,
             opener: config.opener,
@@ -385,6 +387,7 @@ impl Worker {
                             Err(SourceError::new(SourceErrorKind::NoSource))
                         }
                     })),
+                    Effect::ReleaseInjection => self.injection.0.release(),
                     Effect::Release => self.release(),
                     Effect::Inhibit(inhibit) => self.inhibition.set(inhibit),
                     Effect::Deliver(delivery) => {
@@ -403,7 +406,12 @@ impl Worker {
     /// Opens the source on a thread of its own, once the last one has closed.
     fn open(&mut self, purpose: Purpose) -> io::Result<()> {
         self.opening += 1;
-        let reporter = Reporter::new(self.sender.clone(), self.heartbeat.clone(), self.opening);
+        let reporter = Reporter::new(
+            self.sender.clone(),
+            self.heartbeat.clone(),
+            Arc::clone(&self.injection.0),
+            self.opening,
+        );
         let opener = Arc::clone(&self.opener);
         let closing = self.closing.take();
         thread::Builder::new()
@@ -448,6 +456,7 @@ impl Worker {
     /// Releases the devices on the way out, without delivering anything: the
     /// frame thread is no longer reading.
     fn shutdown(&mut self) {
+        self.injection.0.release();
         self.release();
         self.inhibition.set(false);
     }

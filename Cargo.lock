@@ -961,6 +961,7 @@ dependencies = [
  "calloop",
  "dbus",
  "libc",
+ "libtest-mimic",
  "lunette-compositor",
  "lunette-luau",
  "parking_lot",

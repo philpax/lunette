@@ -33,7 +33,10 @@ use crate::{
         PanelPoint,
         scancode::{self, Set1},
     },
-    windows::desktop::{DpiContext, MonitorId, WindowId, window_bounds},
+    windows::{
+        desktop::{DpiContext, MonitorId, WindowId, window_bounds},
+        held,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -177,6 +180,9 @@ fn deliver_pointer(
     display: Option<HMONITOR>,
     input: PointerInput,
 ) -> Result<bool> {
+    let Some(mut held) = held::open() else {
+        return Ok(false);
+    };
     if !point_targets(point, handle) {
         debug!(?point, "Windows window is covered at the pointer position");
         return Ok(false);
@@ -217,6 +223,9 @@ fn deliver_pointer(
         }
     };
     send(&[event])?;
+    if let PointerInput::Press(button) = input {
+        held.buttons.insert(button);
+    }
     Ok(true)
 }
 
@@ -238,6 +247,9 @@ pub fn relative_motion(dx: i32, dy: i32) -> Result<()> {
     if dx == 0 && dy == 0 {
         return Ok(());
     }
+    let Some(_held) = held::open() else {
+        return Ok(());
+    };
     send(&[INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -252,12 +264,25 @@ pub fn relative_motion(dx: i32, dy: i32) -> Result<()> {
 }
 
 /// Releases a button whose press Lunette sent. Release even after occlusion or focus loss.
+/// A button that the end of capture already released stays as it is.
 ///
 /// # Errors
 ///
 /// Returns an error if Windows refuses the release.
 pub fn release_button(button: Button) -> Result<()> {
+    let mut held = held::held();
+    if !held.buttons.remove(&button) {
+        return Ok(());
+    }
+    send_button_release(button)
+}
+
+pub(super) fn send_button_release(button: Button) -> Result<()> {
     send(&[button_event(button, false)])
+}
+
+pub(super) fn send_key_release(key: ScanCode) -> Result<()> {
+    send(&[key.event(false)])
 }
 
 fn button_event(button: Button, pressed: bool) -> INPUT {
@@ -310,20 +335,29 @@ impl ScanCode {
     ///
     /// Returns an error if Windows refuses the press.
     pub fn press(self, window: WindowId) -> Result<bool> {
+        let Some(mut held) = held::open() else {
+            return Ok(false);
+        };
         if !is_foreground(window) {
             return Ok(false);
         }
         send(&[self.event(true)])?;
+        held.keys.insert(self);
         Ok(true)
     }
 
-    /// Releases a key Lunette pressed, even if focus has moved.
+    /// Releases a key Lunette pressed, even if focus has moved. A key that the end of capture
+    /// already released stays as it is.
     ///
     /// # Errors
     ///
     /// Returns an error if Windows refuses the release.
     pub fn release(self) -> Result<()> {
-        send(&[self.event(false)])
+        let mut held = held::held();
+        if !held.keys.remove(&self) {
+            return Ok(());
+        }
+        send_key_release(self)
     }
 
     fn event(self, pressed: bool) -> INPUT {
@@ -413,6 +447,9 @@ pub fn type_text(window: WindowId, text: &str) -> Result<bool> {
             })
         })
         .collect();
+    let Some(_held) = held::open() else {
+        return Ok(false);
+    };
     if !is_foreground(window) {
         return Ok(false);
     }

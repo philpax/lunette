@@ -31,12 +31,15 @@ use dbus::{
 use parking_lot::Mutex;
 use tracing::debug;
 
-use crate::input_capture::linux::portal::{
-    bus::{
-        BusError, BusErrorKind, Capabilities, Created, Method, PortalBus, PortalSignal, Response,
-        SessionHandle, Zones,
+use crate::{
+    crash::{CloseOnCrash, Returns},
+    input_capture::linux::portal::{
+        bus::{
+            BusError, BusErrorKind, Capabilities, Created, Method, PortalBus, PortalSignal,
+            Response, SessionHandle, Zones,
+        },
+        zones::{Barrier, Zone},
     },
-    zones::{Barrier, Zone},
 };
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
@@ -58,6 +61,9 @@ type Answer = Result<Message, String>;
 
 /// The portal on a private session-bus connection.
 pub(crate) struct DbusPortal {
+    /// Has a crash end the connection, and the portal closes the session of a
+    /// client that has gone. Dropped before the connection closes its socket.
+    _crash: CloseOnCrash,
     connection: Connection,
     fd: RawFd,
     /// The unique name as request and session paths spell it.
@@ -101,6 +107,7 @@ impl DbusPortal {
             })
             .map_err(|error| failure(Method::Connect, &error))?;
         Ok(Self {
+            _crash: CloseOnCrash::new(fd, Returns::Capture),
             connection,
             fd,
             sender,

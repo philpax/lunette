@@ -22,10 +22,13 @@ use reis::{
 };
 use tracing::{debug, warn};
 
-use crate::input_capture::linux::portal::{
-    error::EiError,
-    input::{EiInput, EiStream, RawInput},
-    wait,
+use crate::{
+    crash::{CloseOnCrash, Returns},
+    input_capture::linux::portal::{
+        error::EiError,
+        input::{EiInput, EiStream, RawInput},
+        wait,
+    },
 };
 
 /// The name the compositor sees for lunette's EI client.
@@ -79,6 +82,9 @@ pub(crate) fn handshake(socket: UnixStream, timeout: Duration) -> Result<Handsha
 
 /// The EIS connection after the handshake.
 pub(crate) struct ReisStream {
+    /// Has a crash end the connection. Dropped before the context closes its
+    /// socket.
+    _crash: CloseOnCrash,
     context: ei::Context,
     converter: EiEventConverter,
     /// Whether the connection ended, after which nothing more is read.
@@ -89,6 +95,7 @@ impl ReisStream {
     pub(crate) fn new(handshaken: Handshaken) -> Self {
         let Handshaken { context, response } = handshaken;
         Self {
+            _crash: CloseOnCrash::new(context.as_raw_fd(), Returns::Capture),
             converter: EiEventConverter::new(&context, response),
             context,
             ended: false,

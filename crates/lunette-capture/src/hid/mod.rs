@@ -1,18 +1,20 @@
 //! Host input types and Linux providers. On Linux, reaches the host's keyboard and pointer through `/dev/uinput` or
 //! the wlroots virtual-input protocols.
 //!
-//! Input sent here reaches whatever the host compositor focuses. [`HidProvider`] is not `Send`,
-//! because the virtual-input provider keeps its event queue on one thread.
+//! Input sent here reaches whatever the host compositor focuses. The frame thread drives a
+//! [`HidProvider`], and the capture worker releases what it holds as capture ends, so the two share
+//! it behind a lock.
 
 #[cfg(target_os = "linux")]
 pub mod dummy;
 #[cfg(target_os = "linux")]
 pub mod evdev;
+pub mod gate;
 pub mod identity;
 pub mod key;
 pub mod mapping;
 pub mod pointer;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(any(test, feature = "test-fakes"), target_os = "linux"))]
 pub mod recording;
 // Only Windows injection and capture read scan codes; elsewhere the module is
 // compiled for its tests.
@@ -29,6 +31,7 @@ pub mod uinput;
 pub mod wl_virtual;
 
 pub use crate::hid::{
+    gate::InjectionGate,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
     pointer::{

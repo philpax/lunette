@@ -128,6 +128,11 @@ impl CaptureSession {
         self.view.borrow().status.clone()
     }
 
+    /// Whether capture holds the devices, as the last frame boundary left it.
+    pub(crate) fn active(&self) -> bool {
+        self.view.borrow().status.state == CaptureState::Active
+    }
+
     /// Whether host injection is refused, because injected input would return
     /// to capture rather than reach the host desktop.
     pub(crate) fn blocks_host_injection(&self) -> bool {
