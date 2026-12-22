@@ -3,7 +3,10 @@ use std::sync::mpsc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::input_capture::heartbeat::{Heartbeat, WORKER_TIMEOUT};
+use crate::input_capture::{
+    NoInjection,
+    heartbeat::{Heartbeat, WORKER_TIMEOUT},
+};
 
 const TOOK_BACK: &str =
     "the capture worker stopped responding, so the portal source released capture";
@@ -162,7 +165,7 @@ fn reporter_with_full_inbox(
     mpsc::Receiver<crate::input_capture::worker::Message>,
 ) {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let reporter = Reporter::new(sender, heartbeat, 1);
+    let reporter = Reporter::new(sender, heartbeat, Arc::new(NoInjection), 1);
     assert!(reporter.source(SourceReport::Activated));
     (reporter, receiver)
 }

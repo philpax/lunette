@@ -176,10 +176,11 @@ impl HostSinks for RecordingHost {
         true
     }
 
-    fn button(&self, button: HostButton, pressed: bool) {
+    fn button(&self, button: HostButton, pressed: bool) -> bool {
         self.events
             .borrow_mut()
             .push(HostEvent::Button { button, pressed });
+        true
     }
 
     fn wheel(&self, delta: WheelDelta) {
@@ -223,6 +224,8 @@ impl HostSinks for RecordingHost {
     fn release_held(&self) {
         self.events.borrow_mut().push(HostEvent::ReleasedHeld);
     }
+
+    fn capture_end_applied(&self) {}
 
     fn injection_grab(&self) -> InjectionGrab {
         self.grab.borrow().clone()

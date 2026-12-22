@@ -360,10 +360,7 @@ fn button_pressed<T>(sink: &Sink<T>, seat: SeatId, button: PointerButton, presse
             queue_monitor(sink, monitor, seat, MonitorInput::Button(button, pressed))
         }
         #[cfg(not(windows))]
-        SinkTarget::Host(_) => {
-            sink.session.host().button(host_button(button), pressed);
-            true
-        }
+        SinkTarget::Host(_) => sink.session.host().button(host_button(button), pressed),
     }
 }
 

@@ -336,8 +336,9 @@ impl<T> Session<T> {
     }
 
     /// Reports the frame to host input capture and queues what it delivered,
-    /// each callback after the ones before it. Answers whether capture ended,
-    /// after releasing what host injection holds.
+    /// each callback after the ones before it. Answers whether capture ended.
+    /// The capture worker has then released what host injection holds, and
+    /// this makes sure of it.
     ///
     /// Call after [`Session::begin`], as for [`Session::push_event`]. A frame
     /// with no presence has no user to capture input for and opens nothing.
@@ -366,6 +367,11 @@ impl<T> Session<T> {
         }
         if ended {
             self.host.release_held();
+        }
+        // While capture is off, or has started again, every end so far has
+        // been read.
+        if ended || !self.capture.active() {
+            self.host.capture_end_applied();
         }
         ended
     }

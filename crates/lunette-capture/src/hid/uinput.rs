@@ -226,6 +226,10 @@ impl HidProvider for UinputProvider {
         self.pending.press(button, down);
     }
 
+    fn release_buttons(&mut self) {
+        self.pending.release();
+    }
+
     fn wheel(&mut self, delta: WheelDelta) {
         self.pending.scroll(delta);
     }
@@ -421,8 +425,8 @@ impl UinputDevice {
 
     /// Whether another process holds the grab of the device's event node.
     ///
-    /// Tries the grab itself and lets go at once. The frame thread both probes
-    /// and injects, so no injected event arrives while the probe holds it.
+    /// Tries the grab itself and lets go at once. Probing and injecting take
+    /// the same lock, so no injected event arrives while the probe holds it.
     fn grabbed_elsewhere(&self) -> io::Result<bool> {
         let mut sysname = [0_u8; SYSNAME_BYTES];
         // SAFETY: `UI_GET_SYSNAME(len)` writes at most `len` bytes, the size

@@ -9,8 +9,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::input_capture::{
-    CaptureSource, Chord, Grab, KeyAction, KeyCode, Locks, Refusal, STALL_TIMEOUT, SourceKind,
-    SourceReport, Waiting,
+    CaptureSource, Chord, Grab, KeyAction, KeyCode, Locks, NoInjection, Refusal, STALL_TIMEOUT,
+    SourceKind, SourceReport, Waiting,
     fake::{FakeClock, FakeInhibitor, FakeSource, FakeSourceLog},
     state::{Activation, HostCondition},
 };
@@ -41,6 +41,7 @@ impl Harness {
         let clock = FakeClock::new();
         let (mut worker, receiver) = Worker::new(WorkerConfig {
             opener: source.opener(),
+            injection: source.injection(),
             inhibitor: inhibiting,
             clock: Box::new(clock.clone()),
         })
@@ -234,6 +235,36 @@ fn a_stream_of_input_does_not_hide_a_stalled_frame() {
 }
 
 #[test]
+fn a_stalled_frame_releases_what_injection_holds_before_the_devices_go_back() {
+    let mut harness = Harness::new();
+    harness.start();
+    assert!(harness.log.lock().injection_released.is_empty());
+
+    harness.clock.advance(STALL_TIMEOUT);
+    harness.worker.handle(Message::Frame(Presence::Visible));
+    assert!(harness.grabbed(), "a frame that runs again is no stall");
+    harness.clock.advance(STALL_TIMEOUT);
+    harness.captured(CapturedEvent::Motion { dx: 1.0, dy: 1.0 });
+
+    assert!(!harness.grabbed());
+    assert_eq!(harness.log.lock().injection_released, [true]);
+}
+
+#[test]
+fn a_start_that_gives_up_leaves_what_injection_holds() {
+    let mut harness = Harness::new();
+    harness
+        .log
+        .lock()
+        .answers
+        .push_back(Ok(Grab::Held(Vec::new())));
+    harness.start();
+    harness.worker.handle(Message::Stop);
+
+    assert!(harness.log.lock().injection_released.is_empty());
+}
+
+#[test]
 fn a_full_delivery_queue_releases_capture() {
     let mut harness = Harness::new();
     harness.start();
@@ -371,8 +402,13 @@ fn a_full_queue_still_accepts_releases_and_changes() {
 
 /// Runs the worker thread over `opener`.
 fn spawn(opener: Opener) -> CaptureHandle {
+    spawn_injecting(opener, Arc::new(NoInjection))
+}
+
+fn spawn_injecting(opener: Opener, injection: Arc<dyn InjectionHold>) -> CaptureHandle {
     let handle = CaptureHandle::spawn(WorkerConfig {
         opener,
+        injection,
         inhibitor: Box::new(FakeInhibitor::default()),
         clock: Box::new(SystemClock),
     })

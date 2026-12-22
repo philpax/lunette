@@ -322,6 +322,12 @@ impl KeyModifiers {
         self.0 & other.0 == other.0
     }
 
+    /// The latched modifiers alone, which stay on when no key is held.
+    #[must_use]
+    pub const fn latched(self) -> Self {
+        Self(self.0 & Self::LOCKED.0)
+    }
+
     /// The mask to report as depressed: everything that is not a lock.
     #[must_use]
     pub const fn depressed(self) -> u32 {

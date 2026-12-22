@@ -8,23 +8,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::{
     hid::identity::Product,
     input_capture::{
-        CaptureHandle, NoInhibitor, SystemClock, WorkerConfig,
+        CaptureHandle, NoInhibitor, NoInjection, SystemClock, WorkerConfig,
         event::{CapturedEvent, KeyAction, KeyCode},
         heartbeat::{Heartbeat, WORKER_TIMEOUT},
         linux::evdev::{
             fake::{
-                FakeHost, FakePlatform, KEY_A, keyboard, lid, lunette, motion, mouse, name, press,
+                FakeDevice, FakeHost, FakePlatform, KEY_A, keyboard, lid, lunette, motion, mouse,
+                name, press,
             },
             hotplug::NodeChange,
             reader::Ready,
         },
-        source::{Opened, Report, SourceErrorKind, SourceReport},
+        source::{InjectionHold, Opened, Report, SourceErrorKind, SourceReport},
         state::{
             CaptureChange, Delivery, EndReason, HostCondition, Locks, Presence, Refused, Waiting,
         },
@@ -45,11 +47,19 @@ fn start_beating(
     host: &FakeHost,
     heartbeat: Heartbeat,
 ) -> Result<(Source<FakePlatform>, Receiver<Message>), String> {
+    start_injecting(host, heartbeat, Arc::new(NoInjection))
+}
+
+fn start_injecting(
+    host: &FakeHost,
+    heartbeat: Heartbeat,
+    injection: Arc<dyn InjectionHold>,
+) -> Result<(Source<FakePlatform>, Receiver<Message>), String> {
     let (sender, receiver) = mpsc::sync_channel(64);
     Source::start(
         host.platform(),
         Path::new("/dev/input"),
-        Reporter::new(sender, heartbeat, 1),
+        Reporter::new(sender, heartbeat, injection, 1),
     )
     .map(|source| (source, receiver))
     .map_err(|unavailable| unavailable.reason())
@@ -276,8 +286,16 @@ fn a_worker_that_stops_responding_gets_the_devices_taken_back() {
     let host = FakeHost::default();
     let keyboard = host.plug("event3", &keyboard());
     // A heartbeat that is stale as soon as it is read.
-    let (mut source, receiver) =
-        start_beating(&host, Heartbeat::new(Instant::now(), Duration::ZERO)).expect("the source");
+    let injection = Arc::new(ReleasedWhile {
+        keyboard: keyboard.clone(),
+        grabbed: Mutex::default(),
+    });
+    let (mut source, receiver) = start_injecting(
+        &host,
+        Heartbeat::new(Instant::now(), Duration::ZERO),
+        Arc::clone(&injection) as Arc<_>,
+    )
+    .expect("the source");
     assert_eq!(
         source.grab().map_err(|error| error.to_string()),
         Ok(Grab::Grabbed(Locks::default()))
@@ -296,6 +314,25 @@ fn a_worker_that_stops_responding_gets_the_devices_taken_back() {
         "{detail:?}"
     );
     assert!(!keyboard.grabbed());
+    assert_eq!(
+        *injection.grabbed.lock(),
+        [true],
+        "the host's keys go up before the keyboard goes back"
+    );
+}
+
+/// Injection that records whether a keyboard was still withheld when it let
+/// go of the host's keys.
+#[derive(Debug)]
+struct ReleasedWhile {
+    keyboard: FakeDevice,
+    grabbed: Mutex<Vec<bool>>,
+}
+
+impl InjectionHold for ReleasedWhile {
+    fn release(&self) {
+        self.grabbed.lock().push(self.keyboard.grabbed());
+    }
 }
 
 #[test]
@@ -306,7 +343,12 @@ fn a_full_inbox_does_not_keep_the_thread_from_stopping() {
     let source = Source::start(
         host.platform(),
         Path::new("/dev/input"),
-        Reporter::new(sender, Heartbeat::new(Instant::now(), WORKER_TIMEOUT), 1),
+        Reporter::new(
+            sender,
+            Heartbeat::new(Instant::now(), WORKER_TIMEOUT),
+            Arc::new(NoInjection),
+            1,
+        ),
     )
     .map_err(|unavailable| unavailable.reason())
     .expect("the source");
@@ -380,6 +422,7 @@ fn dropping_the_source_releases_the_devices_and_joins_the_thread() {
 fn worker(host: &FakeHost) -> CaptureHandle {
     let host = host.clone();
     let handle = CaptureHandle::spawn(WorkerConfig {
+        injection: Arc::new(NoInjection),
         opener: Arc::new(move |reporter, _purpose| {
             let source = Source::start(host.platform(), Path::new("/dev/input"), reporter)
                 .map_err(|unavailable| Refused::unavailable(vec![unavailable.into()]))?;

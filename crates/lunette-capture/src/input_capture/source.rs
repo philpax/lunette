@@ -7,7 +7,7 @@ use std::{
         Arc,
         mpsc::{SyncSender, TrySendError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::input_capture::{
@@ -182,6 +182,34 @@ impl error::Error for SourceError {
     }
 }
 
+/// What host injection holds down on the host desktop, for the capture worker
+/// to release as capture ends.
+///
+/// The frame thread injects and can stall, so the release comes from the
+/// worker, before the devices go back: a key that injection still held would
+/// combine with what the user types on them.
+pub trait InjectionHold: fmt::Debug + Send + Sync {
+    /// Releases every key and button that injection holds, and injects nothing
+    /// more until the frame thread has applied the end of capture. Idempotent.
+    ///
+    /// Waits at most [`INJECTION_PATIENCE`] for the frame thread to let go of
+    /// injection, because the devices go back only after this answers.
+    fn release(&self);
+}
+
+/// How long [`InjectionHold::release`] waits for the frame thread. It holds
+/// injection only for the length of one call into the host, so a longer hold
+/// means that the host does not answer, and neither would it take a release.
+pub const INJECTION_PATIENCE: Duration = Duration::from_millis(100);
+
+/// Injection that holds nothing, for a session that never injects.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoInjection;
+
+impl InjectionHold for NoInjection {
+    fn release(&self) {}
+}
+
 /// What a source tells the worker.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceReport {
@@ -220,20 +248,33 @@ pub(crate) enum Report {
 pub struct Reporter {
     inbox: SyncSender<Message>,
     heartbeat: Heartbeat,
+    injection: Arc<dyn InjectionHold>,
     opening: u64,
 }
 
 impl Reporter {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         inbox: SyncSender<Message>,
         heartbeat: Heartbeat,
+        injection: Arc<dyn InjectionHold>,
         opening: u64,
     ) -> Self {
         Self {
             inbox,
             heartbeat,
+            injection,
             opening,
         }
+    }
+
+    /// Releases what host injection holds, for a source that returns the
+    /// devices on its own because the worker does not.
+    #[cfg_attr(
+        not(any(target_os = "linux", windows)),
+        expect(dead_code, reason = "only a platform source returns devices")
+    )]
+    pub(crate) fn release_injection(&self) {
+        self.injection.release();
     }
 
     const fn message(&self, report: Report) -> Message {

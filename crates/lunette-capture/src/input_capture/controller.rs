@@ -61,6 +61,9 @@ pub(crate) enum Effect {
     Close,
     /// Call [`crate::input_capture::CaptureSource::grab`] and feed the answer back as [`Input::Grabbed`].
     Grab,
+    /// Call [`crate::input_capture::InjectionHold::release`], before the
+    /// devices go back.
+    ReleaseInjection,
     /// Call [`crate::input_capture::CaptureSource::release`].
     Release,
     /// Inhibit, or stop inhibiting, the host's idle handling.
@@ -390,14 +393,15 @@ impl Controller {
         );
     }
 
-    /// Ends a waiting start or active capture: the devices go back first, then
-    /// the releases of everything capture delivered as held, then the change,
+    /// Ends a waiting start or active capture: injection lets go of the host's
+    /// keys first, and then the devices go back, then the releases of everything capture delivered as held, then the change,
     /// and then the source closes.
     fn end(&mut self, reason: EndReason, detail: Option<String>, effects: &mut Vec<Effect>) {
         match std::mem::replace(&mut self.phase, Phase::Inactive) {
             Phase::Inactive => return,
             Phase::Opening | Phase::Held { .. } | Phase::Barrier => {}
             Phase::Active => {
+                effects.push(Effect::ReleaseInjection);
                 effects.push(Effect::Release);
                 effects.extend(
                     self.captured

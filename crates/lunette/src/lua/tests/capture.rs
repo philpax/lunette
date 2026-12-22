@@ -8,6 +8,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+use lunette_capture::{
+    hid::{
+        HostInput, PointerButton as HostButton, ProviderKind, VirtualKey,
+        recording::{HidEvent, Recording},
+    },
+    input_capture::{
+        STALL_TIMEOUT,
+        fake::{FakeClock, FakeSourceLog},
+    },
+};
 use lunette_capture::{
     hid::{
         RelativeMotion,
@@ -21,12 +32,19 @@ use lunette_capture::{
     },
 };
 use mlua::Table;
+#[cfg(target_os = "linux")]
+use parking_lot::Mutex;
 use pretty_assertions::assert_eq;
 
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::host::HostPointer;
 use crate::{
     capture::CaptureControl,
-    lua::tests::monitors::{FakeMirrors, HostEvent, RecordingHost},
+    lua::tests::{
+        monitors::{FakeMirrors, HostEvent, RecordingHost},
+        seats::seat,
+    },
 };
 
 /// A capture control that records requests and hands back scripted deliveries.
@@ -66,10 +84,11 @@ impl CaptureControl for ScriptedCapture {
     }
 }
 
-struct Harness {
+/// A session over a host, as the entry point builds one.
+struct Harness<H = RecordingHost> {
     session: TestSession,
     sink: RecordingEventSink,
-    host: Rc<RecordingHost>,
+    host: Rc<H>,
     lua: Lua,
 }
 
@@ -80,8 +99,14 @@ impl Harness {
 
     /// A harness whose resolved `conf.luau` configuration is `configuration`.
     fn configured(capture: Rc<dyn CaptureControl>, configuration: Option<&str>) -> Self {
+        Self::over(RecordingHost::default(), capture, configuration)
+    }
+}
+
+impl<H: HostSinks + 'static> Harness<H> {
+    fn over(host: H, capture: Rc<dyn CaptureControl>, configuration: Option<&str>) -> Self {
         let sink = RecordingEventSink::default();
-        let host = Rc::new(RecordingHost::default());
+        let host = Rc::new(host);
         let session = Session::new_with_audio(
             Box::new(sink.clone()),
             Rc::new(PoolRegistry::new(LayerPool::new(FakeLayers::new(
@@ -134,9 +159,18 @@ impl Harness {
         }
     }
 
-    /// Runs one frame boundary and dispatches what it queued.
+    /// Runs one frame boundary, dispatches what it queued, and ends the frame.
     fn frame(&self, presence: Presence) {
-        self.session.begin(snapshot(Vec::new(), Vec::new()));
+        self.begin(presence);
+        self.host.commit();
+    }
+
+    /// Runs a frame up to the end of its callbacks.
+    fn begin(&self, presence: Presence) {
+        self.session.begin(Arc::new(Snapshot {
+            seats: vec![seat(1, "lunette", "us")],
+            ..Snapshot::default()
+        }));
         self.session.pump_capture(Some(presence));
         poll(&self.lua, &self.sink);
     }
@@ -164,7 +198,7 @@ fn key(code: u16, action: KeyAction) -> Delivery {
 }
 
 /// The status as `state waiting source unavailable…`.
-fn status(harness: &Harness) -> String {
+fn status<H>(harness: &Harness<H>) -> String {
     run(
         &harness.lua,
         "local status = lunette.inputCapture()
@@ -560,6 +594,7 @@ fn a_start_through_lua_captures_and_the_chord_ends_it_without_lua() {
     let log = source.log();
     let handle = CaptureHandle::spawn(WorkerConfig {
         opener: source.opener(),
+        injection: source.injection(),
         inhibitor: Box::new(FakeInhibitor::default()),
         clock: Box::new(SystemClock),
     })
@@ -590,7 +625,7 @@ fn a_start_through_lua_captures_and_the_chord_ends_it_without_lua() {
 }
 
 /// Runs frames until the reported state is `state`, or fails after a bound.
-fn wait_for(harness: &Harness, state: &str) {
+fn wait_for<H: HostSinks + 'static>(harness: &Harness<H>, state: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         harness.frame(Presence::Simulator);
@@ -600,4 +635,184 @@ fn wait_for(harness: &Harness, state: &str) {
         assert!(Instant::now() < deadline, "capture never became {state}");
         std::thread::yield_now();
     }
+}
+
+/// A session that captures through a real worker and sends what it captures to
+/// the host through real host injection, whose provider records its calls.
+#[cfg(target_os = "linux")]
+struct Mirroring {
+    harness: Harness<HostPointer>,
+    log: Arc<Mutex<FakeSourceLog>>,
+    clock: FakeClock,
+    recording: Recording,
+}
+
+#[cfg(target_os = "linux")]
+impl Mirroring {
+    /// Captures, with a configuration that sends every captured key and button
+    /// to the first monitor, and releases what capture held as it ends.
+    fn started() -> Self {
+        let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
+        let clock = FakeClock::new();
+        let recording = Recording::new();
+        let host = HostPointer::new(HostInput::recorded(&recording, ProviderKind::Uinput));
+        let handle = CaptureHandle::spawn(WorkerConfig {
+            opener: source.opener(),
+            injection: host.hold(),
+            inhibitor: Box::new(FakeInhibitor::default()),
+            clock: Box::new(clock.clone()),
+        })
+        .expect("the worker thread");
+        let harness = Harness::over(host, Rc::new(handle), None);
+        run::<()>(
+            &harness.lua,
+            "sink = lunette.monitors()[1].sink
+             codes = { lgui = 125, w = 17, e = 18 }
+             held, down, sent = {}, false, {}
+             lovr.keypressed = function(key)
+               held[key] = true
+               sent[key] = sink:key(codes[key], true)
+             end
+             lovr.keyreleased = function(key)
+               held[key] = nil
+               sink:key(codes[key], false)
+             end
+             lovr.mousepressed = function()
+               down = true
+               sent.button = sink:button('left', true)
+             end
+             lovr.mousereleased = function()
+               down = false
+               sink:button('left', false)
+             end
+             lunette.onInputCaptureChanged(function(event)
+               if event.change == 'ended' then
+                 for key in held do sink:key(codes[key], false) end
+                 if down then sink:button('left', false) end
+                 held, down = {}, false
+               end
+             end)",
+        );
+        let mirroring = Self {
+            harness,
+            log: source.log(),
+            clock,
+            recording,
+        };
+        mirroring.harness.frame(Presence::Simulator);
+        run::<()>(&mirroring.harness.lua, "lunette.startInputCapture()");
+        wait_for(&mirroring.harness, "active");
+        mirroring
+    }
+
+    /// Reports captured input from the source, as its reading thread does.
+    fn capture(&self, event: CapturedEvent) {
+        let reporter = self.log.lock().reporter.clone().expect("an open source");
+        assert!(reporter.source(SourceReport::Captured(event)));
+    }
+
+    fn press(&self, code: u16) {
+        self.capture(CapturedEvent::Key {
+            key: KeyCode::new(code),
+            action: KeyAction::Press,
+        });
+    }
+
+    /// The keys and buttons sent to the host, without the frames' commits.
+    fn sent(&self) -> Vec<HidEvent> {
+        self.recording
+            .events()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    HidEvent::Key { .. } | HidEvent::Button { .. } | HidEvent::ReleaseButtons
+                )
+            })
+            .collect()
+    }
+
+    /// Waits without running a frame until the devices are back.
+    fn wait_until_returned(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.log.lock().grabbed {
+            assert!(Instant::now() < deadline, "the devices never went back");
+            std::thread::yield_now();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stalled_frame_leaves_nothing_held_on_the_host_and_presses_nothing_late() {
+    const fn host_key(key: VirtualKey, down: bool) -> HidEvent {
+        HidEvent::Key { key, down }
+    }
+    const LEFT_DOWN: HidEvent = HidEvent::Button {
+        button: HostButton::Left,
+        down: true,
+    };
+
+    let mirroring = Mirroring::started();
+    let harness = &mirroring.harness;
+    mirroring.press(125);
+    mirroring.press(17);
+    mirroring.capture(CapturedEvent::Button {
+        button: ButtonCode::LEFT,
+        pressed: true,
+    });
+    let pressed = [
+        host_key(VirtualKey::LeftMeta, true),
+        host_key(VirtualKey::W, true),
+        LEFT_DOWN,
+    ];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while mirroring.sent() != pressed {
+        assert!(Instant::now() < deadline, "{:?}", mirroring.sent());
+        harness.frame(Presence::Simulator);
+    }
+
+    // The frame thread stops here. The user goes on typing until the watchdog
+    // returns the devices.
+    mirroring.press(18);
+    mirroring.clock.advance(STALL_TIMEOUT);
+    mirroring.wait_until_returned();
+    assert_eq!(
+        mirroring.sent()[pressed.len()..],
+        [
+            HidEvent::ReleaseButtons,
+            host_key(VirtualKey::W, false),
+            host_key(VirtualKey::LeftMeta, false),
+        ],
+        "the host holds nothing as the user types on it again"
+    );
+
+    // The frame runs on from where it stopped, and the next one reads the key
+    // typed meanwhile and then the end of capture.
+    let before = mirroring.sent().len();
+    assert!(!run::<bool>(&harness.lua, "return sink:key(17, true)"));
+    harness.host.commit();
+    harness.begin(Presence::Simulator);
+    assert_eq!(status(harness), "inactive - -");
+    let (late, button): (bool, bool) =
+        run(&harness.lua, "return sent.e, sink:button('left', true)");
+    assert_eq!((late, button), (false, false));
+    harness.host.commit();
+    assert_eq!(
+        mirroring.sent()[before..]
+            .iter()
+            .filter(|event| **event != HidEvent::ReleaseButtons)
+            .collect::<Vec<_>>(),
+        Vec::<&HidEvent>::new(),
+        "neither a late press nor a second release",
+    );
+
+    // The frame that applied the end is over, so a controller reaches the
+    // host again.
+    harness.frame(Presence::Simulator);
+    assert!(run::<bool>(&harness.lua, "return sink:key(17, true)"));
+    assert_eq!(
+        mirroring.sent().last(),
+        Some(&host_key(VirtualKey::W, true))
+    );
 }

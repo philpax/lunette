@@ -400,6 +400,7 @@ impl<P: Platform> Reader<P> {
         }
         let mut table = self.shared.table.lock();
         if table.is_active() {
+            self.reporter.release_injection();
             table.release();
             warn!("input capture: {TOOK_BACK}");
             self.took_back = true;

@@ -29,7 +29,8 @@ use crate::input_capture::{
     heartbeat::{Heartbeat, WORKER_TIMEOUT},
     inhibition::InhibitionThread,
     source::{
-        IdleInhibitor, Opened, Opener, Purpose, Report, Reporter, SourceError, SourceErrorKind,
+        IdleInhibitor, InjectionHold, Opened, Opener, Purpose, Report, Reporter, SourceError,
+        SourceErrorKind,
     },
     state::{CaptureChange, CaptureSettings, CaptureState, Delivery, EndReason, Presence, Refused},
 };
@@ -81,6 +82,9 @@ impl Clock for SystemClock {
 pub struct WorkerConfig {
     pub opener: Opener,
     pub inhibitor: Box<dyn IdleInhibitor>,
+    /// What host injection holds down, which the worker releases as capture
+    /// ends.
+    pub injection: Arc<dyn InjectionHold>,
     pub clock: Box<dyn Clock>,
 }
 
@@ -251,6 +255,9 @@ impl fmt::Debug for CaptureHandle {
 
 /// The worker's state: the controller and the things its effects act on.
 pub(crate) struct Worker {
+    /// Before the source, so that a worker that panics releases what injection
+    /// holds before it drops the source, which returns the devices.
+    injection: ReleasedInjection,
     controller: Controller,
     source: Slot,
     opener: Opener,
@@ -263,6 +270,15 @@ pub(crate) struct Worker {
     heartbeat: Heartbeat,
     clock: Box<dyn Clock>,
     pub(crate) deliveries: Arc<DeliveryQueue>,
+}
+
+/// What host injection holds, released when the worker goes.
+struct ReleasedInjection(Arc<dyn InjectionHold>);
+
+impl Drop for ReleasedInjection {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 /// The source, as the worker holds it.
@@ -286,6 +302,7 @@ impl Worker {
     pub(crate) fn new(config: WorkerConfig) -> io::Result<(Self, Receiver<Message>)> {
         let (sender, receiver) = mpsc::sync_channel(INBOX_CAPACITY);
         let worker = Self {
+            injection: ReleasedInjection(config.injection),
             controller: Controller::new(config.clock.now()),
             source: Slot::Closed,
             opener: config.opener,
@@ -385,6 +402,7 @@ impl Worker {
                             Err(SourceError::new(SourceErrorKind::NoSource))
                         }
                     })),
+                    Effect::ReleaseInjection => self.injection.0.release(),
                     Effect::Release => self.release(),
                     Effect::Inhibit(inhibit) => self.inhibition.set(inhibit),
                     Effect::Deliver(delivery) => {
@@ -403,7 +421,12 @@ impl Worker {
     /// Opens the source on a thread of its own, once the last one has closed.
     fn open(&mut self, purpose: Purpose) -> io::Result<()> {
         self.opening += 1;
-        let reporter = Reporter::new(self.sender.clone(), self.heartbeat.clone(), self.opening);
+        let reporter = Reporter::new(
+            self.sender.clone(),
+            self.heartbeat.clone(),
+            Arc::clone(&self.injection.0),
+            self.opening,
+        );
         let opener = Arc::clone(&self.opener);
         let closing = self.closing.take();
         thread::Builder::new()
@@ -448,6 +471,7 @@ impl Worker {
     /// Releases the devices on the way out, without delivering anything: the
     /// frame thread is no longer reading.
     fn shutdown(&mut self) {
+        self.injection.0.release();
         self.release();
         self.inhibition.set(false);
     }

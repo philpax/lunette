@@ -159,6 +159,7 @@ fn run_session(arguments: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Rc::new(audio),
         Rc::new(lunette::capture::start(
             lunette::capture::CaptureConfig::default(),
+            windows::DesktopInjection::shared(),
         )?),
     );
     let control_setting = env::var_os("LUNETTE_CONTROL");

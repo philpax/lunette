@@ -14,7 +14,8 @@ use std::{
 use lunette_capture::{
     FrameTransform,
     audio::WindowsAudioTargets,
-    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Window},
+    input_capture::InjectionHold,
+    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, DesktopInjection, Window},
 };
 use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
@@ -205,10 +206,16 @@ impl FrameDriver {
         for monitor in monitors {
             self.session.push_event(LuaEvent::MonitorAdded { monitor });
         }
-        // Every frame, so the stall watchdog sees the frame run. An ended capture also releases
-        // what monitor injection holds, so the desktop keeps no stuck key.
-        if self.session.pump_capture(crate::capture::presence()) {
+        // Every frame, so the stall watchdog sees the frame run. The capture worker releases what
+        // injection holds as capture ends, and this covers a worker that died. The desktop seat
+        // then forgets what it held, which injection no longer does.
+        let ended = self.session.pump_capture(crate::capture::presence());
+        if ended {
+            DesktopInjection.release();
             self.input.release_held();
+        }
+        if ended || !self.session.capture().active() {
+            DesktopInjection.capture_end_applied();
         }
         self.session.audio().begin_frame(&self.snapshot);
 
@@ -461,6 +468,7 @@ impl FrameDriver {
                 ),
             }
         }
+        DesktopInjection.frame_ended();
     }
 
     pub fn quiesce(&mut self) {

@@ -10,7 +10,10 @@ use crate::hid::identity::InjectionGrab;
 /// Pointer and button calls accumulate, and [`Self::commit`] flushes once per
 /// frame. Implementors accumulate in [`pointer::PendingPointer`] so every
 /// provider batches the same way.
-pub trait HidProvider {
+///
+/// `Send`, because the capture worker releases what a provider holds when the
+/// frame thread has stalled. The owner's lock keeps the two apart.
+pub trait HidProvider: Send {
     /// Which mechanism this is.
     fn kind(&self) -> ProviderKind;
 
@@ -25,6 +28,10 @@ pub trait HidProvider {
     fn relative_support(&self) -> RelativeSupport;
 
     fn send_button(&mut self, button: PointerButton, down: bool);
+
+    /// Drops the pointer input that accumulated, and releases every button the
+    /// host has seen pressed, at the next [`Self::commit`].
+    fn release_buttons(&mut self);
 
     fn wheel(&mut self, delta: WheelDelta);
 
@@ -131,6 +138,18 @@ pub struct HostInput {
 }
 
 impl HostInput {
+    /// Host input over a provider that records its calls.
+    #[cfg(any(test, feature = "test-fakes"))]
+    #[must_use]
+    pub fn recorded(recording: &recording::Recording, kind: ProviderKind) -> Self {
+        Self {
+            provider: Box::new(recording.provider()),
+            kind,
+            failures: Vec::new(),
+            keymap: None,
+        }
+    }
+
     /// Which mechanism is in use.
     #[must_use]
     pub const fn kind(&self) -> ProviderKind {

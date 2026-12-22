@@ -10,11 +10,12 @@
 //! Both protocols are wlroots extensions. KWin and mutter do not implement them,
 //! so uinput remains the portable provider.
 //!
-//! # Thread affinity
+//! # Threads
 //!
 //! [`WlVirtualProvider`] owns a `wayland_client::EventQueue`, and `commit`
-//! performs a roundtrip on it. The provider must stay on one thread: dispatching
-//! its queue from another thread could interleave event handling.
+//! performs a roundtrip on it. Every call takes the provider mutably, so the
+//! frame thread and the capture worker, which share it behind a lock, never
+//! dispatch the queue at once.
 //!
 //! # Disconnection
 //!
@@ -240,6 +241,10 @@ impl HidProvider for WlVirtualProvider {
 
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.pending.press(button, down);
+    }
+
+    fn release_buttons(&mut self) {
+        self.pending.release();
     }
 
     fn wheel(&mut self, delta: WheelDelta) {

@@ -2,6 +2,7 @@
 
 mod capture;
 mod desktop;
+mod held;
 mod input;
 mod process;
 mod stream;
@@ -14,6 +15,7 @@ pub use self::{
         Bounds, Monitor, MonitorId, Window, WindowId, app_id, monitors, resize_window, window,
         window_title, windows,
     },
+    held::DesktopInjection,
     input::{
         Button, PointerInput, ScanCode, character, close, focus, is_foreground, monitor_focused,
         monitor_pointer, pointer, relative_motion, release_button, type_text,
