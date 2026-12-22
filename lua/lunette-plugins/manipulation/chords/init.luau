@@ -208,6 +208,10 @@ local function init(context: plugin.Context, settings: Settings): ()
       if applies 'commit' then
         control:commit()
       end
+    elseif key == 'tab' then
+      if applies 'cycle-axis' and modal.cycle(state) then
+        reconstrain(entry)
+      end
     end
   end
 

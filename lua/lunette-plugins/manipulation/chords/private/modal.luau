@@ -83,6 +83,21 @@ function modal.constrain(state: State, axis: number, plane: boolean): boolean
   return true
 end
 
+-- Moves the constraint to the next axis: X, Y, Z, then none. The next axis keeps whose axes the current one follows. No
+-- axis constrains a uniform scale. Answers whether the constraint changed.
+function modal.cycle(state: State): boolean
+  if state.mode == 'scale' then
+    return false
+  end
+  local current = state.constraint
+  local constraint: Constraint = if current.kind ~= 'axis'
+    then { kind = 'axis', axis = 1, axes = 'target' }
+    elseif current.axis < 3 then { kind = 'axis', axis = current.axis + 1, axes = current.axes }
+    else { kind = 'free' }
+  state.constraint = constraint
+  return true
+end
+
 -- Types a character: a digit, the one period, or a minus, which switches the sign wherever it is typed. Answers
 -- whether the typed value changed.
 function modal.type(state: State, character: string): boolean

@@ -89,6 +89,12 @@ function specs.list(runs: Runs): { bindings.Spec }
       },
     },
     {
+      name = 'cycle-axis',
+      description = 'Constrains the manipulation to the next axis in turn: X, Y, Z, then none.',
+      context = 'key-routing',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'tab' } } } },
+    },
+    {
       name = 'value',
       description = 'Types an exact value from the digits, decimal mark, and minus that the keyboard layout types.',
       context = 'key-routing',

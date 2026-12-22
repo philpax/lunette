@@ -14,6 +14,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/chords.axis'] = { 'X, Y, or Z', 'None', 'None' },
   ['desktop/chords.cancel'] = { 'Secondary button', 'None', 'None' },
   ['desktop/chords.commit'] = { 'Enter or primary button', 'None', 'None' },
+  ['desktop/chords.cycle-axis'] = { 'Tab', 'None', 'None' },
   ['desktop/chords.erase'] = { 'Backspace', 'None', 'None' },
   ['desktop/chords.move'] = { 'Super+G', 'None', 'None' },
   ['desktop/chords.nudge'] = { 'Super+Left, Super+Right, Super+Up, or Super+Down', 'None', 'None' },

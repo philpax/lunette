@@ -119,4 +119,35 @@ test('a value stops at twelve characters, and typed text maps to the characters 
   expect.equal(modal.axisOf 'y', 2, 'Y names the y axis')
 end)
 
+test('the next axis follows X, Y, Z, and then none, with the axes that the constraint already follows', function()
+  local state = modal.new 'move'
+  local seen: { string } = {}
+  local function record(): ()
+    local constraint = state.constraint
+    table.insert(
+      seen,
+      if constraint.kind == 'free' then 'free' else `{constraint.kind} {constraint.axis} {constraint.axes}`
+    )
+  end
+  for _ = 1, 4 do
+    modal.cycle(state)
+    record()
+  end
+  expect.equal(table.concat(seen, ', '), 'axis 1 target, axis 2 target, axis 3 target, free', 'one turn')
+  table.clear(seen)
+  modal.constrain(state, 2, false)
+  modal.constrain(state, 2, false)
+  modal.cycle(state)
+  record()
+  modal.constrain(state, 2, true)
+  modal.cycle(state)
+  record()
+  expect.equal(
+    table.concat(seen, ', '),
+    'axis 3 frame, axis 1 target',
+    "the workspace's axes stay, and a plane starts over"
+  )
+  expect.falsy(modal.cycle(modal.new 'scale'), 'a scale takes no axis')
+end)
+
 return test
