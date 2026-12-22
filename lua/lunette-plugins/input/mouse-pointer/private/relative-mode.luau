@@ -122,9 +122,7 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
   context:effect(function(): () -> ()
     return function(): ()
       for button, sink in pressed do
-        if not sink.dead then
-          sink:button(button, false)
-        end
+        sink:button(button, false)
       end
       table.clear(pressed)
     end
@@ -176,10 +174,9 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
         local button = buttons.onHost(event.button)
         local sink = button and pressed[button]
         if button and sink then
+          -- The host's button outlives the monitor, so its sink still takes the release once the monitor has gone.
           pressed[button] = nil
-          if not sink.dead then
-            sink:button(button, false)
-          end
+          sink:button(button, false)
           return true
         end
       end

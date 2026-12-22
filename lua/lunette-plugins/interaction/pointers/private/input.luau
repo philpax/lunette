@@ -225,11 +225,15 @@ local function detachButton(
   end
   if press then
     inverses[#inverses + 1] = function()
-      if not press.sink.dead and seatLive(state) then
+      -- The host's button and a seat outlive the monitor or the window that took the press, so its sink still takes the
+      -- release. A dead sink that refuses it has nothing left to hold.
+      local sink = press.sink
+      local seat = if seatLive(state) then state.seat else nil
+      if seatLive(state) or sink.domain == 'host' then
         local ok, released = pcall(function(): boolean
-          return press.sink:button(button, false, state.seat)
+          return sink:button(button, false, seat)
         end)
-        if not ok or released == false then
+        if not sink.dead and (not ok or released == false) then
           state.failed = true
           error(
             'interaction: native button release: ' .. (if ok then 'sink refused release' else tostring(released)),
