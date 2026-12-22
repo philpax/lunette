@@ -9,6 +9,7 @@ local listeners = require '@lunette-plugins/registration/listeners'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local store = require '@lunette-plugins/session/workspace-frame-store'
 local config = require '@self/config'
+local countdown = require '@self/private/countdown'
 local recenter = require '@self/private/recenter'
 
 export type Config = config.Config
@@ -55,10 +56,11 @@ local function load(): (Mat4, number, string?)
   return lovr.math.newMat4(), store.EYE_HEIGHT, kept
 end
 
--- What the recenter action is doing. A request waits for the next input phase. After a runtime recenter with the
--- lying-down setting, the frame waits for a tracked head sample in the new runtime space, because the runtime turns
--- its origin to a heading of its own.
-type Stage = 'idle' | 'requested' | 'settling'
+-- What the recenter action is doing. A request waits for the next input phase. A lying-down recenter then counts down,
+-- because it takes the head's whole orientation and the user is looking at the wrist menu that requested it. After a
+-- runtime recenter with the lying-down setting, the frame waits for a tracked head sample in the new runtime space,
+-- because the runtime turns its origin to a heading of its own.
+type Stage = 'idle' | 'requested' | 'counting' | 'settling'
 
 local function build(context: plugin.Context, settings: Settings): Service
   local frameService: frame.Service = context:require(frame.capability)
@@ -66,6 +68,8 @@ local function build(context: plugin.Context, settings: Settings): Service
   local lyingDown = settings.lyingDown
   local changes = listeners.new<<(contract.Change) -> ()>>(context)
   local stage: Stage = 'idle'
+  -- Seconds left of the countdown.
+  local remaining = 0
   -- Origin changes that this provider's own runtime recenters have yet to report. Each successful runtime recenter
   -- reports exactly one, which is matched to it in order and is not a change made outside lunette.
   local ownReports = 0
@@ -81,7 +85,9 @@ local function build(context: plugin.Context, settings: Settings): Service
   end
 
   local function reason(): string | false
-    if stage ~= 'idle' then
+    if stage == 'counting' then
+      return `Recentering in {countdown.left(remaining)} s.`
+    elseif stage ~= 'idle' then
       return 'Recenter is pending.'
     elseif not headTracked() then
       return 'Head tracking is unavailable.'
@@ -207,13 +213,24 @@ local function build(context: plugin.Context, settings: Settings): Service
 
   frameService:onUpdate(context, {
     phase = 'input',
-    run = function(_dt: number): ()
+    run = function(dt: number): ()
       if not context:active() then
         return
       end
       if stage == 'requested' then
         stage = 'idle'
         if headTracked() then
+          if lyingDown then
+            stage, remaining = 'counting', countdown.SECONDS
+          else
+            perform()
+          end
+        end
+      elseif stage == 'counting' then
+        remaining = math.max(remaining - dt, 0)
+        -- A head that lost tracking is sampled once it returns.
+        if remaining == 0 and headTracked() then
+          stage = 'idle'
           perform()
         end
       elseif stage == 'settling' and headTracked() then
@@ -221,6 +238,15 @@ local function build(context: plugin.Context, settings: Settings): Service
         adopt(recenter.lyingDown(sample(), eyeHeight), eyeHeight)
       end
       refresh()
+    end,
+  })
+
+  frameService:onDraw(context, {
+    phase = 'feedback',
+    run = function(pass: Pass): ()
+      if stage == 'counting' and context:active() then
+        countdown.draw(pass, sample(), remaining)
+      end
     end,
   })
 
