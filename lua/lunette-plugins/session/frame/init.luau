@@ -226,8 +226,9 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
     held:remove(source, key)
   end
 
-  -- The native end of capture reports no releases, because the host desktop then receives the devices, so the frame
-  -- dispatches those of the keys that capture held, latest first.
+  -- The native layer delivers no release of what capture still holds, on any ending path: the last input it delivered
+  -- comes first and then the end. The frame dispatches the releases of the keys that capture held, latest first and
+  -- marked as ended, so that a handler can tell them from the user letting go.
   context:on {
     event = lunette.onInputCaptureChanged,
     run = function(event: lunette.InputCaptureChangedEvent): ()

@@ -624,6 +624,61 @@ fn a_start_through_lua_captures_and_the_chord_ends_it_without_lua() {
     assert!(!log.lock().grabbed);
 }
 
+#[test]
+fn the_end_of_capture_reaches_lua_without_releases_of_what_is_still_held() {
+    let source = FakeSource::new(SourceKind::Evdev, Activation::Request);
+    let log = source.log();
+    let handle = CaptureHandle::spawn(WorkerConfig {
+        opener: source.opener(),
+        injection: source.injection(),
+        inhibitor: Box::new(FakeInhibitor::default()),
+        clock: Box::new(SystemClock),
+    })
+    .expect("the worker thread");
+    let harness = Harness::new(Rc::new(handle));
+    harness.frame(Presence::Simulator);
+    run::<()>(
+        &harness.lua,
+        "lunette.onInputCaptureChanged(function(event)
+           calls[#calls + 1] = { name = event.change, args = { event.reason } }
+         end)
+         lunette.startInputCapture()",
+    );
+    wait_for(&harness, "active");
+    run::<()>(&harness.lua, "table.clear(calls)");
+
+    let reporter = log.lock().reporter.clone().expect("an open source");
+    let press = |code| CapturedEvent::Key {
+        key: KeyCode::new(code),
+        action: KeyAction::Press,
+    };
+    for event in [
+        CapturedEvent::Button {
+            button: ButtonCode::LEFT,
+            pressed: true,
+        },
+        press(125),
+        press(42),
+        press(1),
+    ] {
+        assert!(reporter.source(SourceReport::Captured(event)));
+    }
+    wait_for(&harness, "inactive");
+
+    let calls: String = run(
+        &harness.lua,
+        "local parts = {}
+         for _, call in calls do
+           parts[#parts + 1] = call.name .. ' ' .. tostring(call.args[1])
+         end
+         return table.concat(parts, '; ')",
+    );
+    assert_eq!(
+        calls, "mousepressed 0; keypressed lgui; keypressed lshift; ended chord",
+        "a release would act: it taps Super, or activates the pressed button"
+    );
+}
+
 /// Runs frames until the reported state is `state`, or fails after a bound.
 fn wait_for<H: HostSinks + 'static>(harness: &Harness<H>, state: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);

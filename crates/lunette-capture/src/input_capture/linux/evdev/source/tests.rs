@@ -522,7 +522,10 @@ fn the_chord_ends_capture_with_a_stuck_key_and_a_moving_mouse() {
 
     assert!(!keyboard.grabbed() && !mouse.grabbed());
     for code in [KEY_A, KEY_LEFTMETA, KEY_LEFTSHIFT] {
-        assert!(seen.contains(&Delivery::Input(key(code, KeyAction::Release))));
+        assert!(
+            !seen.contains(&Delivery::Input(key(code, KeyAction::Release))),
+            "the user has not let go of {code}"
+        );
     }
     assert!(
         !seen.contains(&Delivery::Input(key(KEY_ESC, KeyAction::Press))),

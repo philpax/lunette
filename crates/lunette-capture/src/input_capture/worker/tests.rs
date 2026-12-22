@@ -502,7 +502,7 @@ impl CaptureSource for DyingSource {
 }
 
 #[test]
-fn a_worker_that_dies_still_ends_capture_with_the_releases() {
+fn a_worker_that_dies_still_ends_capture() {
     let (hand_over, reporter) = mpsc::channel();
     let handle = spawn(opening(move |reporter| {
         let _ = hand_over.send(reporter);
@@ -521,16 +521,10 @@ fn a_worker_that_dies_still_ends_capture_with_the_releases() {
     let seen = wait_for(&handle, |seen| !seen.is_empty());
     assert_eq!(
         seen,
-        [
-            Delivery::Input(CapturedEvent::Key {
-                key: KeyCode::new(30),
-                action: KeyAction::Release,
-            }),
-            Delivery::Changed(CaptureChange::Ended {
-                reason: EndReason::Failed,
-                detail: Some("the capture worker stopped".to_owned()),
-            }),
-        ]
+        [Delivery::Changed(CaptureChange::Ended {
+            reason: EndReason::Failed,
+            detail: Some("the capture worker stopped".to_owned()),
+        })]
     );
     handle.frame(Presence::Simulator);
     assert_eq!(handle.drain(), [], "the end is delivered once");

@@ -25,7 +25,7 @@ use tracing::{debug, info, warn};
 
 use crate::input_capture::{
     controller::{Controller, Effect, Input, SourceInfo},
-    event::{CapturedEvent, HeldInputs},
+    event::CapturedEvent,
     heartbeat::{Heartbeat, WORKER_TIMEOUT},
     inhibition::InhibitionThread,
     source::{
@@ -97,8 +97,7 @@ impl fmt::Debug for WorkerConfig {
 /// The frame thread's side of capture.
 ///
 /// Dropping it stops the worker, which releases the devices. A worker that
-/// dies cannot deliver the end of capture, so the handle delivers it: the
-/// releases of every key and button delivered as held, then an end with the
+/// dies cannot deliver the end of capture, so the handle delivers it, with the
 /// failed reason.
 pub struct CaptureHandle {
     inbox: SyncSender<Message>,
@@ -112,8 +111,6 @@ pub struct CaptureHandle {
 #[derive(Debug, Default)]
 struct Told {
     state: CaptureState,
-    /// What the frame thread was told is held.
-    held: HeldInputs,
     /// Whether the worker's inbox closed. A drain then ends capture, once
     /// what the worker delivered before it died has been applied.
     worker_died: bool,
@@ -123,35 +120,23 @@ struct Told {
 const WORKER_DIED: &str = "the capture worker stopped";
 
 impl Told {
-    fn apply(&mut self, delivery: &Delivery) {
-        match delivery {
-            Delivery::Input(event) => {
-                self.held.apply(event);
-            }
-            Delivery::Changed(change) => self.state = change.state(),
+    const fn apply(&mut self, delivery: &Delivery) {
+        if let Delivery::Changed(change) = delivery {
+            self.state = change.state();
         }
     }
 
-    /// The deliveries that end capture for a worker that died, once: the end
-    /// leaves the state inactive, which nothing changes afterwards.
-    fn end_for_dead_worker(&mut self) -> Vec<Delivery> {
+    /// The change that ends capture for a worker that died, once: it leaves the
+    /// state inactive, which nothing changes afterwards.
+    fn end_for_dead_worker(&mut self) -> Option<Delivery> {
         if !self.worker_died || self.state == CaptureState::Inactive {
-            return Vec::new();
+            return None;
         }
-        let mut ending: Vec<Delivery> = self
-            .held
-            .releases()
-            .into_iter()
-            .map(Delivery::Input)
-            .collect();
-        ending.push(Delivery::Changed(CaptureChange::Ended {
+        self.state = CaptureState::Inactive;
+        Some(Delivery::Changed(CaptureChange::Ended {
             reason: EndReason::Failed,
             detail: Some(WORKER_DIED.to_owned()),
-        }));
-        for delivery in &ending {
-            self.apply(delivery);
-        }
-        ending
+        }))
     }
 }
 

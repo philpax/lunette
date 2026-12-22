@@ -228,14 +228,12 @@ fn the_chord_releases_at_its_last_press_while_the_mouse_moves() {
         assert_eq!(harness.captured(MOTION), [delivered(MOTION)]);
     }
 
-    // Lua sees no press of the last key, and the releases of the others.
+    // Lua sees no press of the last key, and no release of the others.
     assert_eq!(
         harness.captured(press(ESCAPE)),
         [
             Effect::ReleaseInjection,
             Effect::Release,
-            delivered(release(SHIFT)),
-            delivered(release(SUPER)),
             Effect::Inhibit(false),
             ended(EndReason::Chord),
             Effect::Close,
@@ -597,7 +595,7 @@ fn a_start_that_waits_too_long_ends_naming_what_stayed_held() {
 }
 
 #[test]
-fn a_release_delivers_the_releases_of_every_held_key_and_button() {
+fn an_end_delivers_no_release_of_what_the_user_still_holds() {
     let mut harness = Harness::started();
     harness.captured(press(A));
     harness.captured(CapturedEvent::Button {
@@ -606,15 +604,13 @@ fn a_release_delivers_the_releases_of_every_held_key_and_button() {
     });
 
     assert_eq!(
-        harness.step(Input::Stop)[..4],
+        harness.step(Input::Stop),
         [
             Effect::ReleaseInjection,
             Effect::Release,
-            delivered(release(A)),
-            delivered(CapturedEvent::Button {
-                button: ButtonCode::RIGHT,
-                pressed: false,
-            }),
+            Effect::Inhibit(false),
+            ended(EndReason::Request),
+            Effect::Close,
         ]
     );
 }
