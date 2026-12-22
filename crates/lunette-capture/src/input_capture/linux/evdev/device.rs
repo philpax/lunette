@@ -5,11 +5,11 @@ use std::{
     error,
     ffi::c_int,
     fmt,
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io::{self, Read},
     mem::offset_of,
     os::{
-        fd::{AsFd, AsRawFd, BorrowedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
         unix::fs::OpenOptionsExt,
     },
     path::Path,
@@ -17,6 +17,7 @@ use std::{
 };
 
 use crate::{
+    crash::{CrashClosedFile, Returns},
     hid::{
         evdev::{
             EV_ABS, EV_KEY, EV_REL, EVIOCGID, EVIOCGRAB, IntRequest, LED_CAPSL, LED_NUML,
@@ -113,10 +114,10 @@ impl error::Error for DeviceError {
     }
 }
 
-/// An event node open for reading.
+/// An event node open for reading. A crash closes it, which drops its grab.
 #[derive(Debug)]
 pub(crate) struct EventDevice {
-    file: File,
+    file: CrashClosedFile,
 }
 
 impl EventDevice {
@@ -128,7 +129,9 @@ impl EventDevice {
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
             .open(path)?;
-        let device = Self { file };
+        let device = Self {
+            file: CrashClosedFile::new(file, Returns::Capture),
+        };
         let info = device.info()?;
         Ok(Opened { device, info })
     }
@@ -184,8 +187,7 @@ impl EventDevice {
         // kernel writes at most the bytes `result` holds. Every `T` used here is
         // plain integers, for which any bytes the kernel writes are valid, and
         // the descriptor is open for the duration of the call.
-        let answer =
-            unsafe { libc::ioctl(self.file.as_raw_fd(), request.code(), ptr::from_mut(result)) };
+        let answer = unsafe { libc::ioctl(self.raw_fd(), request.code(), ptr::from_mut(result)) };
         if answer < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -196,17 +198,21 @@ impl EventDevice {
         // SAFETY: `IntRequest` is constructed only for requests that take
         // their argument by value as an `int`, and the descriptor is open for
         // the duration of the call.
-        let answer = unsafe { libc::ioctl(self.file.as_raw_fd(), request.code(), value) };
+        let answer = unsafe { libc::ioctl(self.raw_fd(), request.code(), value) };
         if answer < 0 {
             return Err(DeviceError::from_io(io::Error::last_os_error()));
         }
         Ok(())
     }
+
+    fn raw_fd(&self) -> RawFd {
+        self.file.file().as_raw_fd()
+    }
 }
 
 impl AsFd for EventDevice {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.file.as_fd()
+        self.file.file().as_fd()
     }
 }
 
@@ -238,8 +244,9 @@ impl Device for EventDevice {
 
     fn read(&mut self, events: &mut Vec<RawEvent>) -> Result<(), DeviceError> {
         let mut bytes = [0_u8; READ_EVENTS * EVENT_BYTES];
+        let mut file = self.file.file();
         loop {
-            match self.file.read(&mut bytes) {
+            match file.read(&mut bytes) {
                 // An event device never ends; a zero read means it is gone.
                 Ok(0) => return Err(DeviceError::Gone),
                 Ok(count) => {

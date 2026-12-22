@@ -86,6 +86,8 @@ test-fakes = []
 test-windows-capture = []
 
 [dev-dependencies]
+# The crash tests start their own binary again as the process that crashes.
+libtest-mimic.workspace = true
 pretty_assertions.workspace = true
 # States the portal barrier's placement as properties over arbitrary zones.
 proptest.workspace = true
@@ -93,6 +95,11 @@ proptest.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Checks `VirtualKey` against xkeyboard-config's evdev keycodes.
 xkbcommon.workspace = true
+
+[[test]]
+name = "crash"
+path = "tests/crash/main.rs"
+harness = false
 
 [lints]
 workspace = true

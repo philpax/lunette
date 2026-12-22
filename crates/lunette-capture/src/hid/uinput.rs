@@ -17,7 +17,7 @@
 
 use std::{
     ffi::{OsStr, OsString, c_int},
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     mem,
     os::{
@@ -30,20 +30,24 @@ use std::{
 
 use tracing::{debug, warn};
 
-use crate::hid::{
-    HidProvider,
-    evdev::{
-        ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, EVIOCGRAB, IntRequest, REL_HWHEEL_HI_RES,
-        REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
-        UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_PHYS,
-        UI_SET_RELBIT, WHEEL_HI_RES_PER_DETENT, ui_get_sysname,
+use crate::{
+    crash::{CrashClosedFile, Returns},
+    hid::{
+        HidProvider,
+        evdev::{
+            ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, EVIOCGRAB, IntRequest, REL_HWHEEL_HI_RES,
+            REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
+            UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_PHYS,
+            UI_SET_RELBIT, WHEEL_HI_RES_PER_DETENT, ui_get_sysname,
+        },
+        identity::{BUS_VIRTUAL, InjectionGrab, Product, VENDOR},
+        key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
+        pointer::{
+            DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport,
+            WheelDelta,
+        },
+        selection::{ProviderError, ProviderKind},
     },
-    identity::{BUS_VIRTUAL, InjectionGrab, Product, VENDOR},
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{
-        DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
-    },
-    selection::{ProviderError, ProviderKind},
 };
 
 /// The device node uinput lives at.
@@ -480,6 +484,7 @@ impl UinputDevice {
         };
         self.node
             .file
+            .file()
             .write_all(bytes)
             .map_err(|source| ProviderError::Io {
                 operation: "write an event to",
@@ -509,9 +514,10 @@ impl Drop for UinputDevice {
 /// An open `/dev/uinput` descriptor, before any device exists behind it.
 ///
 /// Deliberately without a `Drop`. Closing the descriptor is all that is
-/// needed; the `File` does it when the field is dropped.
+/// needed; the file does it when the field is dropped. A crash closes it too,
+/// which removes the device and so releases what it holds.
 struct OpenNode {
-    file: File,
+    file: CrashClosedFile,
     path: PathBuf,
     name: String,
 }
@@ -528,7 +534,7 @@ impl OpenNode {
             })?;
 
         Ok(Self {
-            file,
+            file: CrashClosedFile::new(file, Returns::Injection),
             path: path.to_owned(),
             name: name.to_owned(),
         })
@@ -584,7 +590,7 @@ impl OpenNode {
     }
 
     fn raw_fd(&self) -> RawFd {
-        self.file.as_raw_fd()
+        self.file.file().as_raw_fd()
     }
 
     fn last_error(&self, what: &'static str) -> ProviderError {

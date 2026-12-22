@@ -92,7 +92,8 @@ The native layer also releases capture without a request from Lua:
 - Capture releases when the host locks its screen or is asked to, when a virtual terminal switch or logind makes the session inactive, and when the host sleeps, so the lock screen and the other session receive the input. On Linux, capture holds a logind sleep delay while it is active and lets go of it after the release, so the host suspends only once the devices are back. A screen saver's activation counts only from the process that owns the screen saver's bus name, so another session-bus client cannot pose as the locker.
 - With the portal source, capture ends when the host compositor deactivates it.
 - On Windows, a removed low-level hook releases capture, as [Sources](#sources) describes.
-- Process exit releases capture with every source. The kernel drops evdev grabs when their descriptors close, including after a crash, and the portal session and the Windows hooks end with the process.
+- Process exit releases capture with every source. The kernel drops evdev grabs and removes injection's uinput devices when their descriptors close, and the portal session and the Windows hooks end with the process.
+- A crash on Linux returns the devices before the core dump, as [Crash](#crash) describes.
 - On Windows, capture releases when the input desktop switches to the secure desktop. Ctrl+Alt+Del is the secure attention sequence, which no hook can block, and the secure desktop also hosts the lock screen and elevation prompts.
 
 The desktop simulator can capture too. It has no XR session, so neither the visibility release nor the start refusal applies there, and every other release does.
@@ -116,6 +117,14 @@ A device that reports a switch is left to the host even when it also reports key
 A device that another process already grabs, such as a physical keyboard that a key remapper reads, refuses a second grab. The source skips such a device and captures the virtual device that the remapper creates instead, so the user's remapping still applies. While capture is active, the source also grabs devices that appear later. A device that appears with a key or button held joins capture once its input shows nothing held, so the host never keeps a press whose release it does not see; a device that another process stops grabbing joins the same way. A device unplugged during capture releases the keys it held, and capture stays active with the remaining devices.
 
 A remapper that grabs every keyboard, such as keyd with `[ids] *`, grabs lunette's injection devices too and types their input again on its own device, which capture takes, so injected input would loop back into capture. When capture starts, lunette tries to grab each of its own injection devices and lets go at once. If another process holds one, lunette logs a warning, and while capture is active host sinks refuse input and relative injection reports itself unavailable, as during portal capture. To keep host injection during capture, configure the remapper to leave lunette's devices alone; for keyd, the `[ids]` section excludes them with `-0000:6c01`, `-0000:6c02`, and `-0000:6c03`.
+
+### Crash
+
+The kernel keeps a crashed process's descriptors open until its core dump is written, which can take many seconds, and by then every thread that could release capture has stopped. On Linux, a handler for the signals that dump core therefore gives the host its input back first. It closes host injection's uinput devices or Wayland connection, which removes the virtual devices and releases what they hold, and then the event devices, which drops their grabs, and the portal's connections, which ends the portal session. It then puts back the handler it replaced, such as the Rust runtime's report of a stack overflow, and sends it the signal with the original fault address, so the core dump and the exit status are those of the crash.
+
+The handler takes its place in front of the others whenever lunette opens one of these descriptors, so at every start of capture without `listen`. A library that later installs a handler of its own without chaining to it takes its place until then. A signal that ends the process without a core dump, such as SIGKILL or SIGTERM, needs no handler, because the exit closes the descriptors at once.
+
+On Windows, the hooks end with the process, which error reporting can hold open after a crash. Windows withholds input only while a hook answers, so the devices return once it times out. A key that lunette had injected and not released stays down until it is pressed and released again.
 
 ### Stopped process
 

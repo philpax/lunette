@@ -28,7 +28,7 @@ use std::{
     io::{self, Write},
     ops::RangeInclusive,
     os::{
-        fd::{AsFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
@@ -53,13 +53,17 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{
-        DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport, WheelDelta,
+use crate::{
+    crash::{CloseOnCrash, Returns},
+    hid::{
+        HidProvider,
+        key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
+        pointer::{
+            DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport,
+            WheelDelta,
+        },
+        selection::{ProviderError, ProviderKind},
     },
-    selection::{ProviderError, ProviderKind},
 };
 
 /// The host compositor's Wayland socket and keyboard layout.
@@ -77,6 +81,9 @@ pub struct WlVirtualConfig {
 }
 
 pub struct WlVirtualProvider {
+    /// Has a crash end the connection, which removes the virtual devices.
+    /// Dropped before the connection closes its socket.
+    _crash: CloseOnCrash,
     connection: Connection,
     queue: EventQueue<Registry>,
     registry: Registry,
@@ -115,6 +122,7 @@ impl WlVirtualProvider {
             path: Some(config.socket.clone()),
             source,
         })?;
+        let crash = CloseOnCrash::new(stream.as_raw_fd(), Returns::Injection);
         let connection =
             Connection::from_socket(stream).map_err(|error| ProviderError::Disconnected {
                 detail: error.to_string(),
@@ -139,6 +147,7 @@ impl WlVirtualProvider {
         let keyboard = keyboard_manager.create_virtual_keyboard(&seat, &handle, ());
 
         let mut provider = Self {
+            _crash: crash,
             connection,
             queue,
             registry: Registry,
