@@ -2,6 +2,7 @@
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local inspection = require '@lunette-contracts/inspection'
 
 local focus = {}
@@ -33,12 +34,20 @@ export type LocalTarget = {
   read receiver: Receiver,
   read keymapSeat: lunette.Seat?,
   read wantsKeyboard: boolean,
+  -- The surface that shows the receiver, so a consumer can mark which panel holds keyboard focus.
+  read surface: vocabulary.Surface?,
 }
 export type Target = NativeTarget | LocalTarget
 
 export type TargetHandle = {
   read dead: boolean,
+  -- Whether a pointer that moved away took focus from the target, which keeps what the user left there. It ends when the
+  -- target takes focus again or blurs, and when another target takes focus in any other way than `follow`.
+  read suspended: boolean,
   read focus: (TargetHandle) -> boolean,
+  -- Takes focus because a pointer moved onto the target. The local receiver that held focus is suspended and hears no
+  -- blur, and a suspended receiver that takes focus back hears no focus.
+  read follow: (TargetHandle) -> boolean,
   read blur: (TargetHandle) -> boolean,
   read destroy: (TargetHandle) -> boolean,
 }
@@ -49,6 +58,8 @@ export type Change = {
   read revision: number,
   read kind: 'none' | 'native' | 'local',
   read wantsKeyboard: boolean,
+  -- The target that was suspended last and wants the virtual keyboard, which therefore stays while the target waits.
+  read suspended: TargetHandle?,
 }
 
 export type Listener = { read run: (Change) -> () }
@@ -123,6 +134,8 @@ export type Service = {
   -- The sink that the focused target routes to while a native target holds focus, and nil while a local target or
   -- nothing does, so a consumer can tell which window or monitor panel holds keyboard focus.
   read focusedSink: (Service) -> lunette.Sink?,
+  -- The surface of the focused local target, and nil while a native target or nothing holds focus.
+  read focusedSurface: (Service) -> vocabulary.Surface?,
   read onChanged: (Service, Owner, Listener) -> plugin.Effect,
   read newSource: (Service, Owner) -> Source,
   read newPhysicalSource: (Service, Owner, PhysicalOptions) -> PhysicalSource,
@@ -141,6 +154,6 @@ function focus.sameNative(first: Target, second: Target): boolean
 end
 
 export type Capability = plugin.Capability<Service>
-focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 5 }
+focus.capability = plugin.capability<<Service>> { name = 'lunette/focus', version = 6 }
 
 return focus

@@ -7,7 +7,7 @@ local contract = require '@lunette-contracts/focus'
 
 local validation = {}
 local NATIVE: { string } = { 'kind', 'seat', 'sink' }
-local LOCAL: { string } = { 'kind', 'receiver', 'keymapSeat', 'wantsKeyboard' }
+local LOCAL: { string } = { 'kind', 'receiver', 'keymapSeat', 'wantsKeyboard', 'surface' }
 local RECEIVER: { string } = { 'key', 'text', 'onFocus', 'onBlur' }
 local ACTIVATION: { string } = { 'code', 'modifiers', 'isRepeat' }
 
@@ -56,6 +56,7 @@ function validation.target(target: contract.Target): contract.Target
       receiver = table.freeze(table.clone(target.receiver)),
       keymapSeat = target.keymapSeat,
       wantsKeyboard = target.wantsKeyboard,
+      surface = target.surface,
     }
     return table.freeze(copy)
   end

@@ -6,6 +6,7 @@ local contract = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local panels = require '@lunette-contracts/panels'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local listeners = require '@lunette-plugins/registration/listeners'
 local routes = require '@self/private/routes'
@@ -27,6 +28,10 @@ type Entry = {
   dead: boolean,
   seatId: number?,
 }
+
+-- What a transition does to the entry: `focus` and `follow` give it focus, by the user's or a program's choice or because
+-- a pointer moved onto it, and `blur` ends its focus.
+type Operation = 'focus' | 'follow' | 'blur'
 
 local function create(context: plugin.Context, settings: Settings): Service
   lunette.setKeyRepeat { delay = settings.repeatDelay, rate = settings.repeatRate }
@@ -54,6 +59,8 @@ local function create(context: plugin.Context, settings: Settings): Service
   local withdrawing = 0
   local lockQueryFailed = false
   local revoked: { [Entry]: boolean } = {}
+  -- The local targets that `follow` took focus from, the latest last.
+  local suspended: { Entry } = {}
   local sweepSafely: () -> ()
 
   local function eligible(entry: Entry): boolean
@@ -91,6 +98,24 @@ local function create(context: plugin.Context, settings: Settings): Service
     local entry = (state.current :: any) :: Entry?
     return if entry and entries[entry.handle] == entry then entry else nil
   end
+  local function resume(entry: Entry): boolean
+    local index = table.find(suspended, entry)
+    if index then
+      table.remove(suspended, index)
+    end
+    return index ~= nil
+  end
+  -- The suspended target that keeps the virtual keyboard in place.
+  local function waiting(): contract.TargetHandle?
+    for index = #suspended, 1, -1 do
+      local entry = suspended[index]
+      local target = entry.target
+      if live(entry) and target and target.kind == 'local' and target.wantsKeyboard then
+        return entry.handle
+      end
+    end
+    return nil
+  end
   local function change(): contract.Change
     local entry = current()
     local target = entry and entry.target
@@ -99,6 +124,7 @@ local function create(context: plugin.Context, settings: Settings): Service
       revision = state.revision,
       kind = if target then target.kind else 'none',
       wantsKeyboard = target ~= nil and target.kind == 'local' and target.wantsKeyboard,
+      suspended = waiting(),
     }
     return table.freeze(value)
   end
@@ -118,11 +144,12 @@ local function create(context: plugin.Context, settings: Settings): Service
     end
     return ok
   end
-  local function notify(previous: Entry?): ()
+  -- `quiet` leaves out the callback of a receiver that is suspended, or that takes its focus back from a suspension.
+  local function notify(previous: Entry?, quiet: { read blur: boolean, read focus: boolean }): ()
     local revision = state.revision
     local notification = change()
     local old = previous and previous.target
-    if previous and live(previous) and old and old.kind == 'local' and old.receiver.onBlur then
+    if previous and not quiet.blur and live(previous) and old and old.kind == 'local' and old.receiver.onBlur then
       protected.call('focus: blur ' .. plugin.ownerLabel(previous.owner), function(): ()
         old.receiver.onBlur(notification)
       end)
@@ -132,7 +159,7 @@ local function create(context: plugin.Context, settings: Settings): Service
     end
     local entry = current()
     local target = entry and entry.target
-    if entry and live(entry) and target and target.kind == 'local' and target.receiver.onFocus then
+    if entry and not quiet.focus and live(entry) and target and target.kind == 'local' and target.receiver.onFocus then
       protected.call('focus: focus ' .. plugin.ownerLabel(entry.owner), function(): ()
         target.receiver.onFocus(notification)
       end)
@@ -146,14 +173,31 @@ local function create(context: plugin.Context, settings: Settings): Service
       return state.revision == revision
     end)
   end
-  local function transition(entry: Entry?, blur: boolean): boolean
+  -- Ends every suspension, because the user or a program chose a target, and tells the listeners unless a change of the
+  -- route is about to.
+  local function forget(publish: boolean): ()
+    local before = waiting()
+    table.clear(suspended)
+    if before and publish then
+      notify(nil, { blur = true, focus = true })
+    end
+  end
+  local function transition(entry: Entry?, operation: Operation): boolean
+    local blur, follow = operation == 'blur', operation == 'follow'
     if entry and not blur and (not live(entry) or withdrawing > 0 or not eligible(entry)) then
       if not sweeping and withdrawing == 0 and not eligible(entry) then
-        transition(entry, true)
+        transition(entry, 'blur')
       end
       return false
     end
+    local waited = entry ~= nil and blur and state.current ~= entry and resume(entry)
+    if waited then
+      notify(nil, { blur = true, focus = true })
+    end
     if entry and not blur and state.current == entry then
+      if not follow then
+        forget(true)
+      end
       -- The native seat takes the focus again, because a popup's keyboard grab ignores a change made while it lasted.
       local kept = false
       protected.call('focus: reassert ' .. plugin.ownerLabel(entry.owner), function(): ()
@@ -200,7 +244,15 @@ local function create(context: plugin.Context, settings: Settings): Service
         recentSeat = target.seat or lunette.defaultSeat()
         entry.seatId = recentSeat and recentSeat.id
       end
-      notify(previous)
+      local resumed = entry ~= nil and resume(entry)
+      local left = previous and previous.target
+      local leaves = follow and previous ~= nil and previous ~= entry and left ~= nil and left.kind == 'local'
+      if operation == 'focus' then
+        forget(false)
+      elseif leaves and previous then
+        table.insert(suspended, previous)
+      end
+      notify(previous, { blur = leaves, focus = follow and resumed })
     end
     if not ok then
       failed = true
@@ -212,7 +264,7 @@ local function create(context: plugin.Context, settings: Settings): Service
       )
       return false
     end
-    return accepted and sourcesReady
+    return (accepted or waited) and sourcesReady
   end
 
   local function register(owner: contract.Owner, target: contract.Target): contract.TargetHandle
@@ -223,13 +275,19 @@ local function create(context: plugin.Context, settings: Settings): Service
       __index = function(_self: unknown, key: string): unknown
         if key == 'dead' then
           return not live(entry)
+        elseif key == 'suspended' then
+          return live(entry) and table.find(suspended, entry) ~= nil
         elseif key == 'focus' then
           return function(_self: contract.TargetHandle): boolean
-            return transition(entry, false)
+            return transition(entry, 'focus')
+          end
+        elseif key == 'follow' then
+          return function(_self: contract.TargetHandle): boolean
+            return transition(entry, 'follow')
           end
         elseif key == 'blur' then
           return function(_self: contract.TargetHandle): boolean
-            return if live(entry) then transition(entry, true) else false
+            return if live(entry) then transition(entry, 'blur') else false
           end
         elseif key == 'destroy' then
           return function(_self: contract.TargetHandle): boolean
@@ -260,7 +318,7 @@ local function create(context: plugin.Context, settings: Settings): Service
         end
         entry.dead = true
         entry.target = nil
-        transition(entry, true)
+        transition(entry, 'blur')
         entries[handle] = nil
       end
     end)
@@ -275,7 +333,7 @@ local function create(context: plugin.Context, settings: Settings): Service
       end
     end
     for entry in pairs(table.clone(revoked)) do
-      transition(entry, true)
+      transition(entry, 'blur')
       revoked[entry] = nil
     end
   end
@@ -438,7 +496,7 @@ local function create(context: plugin.Context, settings: Settings): Service
       end
       for _, entry in pairs(table.clone(entries)) do
         entry.dead, entry.target = true, nil
-        transition(entry, true)
+        transition(entry, 'blur')
       end
       table.clear(entries)
     end
@@ -455,7 +513,7 @@ local function create(context: plugin.Context, settings: Settings): Service
         return nil
       end
       if not routes.current(state) then
-        transition(entry, true)
+        transition(entry, 'blur')
         return nil
       end
       return entry.handle
@@ -465,6 +523,12 @@ local function create(context: plugin.Context, settings: Settings): Service
       local entry = current()
       local target = if handle and entry and entry.handle == handle then entry.target else nil
       return if target and target.kind == 'native' then target.sink else nil
+    end,
+    focusedSurface = function(self: Service): vocabulary.Surface?
+      local handle = self:focused()
+      local entry = current()
+      local target = if handle and entry and entry.handle == handle then entry.target else nil
+      return if target and target.kind == 'local' then target.surface else nil
     end,
     onChanged = function(_self: Service, owner: contract.Owner, listener: contract.Listener): plugin.Effect
       context:checkOwner(owner)
@@ -525,6 +589,7 @@ local function create(context: plugin.Context, settings: Settings): Service
         local target = entry.target
         result[#result + 1] = inspection.registration('focus', 'focus.register', entry.owner, nil, live(entry), {
           current = state.current == entry,
+          suspended = table.find(suspended, entry) ~= nil,
           kind = if target then target.kind else 'none',
           wantsKeyboard = target ~= nil and target.kind == 'local' and target.wantsKeyboard,
           revision = state.revision,
