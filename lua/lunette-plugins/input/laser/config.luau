@@ -114,6 +114,16 @@ local GAIN = schema.object {
 local PRECISION = schema.object {
   fraction = schema.default(schema.number { positive = true, maximum = 1 })(0.25),
 }
+-- When a controller counts as put down, so that its ray stands down until it is picked up: the seconds it stays within
+-- the still bounds with no control touched, and the bounds that it must leave to wake, in metres and radians.
+local REST = schema.object {
+  enabled = schema.default(schema.boolean())(true),
+  after = schema.default(POSITIVE)(3),
+  stillDistance = schema.default(POSITIVE)(0.003),
+  stillAngle = schema.default(POSITIVE)(0.01),
+  wakeDistance = schema.default(POSITIVE)(0.01),
+  wakeAngle = schema.default(POSITIVE)(0.05),
+}
 local function defaultCallback<F>(callback: F): schema.Schema<F?, F>
   return schema.default(schema.callback(callback))(callback)
 end
@@ -122,6 +132,7 @@ type ConfigurationShape<R, D, S> = {
   filter: schema.Schema<schema.Input<typeof(FILTER)>?, schema.Output<typeof(FILTER)>>,
   gain: schema.Schema<schema.Input<typeof(GAIN)>?, schema.Output<typeof(GAIN)>>,
   precision: schema.Schema<schema.Input<typeof(PRECISION)>?, schema.Output<typeof(PRECISION)>>,
+  rest: schema.Schema<schema.Input<typeof(REST)>?, schema.Output<typeof(REST)>>,
   easeOut: schema.Schema<number?, number>,
   resetAfter: schema.Schema<number?, number>,
   triggerLock: schema.Schema<schema.Input<typeof(triggerLock.schema)>?, schema.Output<typeof(triggerLock.schema)>>,
@@ -146,6 +157,7 @@ local function configuration<R, D, S>(
     filter = schema.default(FILTER)(FILTER.parse {}),
     gain = schema.default(GAIN)(GAIN.parse {}),
     precision = schema.default(PRECISION)(PRECISION.parse {}),
+    rest = schema.default(REST)(REST.parse {}),
     -- Seconds over which the offset that the precision modifier or a session leaves between a ray and its interactor
     -- eases away once neither holds it.
     easeOut = schema.default(NONNEGATIVE)(0.25),

@@ -204,6 +204,12 @@ The mouse drives a cursor that stays fixed in the world, so turning the head doe
 
 The [mouse pointer](../../lua/lunette-plugins/input/mouse-pointer/README.md) describes how the cursor looks over window panels, monitor mirrors, and toolkit panels, and its [options](../../lua/lunette-plugins/input/mouse-pointer/config.luau) choose that appearance and set the cursor's size, colour, and outline. [Moving and shaping panels](#moving-and-shaping-panels) describes the mouse bindings that move and shape panels.
 
+### Controllers beside the mouse
+
+Controllers and hands work while the mouse and keyboard do, each with a pointer of its own. Pointing with a controller does not move the keys, and pressing a panel with it does, until the mouse moves again.
+
+A controller can stay switched on while it lies on a table. After about three seconds without movement or a touched control, its ray switches off, so it points at nothing and leaves a monitor mirror's cursor to the mouse. Picking it up, or using its trigger, grip, thumbstick, or face buttons, brings the ray back. The `laser` entry's `rest` settings set how long that takes and how much movement counts, and `rest = { enabled = false }` keeps the ray on.
+
 ### Relative mouse mode
 
 Some applications lock the host pointer and read its motion, such as games, Blender during a continuous grab, and virtual machines. They do not work with the cursor's positions on a monitor mirror. In relative mouse mode, the mouse sends its motion to the host desktop as it is. With the cursor over the mirror, the leader then P starts the mode: lunette hides its cursor and gives the mirror the keyboard, and the motion, the buttons, the wheel, and every key go to the host desktop. The host's own cursor in the mirror shows where input goes. The leader ends the mode, and lunette's cursor shows again where it was. That press does nothing else, so the next click or key goes where it would without the leader. A lunette chord after the mode takes another press of the leader. Controllers and hands keep working throughout.

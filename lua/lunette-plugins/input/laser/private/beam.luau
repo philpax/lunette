@@ -12,6 +12,7 @@ local config = require '../config'
 local input = require './input'
 local draw = require './draw'
 local pipeline = require './pipeline'
+local rest = require './rest'
 local triggerLock = require './trigger-lock'
 local style = require './style'
 local dragIcon = require './drag-icon'
@@ -120,6 +121,22 @@ local function held(frame: Input): boolean
   return false
 end
 
+-- Deflections below these are the slack of a control that nobody touches.
+local TRIGGER_TOUCH = 0.1
+local STICK_TOUCH = 0.3
+
+-- Whether the user has a control of the hand's controller in use.
+local function touched(hand: Hand, sampled: Input, faces: input.FaceButtons): boolean
+  local headset = lovr.headset
+  return held(sampled)
+    or sampled.grip
+    or (sampled.trigger or 0) > TRIGGER_TOUCH
+    or math.max(math.abs(sampled.scrollX or 0), math.abs(sampled.scrollY or 0)) > STICK_TOUCH
+    or (
+      headset ~= nil and (input.faceButton(headset, hand, faces.lower) or input.faceButton(headset, hand, faces.upper))
+    )
+end
+
 -- The hand's ray device now, which decides the pointer that the hand drives.
 local function deviceOf(hand: Hand): input.Device
   local headset = lovr.headset
@@ -190,6 +207,9 @@ function beam.new(
     -- that holds a button or a grab keeps going until it is idle.
     local standing = false
     local wasHeld = false
+    -- The ray of a controller that the user put down stands down too, so that it neither hovers what it happens to point
+    -- at nor takes the host desktop's one cursor from the mouse.
+    local put = rest.new()
     local target: Laser
 
     local function withdraw(pointer: interaction.Pointer): ()
@@ -257,6 +277,7 @@ function beam.new(
           withdraw(target.pointer)
           forget(false)
           standing, wasHeld = false, false
+          put = rest.new()
           target.pointer, target.device = current, now
         end
         local sampled = self.readInput(self.hand)
@@ -285,6 +306,15 @@ function beam.new(
         end
         local driving = self.pointer.session ~= nil
         local dt = sampled.dt
+        -- A long frame counts as no more than a gap in the samples, so a stall does not put a held controller down.
+        local resting = target.pointer == pointers.controller
+          and rest.update(
+            put,
+            settings.rest,
+            sampled,
+            driving or touched(self.hand, sampled, settings.faceButtons),
+            math.min(dt or 0, settings.resetAfter)
+          )
         if type(dt) == 'number' and dt > settings.resetAfter then
           pipeline.reset(gains)
         end
@@ -340,13 +370,14 @@ function beam.new(
         -- A ray that stands down hovers nothing and presses nothing, so a trigger pulled while the fingertip is
         -- near does not reach any surface or count as a press on nothing.
         local delivered = frame
-        if standing then
+        local down = standing or resting
+        if down then
           local idle = table.clone(frame) :: any
           idle.buttons = {}
           idle.trigger = if frame.trigger then 0 else nil
           delivered = idle
         end
-        self.pointer:update(delivered, if standing then {} else surfaces)
+        self.pointer:update(delivered, if down then {} else surfaces)
         dragIcon.observe(target.icon, self.pointer.hovered)
         target.visibility = visibility.step(target.visibility, {
           mode = settings.overlayBeam,
@@ -355,12 +386,12 @@ function beam.new(
           dt = frame.dt,
           fadeOut = settings.fadeOut,
         })
-        if self.pointer.hovered ~= before then
+        if self.pointer.hovered ~= before and not resting then
           self:vibrate()
         end
       end,
       draw = function(self: Beam, pass: Pass): ()
-        if self.dead or not state.active or standing or target.visibility <= 0 then
+        if self.dead or not state.active or standing or put.resting or target.visibility <= 0 then
           return
         end
         state.refreshStyle()

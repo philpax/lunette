@@ -22,7 +22,7 @@ Every operation has a coarse and a fine form through motion controllers alone, a
 
 Tracked hands are a supported input method in the design. Every mechanism acts on interactors and sessions rather than on controller buttons, and every binding has a hand gesture where one is defined. Hands reach every operation in a coarse and a fine form: the fine forms come through the speed-based gain of the pinch ray, the gizmo, and the inspector. The precision, increment, and snap suspension modifiers need buttons, so they have no hand gesture. That is acceptable, because the gizmo and the inspector give hands the exact values and the single-axis control that those modifiers give the other input methods. Hand tracking does not work in overlay mode, so hand mappings are verified only under fake XR.
 
-Controllers and mouse and keyboard operate at the same time. A user can move panels with a controller while typing and pointing with the mouse, and neither input method disables the other.
+Controllers and mouse and keyboard operate at the same time. A user can move panels with a controller while typing and pointing with the mouse, and neither input method disables the other. A user who turns to the mouse leaves the controllers on a table, still tracked, so the ray of a controller at rest stands down, as the [laser provider](../../../lua/lunette-plugins/input/laser/README.md) describes.
 
 ## Scale and resize
 
