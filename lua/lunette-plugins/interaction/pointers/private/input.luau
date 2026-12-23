@@ -53,6 +53,8 @@ export type Host = {
   -- Whether the pointer gives a pressed sink focus before the button, so that the held modifiers can reach it first.
   read focusesFirst: boolean,
   read hoveredByAnother: (Surface) -> boolean,
+  -- Whether a plugin holds the host desktop's cursor, so a hovering pointer leaves it where it is.
+  read hostCursorHeld: () -> boolean,
   -- Tells press observers that a button went down, on the surface it pressed or on nothing.
   read pressed: (Surface?) -> (),
 }
@@ -596,6 +598,15 @@ function input.setButton(state: State, pointer: Pointer, given: contracts.Button
   end
 end
 
+local function anyDown(buttons: { read [Button]: boolean }): boolean
+  for _, down in buttons do
+    if down then
+      return true
+    end
+  end
+  return false
+end
+
 function input.motion(
   state: State,
   pointer: Pointer,
@@ -633,7 +644,8 @@ function input.motion(
   end
   if hit and not hit.dead and host.allowed(sink, hit) then
     if sink then
-      if not sink.dead and seatLive(state) and state.hitX and state.hitY then
+      local kept = sink.domain == 'host' and host.hostCursorHeld() and not anyDown(frame.buttons)
+      if not sink.dead and seatLive(state) and state.hitX and state.hitY and not kept then
         sink:pointer(state.hitX, state.hitY, state.seat)
       end
     elseif hit.onPointer then

@@ -287,6 +287,9 @@ local function build(context: plugin.Context, settings: Settings): Service
   -- Press observers, oldest first; each ends with its owner.
   local observers: { contracts.PressObserver } = {}
 
+  -- Live `holdHostCursor` effects.
+  local cursorHolds = 0
+
   local function host(state: State): input.Host
     return {
       live = function(): boolean
@@ -307,6 +310,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end,
       focusesFirst = state.kind == 'mouse',
+      hostCursorHeld = function(): boolean
+        return cursorHolds > 0
+      end,
       pressed = function(target: Surface?): ()
         for _, observer in table.clone(observers) do
           -- An observer that an earlier one removed does not run.
@@ -886,6 +892,15 @@ local function build(context: plugin.Context, settings: Settings): Service
     isNear = function(_self: Service, hand: contracts.Hand): boolean
       local reports = near[hand]
       return reports ~= nil and next(reports) ~= nil
+    end,
+    holdHostCursor = function(_self: Service, owner: contracts.Owner): plugin.Effect
+      context:checkOwner(owner)
+      return context:acquire(owner, function(): () -> ()
+        cursorHolds += 1
+        return function(): ()
+          cursorHolds -= 1
+        end
+      end)
     end,
     hovered = function(_self: Service, surface: Surface): boolean
       for _, state in pairs(states) do

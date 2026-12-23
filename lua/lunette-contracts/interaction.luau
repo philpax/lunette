@@ -205,6 +205,10 @@ export type Service = {
   -- hand's idle ray stands down until no owner reports it. A report ends when its owner does.
   read reportNear: (Service, Owner, Hand, boolean) -> (),
   read isNear: (Service, Hand) -> boolean,
+  -- Holds the host desktop's one cursor while the effect lives. A pointer that hovers a host sink then sends it no
+  -- position, so it does not pull the cursor away from raw relative motion. A pointer with a button down still does, so
+  -- its press lands where it points.
+  read holdHostCursor: (Service, Owner) -> plugin.Effect,
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
   -- What lies under a live pointer of the kind, whether it hovers there or rests there hidden, the earliest made such
@@ -236,7 +240,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 17 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 18 }
 
 interaction.capability = capability
 

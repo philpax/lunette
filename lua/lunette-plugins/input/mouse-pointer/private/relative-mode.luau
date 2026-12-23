@@ -43,11 +43,14 @@ local NO_RELATIVE = 'The host desktop takes no relative mouse motion from lunett
 type Active = {
   read surface: interaction.Surface,
   read sink: lunette.Sink,
+  -- Keeps a controller's ray over the mirror from pulling the host cursor back to where it points.
+  read cursor: plugin.Effect,
 }
 
 function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
   local frameService: frame.Service = context:require(frame.capability)
   local focusService: focus.Service = context:require(focus.capability)
+  local interactionService: interaction.Service = context:require(interaction.capability)
   local active: Active? = nil
   -- The buttons pressed on the host during the mode, each with the sink that takes its release.
   local pressed: { [lunette.PointerButton]: lunette.Sink } = {}
@@ -67,8 +70,10 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
   end
 
   local function stop(): ()
-    if active then
+    local current = active
+    if current then
       active = nil
+      current.cursor:dispose()
       hooks.ended()
     end
   end
@@ -163,7 +168,7 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
         report(NO_FOCUS)
         return
       end
-      active = { surface = surface, sink = sink }
+      active = { surface = surface, sink = sink, cursor = interactionService:holdHostCursor(context) }
       hooks.started()
     end,
     stop = function(_self: RelativeMode): ()

@@ -54,6 +54,34 @@ test('a controller that rests on the table leaves the host cursor to the mouse',
     'laser.right mouse',
     'and picking it up brings its ray back'
   )
+end)
+
+test('in relative mouse mode, a ray over the mirror moves the host cursor only to press', function()
+  physical.point(f, 'mirror')
+  physical.chord(f, 'lgui', 'space')
+  physical.chord(f, 'p')
+  physical.settle(f)
+  local height = 0.8
+  local function wave(): ()
+    for _ = 1, 5 do
+      height += 0.02
+      aim(height)
+      physical.move(f, 5, 0)
+    end
+  end
+  expect.equal(sent(wave), '', 'a ray that sweeps over the mirror sends no position')
+  expect.truthy(string.find(physical.received(f), 'mirror motion', 1, true), 'while the mouse sends its motion')
+  physical.settle(f)
+  local pressed = sent(function(): ()
+    f.controls:button('right', 'trigger', true)
+    physical.run(f, 1)
+    f.controls:button('right', 'trigger', false)
+    physical.run(f, 1)
+  end)
+  expect.equal(pressed, 'laser.right', 'a press goes where the ray points')
+  expect.truthy(string.find(physical.received(f), 'mirror +left button', 1, true), 'and reaches the mirror')
+  physical.chord(f, 'lgui', 'space')
+  expect.equal(sent(wave), 'laser.right mouse', 'the ray moves the cursor again after the mode')
   physical.close(f)
 end)
 
