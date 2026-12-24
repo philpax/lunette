@@ -39,7 +39,9 @@ type Resources = {
   sky: Mesh,
   curtain: Mesh,
   wisps: Mesh,
+  stars: Mesh,
   skyShader: Shader,
+  starShader: Shader,
   curtainShader: Shader,
   wispShader: Shader,
   skyCompute: Shader,
@@ -60,7 +62,10 @@ local prepareFields: (Pass, Resources, config.Settings, Input, Destination, numb
 local reusable: (RecordedField?, model.Frame, Destination, Pass) -> boolean
 local drawSky: (Pass, Resources, config.Settings, Input, number, number, ('front' | 'back')?) -> ()
 local drawCurtains: (Pass, Resources, config.Settings, Input, number, number?) -> ()
+local drawStars: (Pass, Resources, config.Settings, Input, number) -> ()
 local drawWisps: (Pass, Resources, config.Settings, Input, number) -> ()
+-- The overhead field's side in pixels, which its shader dispatches in groups of eight.
+local FIELD_SIZE = 256
 -- The sky shader's diagnostic views, by index; zero draws the backdrop normally.
 local DIAGNOSTIC = table.freeze {
   none = 0,
@@ -112,20 +117,19 @@ function draw.new(context: plugin.Context, settings: config.Settings, diagnostic
               preparation:translate(headPosition)
               sceneState(preparation)
               prepareFields(preparation, held, settings, input, destination, view, pending)
+              drawSky(preparation, held, settings, input, frame.visibility, view, nil)
               drawCurtains(preparation, held, settings, input, frame.visibility, facing)
             end)
+            lowResolution.composite(pass, target, frame.visibility >= 1)
           else
             prepareFields(pass, held, settings, input, destination, view, pending)
-          end
-          drawSky(pass, held, settings, input, frame.visibility, view, nil)
-          if view ~= 0 then
-            return
-          end
-          if target then
-            lowResolution.composite(pass, target)
-          else
+            drawSky(pass, held, settings, input, frame.visibility, view, nil)
+            if view ~= 0 then
+              return
+            end
             drawCurtains(pass, held, settings, input, frame.visibility, facing)
           end
+          drawStars(pass, held, settings, input, frame.visibility)
           drawWisps(pass, held, settings, input, frame.visibility)
         end)
       end)
@@ -252,7 +256,7 @@ prepareFields = function(
     pass:send('backdropMid', settings.palette.mid)
     pass:send('backdropTreble', settings.palette.treble)
     pass:send('overheadImage', held.overheadTexture)
-    pass:compute(48, 48, 1)
+    pass:compute(FIELD_SIZE / 8, FIELD_SIZE / 8, 1)
     pending.sky = true
   end
   if
@@ -292,12 +296,8 @@ drawSky = function(
   pass:send('backdropResponse', input.response)
   pass:send('backdropZenith', settings.palette.zenith)
   pass:send('backdropHorizon', settings.palette.horizon)
-  pass:send('backdropGlint', settings.palette.glint)
   pass:send('backdropTreble', settings.palette.treble)
   pass:send('backdropMid', settings.palette.mid)
-  pass:send('backdropWaves', input.waves)
-  pass:send('backdropWaveDetail', input.details)
-  pass:send('backdropWaveCount', input.live)
   pass:draw(held.sky)
   pass:setCullMode(nil)
 end
@@ -342,6 +342,18 @@ drawCurtains = function(
   end
 end
 
+drawStars = function(pass: Pass, held: Resources, settings: config.Settings, input: Input, visibility: number): ()
+  local frame = input.frame
+  pass:setShader(held.starShader)
+  pass:send('backdropSky', { visibility, frame.time, frame.brightness, 0 })
+  pass:send('backdropResponse', input.response)
+  pass:send('backdropGlint', settings.palette.glint)
+  pass:send('backdropTreble', settings.palette.treble)
+  pass:send('backdropWaves', input.waves)
+  pass:send('backdropWaveCount', input.live)
+  pass:draw(held.stars)
+end
+
 drawWisps = function(pass: Pass, held: Resources, settings: config.Settings, input: Input, visibility: number): ()
   local frame = input.frame
   pass:setShader(held.wispShader)
@@ -379,14 +391,16 @@ acquireResources = function(context: plugin.Context, settings: config.Settings):
       local sky = mesh(data.sky)
       local curtain = mesh(data.curtain)
       local wisps = mesh(data.wisps)
+      local stars = mesh(data.stars)
       local skyShader = compile(shader.skyVertex, shader.skyCachedFragment)
+      local starShader = compile(shader.starVertex, shader.starFragment)
       local curtainShader = compile(shader.curtainVertex, shader.curtainCachedFragment)
       local wispShader = compile(shader.wispVertex, shader.wispFragment)
       local skyCompute = lovr.graphics.newShader(shader.skyCompute, { label = 'desktop/backdrop overhead' })
       table.insert(releases, 1, function(): ()
         skyCompute:release()
       end)
-      local overheadTexture = lovr.graphics.newTexture(384, 384, {
+      local overheadTexture = lovr.graphics.newTexture(FIELD_SIZE, FIELD_SIZE, {
         type = '2d',
         format = 'rgba16f',
         linear = true,
@@ -437,7 +451,9 @@ acquireResources = function(context: plugin.Context, settings: config.Settings):
         sky = sky,
         curtain = curtain,
         wisps = wisps,
+        stars = stars,
         skyShader = skyShader,
+        starShader = starShader,
         curtainShader = curtainShader,
         wispShader = wispShader,
         skyCompute = skyCompute,
