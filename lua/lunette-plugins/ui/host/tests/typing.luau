@@ -156,6 +156,53 @@ test('traversal and a focus request follow the input method that the user used l
   f.state.fixture:close()
 end)
 
+test('the physical keyboard types a space into a text field, and activates a button with it', function()
+  local presses, value = 0, ''
+  local state = fixture.boot { width = 0.3, height = 0.3, standard = true }
+  assert(state.fixture.session):use(require('@lunette-plugins/input/physical-routing').definition, {})
+  local c = assert(state.components)
+  fixture.show(
+    state,
+    c.Panel {
+      c.Body {
+        key = 'body',
+        c.Button {
+          key = 'button',
+          label = 'Button',
+          onActivate = function(): ()
+            presses += 1
+          end,
+        },
+        c.TextField {
+          key = 'field',
+          value = '',
+          onChange = function(text: string): ()
+            value = text
+          end,
+        },
+      },
+    }
+  )
+  local function typeSpace(): ()
+    lovr.keypressed('space', 0, false)
+    lovr.textinput(' ', 32)
+    lovr.keyreleased('space', 0)
+    state.fixture:step(1 / 90)
+  end
+  assert(state.panel:find 'body/field'):focus()
+  lovr.keypressed('a', 0, false)
+  lovr.textinput('a', 97)
+  lovr.keyreleased('a', 0)
+  state.fixture:step(1 / 90)
+  typeSpace()
+  expect.equal(value, 'a ', 'the field gets the space')
+  assert(state.panel:find 'body/button/face'):focus()
+  typeSpace()
+  expect.equal(presses, 1, 'the button activates')
+  expect.equal(value, 'a ', 'and the field gets nothing more')
+  state.fixture:close()
+end)
+
 test('leaving a field that the mouse focused ends its focus', function()
   local f = boot()
   press(f, 'mouse', 'body/first')

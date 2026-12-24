@@ -179,6 +179,10 @@ function focus.key(env: records.Environment, actions: Actions, panel: records.Pa
     local target = focus.toward(env, panel, direction)
     return target ~= nil and actions.move(target)
   end
+  if code == codes.space and node and focus.policy(env, node) == 'text' then
+    -- Whoever takes a key takes what it types, and a text field wants the space.
+    return false
+  end
   if (code == codes.enter or code == codes.space or code == codes.keypadEnter) and node and not isRepeat then
     if node.kind.registration.engage then
       node.host.engaged = not node.host.engaged
