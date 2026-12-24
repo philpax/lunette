@@ -176,10 +176,11 @@ fn handler_address() -> libc::sighandler_t {
     on_fatal_signal as extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) as libc::sighandler_t
 }
 
-/// Closes every registered descriptor, puts the previous handler back, and
-/// sends the signal again for it. The signal stays blocked until this returns,
-/// so the previous handler starts from the interrupted instruction with the
-/// original signal information, as if this one had never run.
+/// Closes every registered descriptor, puts the previous handlers back, and
+/// sends the signal again for the one it had. The signal stays blocked until
+/// this returns, so the previous handler starts from the interrupted
+/// instruction with the original signal information, as if this one had never
+/// run.
 extern "C" fn on_fatal_signal(signal: c_int, info: *mut libc::siginfo_t, _context: *mut c_void) {
     for slot in INJECTION.iter().chain(&CAPTURE) {
         // Left in the slot, so a second thread that crashes meanwhile closes
@@ -192,26 +193,36 @@ extern "C" fn on_fatal_signal(signal: c_int, info: *mut libc::siginfo_t, _contex
         }
     }
 
-    let previous = FATAL_SIGNALS
-        .iter()
-        .zip(&PREVIOUS)
-        .find(|(fatal, _)| **fatal == signal)
-        // Taken once, so a previous handler that itself hands the signal back
-        // here meets the default action rather than a loop.
-        .map_or(ptr::null_mut(), |(_, previous)| {
-            previous.swap(ptr::null_mut(), Ordering::AcqRel)
-        });
-    // SAFETY: every call here is async-signal-safe. `previous` is null or
-    // points to an action that is never freed, a zeroed action is the default
-    // one, and `info` is what the kernel passed for this signal.
+    // Every signal gets its previous handler back, because nothing is left to
+    // close. The Rust runtime reports a stack overflow and then aborts, all on
+    // an alternate stack that barely holds two signal frames, so this handler
+    // must not run again for the abort.
+    for (fatal, previous) in FATAL_SIGNALS.into_iter().zip(&PREVIOUS) {
+        // SAFETY: `sigaction` is async-signal-safe, and it reads and writes
+        // live locals. `previous` is null or points to an action that is never
+        // freed, and a zeroed action is the default one.
+        unsafe {
+            let mut current: libc::sigaction = mem::zeroed();
+            libc::sigaction(fatal, ptr::null(), &raw mut current);
+            // A library's handler in front of this one stays, and can still
+            // hand its signal back here.
+            if fatal != signal && current.sa_sigaction != handler_address() {
+                continue;
+            }
+            // Taken once, so a previous handler that itself hands the signal
+            // back here meets the default action rather than a loop.
+            let previous = previous.swap(ptr::null_mut(), Ordering::AcqRel);
+            let action = if previous.is_null() {
+                mem::zeroed()
+            } else {
+                *previous
+            };
+            libc::sigaction(fatal, &raw const action, ptr::null_mut());
+        }
+    }
+    // SAFETY: both calls are async-signal-safe, and `info` is what the kernel
+    // passed for this signal.
     unsafe {
-        let default: libc::sigaction = mem::zeroed();
-        let action = if previous.is_null() {
-            &raw const default
-        } else {
-            previous.cast_const()
-        };
-        libc::sigaction(signal, action, ptr::null_mut());
         // `raise` would replace the fault address that the Rust runtime
         // recognises a stack overflow by.
         let sent = libc::syscall(

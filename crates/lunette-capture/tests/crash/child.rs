@@ -97,7 +97,11 @@ pub fn run(case: Case) -> ! {
             unsafe { ptr::write_volatile(FAULT_ADDRESS as *mut u8, 1) };
         }
         Case::Overflow => {
-            let _ = thread::spawn(|| recurse(0)).join();
+            let _ = thread::spawn(|| {
+                shrink_alternate_stack();
+                recurse(0)
+            })
+            .join();
         }
         Case::RaiseAfterLettingGo(signal) => {
             drop(device);
@@ -125,6 +129,28 @@ fn leave_no_core() {
         libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit);
         limit.rlim_cur = limit.rlim_max.min(1);
         libc::setrlimit(libc::RLIMIT_CORE, &raw const limit);
+    }
+}
+
+/// How much more the signal frames of an overflow take on some processors than
+/// on the others, for both of the frames that nest.
+const LARGER_FRAMES: usize = 640;
+
+/// Leaves the thread's handlers the room that they have on a processor with
+/// larger signal frames, whichever one runs the test. The Rust runtime gives a
+/// thread the same alternate stack on all of them.
+fn shrink_alternate_stack() {
+    // SAFETY: both calls read or write live locals, and the smaller stack lies
+    // within the one that the runtime made and keeps until the thread ends.
+    unsafe {
+        let mut stack: libc::stack_t = mem::zeroed();
+        libc::sigaltstack(ptr::null(), &raw mut stack);
+        stack.ss_size -= LARGER_FRAMES;
+        assert_eq!(
+            libc::sigaltstack(&raw const stack, ptr::null_mut()),
+            0,
+            "the thread takes the smaller alternate stack"
+        );
     }
 }
 
