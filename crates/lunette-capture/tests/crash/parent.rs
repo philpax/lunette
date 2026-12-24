@@ -65,7 +65,7 @@ fn a_raised_signal(signal: c_int) -> Result<(), String> {
     let (reported, _) = crash.reported()?;
     check(reported == signal, "the handler receives the signal")?;
     check(
-        crash.device_closed()?,
+        crash.device_returned()?,
         "the device is back while the process lives",
     )?;
     crash.ends_by(signal)
@@ -78,7 +78,7 @@ fn a_fault() -> Result<(), String> {
         "the handler receives the fault with its address",
     )?;
     check(
-        crash.device_closed()?,
+        crash.device_returned()?,
         "the device is back while the process lives",
     )?;
     crash.ends_by(libc::SIGSEGV)
@@ -90,7 +90,7 @@ fn an_overflow() -> Result<(), String> {
     let (reported, _) = crash.reported()?;
     check(reported == libc::SIGABRT, "the runtime aborts")?;
     check(
-        crash.device_closed()?,
+        crash.device_returned()?,
         "the device is back while the process lives",
     )?;
     crash.ends_by(libc::SIGABRT)?;
@@ -171,8 +171,19 @@ impl Crash {
         Ok((number(signal) as c_int, number(address) as usize))
     }
 
-    /// Whether the child holds the device's descriptor no longer.
+    /// Whether the device closes while the child lives. The child has closed it
+    /// already, but another test's child holds a copy between its fork and its
+    /// exec when the tests share a process.
+    fn device_returned(&mut self) -> Result<bool, String> {
+        self.device_closes_within(PATIENCE)
+    }
+
+    /// Whether the device is closed now.
     fn device_closed(&mut self) -> Result<bool, String> {
+        self.device_closes_within(Duration::ZERO)
+    }
+
+    fn device_closes_within(&mut self, patience: Duration) -> Result<bool, String> {
         if let Ok(Some(status)) = self.process.try_wait() {
             return Err(format!("the child is gone already: {status}"));
         }
@@ -181,8 +192,9 @@ impl Crash {
             events: libc::POLLIN,
             revents: 0,
         };
-        // SAFETY: one live entry, and a zero timeout only looks.
-        let ready = unsafe { libc::poll(&raw mut waited, 1, 0) };
+        let timeout = c_int::try_from(patience.as_millis()).unwrap_or(c_int::MAX);
+        // SAFETY: one live entry.
+        let ready = unsafe { libc::poll(&raw mut waited, 1, timeout) };
         if ready < 0 {
             return Err(io::Error::last_os_error().to_string());
         }
