@@ -290,7 +290,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   -- Live `holdHostCursor` effects.
   local cursorHolds = 0
 
-  local function host(state: State): input.Host
+  local function newHost(state: State): input.Host
     return {
       live = function(): boolean
         return live(state)
@@ -332,6 +332,12 @@ local function build(context: plugin.Context, settings: Settings): Service
         return false
       end,
     }
+  end
+
+  local function host(state: State): input.Host
+    local made = state.host or newHost(state)
+    state.host = made
+    return made
   end
 
   -- `interactorLost` says whether the pointer stops driving its session, as on tracking loss or destruction. A pointer
@@ -703,6 +709,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       captures = {},
       pendingCaptures = {},
       pressedSink = {},
+      host = nil,
     } :: State
     local cleanupEffect: plugin.Effect? = nil
     local public: Pointer

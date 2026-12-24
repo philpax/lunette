@@ -41,6 +41,8 @@ export type State = {
   captures: { [Button]: Capture },
   pendingCaptures: { [Capture]: { reason: contracts.CancelReason? } },
   pressedSink: { [Button]: NativePress },
+  -- The provider's side of the pointer, made at its first use.
+  host: Host?,
 }
 
 export type Host = {
@@ -96,16 +98,35 @@ function input.cancelReason(reason: contracts.CancelReason): ()
   end
 end
 
-function input.validate(frame: contracts.Input): ()
-  local vectors: { [string]: vector } = { origin = frame.origin, direction = frame.direction }
-  for name, value in pairs(vectors) do
-    if type(value) ~= 'vector' then
-      error('interaction: input ' .. name .. ' is a vector', 0)
-    end
+-- Every sample of every pointer is checked, so a value is named only once it is known to be wrong. A sum of numbers times
+-- zero is zero only if each of them is finite.
+local function checkVector(value: vector, name: string): ()
+  if type(value) ~= 'vector' then
+    error('interaction: input ' .. name .. ' is a vector', 0)
+  end
+  if (value.x + value.y + value.z) * 0 ~= 0 then
     finite(value.x, 'input ' .. name .. '.x')
     finite(value.y, 'input ' .. name .. '.y')
     finite(value.z, 'input ' .. name .. '.z')
   end
+end
+
+local function checkPose(pose: Mat4?, name: string): ()
+  if pose == nil then
+    return
+  end
+  local a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p = pose:unpack(true)
+  if (a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p) * 0 ~= 0 then
+    local components: { number } = { pose:unpack(true) }
+    for index, component in components do
+      finite(component, `input {name}[{index}]`)
+    end
+  end
+end
+
+function input.validate(frame: contracts.Input): ()
+  checkVector(frame.origin, 'origin')
+  checkVector(frame.direction, 'direction')
   finite(frame.trigger, 'input trigger')
   if frame.trigger ~= nil and (frame.trigger < 0 or frame.trigger > 1) then
     error('interaction: input trigger ranges from 0 to 1', 0)
@@ -119,15 +140,8 @@ function input.validate(frame: contracts.Input): ()
   if frame.dt and frame.dt < 0 then
     error('interaction: input dt is nonnegative', 0)
   end
-  local poses: { [string]: Mat4? } = { pose = frame.pose, directPose = frame.directPose }
-  for name, pose in poses do
-    if pose then
-      local components: { number } = { pose:unpack(true) }
-      for index, component in ipairs(components) do
-        finite(component, `input {name}[{index}]`)
-      end
-    end
-  end
+  checkPose(frame.pose, 'pose')
+  checkPose(frame.directPose, 'directPose')
   if type(frame.grip) ~= 'boolean' or type(frame.buttons) ~= 'table' then
     error('interaction: input has a boolean grip and a button table', 0)
   end

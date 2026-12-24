@@ -251,10 +251,12 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
   local dispatcher: Dispatcher = {
     update = function(dt: number): ()
       typist = nil
-      dispatch('lovr.update', updates, function(run: (number) -> ()): boolean?
-        run(dt)
-        return nil
-      end)
+      -- An update consumes nothing, so it needs no more than the protected call.
+      for _, entry in table.clone(updates) do
+        if entry.active and context:owns(entry.owner) then
+          protected.call('lovr.update', entry.run, dt)
+        end
+      end
     end,
     draw = function(pass: Pass): { Pass }?
       return drawPasses.dispatch(context, draws, pass)
