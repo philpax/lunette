@@ -73,7 +73,8 @@ export type Observation = {
 
 export type Service = {
   read observe: (Service, { read [number]: string }) -> Observation,
-  read entries: (Service) -> { Entry },
+  -- A caller that has just read a snapshot passes it, which saves the runtime another copy of the whole graph.
+  read entries: (Service, lunette.PluginRuntimeSnapshot?) -> { Entry },
   read catalog: (Service) -> { read [number]: KnownEntry },
   read snapshot: (Service) -> lunette.PluginRuntimeSnapshot,
   read enable: (Service, string) -> (),

@@ -378,7 +378,7 @@ refresh = function(state: State): ()
     state.snapshot = snapshot
     state.projected = projection.snapshot(snapshot)
   end
-  state.entries = state.service:entries()
+  state.entries = state.service:entries(snapshot)
   state.catalog = state.service:catalog()
   state.savedSettings = state.service:savedSettings()
   local chosen = state.savedSelection

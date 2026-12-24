@@ -510,8 +510,8 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
       end
       return table.freeze(result)
     end,
-    entries = function(_self: contract.Service): { contract.Entry }
-      local snapshot = observe()
+    entries = function(_self: contract.Service, held: lunette.PluginRuntimeSnapshot?): { contract.Entry }
+      local snapshot = held or observe()
       local states: { [string]: lunette.PluginInstanceSnapshot } = {}
       for _, instance in snapshot.instances do
         states[instance.id] = instance
