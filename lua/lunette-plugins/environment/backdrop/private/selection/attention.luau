@@ -110,7 +110,9 @@ function attention.attach(context: plugin.Context, choice: selection.State): ()
         order = 100,
         run = function(dt: number): ()
           local ray = attention.ray()
-          local hit = if ray then picking.pick(offered:all(), ray.origin, ray.direction, 100) else nil
+          -- Without attention nothing depends on what the user looks at, and picking tests every surface.
+          local attending = choice.mode == 'attention' and not choice.frozen
+          local hit = if ray and attending then picking.pick(offered:all(), ray.origin, ray.direction, 100) else nil
           local panel = target(hit, panelService)
           local process = if panel then panel.source.process else nil
           attention.observe(dwell, choice, ray, process, dt)

@@ -1,5 +1,6 @@
 local testing = require '@testing'
 local fixture = require './support/source-controls'
+local picking = require '@lunette-plugins/interaction/picking'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -35,6 +36,27 @@ test('attention_tracking_and_silent_target', function()
   env.running:step(1)
   expect.equal(env.choice.attended, silent, 'untracked head also retains the selection')
   env.running:close()
+end)
+
+test('without attention, nothing looks for what the user looks at', function()
+  local pick = picking.pick
+  local picks = 0
+  -- The controllers pick within their own reach, and attention picks as far as the user sees.
+  picking.pick = function(offered: any, origin: vector, direction: vector, reach: number): ...any
+    if reach == 100 then
+      picks += 1
+    end
+    return pick(offered, origin, direction, reach)
+  end
+  for _, mode in { 'mix', 'attention' } do
+    local env = fixture.boot { settings = { sourceMode = mode } }
+    fixture.window(env, 11, env.native.newProcess(7))
+    picks = 0
+    env.running:step(0.1)
+    expect.equal(picks > 0, mode == 'attention', `the {mode} source`)
+    env.running:close()
+  end
+  picking.pick = pick
 end)
 
 return test
