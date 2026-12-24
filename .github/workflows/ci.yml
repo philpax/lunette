@@ -239,12 +239,18 @@ jobs:
           $dll.DirectoryName >> $env:GITHUB_PATH
           "LUNETTE_LOVR_DIR=$($dll.DirectoryName)" >> $env:GITHUB_ENV
 
+      # As in the build job.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Test the Windows host and capture library
         shell: pwsh
         run: |
-          cargo test --locked --target $env:WINDOWS_TARGET -p lunette-capture --lib
+          cargo nextest run --locked --no-fail-fast --target $env:WINDOWS_TARGET -p lunette-capture --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --target $env:WINDOWS_TARGET -p lunette --lib --test lua
+          cargo nextest run --locked --no-fail-fast --target $env:WINDOWS_TARGET -p lunette --lib --test lua
           exit $LASTEXITCODE
 
       - name: Package and smoke-test the Windows ZIP
