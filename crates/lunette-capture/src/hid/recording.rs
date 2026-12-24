@@ -5,12 +5,14 @@
 //! unmanaged dependencies, so the tests do not mock what they do not own.
 //! Nothing here opens a device.
 
-use std::{cell::RefCell, io, rc::Rc};
+use std::{io, sync::Arc};
+
+use parking_lot::Mutex;
 
 use crate::hid::{
     HidProvider,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
+    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
     selection::{ProviderError, ProviderKind},
 };
 
@@ -22,10 +24,14 @@ use crate::hid::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum HidEvent {
     MouseMove(DesktopPoint),
+    MoveBy(RelativeMotion),
     Button {
         button: PointerButton,
         down: bool,
     },
+    /// What the provider had accumulated is dropped, and the buttons it sent as
+    /// pressed are released.
+    ReleaseButtons,
     Wheel(WheelDelta),
     DesktopExtent(DesktopExtent),
     DesktopOrigin(DesktopPoint),
@@ -41,10 +47,10 @@ pub enum HidEvent {
 
 /// The recorded stream, shared with whoever is inspecting it.
 ///
-/// Uses [`Rc`], not [`std::sync::Arc`], because the trait is not `Send`: a
-/// provider lives on one thread, and so does its recording.
+/// Shared across threads, as a provider is: the capture worker releases what
+/// the frame thread pressed.
 #[derive(Clone, Debug, Default)]
-pub struct Recording(Rc<RefCell<Vec<HidEvent>>>);
+pub struct Recording(Arc<Mutex<Vec<HidEvent>>>);
 
 impl Recording {
     #[must_use]
@@ -90,11 +96,11 @@ impl Recording {
     /// Everything recorded so far.
     #[must_use]
     pub fn events(&self) -> Vec<HidEvent> {
-        self.0.borrow().clone()
+        self.0.lock().clone()
     }
 
     fn push(&self, event: HidEvent) {
-        self.0.borrow_mut().push(event);
+        self.0.lock().push(event);
     }
 }
 
@@ -164,8 +170,20 @@ impl HidProvider for RecordingProvider {
         self.recording.push(HidEvent::MouseMove(position));
     }
 
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.recording.push(HidEvent::MoveBy(delta));
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
+    }
+
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.recording.push(HidEvent::Button { button, down });
+    }
+
+    fn release_buttons(&mut self) {
+        self.recording.push(HidEvent::ReleaseButtons);
     }
 
     fn wheel(&mut self, delta: WheelDelta) {

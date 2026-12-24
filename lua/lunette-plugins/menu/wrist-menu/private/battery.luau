@@ -21,8 +21,12 @@ local DEVICES: { { read device: Device, read name: string } } = {
   { device = 'hand/right', name = 'R' },
 }
 
-function battery.read(headset: HeadsetModule): { Reading }
+-- A session without the headset module reads no batteries.
+function battery.read(headset: HeadsetModule?): { Reading }
   local readings: { Reading } = {}
+  if not headset then
+    return readings
+  end
   for _, entry in DEVICES do
     local level, charging = headset.getBattery(entry.device)
     if level then

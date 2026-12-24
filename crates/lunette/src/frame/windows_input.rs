@@ -266,6 +266,12 @@ impl DesktopInput {
         }
     }
 
+    /// Releases every key and button that desktop injection holds.
+    pub(super) fn release_held(&mut self) {
+        self.release_keys();
+        self.release_buttons();
+    }
+
     pub(super) fn reset(&mut self) {
         self.release_keys();
         self.release_buttons();

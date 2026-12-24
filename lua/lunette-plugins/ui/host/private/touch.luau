@@ -2,6 +2,7 @@
 -- a ray's events are delivered. Bare hands have no actuator, so their pointers report no haptics.
 -- This path is implemented against the design without hand-tracking hardware to test it on.
 
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local records = require './records'
 local input = require './input'
 local poke = require './poke'
@@ -92,7 +93,8 @@ function touch.update(
   near: ('left' | 'right', boolean) -> ()
 ): ()
   for name, hand in state.hands do
-    local point = fingertip(name :: any)
+    local tracked = fingertip(name :: any)
+    local point = if tracked then workspaceFrame.pointToFrame(env.workspaceFrame(), tracked) else nil
     local candidates = if point then touch.candidates(panels, env, point) else nil
     state.markers[name] = nil
     local present: { poke.Candidate } = candidates or {}

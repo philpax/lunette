@@ -18,9 +18,13 @@ Assistive consumers can use inspection and public traversal. Those reads do not 
 
 ## One-handed use
 
-A two-handed gesture is never the only acceptable path to a session action. Panel manipulation needs one-handed alternatives, and a zoomable canvas needs controls other than a two-hand gesture. A wrist menu must remain usable without requiring the same hand to touch its own wrist.
+A two-handed gesture is never the only acceptable path to a session action. Every manipulation operation has a one-handed form, including scale through the scale handle, the gizmo, and the inspector, as [Manipulation](manipulation.md#requirements) requires. A canvas whose content the user scales needs controls other than a two-hand gesture. A wrist menu must remain usable without requiring the same hand to touch its own wrist.
 
-These are workflow requirements rather than claims that all proposed resize-frame, context-menu, and drag-and-drop alternatives exist. [#69](https://github.com/philpax/lunette/issues/69) tracks the input mechanisms and manipulation work. Focus traversal already provides a separate channel for controls that implement it, and consumers must verify their complete VR path.
+Drag-and-drop alternatives remain a workflow requirement rather than an existing mechanism, and [#69](https://github.com/philpax/lunette/issues/69) tracks them. Focus traversal provides a separate channel for controls that implement it, and consumers must verify their complete VR path.
+
+## Posture
+
+The workspace frame's lying-down setting supports a reclining user: recentering takes the head's full orientation, so the whole workspace can sit overhead. [Manipulation](manipulation.md#workspace-frame) records the model. The setting belongs to the workspace frame provider rather than to the accessibility settings.
 
 ## Colour and contrast
 
@@ -32,7 +36,7 @@ Theme verification must use the actual pairs rendered by visuals. Token contrast
 
 ## Target assistance
 
-Ray filtering and trigger locking already reduce some selection errors. Bubble cursors, magnetic target selection, and missed-ray proximity queries need the deferred pick-hook contract in [#70](https://github.com/philpax/lunette/issues/70). They are not available host extension APIs.
+The gain pipeline's filtering and precision modifier, and the laser's trigger lock, reduce some selection errors, as [Input](input.md#ray-robustness) describes. Bubble cursors, magnetic target selection, and missed-ray proximity queries need the deferred pick-hook contract in [#70](https://github.com/philpax/lunette/issues/70). They are not available host extension APIs.
 
 Switch access can drive public traversal. A dwell or gaze workflow also needs a supported provider and complete cancellation and feedback rules rather than assuming a general interactor registry.
 

@@ -3,20 +3,35 @@ use std::path::PathBuf;
 use tracing::{info, warn};
 
 use super::*;
+use crate::hid::identity::InjectionGrab;
 
 /// The interface to the host's keyboard and pointer.
 ///
 /// Pointer and button calls accumulate, and [`Self::commit`] flushes once per
 /// frame. Implementors accumulate in [`pointer::PendingPointer`] so every
 /// provider batches the same way.
-pub trait HidProvider {
+///
+/// `Send`, because the capture worker releases what a provider holds when the
+/// frame thread has stalled. The owner's lock keeps the two apart.
+pub trait HidProvider: Send {
     /// Which mechanism this is.
     fn kind(&self) -> ProviderKind;
 
     /// Moves the cursor to a position on the host desktop.
     fn mouse_move(&mut self, position: DesktopPoint);
 
+    /// Moves the cursor by relative motion, which an application that locks
+    /// the host pointer reads. Accumulates until [`Self::commit`].
+    fn move_by(&mut self, delta: RelativeMotion);
+
+    /// Whether [`Self::move_by`] reaches the host.
+    fn relative_support(&self) -> RelativeSupport;
+
     fn send_button(&mut self, button: PointerButton, down: bool);
+
+    /// Drops the pointer input that accumulated, and releases every button the
+    /// host has seen pressed, at the next [`Self::commit`].
+    fn release_buttons(&mut self);
 
     fn wheel(&mut self, delta: WheelDelta);
 
@@ -63,6 +78,12 @@ pub trait HidProvider {
     /// [`ProviderError::is_fatal`] is true for a failure that would repeat
     /// every frame.
     fn commit(&mut self) -> Result<(), ProviderError>;
+
+    /// Whether another process grabs a device the provider injects through.
+    /// Only a provider that creates event devices has any to grab.
+    fn injection_grab(&mut self) -> InjectionGrab {
+        InjectionGrab::Free
+    }
 }
 
 /// Everything the chain needs to try each mechanism.
@@ -117,6 +138,18 @@ pub struct HostInput {
 }
 
 impl HostInput {
+    /// Host input over a provider that records its calls.
+    #[cfg(any(test, feature = "test-fakes"))]
+    #[must_use]
+    pub fn recorded(recording: &recording::Recording, kind: ProviderKind) -> Self {
+        Self {
+            provider: Box::new(recording.provider()),
+            kind,
+            failures: Vec::new(),
+            keymap: None,
+        }
+    }
+
     /// Which mechanism is in use.
     #[must_use]
     pub const fn kind(&self) -> ProviderKind {
@@ -136,6 +169,24 @@ impl HostInput {
     pub fn set_desktop(&mut self, layout: &DesktopLayout) {
         self.provider.set_desktop_origin(layout.origin());
         self.provider.set_desktop_extent(layout.extent());
+    }
+
+    /// Whether relative motion reaches the host. When the chain fell through
+    /// to the dummy, the reason names why each provider did not open.
+    #[must_use]
+    pub fn relative_support(&self) -> RelativeSupport {
+        match (self.kind, self.unreachable()) {
+            (ProviderKind::Dummy, Some(unreachable)) => RelativeSupport::Unavailable(format!(
+                "neither a relative uinput device nor a Wayland virtual pointer is available: {unreachable}"
+            )),
+            _ => self.provider.relative_support(),
+        }
+    }
+
+    /// Whether another process grabs a device the provider injects through,
+    /// which [`InjectionGrab`] explains.
+    pub fn injection_grab(&mut self) -> InjectionGrab {
+        self.provider.injection_grab()
     }
 
     /// The provider, for the calls that only accumulate.
@@ -556,6 +607,46 @@ mod tests {
             input.unreachable().is_none(),
             "a provider lost mid-session is logged, not reported as never reached",
         );
+    }
+
+    #[test]
+    fn relative_motion_reaches_the_provider_at_commit() {
+        let recording = Recording::new();
+        let mut input = host(Box::new(recording.provider()), ProviderKind::WlVirtual);
+
+        input
+            .provider()
+            .move_by(RelativeMotion { dx: 2.0, dy: -3.0 });
+        input.commit();
+
+        assert_eq!(input.relative_support(), RelativeSupport::Available);
+        assert_eq!(
+            recording.events(),
+            vec![
+                HidEvent::MoveBy(RelativeMotion { dx: 2.0, dy: -3.0 }),
+                HidEvent::Commit,
+            ],
+        );
+    }
+
+    #[test]
+    fn a_host_with_neither_relative_path_reports_relative_injection_unavailable() {
+        let recording = Recording::new();
+        let input = open_without_uinput(&configured(None), &recording);
+
+        let reason = match input.relative_support() {
+            RelativeSupport::Unavailable(reason) => reason,
+            RelativeSupport::Available => String::new(),
+        };
+        assert!(
+            reason.contains("neither a relative uinput device nor a Wayland virtual pointer"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("uinput: could not open /dev/uinput"),
+            "{reason}"
+        );
+        assert!(reason.contains("wl_virtual:"), "{reason}");
     }
 
     #[test]

@@ -19,7 +19,7 @@ local function start(kind: panelsContract.Kind): (
   require('@lunette').defaultSeat = function(): lunette.Seat
     return seat
   end
-  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'interaction' }
+  local session = testing.start { 'frame', 'theme', 'panels', 'drops', 'focus', 'interaction', 'desktop/grab' }
   local panels = session:observe(panelsContract.capability)
   local pointers = session:observe(interaction.capability)
   local source = if kind == 'monitor' then native.newMonitor 'display' else native.newWindow(51)
@@ -145,7 +145,7 @@ test('locked content occludes a surface behind it while preserving spatial grabs
   frame.buttons = {}
   frame.grip = true
   pointer:update(frame, { behind, panel })
-  expect.equal(pointer.grabbed, panel, 'spatial grab stays available')
+  expect.equal(pointer.session and pointer.session.target.surface, panel, 'spatial grab stays available')
   session:close()
 end)
 
@@ -218,7 +218,7 @@ test('a transform-locked panel refuses grip and trigger grabs while content inpu
     grip = true,
   }
   pointer:update(frame, { panel })
-  expect.falsy(pointer.grabbed, 'a grip does not grab the locked panel')
+  expect.falsy(pointer.session, 'a grip does not grab the locked panel')
 
   local titlebar = {
     dead = false,
@@ -243,17 +243,33 @@ test('a transform-locked panel refuses grip and trigger grabs while content inpu
     grip = false,
   }
   pointer:update(trigger, { titlebar, panel })
-  expect.falsy(pointer.grabbed, 'a titlebar trigger drag is refused while the target is locked')
+  expect.falsy(pointer.session, 'a titlebar trigger drag is refused while the target is locked')
   session:close()
 end)
 
 test('a two-handed resize of a transform-locked panel is refused', function()
   local _, session, owner, _, panel, pointer, update = start 'window'
   update(false)
-  expect.truthy(pointer:beginGrab(panel, lovr.math.newMat4():translate(0, 0, -1)), 'the first hand grabs')
+  local observed = session:observe(interaction.capability)
+  local other = observed.service:newPointer(observed.context)
+  local function grip(which: interaction.Pointer, x: number)
+    which:update({
+      origin = vector.pack(0, 0, 0),
+      direction = vector.pack(0, 0, -1),
+      pose = lovr.math.newMat4():translate(x, 0, -1),
+      buttons = {},
+      grip = true,
+    }, { panel })
+  end
+  grip(pointer, 0)
+  expect.truthy(pointer.session, 'the first hand grabs')
   expect.truthy(panel:setTransformLocked(owner, true), 'the lock applies to the held panel')
   local width = panel.width
-  pointer:scaleWith(lovr.math.newMat4():translate(1, 0, -1))
+  grip(other, 1)
+  expect.equal(other.session, nil, 'the second hand cannot join the locked panel')
+  grip(other, 2)
+  grip(pointer, 0)
+  expect.equal(pointer.session, nil, 'the lock commits the grab')
   expect.equal(panel.width, width, 'the width does not change')
   session:close()
 end)
@@ -269,10 +285,14 @@ test('a grab in flight ends when the panel is transform-locked', function()
     grip = true,
   }
   pointer:update(frame, { panel })
-  expect.equal(pointer.grabbed, panel, 'the panel is held before the lock')
+  expect.equal(pointer.session and pointer.session.target.surface, panel, 'the panel is held before the lock')
   expect.truthy(panel:setTransformLocked(owner, true), 'the lock applies')
+  local held = lovr.math.newMat4(panel.pose)
+  frame.pose = lovr.math.newMat4():translate(1, 0, -1)
   pointer:update(frame, { panel })
-  expect.falsy(pointer.grabbed, 'the held grab detaches when the lock engages')
+  expect.falsy(pointer.session, 'the held grab commits when the lock engages')
+  local x = panel.pose:getPosition()
+  expect.near(x, (held:getPosition()), 1e-6, 'the panel stays where the lock found it')
   session:close()
 end)
 

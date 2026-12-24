@@ -26,6 +26,8 @@ export type Kind =
   | 'keyboard'
   | 'laser'
   | 'pointer'
+  | 'session'
+  | 'stage'
   | 'override'
   | 'contribution'
 

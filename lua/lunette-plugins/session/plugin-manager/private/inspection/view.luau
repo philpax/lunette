@@ -22,6 +22,8 @@ export type State = {
   mode: Mode,
   transitive: boolean,
   dragging: Gesture?,
+  -- The nodes that the query matches, kept while the graph and the query stay the same.
+  matches: { read snapshot: graph.Snapshot, read query: string, read ids: { read [string]: boolean } }?,
 }
 
 local DRAG_THRESHOLD_PIXELS = 5
@@ -38,6 +40,7 @@ function view.new(viewport: graph.Point): State
     mode = 'all',
     transitive = false,
     dragging = nil,
+    matches = nil,
   }
 end
 
@@ -59,11 +62,21 @@ function view.update(state: State, snapshot: graph.Snapshot): ()
   end
 end
 
-function view.visible(state: State): { [string]: boolean }
-  local matching: { [string]: boolean } = {}
-  for _, id in graph.search(state.snapshot, state.query) do
-    matching[id] = true
+local function matching(state: State): { read [string]: boolean }
+  local held = state.matches
+  if held and held.snapshot == state.snapshot and held.query == state.query then
+    return held.ids
   end
+  local ids: { [string]: boolean } = {}
+  for _, id in graph.search(state.snapshot, state.query) do
+    ids[id] = true
+  end
+  state.matches = { snapshot = state.snapshot, query = state.query, ids = ids }
+  return ids
+end
+
+function view.visible(state: State): { read [string]: boolean }
+  local matching = matching(state)
   local selection = state.selection
   if not selection or selection.kind ~= 'node' or state.mode == 'all' then
     return matching

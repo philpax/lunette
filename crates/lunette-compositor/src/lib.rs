@@ -8,6 +8,8 @@
 pub(crate) mod commands;
 pub mod config;
 #[cfg(target_os = "linux")]
+pub(crate) mod cursor;
+#[cfg(target_os = "linux")]
 pub(crate) mod drag;
 #[cfg(target_os = "linux")]
 pub(crate) mod graphics;

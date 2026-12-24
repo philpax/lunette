@@ -8,7 +8,7 @@ use std::{
 };
 
 use lunette_capture::{
-    mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
+    mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{LogicalGeometry, LogicalPosition, LogicalSize, MonitorKey, PixelExtent},
     windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Monitor, MonitorId},
 };
@@ -136,6 +136,9 @@ impl Registry {
             pixels: PixelExtent::new(bounds.width, bounds.height),
             mirrored: share.is_some_and(|active| active.showing || active.stream.is_none()),
             pending: share.is_some_and(|active| !active.showing && active.stream.is_some()),
+            // Capture turns the cursor off, and nothing reports its shape and
+            // position in its place.
+            cursor: HostCursor::Absent,
         }
     }
 

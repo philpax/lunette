@@ -14,14 +14,15 @@ use std::{
 use lunette_capture::{
     FrameTransform,
     audio::WindowsAudioTargets,
-    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Window},
+    input_capture::InjectionHold,
+    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, DesktopInjection, Window},
 };
 use lunette_compositor::{
     config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
     protocol::{
         Command, ContentType, ModifierState, OutputMode, OutputScale, OutputSnapshot, PixelBuffer,
-        PixelSize, RefreshRate, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop, SurfaceId,
-        ToplevelStates, WindowId, WindowSnapshot,
+        PixelSize, RefreshRate, ResizeRequest, SeatCursor, SeatId, SeatSnapshot, SinkId, Snapshot,
+        SourceCrop, SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
     },
 };
 use lunette_lovr::raw::{lovrGraphicsIsInitialized, lovrGraphicsWait};
@@ -67,6 +68,10 @@ struct WindowCapture {
     // A static window might not repaint after a graphics restart.
     pixels: Option<PixelBuffer>,
     needs_upload: bool,
+    // The latest resize request, until the next change of the captured size
+    // answers it. A Windows window has no configure handshake, so a request
+    // that leaves the size unchanged stays unanswered.
+    requested: Option<ResizeRequest>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +117,9 @@ impl WindowCapture {
             info!(title = ?self.snapshot.title, width = description.size.width, height = description.size.height, "captured Windows window");
             Change::Opened
         } else if previous != description.size {
+            if let Some(request) = self.requested.take() {
+                self.snapshot.acknowledged = Some(request);
+            }
             Change::Resized
         } else {
             Change::Unchanged
@@ -146,6 +154,9 @@ impl FrameDriver {
                     modifiers: ModifierState::default(),
                     clipboard_bridge: false,
                     drag: None,
+                    // Windows draws its one cursor on the host desktop, and
+                    // capture leaves it out, so lunette draws its own.
+                    cursor: SeatCursor::Default,
                 }],
                 outputs: vec![OutputSnapshot {
                     output: DEFAULT_OUTPUT,
@@ -194,6 +205,17 @@ impl FrameDriver {
         }
         for monitor in monitors {
             self.session.push_event(LuaEvent::MonitorAdded { monitor });
+        }
+        // Every frame, so the stall watchdog sees the frame run. The capture worker releases what
+        // injection holds as capture ends, and this covers a worker that died. The desktop seat
+        // then forgets what it held, which injection no longer does.
+        let ended = self.session.pump_capture(crate::capture::presence());
+        if ended {
+            DesktopInjection.release();
+            self.input.release_held();
+        }
+        if ended || !self.session.capture().active() {
+            DesktopInjection.capture_end_applied();
         }
         self.session.audio().begin_frame(&self.snapshot);
 
@@ -276,6 +298,7 @@ impl FrameDriver {
             stream,
             pixels: None,
             needs_upload: false,
+            requested: None,
             snapshot: WindowSnapshot {
                 window,
                 surface,
@@ -287,6 +310,7 @@ impl FrameDriver {
                 size: NO_PIXELS,
                 min_size: None,
                 max_size: None,
+                acknowledged: None,
                 parent: None,
                 states: ToplevelStates::new(),
                 content_type: ContentType::None,
@@ -370,13 +394,8 @@ impl FrameDriver {
     }
 
     pub fn end_frame(&mut self) {
-        let target = |sink| {
-            self.captures
-                .iter()
-                .find(|capture| capture.snapshot.sink == sink && capture.snapshot.size != NO_PIXELS)
-                .map(|capture| (capture.window, capture.snapshot.size))
-        };
-        self.input.check_focus(target, &self.mirrors);
+        self.input
+            .check_focus(|sink| input_target(&self.captures, sink), &self.mirrors);
         for command in self.session.flush_windows() {
             let command = match command {
                 WindowsCommand::Native(command) => command,
@@ -401,6 +420,7 @@ impl FrameDriver {
                         modifiers: ModifierState::default(),
                         clipboard_bridge: false,
                         drag: None,
+                        cursor: SeatCursor::Default,
                     });
                     snapshot.generation = snapshot.generation.next();
                 }
@@ -427,22 +447,28 @@ impl FrameDriver {
                 Command::ConfigureWindow {
                     window,
                     size: Some(size),
+                    request,
                     ..
                 } => {
                     if let Some(capture) = self
                         .captures
-                        .iter()
+                        .iter_mut()
                         .find(|capture| capture.snapshot.window == window)
-                        && let Err(error) = windows::resize_window(capture.window, size)
                     {
-                        warn!(%error, "Windows window could not be resized");
+                        capture.requested = Some(request);
+                        if let Err(error) = windows::resize_window(capture.window, size) {
+                            warn!(%error, "Windows window could not be resized");
+                        }
                     }
                 }
-                other => self
-                    .input
-                    .apply(other, target, |seat| known_seat(&self.snapshot, seat)),
+                other => self.input.apply(
+                    other,
+                    |sink| input_target(&self.captures, sink),
+                    |seat| known_seat(&self.snapshot, seat),
+                ),
             }
         }
+        DesktopInjection.frame_ended();
     }
 
     pub fn quiesce(&mut self) {
@@ -478,6 +504,17 @@ impl FrameDriver {
             }
         }
     }
+}
+
+/// The native window behind a sink, and its size, once it has a frame.
+fn input_target(
+    captures: &[WindowCapture],
+    sink: SinkId,
+) -> Option<(windows::WindowId, PixelSize)> {
+    captures
+        .iter()
+        .find(|capture| capture.snapshot.sink == sink && capture.snapshot.size != NO_PIXELS)
+        .map(|capture| (capture.window, capture.snapshot.size))
 }
 
 fn known_seat(snapshot: &Snapshot, seat: SeatId) -> bool {

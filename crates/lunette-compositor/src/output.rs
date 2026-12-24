@@ -270,9 +270,12 @@ impl OutputEntry {
         self.mode
     }
 
-    /// Returns the logical bounds used for toplevel configuration.
-    pub(crate) fn logical_size(&self) -> Size<i32, Logical> {
-        mode_logical_size(self.mode)
+    /// Returns the bounds used for toplevel configuration: the mode's size in
+    /// pixels, taken as logical units whatever the scale. A scale changes how
+    /// many buffer pixels a client draws, not its logical size, so a change of
+    /// scale changes no window's size limits.
+    pub(crate) fn window_bounds(&self) -> Size<i32, Logical> {
+        logical_size(self.mode.size)
     }
 
     fn live_surfaces(&self) -> impl Iterator<Item = WlSurface> + '_ {
@@ -416,9 +419,12 @@ impl Application {
         self.rescale_output(DEFAULT_OUTPUT);
     }
 
-    /// Updates surface scales, size limits, and toplevel configures together.
-    /// Windows keep their committed size when it fits the new bounds and are
-    /// clamped when it does not.
+    /// Updates surface scales, and the size limits and toplevel configures of
+    /// windows whose bounds changed. A scale alone changes no window's bounds,
+    /// so a window keeps its logical size and a panel its size in metres. A
+    /// window keeps the size it was last asked for, or its committed size when
+    /// nothing is pending, where that fits new bounds, and is clamped where it
+    /// does not.
     pub(crate) fn rescale_output(&mut self, output: OutputId) {
         for surface in self.outputs.surfaces_on(output) {
             self.send_surface_scale(&surface);
@@ -426,9 +432,18 @@ impl Application {
 
         let bounds = self.output_bounds(output);
         for window in self.windows.on_output(output) {
+            if window.bounds == bounds {
+                continue;
+            }
             window.refresh_constraints(bounds);
-            let size = logical_size(window.size());
-            window.request_size(size, bounds);
+            let wanted = window
+                .pending_configure
+                .map_or_else(|| logical_size(window.size()), |pending| pending.size);
+            // A window that has committed nothing yet chooses its own first
+            // size, so it is not asked for one.
+            if !wanted.is_empty() {
+                window.request_size(wanted, bounds);
+            }
         }
     }
 
@@ -453,7 +468,7 @@ impl Application {
             .or_else(|| self.outputs.get(DEFAULT_OUTPUT))
             .map_or_else(
                 || logical_size(self.config.output.size),
-                |entry| entry.logical_size(),
+                |entry| entry.window_bounds(),
             )
     }
 
@@ -621,22 +636,6 @@ pub(crate) fn integer_scale(scale: OutputScale) -> i32 {
     ceiling.max(1)
 }
 
-/// Returns logical bounds by dividing the physical mode by its fractional
-/// scale, not by the whole-number protocol scale.
-fn mode_logical_size(mode: OutputMode) -> Size<i32, Logical> {
-    let logical = |pixels: u32| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the quotient of a pixel count by a positive scale is far below the sign bit, \
-                      and it is clamped to at least one"
-        )]
-        let logical = (f64::from(pixels) / mode.scale.get()).round() as i32;
-        logical.max(1)
-    };
-
-    Size::new(logical(mode.size.width), logical(mode.size.height))
-}
-
 /// Returns the physical size in millimetres for `wl_output.geometry`, derived
 /// from logical dimensions at 96 dpi so a client's DPI estimate reflects the
 /// advertised scale across modes.
@@ -719,15 +718,6 @@ impl Dispatch<WlOutput, OutputResource> for Application {
 )]
 mod tests {
     use super::*;
-    use crate::protocol::RefreshRate;
-
-    fn mode(width: u32, height: u32, scale: f64) -> OutputMode {
-        OutputMode {
-            size: PixelSize::new(width, height),
-            scale: OutputScale::new(scale).expect("the test names a positive scale"),
-            refresh: RefreshRate::from_millihertz(60_000),
-        }
-    }
 
     #[test]
     fn physical_size_holds_density_across_modes() {
@@ -770,26 +760,5 @@ mod tests {
         assert_eq!(scale(1.5), 2);
         assert_eq!(scale(2.0), 2);
         assert_eq!(scale(0.5), 1);
-    }
-
-    #[test]
-    fn logical_size_divides_by_the_fractional_scale() {
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 1.0)),
-            Size::new(2560, 1440)
-        );
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 2.0)),
-            Size::new(1280, 720)
-        );
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 1.5)),
-            Size::new(1707, 960)
-        );
-    }
-
-    #[test]
-    fn logical_size_is_never_zero() {
-        assert_eq!(mode_logical_size(mode(1, 1, 8.0)), Size::new(1, 1));
     }
 }

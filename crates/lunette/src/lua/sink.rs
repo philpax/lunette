@@ -43,7 +43,7 @@
 use std::rc::Rc;
 
 use lunette_capture::{
-    hid::{PanelPoint, WheelDelta},
+    hid::{PanelPoint, RelativeMotion, WheelDelta},
     monitor::MonitorKey,
 };
 use lunette_compositor::{
@@ -150,6 +150,16 @@ impl<T> Sink<T> {
             SinkTarget::Host(monitor) => self.session.mirrors().state(monitor).is_some(),
         }
     }
+
+    /// Whether the sink takes input now. A host sink refuses it while
+    /// injected input would return to capture instead of reaching the host
+    /// desktop: during portal capture, and during capture while another
+    /// process grabs injection's devices.
+    fn accepts(&self) -> bool {
+        self.alive()
+            && !(matches!(self.target, SinkTarget::Host(_))
+                && self.session.capture().blocks_host_injection())
+    }
 }
 
 handle! {
@@ -189,13 +199,13 @@ handle! {
     method pointer(_lua, this, x: f64, y: f64, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let position = pixel_point(x, y)?;
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(pointer(this, seat, position))
     }
 
-    /// Presses or releases a pointer button.
+    /// Presses or releases a pointer button. A release is accepted after the window has closed or the monitor has gone, as a key's is, because the seat or the host still holds the button.
     method button(
         _lua,
         this,
@@ -204,7 +214,7 @@ handle! {
         seat: Option<UserDataRef<Seat<T>>>,
     ) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if pressed && !this.accepts() {
             return Ok(false);
         }
         Ok(button_pressed(this, seat, button.0, pressed))
@@ -213,7 +223,7 @@ handle! {
     /// Takes the pointer off this sink, ending a hover.
     method leave(_lua, this, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(leave(this, seat))
@@ -223,25 +233,41 @@ handle! {
     method scroll(_lua, this, dx: f64, dy: f64, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let (dx, dy) = scroll_delta(dx, dy)?;
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(scroll(this, seat, dx, dy))
     }
 
-    /// Presses or releases an evdev keycode on the seat's keyboard.
-    method key(_lua, this, key: u32, pressed: bool, seat: Option<UserDataRef<Seat<T>>>) -> bool {
-        let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+    /// Moves the host cursor by raw relative motion in device units, x rightward and y downward, which relative mouse mode sends so that an application locking the host pointer reads it. Only a host sink takes it, and a window sink answers false. Answers false as well when relative motion has no path to the host, which `lunette.relativeMotion()` explains.
+    method moveRelative(_lua, this, dx: f64, dy: f64) -> bool {
+        let delta = RelativeMotion::new(dx, dy).ok_or_else(|| {
+            mlua::Error::runtime("sink:moveRelative: the motion must be two finite numbers")
+        })?;
+        if !this.accepts() {
             return Ok(false);
         }
-        Ok(key_pressed(this, seat, Keycode::from_evdev(key), pressed))
+        Ok(move_relative(this, delta))
+    }
+
+    /// Presses or releases an evdev keycode on the seat's keyboard. A pressed key stays down until its release. A release is accepted after the window has closed or the monitor has gone, because the seat or the host still holds the key.
+    method key(_lua, this, key: u32, pressed: bool, seat: Option<UserDataRef<Seat<T>>>) -> bool {
+        let seat = seat_of(seat.as_deref());
+        let key = Keycode::from_evdev(key);
+        if !pressed {
+            key_released(this, seat, key);
+            return Ok(true);
+        }
+        if !this.accepts() {
+            return Ok(false);
+        }
+        Ok(key_pressed(this, seat, key))
     }
 
     /// Enters text, which the seat resolves to the strokes that produce it.
     method typeText(_lua, this, text: String, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(type_text(this, seat, text))
@@ -256,7 +282,7 @@ handle! {
     ) -> bool {
         let modifiers = read_modifiers(names.as_deref());
         let seat = seat_of(seat.as_deref());
-        if !this.alive() {
+        if !this.accepts() {
             return Ok(false);
         }
         Ok(modifiers_held(this, seat, &modifiers))
@@ -301,6 +327,21 @@ fn pointer<T>(sink: &Sink<T>, seat: SeatId, position: PixelPoint) -> bool {
     }
 }
 
+/// `sink:moveRelative(dx, dy)`: moves the host cursor by relative motion.
+///
+/// The host has one cursor, so no seat applies.
+fn move_relative<T>(sink: &Sink<T>, delta: RelativeMotion) -> bool {
+    match &sink.target {
+        SinkTarget::Window(_) => false,
+        #[cfg(windows)]
+        SinkTarget::Host(monitor) => {
+            queue_monitor(sink, monitor, DEFAULT_SEAT, MonitorInput::Relative(delta))
+        }
+        #[cfg(not(windows))]
+        SinkTarget::Host(_) => sink.session.host().relative(delta),
+    }
+}
+
 /// `sink:button(name, pressed, seat)`: presses or releases a button on this
 /// sink.
 fn button_pressed<T>(sink: &Sink<T>, seat: SeatId, button: PointerButton, pressed: bool) -> bool {
@@ -319,10 +360,7 @@ fn button_pressed<T>(sink: &Sink<T>, seat: SeatId, button: PointerButton, presse
             queue_monitor(sink, monitor, seat, MonitorInput::Button(button, pressed))
         }
         #[cfg(not(windows))]
-        SinkTarget::Host(_) => {
-            sink.session.host().button(host_button(button), pressed);
-            true
-        }
+        SinkTarget::Host(_) => sink.session.host().button(host_button(button), pressed),
     }
 }
 
@@ -400,7 +438,8 @@ fn detents(distance: f64) -> f64 {
     distance / SURFACE_UNITS_PER_DETENT
 }
 
-/// `sink:key(keycode, pressed, seat)`: presses or releases a key.
+/// `sink:key(keycode, true, seat)`: presses a key, which stays down until its
+/// release.
 ///
 /// The window path reaches the seat's keyboard, and so reaches whichever client
 /// that seat is focused on. The window path does not set the focus; a seat
@@ -411,15 +450,19 @@ fn detents(distance: f64) -> f64 {
 /// keymap as a protocol error and disconnects the provider, so the provider
 /// would drop its first keystroke otherwise. A keycode the provider never
 /// declared is refused, because the kernel would drop that key.
-fn key_pressed<T>(sink: &Sink<T>, seat: SeatId, key: Keycode, pressed: bool) -> bool {
+fn key_pressed<T>(sink: &Sink<T>, seat: SeatId, key: Keycode) -> bool {
     match &sink.target {
         SinkTarget::Window(_) => {
-            sink.session.queue(Command::Key { seat, key, pressed });
+            sink.session.queue(Command::Key {
+                seat,
+                key,
+                pressed: true,
+            });
             true
         }
         #[cfg(windows)]
         SinkTarget::Host(monitor) => {
-            queue_monitor(sink, monitor, seat, MonitorInput::Key(key, pressed))
+            queue_monitor(sink, monitor, seat, MonitorInput::Key(key, true))
         }
         #[cfg(not(windows))]
         SinkTarget::Host(_) => {
@@ -429,7 +472,33 @@ fn key_pressed<T>(sink: &Sink<T>, seat: SeatId, key: Keycode, pressed: bool) -> 
             if !upload_layout(sink, seat) {
                 return false;
             }
-            sink.session.host().key(key, pressed)
+            sink.session.host().key(key, true)
+        }
+    }
+}
+
+/// `sink:key(keycode, false, seat)`: releases a key.
+///
+/// The keyboard that holds the key is the seat's or the host's, not the
+/// target's, so the release needs neither a live target nor a layout. Refusing
+/// it would leave the key down on that keyboard for the next target.
+fn key_released<T>(sink: &Sink<T>, seat: SeatId, key: Keycode) {
+    match &sink.target {
+        SinkTarget::Window(_) => sink.session.queue(Command::Key {
+            seat,
+            key,
+            pressed: false,
+        }),
+        // A monitor that is no longer mirrored has already lost its keys.
+        #[cfg(windows)]
+        SinkTarget::Host(monitor) => {
+            queue_monitor(sink, monitor, seat, MonitorInput::Key(key, false));
+        }
+        #[cfg(not(windows))]
+        SinkTarget::Host(_) => {
+            if let Some(key) = host_key(key) {
+                sink.session.host().key(key, false);
+            }
         }
     }
 }

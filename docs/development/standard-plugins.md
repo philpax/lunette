@@ -6,9 +6,9 @@ The [desktop entry list](../../lua/lunette-desktop/init.luau) owns shipped compo
 
 The shipped tree has responsibility categories and independent plugin leaves. A category groups related plugins and libraries; it has no activation entry. A leaf publishes its entry and configuration schema where present. Other production modules belong under its `private/` directory unless the plugin guide documents a supported extension. Same-category imports follow the same public boundary as imports across categories.
 
-Neutral [contract schemas](../../lua/lunette-contracts/schemas/README.md) validate shared values without importing providers. Category libraries provide reusable mechanisms or pure author configuration without runtime activation. [Contributor rules](../../CONTRIBUTING.md#lua-conventions) apply to all callers. The [dependency check](../../crates/lunette/tests/plugin_dependencies.rs) guards resolved production imports across shipped modules, examples, and dev plugins; runtime suites exercise tests and installed roots.
+Neutral [contract schemas](../../lua/lunette-contracts/schemas/README.md) validate shared values without importing providers. Category libraries provide reusable mechanisms or pure author configuration without runtime activation. [Contributor rules](../../CONTRIBUTING.md#lua-conventions) apply to all callers. The [dependency check](../../crates/lunette/tests/luau_check.rs) guards resolved production imports across shipped modules, examples, and dev plugins; runtime suites exercise tests and installed roots.
 
-Entry ids, settings keys, and contract ids remain independent of source paths. The [public import migration](../../lua/lunette-plugins/README.md) records removed paths; no forwarding aliases preserve them. Root aliases, composition order, saved formats, and plugin lifecycle boundaries remain unchanged.
+Entry ids, settings keys, and contract ids remain independent of source paths. The [public import migration](../../lua/lunette-plugins/README.md) records removed paths; no forwarding aliases preserve them. Moving a module does not change root aliases, composition order, saved formats, or plugin lifecycle boundaries.
 
 ## Contracts and providers
 
@@ -22,11 +22,15 @@ The shipped desktop opens no applications. Development-only launch behavior belo
 
 ## Placement
 
-Rules, persistence, adoption, and layout application remain independently replaceable. Rule sources apply in ascending [precedence](../../lua/lunette-contracts/vocabulary.luau): configured rules, saved arrangements, then `lunette.pose`. A source must register before `desktop/adoption` resolves the first window.
+Rules, persistence, adoption, and layout application remain independently replaceable. Every saved pose, in the arrangement, the UI host's placed panels, and placement memory, is relative to the [workspace frame](../../lua/lunette-contracts/docs/manipulation.md#workspace-frame), so recentering carries a restored arrangement with the frame. Rule sources apply in ascending [precedence](../../lua/lunette-contracts/vocabulary.luau): configured rules, saved arrangements, then `lunette.pose`. A source must register before `desktop/adoption` resolves the first window.
 
 The adoption consumer owns both recording dropped poses and registering the source that reads them. Splitting these across a consumer and replaceable provider would lose hand-placed poses when the provider changes. Persistence owns disk storage; arrangement owns layout application.
 
-Panel properties are separate from placement. One versioned store keeps each panel's curve, axis, input lock, and transform lock for windows, monitor mirrors, and toolkit panels, while the arrangement keeps pose, size, and tags. A curve or axis that a creator or rule supplies at creation wins for its own field, and the stored value fills the other, so the two are independent. Only a top-level world toolkit panel joins the store. The arrangement is version 3 and holds no properties; a version 1 or 2 input lock migrates into the store before a version 3 write.
+Panel properties are separate from placement. The properties store keeps each panel's curve, axis, and locks, while the arrangement keeps placement. A curve or axis that a creator or rule supplies at creation wins for its own field, and the stored value fills the other, so the two are independent. The [persistence guide](../../lua/lunette-plugins/layout/persistence/README.md) owns both file formats, their versions, which panels join each file, and the migrations between versions.
+
+## Manipulation
+
+Manipulation mechanisms are independent plugins in the `manipulation` category, and a desktop patch disables or replaces one without replacing the interaction service or the other mechanisms. They communicate only through the interaction, selection, and workspace frame contracts. [Manipulation](ui/manipulation.md#mechanisms) records the boundary, and the [manipulation category guide](../../lua/lunette-plugins/manipulation/README.md) lists the plugins.
 
 ## Pacing and scale
 

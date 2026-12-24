@@ -150,4 +150,38 @@ test('lock properties evaluate booleans and reject malformed literals and evalua
   session:close()
 end)
 
+test('a content size is given whole and positive, by a rule or a source, and checked when evaluated', function()
+  local session, rules, owner, window = start()
+  expect.raises(function()
+    rules:setRules(owner, { rules = { { properties = { contentWidth = 1200 } } } })
+  end, 'contentWidth and contentHeight together', 'a width without a height')
+  expect.raises(function()
+    rules:setRules(owner, { rules = { { properties = { contentWidth = 1200, contentHeight = -1 } } } })
+  end, 'positive numbers', 'a negative height')
+  local answered: { [string]: unknown } = { contentHeight = 800 }
+  rules:addSource(owner, {
+    name = 'partial',
+    precedence = 50,
+    resolve = function(): any
+      return answered
+    end,
+  })
+  expect.raises(function()
+    rules:resolve(window)
+  end, 'contentWidth and contentHeight together', 'a source that answers half a content size')
+  answered = {
+    contentWidth = function(): number?
+      return nil
+    end,
+    contentHeight = 800,
+  }
+  expect.raises(function()
+    rules:resolve(window)
+  end, 'evaluated rule properties', 'a function that answers nothing for one dimension')
+  answered = { contentWidth = 1200, contentHeight = 800 }
+  local resolved = rules:resolve(window)
+  expect.equal(resolved.contentWidth, 1200, 'a whole content size resolves')
+  session:close()
+end)
+
 return test

@@ -3,8 +3,6 @@ local contracts = require '@lunette-contracts/interaction'
 
 export type DriveBase = (contracts.Pointer, contracts.Input, { read [number]: contracts.Surface }) -> ()
 export type Drive = (contracts.Pointer, contracts.Input, { read [number]: contracts.Surface }, DriveBase) -> ()
-export type ConstrainBase = (contracts.Surface, Mat4) -> Mat4
-export type Constrain = (contracts.Surface, Mat4, ConstrainBase) -> Mat4
 
 local function drive(
   pointer: contracts.Pointer,
@@ -13,10 +11,6 @@ local function drive(
   base: DriveBase
 ): ()
   base(pointer, input, surfaces)
-end
-
-local function constrain(surface: contracts.Surface, pose: Mat4, base: ConstrainBase): Mat4
-  return base(surface, pose)
 end
 
 local TUNING = schema.object {
@@ -33,27 +27,33 @@ local function defaultCallback<F>(callback: F): schema.Schema<F?, F>
   return schema.default(schema.callback(callback))(callback)
 end
 
-type ConfigurationShape<D, C> = {
+type ConfigurationShape<D> = {
   tuning: schema.Schema<schema.Input<typeof(TUNING)>?, schema.Output<typeof(TUNING)>>,
   focusOnPress: schema.Schema<boolean?, boolean>,
+  trackingGrace: schema.Schema<number?, number>,
+  coalescingInterval: schema.Schema<number?, number>,
+  resizeDeadline: schema.Schema<number?, number>,
   drive: schema.Schema<D?, D>,
-  constrain: schema.Schema<C?, C>,
 }
-local function configuration<D, C>(
-  driveHook: D,
-  constrainHook: C
-): schema.Schema<
-  schema.ObjectInput<ConfigurationShape<D, C>>,
-  schema.ObjectOutput<ConfigurationShape<D, C>>
+local function configuration<D>(driveHook: D): schema.Schema<
+  schema.ObjectInput<ConfigurationShape<D>>,
+  schema.ObjectOutput<ConfigurationShape<D>>
 >
   return schema.object {
     tuning = schema.default(TUNING)(TUNING.parse {}),
     focusOnPress = schema.default(schema.boolean())(true),
+    -- How long, in seconds, an interactor that lost tracking stays attached to its session before the session goes on
+    -- without it, or commits when it was the last.
+    trackingGrace = schema.default(schema.number { minimum = 0 })(0.3),
+    -- How long, in seconds, a coalescing session waits for another step before it commits.
+    coalescingInterval = schema.default(schema.number { minimum = 0 })(0.5),
+    -- How long, in seconds, a committed resize waits for the client to answer the request before its drop and its
+    -- history entry take the size the client has committed by then, and the panel stops waiting for the answer.
+    resizeDeadline = schema.default(schema.number { minimum = 0 })(1),
     drive = defaultCallback(driveHook),
-    constrain = defaultCallback(constrainHook),
   }
 end
-local SCHEMA = configuration<<Drive, Constrain>>(drive, constrain)
+local SCHEMA = configuration<<Drive>>(drive)
 
 export type Config = schema.Input<typeof(SCHEMA)>
 export type Settings = schema.Output<typeof(SCHEMA)>

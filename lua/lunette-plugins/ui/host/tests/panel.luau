@@ -6,6 +6,9 @@ local fixture = require '@testing/ui-host'
 local expect = testing.expect
 local test = testing.suite()
 
+-- The workspace frame the panels in `made` are posed in.
+local workspace = lovr.math.newMat4()
+
 local function made(): (any, any, any, any, () -> (number, number))
   local releases, unmounts = 0, 0
   local record
@@ -15,6 +18,9 @@ local function made(): (any, any, any, any, () -> (number, number))
         run()
         return true
       end,
+      workspaceFrame = function(): Mat4
+        return lovr.math.mat4(workspace)
+      end,
     },
     router = input.new(),
     offer = function() end,
@@ -23,6 +29,10 @@ local function made(): (any, any, any, any, () -> (number, number))
     end,
     changed = function() end,
     cancelContent = function() end,
+    follow = function(): boolean
+      return false
+    end,
+    withdraw = function() end,
   }
   local handle, surface
   record, handle, surface = panels.new(provider, {}, { name = 'liveness', width = 0.2, height = 0.1 })
@@ -78,6 +88,46 @@ test('internal fade destruction publishes surface liveness without a public hand
   expect.equal(releases, 1, 'internal cleanup is idempotent')
 end)
 
+test('a hidden panel publishes a hidden surface, and a destroyed one a closed surface', function()
+  local provider, record, handle, surface = made()
+  expect.falsy(surface.hidden, 'a shown panel is not hidden')
+  handle:setVisible(false)
+  expect.truthy(surface.dead and surface.hidden, 'a hidden panel is dead to picking and hidden')
+  handle:setVisible(true)
+  expect.falsy(surface.dead or surface.hidden, 'showing it again revives the surface')
+  handle:setVisible(false)
+  panels.destroy(provider, record)
+  expect.truthy(surface.dead, 'a destroyed panel is dead')
+  expect.falsy(surface.hidden, 'and closed rather than hidden')
+end)
+
+test('a panel and the actions of its kinds answer the surface it offers until it is destroyed', function()
+  local seen: { any } = {}
+  local probe: any
+  local state = fixture.boot {
+    width = 0.2,
+    height = 0.1,
+    setup = function(service: any, owner: any): ()
+      probe = service:registerKind(owner, {
+        name = 'test/surface-probe',
+        layout = { kind = 'container' },
+        expand = function(_props: any, _children: any, _state: any, act: any): any
+          seen[#seen + 1] = act.surface()
+          return nil
+        end,
+      })
+    end,
+  }
+  local surface = fixture.surface(state)
+  expect.equal(state.panel:surface(), surface, 'the handle answers the surface it offers')
+  fixture.show(state, probe {})
+  expect.truthy(#seen > 0, 'the kind expands')
+  expect.equal(seen[#seen], surface, "the kind's actions answer the panel's surface")
+  state.panel:destroy()
+  expect.equal(state.panel:surface(), nil, 'a destroyed panel answers none')
+  state.fixture:close()
+end)
+
 local function hits(surface: any): boolean
   return surface:raycast(vector.pack(0, 0, 1), vector.pack(0, 0, -1)) ~= nil
 end
@@ -106,19 +156,72 @@ test('an owner opacity is a number from 0 to 1', function()
   end
 end)
 
-test('a size from a two-handed grab zooms the panel, and hits follow the zoom', function()
+test('a size from a two-handed grab scales the panel, and hits follow the scale', function()
   local _, record, _, surface = made()
   surface:setSize(0.4)
-  expect.near(record.scale, 2, 1e-9, 'twice the width is twice the zoom')
-  expect.near(surface.width, 0.4, 1e-9, 'the surface reports the zoomed width')
+  expect.near(record.scale, 2, 1e-9, 'twice the width is twice the scale factor')
+  expect.near(surface.width, 0.4, 1e-9, 'the surface reports the scaled width')
   expect.near(surface.height, 0.2, 1e-9, 'and keeps the proportions')
   expect.near(record.width, 0.2, 1e-9, 'layout keeps its unscaled width')
   local u, v, distance = surface:raycast(vector.pack(0.15, 0, 1), vector.pack(0, 0, -1))
-  assert(u and v and distance, 'a ray beyond the unscaled edge but inside the zoomed one hits')
+  assert(u and v and distance, 'a ray beyond the unscaled edge but inside the scaled one hits')
   expect.near(u, 0.175, 1e-6, 'panel coordinates stay unscaled')
   expect.near(distance, 1, 1e-6, 'the distance is in world metres')
   surface:setSize(0)
   expect.near(record.scale, 2, 1e-9, 'a size of zero is ignored')
+end)
+
+test('a resize reflows the layout into the new size at the scale the panel keeps', function()
+  local uiHost = require '@lunette-contracts/ui-host'
+  local state = fixture.boot {
+    size = 'content',
+    setup = function(service: uiHost.Service, owner: any)
+      fixture.registerKinds(service, owner, {})
+    end,
+  }
+  fixture.show(
+    state,
+    uiHost.element('test/column', {
+      padding = 0.01,
+      uiHost.element('test/column', {
+        key = 'inner',
+        uiHost.element('test/leaf', { width = 0.04, height = 0.02 }),
+      }),
+    })
+  )
+  local surface = fixture.surface(state)
+  expect.near(surface.contentWidth, 0.06, 1e-6, 'a content-sized panel measures its content')
+  local measured = surface.width
+  surface:setSize(measured * 2)
+  expect.near(surface.contentWidth, 0.06, 1e-6, 'a scale keeps the layout size')
+  surface:setContentSize(0.3, 0.2)
+  state.fixture:step()
+  local width, height = state.panel:size()
+  expect.near(width, 0.3, 1e-6, 'the layout takes the new width')
+  expect.near(height, 0.2, 1e-6, 'the layout takes the new height')
+  expect.near(surface.width, 0.6, 1e-6, 'the scale is kept, so the panel grows in metres')
+  expect.near(surface.contentWidth, 0.3, 1e-6, 'the content size is the layout size')
+  local inner = assert(state.panel:find 'inner'):panelBounds()
+  expect.near(inner.width, 0.28, 1e-6, 'the content reflows into the new width within its padding')
+  surface:setContentSize(0.2, 0.1, 0.8)
+  state.fixture:step()
+  expect.near(surface.width, 0.8, 1e-6, 'a width in metres sets the scale of the new size')
+  expect.falsy(surface.resizing, 'a toolkit panel resizes at once')
+  local limits = surface:contentLimits()
+  expect.falsy(limits.whole, 'layout units are not whole')
+  state.fixture:close()
+end)
+
+test('a panel is posed in the workspace frame, so a runtime ray hits it where the frame carries it', function()
+  local _, _, _, surface = made()
+  workspace:set(lovr.math.mat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0))
+  expect.falsy(hits(surface), 'the frame has carried the panel away from the runtime origin')
+  local u, v, distance = surface:raycast(vector.pack(3, 0, 0), vector.pack(-1, 0, 0))
+  workspace:set(lovr.math.mat4())
+  assert(u and v and distance, 'a ray towards where the frame carries the panel hits it')
+  expect.near(u, 0.1, 1e-6, 'it hits the centre across')
+  expect.near(v, 0.05, 1e-6, 'and down')
+  expect.near(distance, 1, 1e-6, 'the frame is rigid, so the distance is the runtime distance')
 end)
 
 test('a panel publishes its curve, locks, and properties, and only commits notify', function()
@@ -203,12 +306,16 @@ test('a transform-locked toolkit panel refuses a grab and resize but its owner c
     grip = true,
   }
   pointer:update(frame, { surface })
-  expect.equal(pointer.grabbed, surface, 'an unlocked panel is grabbable')
-  pointer:endGrab()
+  expect.equal(pointer.session and pointer.session.target.surface, surface, 'an unlocked panel is grabbable')
+  local released = table.clone(frame)
+  released.grip = false
+  pointer:update(released, { surface })
+  expect.equal(pointer.session, nil, 'releasing the grip ends the grab')
   state.panel:setTransformLocked(true)
   pointer:update(frame, { surface })
-  expect.falsy(pointer.grabbed, 'the transform lock refuses a grip')
-  expect.falsy(pointer:beginGrab(surface, lovr.math.newMat4()), 'a direct grab is refused too')
+  expect.falsy(pointer.session, 'the transform lock refuses a grip')
+  local target = observed.service:targetFor(surface)
+  expect.equal(observed.service:begin(observed.context, { target = target }), nil, 'a direct session is refused too')
   local width = state.panel:size()
   state.panel:setSize(state.panel:size() + 0.1, nil)
   expect.near(select(1, state.panel:size()), width + 0.1, 1e-9, 'the owner can still size the panel')

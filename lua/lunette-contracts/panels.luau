@@ -11,10 +11,16 @@ export type Surface = vocabulary.Surface
 export type Source = lunette.Textured
 export type Kind = 'window' | 'monitor'
 
+-- One of `width` and `height` sets the size in metres and keeps the content size; the panel keeps that dimension and
+-- the other follows the content's aspect. Both fix the panel at that size whatever its content. A window panel can also
+-- request a content size in logical pixels, which puts it at the density that `width` gives, or `height` without a
+-- width, so its size in metres follows its content in both dimensions.
 export type Options = {
   read pose: Mat4?,
   read width: number?,
   read height: number?,
+  read contentWidth: number?,
+  read contentHeight: number?,
   read priority: number?,
   read title: string?,
   read chrome: boolean?,
@@ -31,6 +37,14 @@ type PanelFields = {
   read pose: Mat4,
   read width: number,
   read height: number,
+  -- The content size in logical pixels, nil while the source has none, and whether a requested content size awaits
+  -- the client's answer. A resized panel's size in metres follows its content at the density it keeps.
+  read contentWidth: number?,
+  read contentHeight: number?,
+  read resizing: boolean,
+  -- Content units per metre across while a content request or a restore holds the panel at a density, and nil while
+  -- it keeps a width, a height, or both.
+  read density: number?,
   read priority: number,
   read title: string?,
   read chrome: boolean,
@@ -51,6 +65,11 @@ type PanelFields = {
   read raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read setPose: (Surface, Mat4) -> (),
   read setSize: (Surface, number?, number?) -> (),
+  -- A window panel requests a content size within its client's size hints, and a monitor mirror has neither, because
+  -- its content size is fixed. `vocabulary.Surface` states both.
+  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  read contentLimits: ((Surface) -> vocabulary.ContentLimits)?,
+  read abandonResize: ((Surface) -> ())?,
   -- Sets the curve and, when given, the axis. A commit notifies listeners, and a preview does not. Answers whether
   -- anything changed.
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
@@ -95,13 +114,15 @@ export type Service = {
   read onLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onCurveChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onTransformLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
+  -- Runs when a panel is hidden or shown again, such as by a workspace switch or the hide panels action.
+  read onHiddenChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onAdded: (Service, Owner, AddedListener) -> plugin.Effect,
   read onRemoved: (Service, Owner, RemovedListener) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 6 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 9 }
 
 panels.capability = capability
 

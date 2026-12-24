@@ -199,7 +199,7 @@ local function keyboard(state: fixture.State): any
   local focusContract = require '@lunette-contracts/focus'
   local observed = assert(state.fixture.session):observe(focusContract.capability)
   local service = assert(observed.service)
-  return service, service:newSource(assert(observed.context), { mode = 'virtual' })
+  return service, service:newSource(assert(observed.context))
 end
 
 local function enterBend(state: fixture.State, text: string): ()
@@ -294,18 +294,9 @@ end)
 
 test('a controller without an axis disables the axis row and states its reason', function()
   local state = boot()
-  local previews: { { number } } = {}
-  local commits: { number } = {}
   local controller: any = {
     bend = function(): uiHost.Bend
       return { curve = 0.2, axis = 0, width = 0.6, height = 0.5 }
-    end,
-    setCurve = function(curve: number, axis: number, commit: boolean?)
-      if commit then
-        table.insert(commits, curve)
-      else
-        table.insert(previews, { curve, axis })
-      end
     end,
     axis = false,
     negative = false,
@@ -333,7 +324,8 @@ test('a controller without an axis disables the axis row and states its reason',
   expect.truthy(axis.props.disabled, 'the axis is disabled')
   expect.equal(axis.props.disabledReason, controller.axisReason, 'the axis states why')
   bend.props.onFinish(90)
-  expect.equal(#commits, 1, 'the bend commits through the controller')
+  state.fixture:step()
+  expect.truthy(state.panel:curve() > 0, "the bend commits through a session on the controller's panel")
   state.fixture:close()
 end)
 
@@ -343,7 +335,6 @@ test('a quick lock is hidden and its toggle disabled when the lock does not appl
     bend = function(): uiHost.Bend
       return { curve = 0, axis = 0, width = 0.6, height = 0.5 }
     end,
-    setCurve = function() end,
     axis = true,
     negative = true,
     inputLock = {

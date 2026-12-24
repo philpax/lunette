@@ -14,12 +14,15 @@ use std::sync::Arc;
 
 use lunette_compositor::{
     config::DEFAULT_SEAT,
-    protocol::{Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatSnapshot},
+    protocol::{
+        Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatCursor, SeatSnapshot,
+    },
 };
 use pretty_assertions::assert_eq;
 #[cfg(target_os = "linux")]
 use {
     crate::lua::tests::monitors::HostEvent,
+    lunette_capture::hid::VirtualKey,
     lunette_compositor::{
         keymap::Keymap,
         protocol::{KeymapConfig, KeymapDefaults},
@@ -56,6 +59,7 @@ pub(super) fn seat(raw: u64, name: &str, _layout: &str) -> SeatSnapshot {
         // starts with; a test that needs another constructs it with `seat`.
         clipboard_bridge: raw == 1,
         drag: None,
+        cursor: SeatCursor::Default,
     }
 }
 
@@ -347,6 +351,35 @@ fn a_key_on_a_window_sink_queues_a_command_for_the_seat_that_sent_it() {
             assert!(pressed);
         }
         other => panic!("expected one key command, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_key_held_on_a_window_that_closes_is_still_released_on_its_seat() {
+    let session = us_session(vec![window(1, "term", "foot", PixelSize::new(800, 600))]);
+    let lua = lua(&session);
+    run::<()>(
+        &lua,
+        &format!("held = lunette.windows()[1].sink; held:key({KEY_A}, true)"),
+    );
+    let _ = session.flush();
+    session.begin(seated(Vec::new(), vec![seat(1, "lunette", "us")]));
+
+    let (dead, released, pressed): (bool, bool, bool) = run(
+        &lua,
+        &format!("return held.dead, held:key({KEY_A}, false), held:key({KEY_A}, true)"),
+    );
+
+    assert!(dead, "the window has gone");
+    assert!(released, "its seat still held the key");
+    assert!(!pressed, "a window that has gone takes no press");
+    match session.flush().as_slice() {
+        [Command::Key { seat, key, pressed }] => {
+            assert_eq!(*seat, DEFAULT_SEAT);
+            assert_eq!(key.evdev(), KEY_A);
+            assert!(!pressed);
+        }
+        other => panic!("expected one key release, got {other:?}"),
     }
 }
 
@@ -750,6 +783,32 @@ fn a_key_on_a_host_sink_uploads_the_layout_before_the_keystroke() {
         }
         other => panic!("expected a keymap then a key, got {other:?}"),
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_key_held_on_a_monitor_that_is_unplugged_is_still_released_on_the_host() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    session.begin(seated(Vec::new(), vec![seat(1, "lunette", "us")]));
+    let lua = lua(&session);
+    run::<()>(
+        &lua,
+        &format!("held = lunette.monitors()[1].sink; held:key({KEY_A}, true)"),
+    );
+    mirrors.detach_all();
+    // Without a seat either, no layout is available, which a release needs none of.
+    session.begin(seated(Vec::new(), Vec::new()));
+
+    let released: bool = run(&lua, &format!("return held:key({KEY_A}, false)"));
+
+    assert!(released);
+    assert_eq!(
+        host.events().last(),
+        Some(&HostEvent::Key {
+            key: VirtualKey::A,
+            pressed: false,
+        })
+    );
 }
 
 #[test]

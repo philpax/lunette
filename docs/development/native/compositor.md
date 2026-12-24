@@ -8,11 +8,13 @@ The crate hard-vendors WayVR's backend because that backend is coupled to WayVR'
 
 `Application::new` in `src/wayvr/mod.rs` owns the advertised globals. Viewports and fractional scale affect surface geometry; content-type hints reach Lua without native policy. Explicit synchronization is [unsupported](rendering.md#synchronisation).
 
+The compositor does not advertise `wp_cursor_shape_manager_v1`. Lunette has no cursor theme to draw a named shape from, and a client without the protocol draws each shape from its own theme into a cursor surface, which Lua draws. A seat therefore reports a client's cursor as hidden, as the compositor's own cursor, or as a surface image, as [Seats](input.md#seats) describes.
+
 ## Outputs
 
 Outputs are virtual monitors assigned per process before clients dispatch their first registry requests. Filtering gives a panel its own scale and refresh without exposing unrelated outputs. Live reassignment is unsupported because it requires withdrawing and recreating globals.
 
-Unassigned and adopted clients receive the default output, which cannot be destroyed. Destroying another output returns its clients to the default. A scale change sends fractional scale, rounded buffer scale, and matching logical configure together. A partial update can produce sharp content at the wrong size. Refresh advertisement does not pace callbacks; [native pacing](rendering.md#frame-pacing-and-scene-skipping) does.
+Unassigned and adopted clients receive the default output, which cannot be destroyed. Destroying another output returns its clients to the default. A scale change sends the fractional scale and the rounded buffer scale together. A window's bounds are its output's size in pixels whatever the scale, so a scale change leaves every window's logical size and size limits alone, and a panel at a fixed density keeps its size in metres. A change of the output's size clamps each window that no longer fits, starting from the size last requested of it rather than its committed size, so a pending resize is not replaced. Refresh advertisement does not pace callbacks; [native pacing](rendering.md#frame-pacing-and-scene-skipping) does.
 
 The output global is lunette-owned because smithay's private global data cannot support the required per-client filter. Readvertisement is non-atomic and currently relies on wayland-backend reusing the same global slot. Adding removable globals before the default output requires revisiting that assumption; a racing bind can otherwise reach the wrong replacement.
 

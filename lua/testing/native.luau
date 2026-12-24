@@ -1,4 +1,8 @@
 -- Provides fake native APIs for tests. The plugin runtime, key and scale vocabularies, and `lovr.math` remain real.
+-- Host input capture is scripted: changeCapture reports a transition, and captureKey, captureText, and captureMouse
+-- call LÖVR's callbacks as the native dispatcher does, with the source 'capture'. As the native layer does, the fake
+-- delivers a release or a repeat only of what capture delivered as held, and nothing once capture has ended, so what is
+-- still held then gets no release. captureChord ends capture as the user does.
 -- setAudioState and pushAudio queue source publications; advanceFrame publishes them without running lovr.update.
 -- Audio handle, stream, snapshot, and sample-copy counts are recorded on events.
 
@@ -10,6 +14,7 @@ local native = {}
 
 export type Sink = {
   domain: 'window' | 'host',
+  moveRelative: (Sink, number, number) -> boolean,
   key: (Sink, number, boolean, Seat?) -> boolean,
   setModifiers: (Sink, { lunette.ModifierName }?, Seat?) -> boolean,
   pointer: (Sink, number, number, Seat?) -> boolean,
@@ -77,6 +82,15 @@ export type Window = {
   dead: boolean,
   width: number,
   height: number,
+  minWidth: number?,
+  minHeight: number?,
+  maxWidth: number?,
+  maxHeight: number?,
+  -- The sizes asked of the client, oldest first. A test answers the last one with `answer`, or sets `width` and `height`
+  -- for a client that resizes itself.
+  requests: { { width: number, height: number } },
+  -- Whether the client has yet to answer the last request, as the native field reports.
+  configuring: boolean,
   properties: { [string]: unknown },
   contentType: string,
   sourceCrop: { number },
@@ -94,6 +108,9 @@ export type Window = {
   getSourceCrop: (Window) -> ...number,
   getChildSurfaces: (Window) -> { ChildSurface },
   close: (Window) -> boolean,
+  resize: (Window, number, number) -> boolean,
+  -- Commits a size in answer to the last request, which need not be the size requested.
+  answer: (Window, number, number) -> (),
 }
 export type Monitor = {
   id: string,
@@ -109,6 +126,8 @@ export type Monitor = {
   frameTransform: string?,
   logicalWidth: number?,
   logicalHeight: number?,
+  -- How the mirror shows the host cursor, which a test sets.
+  hostCursor: 'embedded' | 'absent',
   mirror: (Monitor) -> boolean,
   getTexture: (Monitor) -> Texture?,
   dismiss: (Monitor) -> boolean,
@@ -124,6 +143,9 @@ export type Seat = {
   ownLayout: string?,
   focus: Sink?,
   drag: Drag?,
+  -- The cursor `getCursor` answers, which a test sets. The default cursor when it is nil.
+  cursor: lunette.SeatCursor?,
+  getCursor: (Seat) -> lunette.SeatCursor?,
   setFocus: (Seat, Sink?) -> boolean,
   strokeFor: (Seat, string) -> lunette.Stroke?,
   characterFor: (Seat, number, { lunette.ModifierName }?) -> string?,
@@ -199,6 +221,8 @@ type AudioStream = {
   pending: { AudioBlock },
   publication: AudioSnapshot,
 }
+-- A hand's tracked device. A hand with a skeleton is a bare hand rather than a controller: its pose, origin, and
+-- direction are its pinch ray, its `trigger` button is its pinch, and its `grip` button is its grasp.
 export type Controller = {
   tracked: boolean,
   origin: vector,
@@ -208,6 +232,7 @@ export type Controller = {
   axisX: number,
   axisY: number,
   trigger: number?,
+  skeleton: { { number } }?,
 }
 -- Generated sink methods retain even arguments they do not interpret.
 export type InputCall = { [number]: unknown, kind: string? }
@@ -220,6 +245,22 @@ export type ProcessExitedEvent = {
   read message: string?,
 }
 export type Event = { read window: Window } | { read monitor: Monitor } | ProcessExitedEvent | ErrorEvent
+-- Host input capture as the fake reports it. `requests` records each start and stop in order.
+export type CaptureFake = {
+  status: lunette.InputCaptureStatus,
+  requests: { 'start' | 'stop' },
+  bindings: { lunette.NativeBinding },
+  relative: lunette.RelativeMotionSupport,
+}
+-- LÖVR's modifier table, which captured key and text callbacks carry. Absent fields are false.
+export type CaptureModifiers = {
+  read shift: boolean?,
+  read control: boolean?,
+  read alt: boolean?,
+  read super: boolean?,
+  read capsLock: boolean?,
+  read numLock: boolean?,
+}
 -- The named registry stores callbacks with different payloads; only storage erases that payload.
 type Subscription = { callback: (any) -> (), active: boolean }
 export type Events = {
@@ -293,6 +334,7 @@ export type Events = {
   rates: { { window: number, rate: number? } },
   modes: { { output: number, scale: number? } },
   pauses: { { monitor: string, paused: boolean } },
+  capture: CaptureFake,
   textures: number?,
   mirrored: number?,
   unmirrored: number?,
@@ -318,15 +360,48 @@ export type Fake = {
   pushAudio: (AudioSource, { number } | buffer, AudioBlockOptions?) -> AudioBlock,
   advanceFrame: (number?) -> (),
   assertResourcesReleased: () -> (),
+  changeCapture: (lunette.InputCaptureChangedEvent) -> (),
+  captureKey: (KeyCode, 'press' | 'release' | 'repeat', CaptureModifiers?) -> (),
+  captureText: (string, CaptureModifiers?) -> (),
+  captureMouse: (MouseInput) -> (),
+  captureChord: () -> (),
 }
+-- A captured mouse event, as LÖVR's mouse callbacks receive it.
+export type MouseInput =
+  { read kind: 'move', read x: number, read y: number, read dx: number, read dy: number }
+  | { read kind: 'press' | 'release', read x: number, read y: number, read button: number }
+  | { read kind: 'wheel', read dx: number, read dy: number }
 type Subscribe = <E>(string, (E) -> ()) -> () -> ()
 
 local installNative: (Fake, Events, Subscribe, () -> ()) -> ()
 local installLovr: (Events) -> ()
 local installAudio: (Fake, Events) -> ()
 
-local SINK_METHODS = { 'key', 'setModifiers', 'pointer', 'motion', 'button', 'scroll', 'enter', 'leave' }
-local SUBSCRIPTIONS = { 'onWindowOpened', 'onWindowClosed', 'onProcessExited', 'onMonitorAdded', 'onError' }
+local SINK_METHODS =
+  { 'key', 'setModifiers', 'pointer', 'motion', 'button', 'scroll', 'enter', 'leave', 'moveRelative' }
+local SUBSCRIPTIONS =
+  { 'onWindowOpened', 'onWindowClosed', 'onProcessExited', 'onMonitorAdded', 'onError', 'onInputCaptureChanged' }
+
+-- The native bindings the shipped `conf.luau` and safe mode report.
+local function nativeBindings(): { lunette.NativeBinding }
+  return {
+    {
+      entry = 'native/capture',
+      id = 'native/capture.chord',
+      description = 'Ends host input capture, whatever else is held.',
+      context = 'always',
+      keys = { 'escape', 'lshift', 'lgui' },
+    },
+    {
+      entry = 'native/safe-mode',
+      id = 'native/safe-mode.reload',
+      description = 'Loads the configuration again.',
+      context = 'safe-mode',
+      keys = { 'f5' },
+      controllers = { button = 'trigger', hold = 2 },
+    },
+  }
+end
 
 function native.new(): Fake
   local fake: Fake = {}
@@ -384,6 +459,12 @@ function native.new(): Fake
     rates = {},
     modes = {},
     pauses = {},
+    capture = {
+      status = { state = 'inactive', unavailable = {} },
+      requests = {},
+      bindings = nativeBindings(),
+      relative = { available = true },
+    },
   }
   fake.events = events
 
@@ -455,6 +536,10 @@ function native.new(): Fake
         if domain == 'host' and name == 'leave' then
           return false
         end
+        -- Only a host sink takes relative motion, and only while the host has a path for it.
+        if name == 'moveRelative' and (domain == 'window' or not events.capture.relative.available) then
+          return false
+        end
         events.input[#events.input + 1] = { name, ... }
         return true
       end
@@ -480,6 +565,8 @@ function native.new(): Fake
       dead = false,
       width = 1000,
       height = 500,
+      requests = {},
+      configuring = false,
       properties = {},
       contentType = 'none',
       sourceCrop = { 0, 0, 1, 1 },
@@ -515,11 +602,32 @@ function native.new(): Fake
       self.dead = true
       return true
     end
+    -- As the native call does, a size must be whole pixels; the client commits nothing until a test does.
+    function window.resize(self: Window, width: number, height: number): boolean
+      assert(width >= 1 and height >= 1 and width % 1 == 0 and height % 1 == 0, 'a window size is whole pixels')
+      if self.dead then
+        return false
+      end
+      table.insert(self.requests, { width = width, height = height })
+      self.configuring = true
+      return true
+    end
+    function window.answer(self: Window, width: number, height: number): ()
+      self.width, self.height, self.configuring = width, height, false
+    end
     return window
   end
 
   function fake.newMonitor(id: string): Monitor
-    local monitor = { id = id, name = id, dead = false, width = 1920, height = 1080, sink = newSink 'host' }
+    local monitor = {
+      id = id,
+      name = id,
+      dead = false,
+      width = 1920,
+      height = 1080,
+      sink = newSink 'host',
+      hostCursor = 'embedded',
+    }
     function monitor.mirror(self: Monitor): boolean
       events.mirrored = (events.mirrored or 0) + 1
       self.mirrored = true
@@ -557,6 +665,103 @@ function native.new(): Fake
     end
     assert(events.closed == 0, 'cleanup closed caller-owned window')
     events.render:assertResourcesReleased()
+  end
+
+  -- What capture delivered a press for and not yet a release.
+  local captured: { [KeyCode | number]: boolean } = {}
+  local captureEnded = false
+
+  -- Whether the native layer delivers a change of a captured key or button.
+  local function captures(input: KeyCode | number, action: 'press' | 'release' | 'repeat'): boolean
+    if captureEnded or (captured[input] == true) == (action == 'press') then
+      return false
+    end
+    captured[input] = if action == 'release' then nil else true
+    return true
+  end
+
+  -- Reports a capture transition: the status follows it, and every listener receives it.
+  function fake.changeCapture(event: lunette.InputCaptureChangedEvent)
+    local status = events.capture.status
+    if event.change == 'started' or event.change == 'ended' then
+      captureEnded = event.change == 'ended'
+      table.clear(captured)
+    end
+    status.state = event.state
+    status.source = event.source
+    status.waiting = if event.change == 'pending' then event.reason :: any else nil
+    fake.emit('onInputCaptureChanged', table.freeze(table.clone(event)))
+  end
+
+  local function modifierTable(modifiers: CaptureModifiers?): { [string]: boolean }
+    local given = modifiers or {}
+    return table.freeze {
+      shift = given.shift == true,
+      control = given.control == true,
+      alt = given.alt == true,
+      super = given.super == true,
+      capsLock = given.capsLock == true,
+      numLock = given.numLock == true,
+    }
+  end
+
+  function fake.captureKey(key: KeyCode, action: 'press' | 'release' | 'repeat', modifiers: CaptureModifiers?)
+    if not captures(key, action) then
+      return
+    end
+    local held = modifierTable(modifiers)
+    if action == 'release' then
+      local callback = lovr.keyreleased
+      if callback then
+        callback(key, 0, held :: any, 'capture')
+      end
+    else
+      local callback = lovr.keypressed
+      if callback then
+        callback(key, 0, action == 'repeat', held :: any, 'capture')
+      end
+    end
+  end
+
+  function fake.captureText(text: string, modifiers: CaptureModifiers?)
+    if captureEnded then
+      return
+    end
+    local callback = lovr.textinput
+    if callback then
+      callback(text, utf8.codepoint(text, 1), modifierTable(modifiers) :: any, 'capture')
+    end
+  end
+
+  function fake.captureMouse(event: MouseInput)
+    if
+      captureEnded or ((event.kind == 'press' or event.kind == 'release') and not captures(event.button, event.kind))
+    then
+      return
+    end
+    if event.kind == 'move' then
+      local callback = lovr.mousemoved
+      if callback then
+        callback(event.x, event.y, event.dx, event.dy, 'capture')
+      end
+    elseif event.kind == 'wheel' then
+      local callback = lovr.wheelmoved
+      if callback then
+        callback(event.dx, event.dy, 'capture')
+      end
+    else
+      local callback = if event.kind == 'press' then lovr.mousepressed else lovr.mousereleased
+      if callback then
+        callback(event.x, event.y, event.button, 'capture')
+      end
+    end
+  end
+
+  -- The user presses the capture chord. Its last press ends capture and is not delivered.
+  function fake.captureChord()
+    fake.captureKey('lgui', 'press', { super = true })
+    fake.captureKey('lshift', 'press', { super = true, shift = true })
+    fake.changeCapture { change = 'ended', state = 'inactive', reason = 'chord' }
   end
 
   installNative(fake, events, subscribe, clearSubscriptions)
@@ -627,6 +832,27 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   lunette.monitorSelection = function(): lunette.MonitorSelection
     return table.clone(events.monitorSelection or { state = 'idle' })
   end
+  lunette.inputCapture = function(): lunette.InputCaptureStatus
+    local status = table.clone(events.capture.status)
+    status.unavailable = table.clone(status.unavailable)
+    return status
+  end
+  lunette.startInputCapture = function()
+    table.insert(events.capture.requests, 'start')
+  end
+  lunette.stopInputCapture = function()
+    table.insert(events.capture.requests, 'stop')
+  end
+  lunette.nativeBindings = function(): { lunette.NativeBinding }
+    return table.clone(events.capture.bindings)
+  end
+  lunette.relativeMotion = function(): lunette.RelativeMotionSupport
+    return table.clone(events.capture.relative)
+  end
+  -- The compositor's `SURFACE_UNITS_PER_DETENT`.
+  lunette.scrollUnitsPerDetent = function(): number
+    return 10
+  end
   lunette.outputs = function(): { Output }
     return table.clone(events.outputs)
   end
@@ -676,6 +902,12 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       layout = options.layout or chosenLayout(),
     } :: any
     events.seats[#events.seats + 1] = seat
+    function seat.getCursor(self: Seat): lunette.SeatCursor?
+      if self.dead then
+        return nil
+      end
+      return self.cursor or { kind = 'default' }
+    end
     function seat.setFocus(self: Seat, sink: Sink?): boolean
       self.focus = sink
       return true
@@ -1080,6 +1312,10 @@ installLovr = function(events: Events)
         return events.eyeTracking and events.eyeTracked
       end
       return false
+    end,
+    getSkeleton = function(device: string): { { number } }?
+      local state = controller(device)
+      return if state and state.tracked then state.skeleton else nil
     end,
     getPose = function(device: string): (number, number, number, number, number, number, number)
       local state = controller(device)

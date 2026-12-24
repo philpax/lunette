@@ -143,12 +143,28 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
   -- Entries that failed to start with their saved fields, which start with their base configuration instead.
   local suspended: { [string]: boolean } = {}
   local bases: { [string]: unknown } = {}
-  -- Applies an entry's saved fields one at a time, so one invalid field leaves the others applied.
+  -- Whether a saved override was migrated at start, so the file is written once all are.
+  local migrated = false
+  -- Applies an entry's saved fields one at a time, so one invalid field leaves the others applied. An entry's
+  -- migration rewrites its saved fields first; it never sees the configuration, so only saved fields are rewritten.
   local function withSaved(entry: compose.Entry, base: Prepared): Prepared
     local store = saved
     local override = store and store.overrides[entry.id]
     if not store or not override or not base.definition.schema then
       return base
+    end
+    local migrate = base.definition.migrateSaved
+    if migrate then
+      local ok, rewritten = pcall(migrate, table.clone(override))
+      if not ok then
+        store.report(`the saved {entry.id} settings could not be migrated: {tostring(rewritten)}`)
+      elseif type(rewritten) == 'table' then
+        store.overrides[entry.id] = rewritten
+        override = rewritten
+        migrated = true
+      elseif rewritten ~= nil then
+        store.report(`the saved {entry.id} settings migration answered a {type(rewritten)}, not the saved fields`)
+      end
     end
     local valid: { [string]: unknown } = {}
     local applied = false
@@ -182,18 +198,31 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
     bases[entry.id] = base.config
     initial[#initial + 1] = withSaved(entry, base)
   end
+  if migrated and saved then
+    saved.write()
+  end
   local saveChanges: adapter.Saver
-  local runtime = adapter.runtime(if saved
-    then {
-      save = function(instanceId: string, changes: { [string]: unknown }): ()
-        saveChanges(instanceId, changes)
-      end,
-    }
-    else nil)
   local records: { [string]: Record } = {}
   local order: { string } = {}
   local sources: { [string]: Prepared } = {}
+  -- Every entry id in composition order, including removed entries, so a restored entry keeps its place.
   local catalogOrder: { string } = {}
+  -- The entry id of each installed root instance, by instance id.
+  local entryOf: { [string]: string } = {}
+  local runtime = adapter.runtime {
+    save = if saved
+      then function(instanceId: string, changes: { [string]: unknown }): ()
+        saveChanges(instanceId, changes)
+      end
+      else nil,
+    position = function(instanceId: string): number?
+      local id = entryOf[instanceId]
+      return if id then table.find(catalogOrder, id) else nil
+    end,
+    entry = function(instanceId: string): string?
+      return entryOf[instanceId]
+    end,
+  }
   local changing = true
   local good: contract.GoodConfiguration? = nil
   local observed: { contract.GoodEntry } = table.freeze({} :: { contract.GoodEntry })
@@ -202,6 +231,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
   local function forget(id: string): ()
     local record = records[id]
     sources[id] = table.freeze { id = id, definition = record.definition, config = record.config }
+    entryOf[record.instance:id()] = nil
     records[id] = nil
     local index = table.find(order, id)
     if index then
@@ -333,6 +363,7 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
 
   local function install(source: Prepared): ()
     local instance = runtime:use(source.definition, source.config)
+    entryOf[instance:id()] = source.id
     records[source.id] = {
       definition = source.definition,
       instance = instance,
@@ -479,8 +510,8 @@ function management.start(entries: { compose.Entry }, options: Options?): Runnin
       end
       return table.freeze(result)
     end,
-    entries = function(_self: contract.Service): { contract.Entry }
-      local snapshot = observe()
+    entries = function(_self: contract.Service, held: lunette.PluginRuntimeSnapshot?): { contract.Entry }
+      local snapshot = held or observe()
       local states: { [string]: lunette.PluginInstanceSnapshot } = {}
       for _, instance in snapshot.instances do
         states[instance.id] = instance

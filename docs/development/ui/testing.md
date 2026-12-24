@@ -28,7 +28,7 @@ Kind tests exercise real registrations through their public host behavior. Impor
 
 The [VR UI helpers](../../../lua/testing/vr-ui.luau) drive the fake native session and locate controls through inspection and node handles. Tests use the helpers actually exported there, not a copied inventory of proposed aim, poke, grab-sphere, and traversal methods.
 
-A capture test needs to cover release and cancellation, not only initial press. An override during a drag must carry matching capture and release it on the replacement node. Removal of an unmatched node must not activate it. Deferred gesture arbitration and pick assistance in [#69](https://github.com/philpax/lunette/issues/69) and [#70](https://github.com/philpax/lunette/issues/70) are requirements, not existing test coverage.
+A capture test needs to cover release and cancellation, not only initial press. An override during a drag must carry matching capture and release it on the replacement node. Removal of an unmatched node must not activate it. Deferred gesture arbitration and pick assistance in [#69](https://github.com/philpax/lunette/issues/69) and [#70](https://github.com/philpax/lunette/issues/70) are requirements, not existing test coverage. [Manipulation](manipulation.md#verification) states the coverage that manipulation sessions, mechanisms, and host input capture need.
 
 ### Rendering tests
 

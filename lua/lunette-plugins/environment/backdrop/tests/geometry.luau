@@ -40,6 +40,26 @@ test('quality bounds finite indexed geometry and full directional coverage', fun
   end
 end)
 
+test('every session has the same stars, above the horizon and within the seeds that the shader lights', function()
+  local settings = config.schema.parse {}
+  local stars, again = geometry.build(settings).stars, geometry.build(settings).stars
+  local shining = 0
+  for index, vertex in stars.vertices do
+    for slot, value in vertex do
+      expect.equal(value, again.vertices[index][slot], 'the sky repeats')
+    end
+    local x, y, z, seed, longitude = table.unpack(vertex)
+    expect.near(math.sqrt(x * x + y * y + z * z), settings.distance, 1e-3, 'a star lies on the sky')
+    expect.truthy(y > 0, 'a star is above the horizon')
+    expect.truthy(seed >= 0.994 and seed < 1, 'a seed is within the range of a treble burst')
+    expect.near(math.sin(longitude * 2 * math.pi) * math.sqrt(x * x + z * z), x, 1e-3, 'the longitude is its own')
+    if seed >= 0.998 then
+      shining += 1
+    end
+  end
+  expect.truthy(shining / #stars.vertices > 0.2 and shining / #stars.vertices < 0.5, 'some shine without a burst')
+end)
+
 test('schema rejects nonfinite values unknown fields and unbounded quality or palettes', function()
   for _, given in
     {

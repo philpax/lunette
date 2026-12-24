@@ -40,7 +40,7 @@ local function sample(overrides: { [string]: any }): any
     previous = filtered,
     previousRaw = { origin = raw.origin, direction = raw.direction },
     hovered = overrides.hovered,
-    grabbed = nil,
+    manipulating = false,
     surfaces = if overrides.hovered then { overrides.hovered } else {},
     resetAfter = RESET_AFTER,
     dragPress = false,

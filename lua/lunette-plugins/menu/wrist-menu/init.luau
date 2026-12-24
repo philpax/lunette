@@ -8,12 +8,15 @@ local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
 local frame = require '@lunette-contracts/frame'
 local ui = require '@lunette-plugins/ui/react'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local rows = require '@self/private/rows'
 local view = require '@self/private/view'
 local facing = require '@self/private/facing'
 local battery = require '@self/private/battery'
 local kinds = require '@self/private/kinds'
+local renamed = require '@self/private/shortcuts'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -70,15 +73,37 @@ end
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
 local LIST_GAP = 0.01
 
+-- Metres ahead of the head, and below eye level, at which the menu binding opens the list.
+local FRONT_DISTANCE = 0.6
+local FRONT_DROP = 0.1
+
+-- A pose ahead of the head along its heading in the workspace frame, upright and turned to face the head.
+local function inFront(head: Mat4): Mat4
+  local position = vector.pack(head:getPosition())
+  local fx, _, fz = head:mul(0, 0, -1, 0)
+  local forward = vector.pack(fx, 0, fz)
+  if vector.magnitude(forward) < 1e-6 then
+    forward = vector.pack(0, 0, -1)
+  else
+    forward = vector.normalize(forward)
+  end
+  local x, _, z = vector.unpack(forward)
+  local at = position + forward * FRONT_DISTANCE - vector.pack(0, FRONT_DROP, 0)
+  return lovr.math.newMat4():translate(at):rotate(math.atan2(-x, -z), 0, 1, 0)
+end
+
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/menu',
   schema = config.schema,
+  migrateSaved = renamed.migrateSaved,
   requires = { uiHost.capability, uiComponents.capability, frame.capability, menu.capability },
   init = function(context: plugin.Context, settings: Settings): ()
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
+    local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
+    local shortcuts = renamed.current(settings.shortcuts) :: { string }
     local expanded = settings.expanded
     -- Both panels hold the control that brings hidden panels back, so they stay when panels are hidden.
     local gauntlet = host:newPanel(context, {
@@ -88,6 +113,7 @@ return plugin.consumer<<Config, Settings>> {
       height = settings.size * 2,
       grabbable = false,
       essential = true,
+      passive = true,
       curve = WRAP_CURVE,
       curveAxis = WRAP_AXIS,
       visible = false,
@@ -106,6 +132,7 @@ return plugin.consumer<<Config, Settings>> {
       size = 'content',
       grabbable = false,
       essential = true,
+      passive = true,
       visible = false,
     })
     local constructors = kinds.register(host, context)
@@ -118,6 +145,10 @@ return plugin.consumer<<Config, Settings>> {
     local gauntletShown, listShown, metersShown = false, false, false
     -- The pose the menu last placed the list at beside the gauntlet, which a grab changes.
     local placed: { number }? = nil
+    -- The pose the menu binding last opened the list at, until a grab moves it from there.
+    local fronted: { number }? = nil
+    -- Set from the menu binding until the shown list takes keyboard focus.
+    local focusing = false
     local opened = ui.store(false)
     local snapshot = ui.store(menuService:list() :: rows.Snapshot)
     local time = ui.store(os.date(TIME_FORMAT))
@@ -134,10 +165,49 @@ return plugin.consumer<<Config, Settings>> {
       if not value then
         detached = false
         placed = nil
+        fronted = nil
+        focusing = false
         list:setPlacementKey(nil)
       end
       opened:set(value)
     end
+    -- Opens the list torn off, ahead of the head, so every action is reachable without the wrist. The list is keyed
+    -- for placement memory only once a grab moves it, so the memory never takes it from where it opened.
+    local function openInFront(): ()
+      local headset = lovr.headset
+      if not live() or not headset or not headset.isTracked 'head' then
+        return
+      end
+      local x, y, z, angle, ax, ay, az = headset.getPose 'head'
+      local pose = inFront(workspace:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
+      setOpened(false)
+      setOpened(true)
+      detached = true
+      list:setPose(pose)
+      fronted = { pose:unpack(true) }
+      focusing = true
+    end
+    -- Gives the list keyboard focus at its first action that runs, so the arrow keys and Return work at once.
+    local function focusList(): ()
+      for _, row in rows.rows(snapshot:get()) do
+        if row.kind == 'action' and row.descriptor.enabled then
+          -- A row takes focus on its face.
+          local node = list:find('actions/' .. row.key .. '/face')
+          focusing = node == nil or not node:focus()
+          return
+        end
+      end
+      focusing = false
+    end
+    registrations.connect(context, 'desktop/menu/bindings', {
+      {
+        name = 'open-list',
+        description = "Opens the wrist menu's action list in front of the user, with keyboard focus on its first action.",
+        context = 'always',
+        keyboardMouse = { inputs = { { kind = 'key', controls = { 'm' }, modifiers = { 'lunette' } } } },
+        run = openInFront,
+      },
+    })
     local function reachable(): boolean
       return tracked or detached
     end
@@ -167,7 +237,7 @@ return plugin.consumer<<Config, Settings>> {
         time = time,
         date = date,
         kinds = constructors,
-        shortcuts = settings.shortcuts,
+        shortcuts = shortcuts,
         size = settings.size,
         toggle = function(): ()
           if tracked then
@@ -241,6 +311,9 @@ return plugin.consumer<<Config, Settings>> {
         if not live() then
           return
         end
+        if focusing and listShown then
+          focusList()
+        end
         remember()
         local now = os.date(TIME_FORMAT)
         if now ~= time:get() then
@@ -257,7 +330,12 @@ return plugin.consumer<<Config, Settings>> {
           -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
           list:setPlacementKey(PLACEMENT_KEY)
         end
-        tracked = lovr.headset.isTracked(device)
+        if detached and fronted and moved(list, fronted) then
+          fronted = nil
+          list:setPlacementKey(PLACEMENT_KEY)
+        end
+        local headset = lovr.headset
+        tracked = headset ~= nil and headset.isTracked(device)
         if not tracked then
           showGauntlet(false)
           showMeters(false)
@@ -269,10 +347,12 @@ return plugin.consumer<<Config, Settings>> {
           showList(opened:get() and detached)
           return
         end
-        local pose = wristPose(device, settings.offset, settings.size)
-        gauntlet:setPose(pose)
+        -- The wrist and the head are tracked in runtime space, and the menu is posed in the workspace frame.
+        local wrist = wristPose(device, settings.offset, settings.size)
         local hx, hy, hz = lovr.headset.getPose 'head'
-        local opacity = facing.opacity(facing.angle(pose, vector.pack(hx, hy, hz)), settings.facing)
+        local opacity = facing.opacity(facing.angle(wrist, vector.pack(hx, hy, hz)), settings.facing)
+        local pose = workspace:toFrame(wrist)
+        gauntlet:setPose(pose)
         gauntlet:setOpacity(opacity)
         showGauntlet(true)
         if #batteries:get() > 0 then

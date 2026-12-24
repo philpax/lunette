@@ -3,10 +3,11 @@
 //!
 //! Clients bind `wp_fractional_scale_manager_v1` at version 1 and request
 //! `wp_fractional_scale_v1` objects. The compositor reports the preferred
-//! fractional scale in 120ths, the preferred buffer scale as an integer, and
-//! the matching logical size in an xdg-toplevel configure. The integer scale is
-//! the ceiling of the fractional scale for clients without fractional-scale
-//! support; the logical size uses the fractional scale.
+//! fractional scale in 120ths and the preferred buffer scale as an integer. The
+//! integer scale is the ceiling of the fractional scale for clients without
+//! fractional-scale support. A scale changes how many buffer pixels a client
+//! draws and leaves its logical size alone, so a change of scale sends no
+//! toplevel configure.
 //!
 //! `TestCompositor` runs the real display and handlers on the calling thread.
 //! The harness connects over `UnixStream::pair()` and uses a recording importer
@@ -28,7 +29,10 @@ mod harness;
 
 use lunette_compositor::{
     config::DEFAULT_OUTPUT,
-    protocol::{Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate},
+    protocol::{
+        Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate, ResizeRequest,
+        ToplevelStates,
+    },
     test_client::TestClient,
     testing::TestCompositor,
 };
@@ -91,18 +95,17 @@ fn the_scale_set_before_the_object_existed_is_replayed_on_creation() {
 }
 
 #[test]
-fn raising_the_output_scale_tells_the_client_to_render_sharper() {
-    // Reconfiguration derives the fractional scale, integer buffer scale, and
-    // logical configure from the same output mode.
+fn raising_the_output_scale_renders_sharper_at_the_same_logical_size() {
     let (mut compositor, mut client) = with_scaled_output(1.0);
     let surface = client.surface().expect("a toplevel was opened").clone();
     let surface_id = client.surface_id().expect("a toplevel was opened");
 
     let fractional = client.request_fractional_scale(&surface);
-    // This buffer exceeds the 1280x720 bounds at scale 2.0, which makes the new
-    // logical configure observable.
+    // This buffer exceeds the output's 1280x720 logical size at scale 2.0, so a
+    // configure that followed the logical size would shrink it.
     client.attach_buffer(&mut compositor, PixelSize::new(1600, 900));
     client.settle_quiet(&mut compositor);
+    let configured = client.driver().configure_serials().len();
 
     compositor.send(Command::ReconfigureOutput {
         output: DEFAULT_OUTPUT,
@@ -123,9 +126,48 @@ fn raising_the_output_scale_tells_the_client_to_render_sharper() {
         "the whole-number scale a client without the fractional protocol renders at"
     );
     assert_eq!(
+        client.driver().configure_serials().len(),
+        configured,
+        "the window keeps its logical size, so it is not configured again"
+    );
+    let window = harness::only_window(&compositor);
+    assert_eq!(window.size, PixelSize::new(1600, 900));
+    assert_eq!(
+        window.max_size,
+        Some(PixelSize::new(2560, 1440)),
+        "the size limits do not shrink with the scale"
+    );
+}
+
+#[test]
+fn shrinking_an_output_clamps_the_size_a_window_was_last_asked_for() {
+    let (mut compositor, mut client) = with_scaled_output(1.0);
+    client.attach_buffer(&mut compositor, PixelSize::new(640, 480));
+    client.settle_quiet(&mut compositor);
+    let window = harness::only_window(&compositor).window;
+
+    compositor.send(Command::ConfigureWindow {
+        window,
+        size: Some(PixelSize::new(1200, 800)),
+        states: ToplevelStates::new(),
+        request: ResizeRequest::new(1).expect("non-zero"),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((1200, 800))
+    });
+
+    compositor.send(Command::ReconfigureOutput {
+        output: DEFAULT_OUTPUT,
+        mode: mode(1000, 700, 1.0),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((1000, 700))
+    });
+
+    assert_eq!(
         client.driver().toplevel_size,
-        Some((1280, 720)),
-        "the configure carrying the logical size that matches the new scale"
+        Some((1000, 700)),
+        "the pending request is clamped to the new bounds, not replaced by the committed size"
     );
 }
 

@@ -825,18 +825,35 @@ impl TestClient {
             .expect("a pointer was opened before it was used")
     }
 
-    /// Uses the most recent enter serial; the protocol rejects any other serial.
+    /// Sets `cursor` with its hotspot at `hotspot`, or hides the cursor without
+    /// one. Uses the most recent enter serial; the protocol rejects any other
+    /// serial.
     pub fn set_cursor(
         &mut self,
         compositor: &mut TestCompositor,
         pointer: &WlPointer,
-        cursor: &WlSurface,
+        cursor: Option<&WlSurface>,
+        hotspot: (i32, i32),
     ) {
         let serial = self
             .driver
             .enter_serial(pointer)
             .expect("the pointer entered a surface before a cursor was set for it");
-        pointer.set_cursor(serial, Some(cursor), 0, 0);
+        pointer.set_cursor(serial, cursor, hotspot.0, hotspot.1);
+        self.settle_quiet(compositor);
+    }
+
+    /// Moves a drag icon or a cursor image relative to the pointer with
+    /// `wl_surface.offset` and commits the move.
+    pub fn offset_surface(
+        &mut self,
+        compositor: &mut TestCompositor,
+        surface: &WlSurface,
+        x: i32,
+        y: i32,
+    ) {
+        surface.offset(x, y);
+        surface.commit();
         self.settle_quiet(compositor);
     }
 
@@ -1017,6 +1034,14 @@ impl TestClient {
             .expect("a toplevel was opened first")
             .set_title(title.to_owned());
         self.settle_quiet(compositor);
+    }
+
+    /// Sets the toplevel's minimum and maximum size hints, which its next
+    /// commit applies.
+    pub fn set_size_hints(&mut self, minimum: (i32, i32), maximum: (i32, i32)) {
+        let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
+        toplevel.set_min_size(minimum.0, minimum.1);
+        toplevel.set_max_size(maximum.0, maximum.1);
     }
 
     pub fn close_toplevel(&mut self, compositor: &mut TestCompositor) {

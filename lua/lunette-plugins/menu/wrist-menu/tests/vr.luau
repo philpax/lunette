@@ -8,6 +8,7 @@ local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
 local hostFixture = require '@testing/ui-host'
 local battery = require '../private/battery'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -25,14 +26,24 @@ type Action = { calls: number, registration: menu.Registration }
 
 local PANEL, LIST = wristMenu.PANEL, wristMenu.LIST
 
-local function boot(config: Config?, placed: { [string]: any }?): Environment
+local function boot(
+  config: Config?,
+  placed: { [string]: any }?,
+  saves: { { [string]: unknown } }?,
+  frame: Mat4?
+): Environment
   local panels = uiPanels.new()
-  local running = vrUi.boot {
+  local native = testing.native()
+  if frame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
+  local running = vrUi.boot({
     'frame',
     'surfaces',
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'theme',
     'laser',
     'keyboard',
@@ -46,7 +57,14 @@ local function boot(config: Config?, placed: { [string]: any }?): Environment
       config = { placed = placed or {} },
     },
     { id = 'desktop/menu', definition = require('../').definition, config = config or {} },
-  }
+  }, {
+    native = native,
+    save = function(_id: string, changes: { [string]: unknown }): ()
+      if saves then
+        table.insert(saves, changes)
+      end
+    end,
+  })
   local env: Environment = { running = running, panels = panels } :: any
   env.hand = config and config.hand or 'left'
   env.pointer = if env.hand == 'left' then 'right' else 'left'
@@ -103,7 +121,7 @@ end
 local function grabbing(env: Environment): boolean
   local pointers = assert(env.running.session:observe(interaction.capability).service)
   for _, registration in pointers:inspect().registrations do
-    if registration.kind == 'pointer' and registration.details.grabbed == true then
+    if registration.kind == 'pointer' and registration.details.session == true then
       return true
     end
   end
@@ -180,6 +198,44 @@ test('disabled reasons render in the list and shortcuts, then clear when availab
   pick(env, wristMenu.row 'recenter')
   expect.equal(action.calls, 1)
   env.running:close()
+end)
+
+test(
+  'a shortcut to the recenter action under its earlier id shows the action, and only saved ids are rewritten',
+  function()
+    local saves: { { [string]: unknown } } = {}
+    local env = boot({ shortcuts = { 'desktop/playspace/recenter', 'other' } }, nil, saves)
+    register(env, 'workspace-frame/recenter', { label = 'Recenter' })
+    env.running:step()
+    local key = 'shortcuts/' .. uiHost.keyOf 'workspace-frame/recenter'
+    expect.truthy(env.panels:node(PANEL, key), 'the configured shortcut shows the action')
+    for _, changes in saves do
+      expect.equal(changes.shortcuts, nil, 'a configured earlier id is mapped when read, not saved')
+    end
+    env.running:close()
+    local migrate = assert(require('../').definition.migrateSaved)
+    local rewritten = assert(migrate { shortcuts = { 'desktop/playspace/recenter', 'other' }, open = true })
+    expect.equal(table.concat(rewritten.shortcuts :: { string }, ' '), 'workspace-frame/recenter other', 'in order')
+    expect.equal(rewritten.open, true, 'other saved fields stay')
+    expect.equal(migrate { shortcuts = { 'other' } }, nil, 'saved shortcuts without the earlier id are left alone')
+  end
+)
+
+test('the gauntlet is posed in the workspace frame, so it stays on the tracked wrist in any frame', function()
+  local wrist = lovr.math.newMat4():translate(0.2, 1.1, -0.3):rotate(0.6, 0, 1, 0)
+  local function runtimePose(frame: Mat4?): { number }
+    local env = boot(nil, nil, nil, frame)
+    env.running:pose(env.hand, wrist)
+    env.running:step()
+    local pose = lovr.math.newMat4(frame or lovr.math.mat4()):mul(assert(env.panels:panel(PANEL)):pose())
+    env.running:close()
+    return { pose:unpack(true) }
+  end
+  local default = runtimePose(nil)
+  local turned = lovr.math.newMat4():translate(2, 0.3, -1):rotate(math.pi / 2, 0, 1, 0):rotate(1.2, 1, 0, 0)
+  for index, value in runtimePose(turned) do
+    expect.near(value, default[index], 1e-5, `component {index} of the gauntlet's runtime pose`)
+  end
 end)
 
 test('a list longer than the menu scrolls to reach its last action', function()

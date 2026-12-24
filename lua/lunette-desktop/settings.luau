@@ -20,6 +20,7 @@ local audioAnalysis = require '@lunette-plugins/audio/analysis/config'
 local desktopBackdrop = require '@lunette-plugins/environment/backdrop/config'
 local desktopDecorations = require '@lunette-plugins/panels/decorations/config'
 local desktopMousePointer = require '@lunette-plugins/input/mouse-pointer/config'
+local desktopKeyboardFocus = require '@lunette-plugins/input/keyboard-focus/config'
 local desktopSimulator = require '@lunette-plugins/input/simulator/config'
 local desktopKeyboard = require '@lunette-plugins/input/keyboard-display/config'
 local desktopMenu = require '@lunette-plugins/menu/wrist-menu/config'
@@ -36,6 +37,7 @@ local desktopAdoption = require '@lunette-plugins/window/adoption-controller/con
 local desktopPacing = require '@lunette-plugins/pacing/controller/config'
 local desktopManager = require '@lunette-plugins/session/plugin-manager/config'
 local desktopActions = require '@lunette-plugins/session/menu-actions/config'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame/config'
 
 -- Typed constructor witnesses avoid expanding nested key unions and recursive rule contracts at each wrapper.
 local optional = (schema.optional :: unknown) :: <I, O>(schema.Schema<I, O>) -> schema.Schema<I?, O?>
@@ -59,6 +61,7 @@ local shape: {
   read ['desktop/backdrop']: schema.Schema<desktopBackdrop.Config?, desktopBackdrop.Settings?>,
   read ['desktop/decorations']: schema.Schema<desktopDecorations.Config?, desktopDecorations.Settings?>,
   read ['desktop/mouse-pointer']: schema.Schema<desktopMousePointer.Config?, desktopMousePointer.Settings?>,
+  read ['desktop/keyboard-focus']: schema.Schema<desktopKeyboardFocus.Config?, desktopKeyboardFocus.Settings?>,
   read ['desktop/simulator']: schema.Schema<desktopSimulator.Config?, desktopSimulator.Settings?>,
   read ['desktop/keyboard']: schema.Schema<desktopKeyboard.Config?, desktopKeyboard.Settings?>,
   read ['desktop/menu']: schema.Schema<desktopMenu.Config?, desktopMenu.Settings?>,
@@ -75,6 +78,7 @@ local shape: {
   read ['desktop/manager']: schema.Schema<desktopManager.Config?, desktopManager.Settings?>,
   read ['desktop/actions']: schema.Schema<desktopActions.Config?, desktopActions.Settings?>,
   read ['desktop/accessibility']: schema.Schema<desktopAccessibility.Config?, desktopAccessibility.Settings?>,
+  read ['workspace-frame']: schema.Schema<workspaceFrame.Config?, workspaceFrame.Settings?>,
 } =
   {
     interaction = optional<<interaction.Config, interaction.Settings>>(interaction.schema),
@@ -100,6 +104,9 @@ local shape: {
     ['desktop/mouse-pointer'] = optional<<desktopMousePointer.Config, desktopMousePointer.Settings>>(
       desktopMousePointer.schema
     ),
+    ['desktop/keyboard-focus'] = optional<<desktopKeyboardFocus.Config, desktopKeyboardFocus.Settings>>(
+      desktopKeyboardFocus.schema
+    ),
     ['desktop/simulator'] = optional<<desktopSimulator.Config, desktopSimulator.Settings>>(desktopSimulator.schema),
     ['desktop/keyboard'] = optional<<desktopKeyboard.Config, desktopKeyboard.Settings>>(desktopKeyboard.schema),
     ['desktop/menu'] = optional<<desktopMenu.Config, desktopMenu.Settings>>(desktopMenu.schema),
@@ -122,6 +129,7 @@ local shape: {
     ['desktop/accessibility'] = optional<<desktopAccessibility.Config, desktopAccessibility.Settings>>(
       desktopAccessibility.schema
     ),
+    ['workspace-frame'] = optional<<workspaceFrame.Config, workspaceFrame.Settings>>(workspaceFrame.schema),
   }
 local descriptor = schema.object<<typeof(shape)>>(shape)
 

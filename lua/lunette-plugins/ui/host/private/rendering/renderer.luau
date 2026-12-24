@@ -5,6 +5,7 @@ local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local records = require '../records'
 local shape = require '../shape'
+local stale = require '../stale'
 local shader = require './shader'
 local pack = require './pack'
 local images = require './images'
@@ -31,6 +32,10 @@ export type Resources = {
   glyphData: upload.Layout,
   images: images.Cache,
   atlas: lunette.GlyphAtlas,
+  -- The distance that a glyph's field covers, across and down an atlas page.
+  glyphRange: { number },
+  -- Glyph instances carry panel coordinates, so their draws have no transform of their own.
+  identity: Mat4,
   -- A texture per atlas page and the page revision it holds.
   pages: { [number]: { texture: Texture, revision: number } },
   -- Placements by face and glyph id; false marks a glyph that draws nothing.
@@ -39,6 +44,8 @@ export type Resources = {
   report: (string) -> (),
   -- The atlas epoch the placements were answered in.
   epoch: number,
+  -- `renderer.glyph` with these resources, made once for every pack.
+  glyphs: pack.Glyphs,
 }
 
 export type Template = { vertices: { { number } }, indices: { number } }
@@ -141,6 +148,32 @@ local function quad(keep: <T>(T) -> T): Mesh
   return mesh
 end
 
+-- Finds a glyph's placement in the atlas, remembering each answer, so a glyph crosses into the native atlas once it is
+-- placed. A glyph whose field is still being generated draws nothing and is asked for again on a later frame. A glyph the
+-- atlas could not generate is remembered as drawing nothing for as long as the resources live, rather than tried and
+-- reported again every frame.
+function renderer.glyph(resources: Resources, face: number, id: number): (pack.Glyph?, boolean?)
+  local known = resources.placements[face]
+  if not known then
+    known = {}
+    resources.placements[face] = known
+  end
+  local placement = known[id]
+  if placement == nil then
+    local found, failure, pending = resources.atlas:glyph(face, id)
+    if pending then
+      return nil, true
+    end
+    if failure then
+      resources.report(failure)
+    end
+    local answer: pack.Glyph | false = found or false
+    known[id] = answer
+    return found, false
+  end
+  return placement or nil, false
+end
+
 -- Creates the GPU resources. The returned function releases them. `report` receives a glyph the atlas could not
 -- generate.
 function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
@@ -171,7 +204,10 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       grid:setIndices(template.indices)
       return grid
     end
-    return {
+    local atlas = lunette.glyphAtlas()
+    local range = atlas.range / atlas.pageSize
+    local resources: Resources
+    resources = {
       mesh = mesh,
       columns = gridMesh(GRID_DIVISIONS, 1),
       rows = gridMesh(1, GRID_DIVISIONS),
@@ -183,48 +219,24 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       images = cache,
       boxes = upload.layout('Boxes', shader.SLOTS, shader.BATCH),
       glyphData = upload.layout('Glyphs', shader.GLYPH_SLOTS, shader.GLYPH_BATCH),
-      atlas = lunette.glyphAtlas(),
+      atlas = atlas,
+      glyphRange = { range, range, 0, 0 },
+      identity = lovr.math.newMat4(),
       pages = pages,
       placements = {},
       report = report,
       epoch = 0,
+      glyphs = function(face: number, id: number): (pack.Glyph?, boolean?)
+        return renderer.glyph(resources, face, id)
+      end,
     }
+    return resources
   end)
   if not ok then
     release()
     error(result, 0)
   end
   return result, release
-end
-
--- Answers a function that finds a glyph's placement in the atlas, remembering each answer, so a glyph crosses into
--- the native atlas once it is placed. A glyph whose field is still being generated draws nothing and is asked for
--- again on a later frame. A glyph the atlas could not generate is remembered as drawing nothing for as long as the
--- resources live, rather than tried and reported again every frame.
-function renderer.glyphs(resources: Resources): pack.Glyphs
-  local placements = resources.placements
-  local atlas = resources.atlas
-  return function(face: number, id: number): pack.Glyph?
-    local known = placements[face]
-    if not known then
-      known = {}
-      placements[face] = known
-    end
-    local placement = known[id]
-    if placement == nil then
-      local found, failure, pending = atlas:glyph(face, id)
-      if pending then
-        return nil
-      end
-      if failure then
-        resources.report(failure)
-      end
-      local answer: pack.Glyph | false = found or false
-      known[id] = answer
-      return found
-    end
-    return placement or nil
-  end
 end
 
 -- Starts a frame's drawing, placing the glyphs the atlas's workers have finished since the last frame. A page the
@@ -271,47 +283,54 @@ local function page(resources: Resources, index: number): Texture?
   return texture
 end
 
--- The local transform of a panel's centre, from its pose and zoom.
-local function centre(panel: records.Panel): Mat4
-  return shape.basis(panel)
-end
-
--- The bend the shaders read: the drawn curve, whether boxes use the bendable grid, and the axis's cosine and sine.
-local function curveUniform(panel: records.Panel, grid: boolean): { number }
-  local axis = panel.curveAxis
-  return { shape.curvature(panel), if grid then 1 else 0, math.cos(axis), math.sin(axis) }
+-- Fills in the panel's size and bend. The shaders read the bend as the drawn curve, whether boxes use the bendable grid,
+-- and the axis's cosine and sine.
+local function measure(packed: pack.Packed, panel: records.Panel, curve: number): ()
+  local size, boxBend, contentBend = packed.size, packed.boxBend, packed.contentBend
+  size[1], size[2] = panel.width, panel.height
+  local across, along = math.cos(panel.curveAxis), math.sin(panel.curveAxis)
+  boxBend[1], boxBend[2], boxBend[3], boxBend[4] = curve, if curve ~= 0 then 1 else 0, across, along
+  contentBend[1], contentBend[2], contentBend[3], contentBend[4] = curve, 0, across, along
 end
 
 local function drawBoxes(
   resources: Resources,
   pass: Pass,
-  panel: records.Panel,
   packed: pack.Packed,
-  theme: uiHost.Theme,
-  scrim: { number }
+  scrim: { number },
+  centre: Mat4,
+  curve: number,
+  axis: number,
+  theme: uiHost.Theme
 ): ()
   if packed.count == 0 then
     return
   end
   pass:setShader(resources.boxShader)
   pass:send('panelScrim', scrim)
-  pass:send('panelSize', { panel.width, panel.height, 0, 0 })
-  local curve = shape.curvature(panel)
-  local curved = curve ~= 0
-  pass:send('panelCurve', curveUniform(panel, curved))
-  local mesh = if curved then gridFor(resources, panel.curveAxis) else resources.mesh
-  local light, dark = theme.colors.edgeLight, theme.colors.edgeDark
-  pass:send('edgeLight', { light[1], light[2], light[3], light[4] })
-  pass:send('edgeDark', { dark[1], dark[2], dark[3], dark[4] })
-  upload.draw(resources.boxes, pass, mesh, centre(panel), packed.boxes, packed.count)
+  pass:send('panelSize', packed.size)
+  pass:send('panelCurve', packed.boxBend)
+  local mesh = if curve ~= 0 then gridFor(resources, axis) else resources.mesh
+  pass:send('edgeLight', theme.colors.edgeLight)
+  pass:send('edgeDark', theme.colors.edgeDark)
+  if packed.count > packed.own then
+    -- The markers are this frame's, so the data with them is too.
+    upload.once(resources.boxes, pass, mesh, centre, packed.boxes, packed.count)
+    return
+  end
+  local uploaded = packed.uploaded
+  local buffer = uploaded.boxes or upload.buffer(resources.boxes, packed.boxes, packed.count)
+  uploaded.boxes = buffer
+  upload.draw(resources.boxes, pass, mesh, centre, buffer, packed.count)
 end
 
 local function drawImages(
   resources: Resources,
   pass: Pass,
-  panel: records.Panel,
   packed: pack.Packed,
-  scrim: { number }
+  scrim: { number },
+  centre: Mat4,
+  curve: number
 ): ()
   if #packed.images == 0 then
     return
@@ -319,20 +338,26 @@ local function drawImages(
   pass:setShader(resources.imageShader)
   pass:send('panelScrim', scrim)
   pass:setDepthWrite(false)
-  local pose = centre(panel)
-  pass:send('panelCurve', curveUniform(panel, false))
-  pass:send('panelSize', { panel.width, panel.height, 0, 0 })
+  pass:send('panelCurve', packed.contentBend)
+  pass:send('panelSize', packed.size)
   -- On a curved panel the quad is subdivided so that the vertex stage bends it with the surface beneath; a single
   -- quad would cut a chord through the curve and sink into the face it sits on.
-  local segments = if shape.curvature(panel) ~= 0 then CELL_DIVISIONS else 1
+  local segments = if curve ~= 0 then CELL_DIVISIONS else 1
   for _, run in packed.images do
-    local texture = images.texture(resources.images, run.source, run.width, run.height)
-    pass:setMaterial(texture)
-    pass:setColor(run.tint[1], run.tint[2], run.tint[3], run.tint[4] or 1)
+    local sent = run.sent
+      or {
+        class = images.class(run.width, run.height),
+        rect = { run.x, run.y, run.width, run.height },
+        elevation = { run.z, 0, 0, 0 },
+      }
+    run.sent = sent
+    local tint = run.tint
+    pass:setMaterial(images.texture(resources.images, run.source, sent.class))
+    pass:setColor(tint[1], tint[2], tint[3], tint[4] or 1)
     pass:send('imageClip', run.clip)
-    pass:send('imageRect', { run.x, run.y, run.width, run.height })
-    pass:send('imageElevation', { run.z, 0, 0, 0 })
-    pass:plane(pose, 'fill', segments, segments)
+    pass:send('imageRect', sent.rect)
+    pass:send('imageElevation', sent.elevation)
+    pass:plane(centre, 'fill', segments, segments)
   end
   pass:setMaterial(nil)
 end
@@ -368,37 +393,34 @@ local function drawVolumes(
       pass:pop 'state'
       if not ok then
         primitive.failed = true
+        stale.packing(panel)
       end
     end
   end
 end
 
-local function drawGlyphs(
-  resources: Resources,
-  pass: Pass,
-  panel: records.Panel,
-  packed: pack.Packed,
-  scrim: { number }
-): ()
+local function drawGlyphs(resources: Resources, pass: Pass, packed: pack.Packed, scrim: { number }, centre: Mat4): ()
   if next(packed.glyphCounts) == nil then
     return
   end
   pass:setShader(resources.glyphShader)
   pass:send('panelScrim', scrim)
   pass:setDepthWrite(false)
-  pass:send('panelPose', centre(panel))
-  pass:send('panelCurve', curveUniform(panel, false))
-  pass:send('panelSize', { panel.width, panel.height, 0, 0 })
+  pass:send('panelPose', centre)
+  pass:send('panelCurve', packed.contentBend)
+  pass:send('panelSize', packed.size)
   local atlas = resources.atlas
-  local range = atlas.range / atlas.pageSize
-  pass:send('glyphRange', { range, range, 0, 0 })
+  pass:send('glyphRange', resources.glyphRange)
   for index, total in packed.glyphCounts do
     atlas:touch(index)
     local texture = page(resources, index)
     local data = packed.glyphs[index]
     if texture and data and total > 0 then
       pass:setMaterial(texture)
-      upload.draw(resources.glyphData, pass, resources.quad, lovr.math.mat4(), data, total)
+      local uploaded = packed.uploaded.glyphs
+      local buffer = uploaded[index] or upload.buffer(resources.glyphData, data, total)
+      uploaded[index] = buffer
+      upload.draw(resources.glyphData, pass, resources.quad, resources.identity, buffer, total)
     end
   end
   pass:setMaterial(nil)
@@ -409,10 +431,43 @@ function renderer.endFrame(resources: Resources): ()
   images.collect(resources.images)
 end
 
+-- Releases what a packed drawing uploaded, before the panel is packed again or once it is gone.
+function renderer.forget(packed: pack.Packed): ()
+  local uploaded = packed.uploaded
+  if uploaded.boxes then
+    uploaded.boxes:release()
+    uploaded.boxes = nil
+  end
+  for index, buffer in uploaded.glyphs do
+    buffer:release()
+    uploaded.glyphs[index] = nil
+  end
+end
+
 -- How far a panel that a dialog blocks moves towards black, so it is plain that it takes no presses.
 local BLOCKED_SCRIM = 0.45
 local CLEAR = table.freeze { 0, 0, 0, 0 }
 local BLOCKED = table.freeze { 0, 0, 0, BLOCKED_SCRIM }
+
+local function drawPacked(
+  resources: Resources,
+  pass: Pass,
+  panel: records.Panel,
+  packed: pack.Packed,
+  theme: uiHost.Theme,
+  scrim: { number },
+  protect: (string, () -> ()) -> boolean
+): ()
+  local curve, centre = shape.curvature(panel), shape.basis(panel, packed.centre)
+  measure(packed, panel, curve)
+  pass:setCullMode 'none'
+  pass:setBlendMode('alpha', 'alphamultiply')
+  pass:setColor(1, 1, 1, 1)
+  drawBoxes(resources, pass, packed, scrim, centre, curve, panel.curveAxis, theme)
+  drawVolumes(pass, panel, packed, scrim, protect)
+  drawImages(resources, pass, packed, scrim, centre, curve)
+  drawGlyphs(resources, pass, packed, scrim, centre)
+end
 
 -- Draws a packed panel. A blocked panel is drawn under a scrim.
 function renderer.draw(
@@ -424,17 +479,9 @@ function renderer.draw(
   blocked: boolean?,
   protect: (string, () -> ()) -> boolean
 ): ()
-  local scrim = if blocked then BLOCKED else CLEAR
   pass:push 'state'
-  local ok, failure = pcall(function(): ()
-    pass:setCullMode 'none'
-    pass:setBlendMode('alpha', 'alphamultiply')
-    pass:setColor(1, 1, 1, 1)
-    drawBoxes(resources, pass, panel, packed, theme, scrim)
-    drawVolumes(pass, panel, packed, scrim, protect)
-    drawImages(resources, pass, panel, packed, scrim)
-    drawGlyphs(resources, pass, panel, packed, scrim)
-  end)
+  local scrim = if blocked then BLOCKED else CLEAR
+  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, scrim, protect)
   pass:pop 'state'
   if not ok then
     error(failure, 0)

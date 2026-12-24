@@ -1,12 +1,10 @@
--- Hooks, menu actions, and configuration change the shipped desktop's behaviour. Copy the desktop configuration and adjacent Lua files into the directory `lunette --dump-config` wrote, which also holds conf.luau and the .luaurc that `lunette check` and an editor read. The settings are described in docs/users/desktop-configuration.md, and the inserted plugins in docs/plugins/writing-plugins.md.
+-- A constraint stage, menu actions, and configuration change the shipped desktop's behaviour. Copy the desktop configuration and adjacent Lua files into the directory `lunette --dump-config` wrote, which also holds conf.luau and the .luaurc that `lunette check` and an editor read. The settings are described in docs/users/desktop-configuration.md, and the inserted plugins in docs/plugins/writing-plugins.md.
 local desktop = require '@lunette-desktop'
 type Window = typeof(require('@lunette').windows()[1])
 
 -- Settings are keyed by entry id and typed by each entry's configuration.
 desktop.run {
   settings = {
-    -- Carried panels stay level, whatever the hand does.
-    interaction = { constrain = require './upright' },
     -- The A button right-clicks, beside the trigger's left click.
     laser = {
       buttons = {
@@ -35,6 +33,8 @@ desktop.run {
     ['desktop/workspaces'] = { names = { 'main', 'side' } },
   },
   patches = {
+    -- Carried panels stay level, whatever the hand does.
+    { insert = { id = 'upright', definition = require('./upright').definition } },
     { insert = { id = 'hide-windows', definition = require('./hide-windows').definition } },
     { insert = { id = 'save-menu', definition = require('./save-menu').definition } },
     -- Errors are also sent as desktop notifications.

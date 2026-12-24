@@ -1,6 +1,7 @@
 -- Validates rule contract values and shares the closed sets used by rule evaluation.
 
 local rules = require '@lunette-contracts/rules'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local checks = {}
 
 type PropertyKind = 'pose' | 'number' | 'string' | 'boolean' | 'tags'
@@ -9,6 +10,8 @@ local propertyKinds: { read [string]: PropertyKind } = table.freeze({
   pose = 'pose',
   width = 'number',
   height = 'number',
+  contentWidth = 'number',
+  contentHeight = 'number',
   title = 'string',
   priority = 'number',
   chrome = 'boolean',
@@ -47,6 +50,19 @@ end
 
 local function isFinite(value: unknown): boolean
   return type(value) == 'number' and value == value and math.abs(value) < math.huge
+end
+
+-- A content size asks a client for both dimensions, so a rule gives `contentWidth` and `contentHeight` together, each a
+-- positive number or a function that answers one. A function's answer is checked when the rule is evaluated.
+function checks.checkContentSize(width: unknown, height: unknown, label: string): ()
+  if (width == nil) ~= (height == nil) then
+    error('rules: ' .. label .. ' gives contentWidth and contentHeight together, or neither')
+  end
+  for _, value in { width, height } do
+    if value ~= nil and type(value) ~= 'function' and not vocabulary.positiveSize(value) then
+      error('rules: ' .. label .. ' gives a content size of positive numbers, not ' .. tostring(value))
+    end
+  end
 end
 
 local function isMatrix(value: unknown): boolean
@@ -123,6 +139,7 @@ function checks.checkProperties(value: unknown): rules.Properties
       error('rules: a property key is a string, not a ' .. type(key))
     end
   end
+  checks.checkContentSize(fields.contentWidth, fields.contentHeight, 'rule properties')
   return value :: rules.Properties
 end
 

@@ -186,7 +186,8 @@ shader.glyphVertex = BEND
     glyphPanel = panel;
     glyphUV = mix(uv.xy, uv.zw, corner);
     vec3 bent = bend(panel.x - panelSize.x * .5, panelSize.y * .5 - panel.y, z);
-    return ViewProjection * (panelPose * vec4(bent, 1.));
+    // The transform of the draw is the pass's own, which places the workspace frame that panels are posed in.
+    return ClipFromLocal * (panelPose * vec4(bent, 1.));
   }
 ]],
       'GLYPH_VECTORS',

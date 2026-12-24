@@ -35,17 +35,28 @@ export type State = {
   held: { [Button]: boolean },
   pressed: { [Button]: boolean },
   blocked: { [Button]: boolean },
+  -- The buttons whose held press a mechanism took.
+  taken: { [Button]: boolean },
   quarantined: boolean,
   captures: { [Button]: Capture },
   pendingCaptures: { [Capture]: { reason: contracts.CancelReason? } },
   pressedSink: { [Button]: NativePress },
+  -- The provider's side of the pointer, made at its first use.
+  host: Host?,
 }
 
 export type Host = {
   read live: () -> boolean,
   read allowed: (lunette.Sink?, Surface?) -> boolean,
   read focus: (lunette.Sink) -> (),
+  -- Presses the modifiers that the user holds on a sink that is about to receive a physical mouse's button or wheel. It
+  -- does nothing for another kind of pointer.
+  read lead: (lunette.Sink) -> (),
+  -- Whether the pointer gives a pressed sink focus before the button, so that the held modifiers can reach it first.
+  read focusesFirst: boolean,
   read hoveredByAnother: (Surface) -> boolean,
+  -- Whether a plugin holds the host desktop's cursor, so a hovering pointer leaves it where it is.
+  read hostCursorHeld: () -> boolean,
   -- Tells press observers that a button went down, on the surface it pressed or on nothing.
   read pressed: (Surface?) -> (),
 }
@@ -81,22 +92,41 @@ function input.cancelReason(reason: contracts.CancelReason): ()
     and reason ~= 'hidden'
     and reason ~= 'control-removed'
     and reason ~= 'disabled'
-    and reason ~= 'grab'
+    and reason ~= 'session'
   then
     error('interaction: cancellation reason is one of the declared reasons, not ' .. tostring(reason), 0)
   end
 end
 
-function input.validate(frame: contracts.Input): ()
-  local vectors: { [string]: vector } = { origin = frame.origin, direction = frame.direction }
-  for name, value in pairs(vectors) do
-    if type(value) ~= 'vector' then
-      error('interaction: input ' .. name .. ' is a vector', 0)
-    end
+-- Every sample of every pointer is checked, so a value is named only once it is known to be wrong. A sum of numbers times
+-- zero is zero only if each of them is finite.
+local function checkVector(value: vector, name: string): ()
+  if type(value) ~= 'vector' then
+    error('interaction: input ' .. name .. ' is a vector', 0)
+  end
+  if (value.x + value.y + value.z) * 0 ~= 0 then
     finite(value.x, 'input ' .. name .. '.x')
     finite(value.y, 'input ' .. name .. '.y')
     finite(value.z, 'input ' .. name .. '.z')
   end
+end
+
+local function checkPose(pose: Mat4?, name: string): ()
+  if pose == nil then
+    return
+  end
+  local a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p = pose:unpack(true)
+  if (a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p) * 0 ~= 0 then
+    local components: { number } = { pose:unpack(true) }
+    for index, component in components do
+      finite(component, `input {name}[{index}]`)
+    end
+  end
+end
+
+function input.validate(frame: contracts.Input): ()
+  checkVector(frame.origin, 'origin')
+  checkVector(frame.direction, 'direction')
   finite(frame.trigger, 'input trigger')
   if frame.trigger ~= nil and (frame.trigger < 0 or frame.trigger > 1) then
     error('interaction: input trigger ranges from 0 to 1', 0)
@@ -104,15 +134,14 @@ function input.validate(frame: contracts.Input): ()
   finite(frame.scrollX, 'input scrollX')
   finite(frame.scrollY, 'input scrollY')
   finite(frame.dt, 'input dt')
+  if frame.moved ~= nil and type(frame.moved) ~= 'boolean' then
+    error('interaction: input moved is a boolean', 0)
+  end
   if frame.dt and frame.dt < 0 then
     error('interaction: input dt is nonnegative', 0)
   end
-  if frame.pose then
-    local components: { number } = { frame.pose:unpack(true) }
-    for index, component in ipairs(components) do
-      finite(component, 'input pose[' .. index .. ']')
-    end
-  end
+  checkPose(frame.pose, 'pose')
+  checkPose(frame.directPose, 'directPose')
   if type(frame.grip) ~= 'boolean' or type(frame.buttons) ~= 'table' then
     error('interaction: input has a boolean grip and a button table', 0)
   end
@@ -138,6 +167,9 @@ local function notify(surface: Surface, event: contracts.PointerEvent): ()
     callback(surface, table.freeze(event))
   end
 end
+
+-- The inverses of an operation that detached nothing.
+local NOTHING: { Inverse } = table.freeze({} :: { Inverse })
 
 local function detachButton(
   state: State,
@@ -217,11 +249,15 @@ local function detachButton(
   end
   if press then
     inverses[#inverses + 1] = function()
-      if not press.sink.dead and seatLive(state) then
+      -- The host's button and a seat outlive the monitor or the window that took the press, so its sink still takes the
+      -- release. A dead sink that refuses it has nothing left to hold.
+      local sink = press.sink
+      local seat = if seatLive(state) then state.seat else nil
+      if seatLive(state) or sink.domain == 'host' then
         local ok, released = pcall(function(): boolean
-          return press.sink:button(button, false, state.seat)
+          return sink:button(button, false, seat)
         end)
-        if not ok or released == false then
+        if not sink.dead and (not ok or released == false) then
           state.failed = true
           error(
             'interaction: native button release: ' .. (if ok then 'sink refused release' else tostring(released)),
@@ -261,10 +297,14 @@ function input.detach(
   return inverses
 end
 
+-- Whether any button holds a surface or a sink, without which there is nothing to detach.
+local function holding(state: State): boolean
+  return next(state.captures) ~= nil or next(state.pressedSink) ~= nil
+end
+
 function input.resolve(state: State, pointer: Pointer, surfaces: { read [number]: Surface }): ()
-  local offered: { [Surface]: boolean } = {}
-  for index = 1, #surfaces do
-    offered[surfaces[index]] = true
+  if not holding(state) then
+    return
   end
   local inverses: { Inverse } = {}
   for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
@@ -274,7 +314,7 @@ function input.resolve(state: State, pointer: Pointer, surfaces: { read [number]
     if surface then
       if surface.dead then
         reason = SURFACE_DEAD
-      elseif not offered[surface] then
+      elseif not table.find(surfaces :: any, surface) then
         reason = SURFACE_WITHDRAWN
       end
     end
@@ -314,7 +354,7 @@ function input.sample(state: State, held: { read [Button]: boolean }): Sample
         sample.down[button] = true
       end
     else
-      state.blocked[button] = nil
+      state.blocked[button], state.taken[button] = nil, nil
     end
     state.held[button] = if down then true else nil
   end
@@ -322,6 +362,18 @@ function input.sample(state: State, held: { read [Button]: boolean }): Sample
     state.quarantined = false
   end
   return sample
+end
+
+-- Gives the buttons that went down in the sample to the mechanism that took their edge, until they are released.
+function input.take(state: State, sample: Sample): ()
+  for button in sample.down do
+    state.blocked[button], state.taken[button] = true, true
+  end
+end
+
+-- Whether a mechanism holds the press of a button that is still down.
+function input.taken(state: State): boolean
+  return next(state.taken) ~= nil
 end
 
 local function hoverInverses(state: State, pointer: Pointer, previous: Surface, host: Host): { Inverse }
@@ -439,8 +491,16 @@ local function press(
   end
   if sink then
     if not sink.dead and seatLive(state) then
+      if host.focusesFirst then
+        host.focus(sink)
+        host.lead(sink)
+        if not host.live() or state.generation ~= generation or sink.dead or not host.allowed(sink, surface) then
+          return
+        end
+      end
       state.pressedSink[button] = { sink = sink, surface = surface }
       sink:button(button, true, state.seat)
+      -- After the button too, because a press outside a popup ends the keyboard grab that refused the focus before it.
       if host.live() and state.generation == generation and state.pressedSink[button] then
         host.focus(sink)
       end
@@ -512,6 +572,14 @@ function input.revoke(state: State, pointer: Pointer, host: Host, changed: Surfa
 end
 
 function input.releases(state: State, pointer: Pointer, sample: Sample): { Inverse }
+  if not holding(state) then
+    for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
+      if not sample.held[button] then
+        state.pressed[button] = nil
+      end
+    end
+    return NOTHING
+  end
   local releases: { Inverse } = {}
   for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
     if not sample.held[button] then
@@ -552,11 +620,20 @@ function input.setButton(state: State, pointer: Pointer, given: contracts.Button
   local wasHeld = state.held[button] == true
   state.held[button] = if given.pressed then true else nil
   if not given.pressed then
-    state.blocked[button] = nil
+    state.blocked[button], state.taken[button] = nil, nil
     cleanup.run(CLEANUP, detachButton(state, pointer, button, nil, true, true))
   elseif not wasHeld and not state.blocked[button] and not state.quarantined then
     press(state, pointer, button, given.sink, given.surface, host)
   end
+end
+
+local function anyDown(buttons: { read [Button]: boolean }): boolean
+  for _, down in buttons do
+    if down then
+      return true
+    end
+  end
+  return false
 end
 
 function input.motion(
@@ -596,7 +673,8 @@ function input.motion(
   end
   if hit and not hit.dead and host.allowed(sink, hit) then
     if sink then
-      if not sink.dead and seatLive(state) and state.hitX and state.hitY then
+      local kept = sink.domain == 'host' and host.hostCursorHeld() and not anyDown(frame.buttons)
+      if not sink.dead and seatLive(state) and state.hitX and state.hitY and not kept then
         sink:pointer(state.hitX, state.hitY, state.seat)
       end
     elseif hit.onPointer then
@@ -649,6 +727,7 @@ function input.scroll(
   end
   if sink then
     if not sink.dead and seatLive(state) then
+      host.lead(sink)
       sink:scroll(dx, dy, state.seat)
     end
   elseif hit and not hit.dead and hit.onPointer then

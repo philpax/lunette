@@ -20,6 +20,14 @@ const SOURCE: &str = include_str!("safe_mode.luau");
 /// The chunk name used in safe-mode tracebacks.
 const CHUNK_NAME: &str = "@safe-mode.luau";
 
+/// The key that reloads the configuration from safe mode, as [`SOURCE`]
+/// declares it, for the native bindings report.
+pub(crate) const RELOAD_KEY: &str = "f5";
+
+/// How long both triggers are held to reload from safe mode, in seconds, as
+/// [`SOURCE`] declares it.
+pub(crate) const RELOAD_HOLD_SECONDS: f64 = 2.0;
+
 /// The module `boot.lua` requires for the configuration. lunette passes a
 /// configuration directory as LÖVR's source, so the entry is `main.luau` or
 /// `main.lua`, which LÖVR requires as `main`.
@@ -250,8 +258,20 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use crate::safe_mode::{
-        BootEntry, SafeModeRequest, install_trigger, load, restart_into_safe_mode,
+        BootEntry, RELOAD_HOLD_SECONDS, RELOAD_KEY, SOURCE, SafeModeRequest, install_trigger, load,
+        restart_into_safe_mode,
     };
+
+    #[test]
+    fn the_reported_reload_bindings_match_the_safe_mode_source() {
+        // By line, because a Windows checkout can end them with a carriage return.
+        for declared in [
+            format!("local RELOAD_KEY = '{RELOAD_KEY}'"),
+            format!("local RELOAD_HOLD = {RELOAD_HOLD_SECONDS}"),
+        ] {
+            assert!(SOURCE.lines().any(|line| line == declared), "{declared}");
+        }
+    }
 
     /// The fake `lunette` module, `lovr`, and recording pass that each case runs
     /// the chunk against. They are written in Lua because the real API is

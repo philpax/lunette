@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use lunette_capture::{
     FrameTransform,
-    mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
+    mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::MonitorKey,
 };
 use lunette_luau::Type;
@@ -141,6 +141,15 @@ handle! {
         }))
     }
 
+    /// How the mirror shows the host desktop's cursor: `embedded` when the
+    /// captured image carries it, and `absent` when capture leaves it out. No
+    /// capture source reports the host cursor's shape and position, so a
+    /// consumer that wants a cursor over an `absent` mirror draws its own.
+    field hostCursor(_lua, this) -> HostCursorName {
+        this.refresh();
+        Ok(HostCursorName(this.known.borrow().cursor))
+    }
+
     /// The host-domain sink for this monitor, present whether or not it is
     /// mirrored.
     field sink(_lua, this) -> Sink<T> {
@@ -175,6 +184,21 @@ impl IntoLua for CaptureTransform {
 impl Typed for CaptureTransform {
     fn luau() -> Type {
         Type::literals(FrameTransform::NAMES)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct HostCursorName(HostCursor);
+
+impl IntoLua for HostCursorName {
+    fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
+        self.0.as_str().into_lua(lua)
+    }
+}
+
+impl Typed for HostCursorName {
+    fn luau() -> Type {
+        Type::literals(HostCursor::NAMES)
     }
 }
 

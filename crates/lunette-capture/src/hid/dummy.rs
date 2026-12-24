@@ -13,7 +13,7 @@
 use crate::hid::{
     HidProvider,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
+    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
     selection::{ProviderError, ProviderKind},
 };
 
@@ -27,7 +27,17 @@ impl HidProvider for DummyProvider {
 
     fn mouse_move(&mut self, _position: DesktopPoint) {}
 
+    fn move_by(&mut self, _delta: RelativeMotion) {}
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Unavailable(
+            "no host input provider is open, so nothing reaches the host desktop".to_owned(),
+        )
+    }
+
     fn send_button(&mut self, _button: PointerButton, _down: bool) {}
+
+    fn release_buttons(&mut self) {}
 
     fn wheel(&mut self, _delta: WheelDelta) {}
 

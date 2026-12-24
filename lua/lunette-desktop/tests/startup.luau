@@ -38,8 +38,9 @@ test('the shipped configuration starts on load and reloads into another configur
   hands:button('right', 'trigger', false)
   lovr.update(0.016)
   local before = #events.input
-  lovr.textinput('q', 0)
-  expect.truthy(#events.input > before, 'text reaches the focused window')
+  lovr.keypressed('q', 0, false)
+  expect.truthy(#events.input > before, 'a key reaches the focused window')
+  lovr.keyreleased('q', 0)
 
   local startupProcesses = #events.spawned
   testing.host.useConfiguration 'lua/lunette-desktop/tests/support/vr-reload'

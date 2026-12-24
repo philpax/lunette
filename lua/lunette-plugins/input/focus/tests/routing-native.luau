@@ -6,7 +6,6 @@ local test = testing.suite()
 type Stroke = { read keycode: number, read modifiers: { read [number]: string } }
 type Seat = { dead: boolean, strokeFor: (Seat, string) -> Stroke? }
 type Hooks = { read domain: ('window' | 'host')?, read key: ((string) -> boolean)? }
-type Options = { read mode: ('virtual' | 'physical')? }
 type Sink = {
   dead: boolean,
   domain: 'window' | 'host',
@@ -15,14 +14,13 @@ type Sink = {
   typeText: (Sink, string) -> boolean,
 }
 type Result = { read kind: 'consumed' | 'unhandled' | 'refused' | 'failed', read message: string? }
-type Activation = { read code: number, read modifiers: { read [number]: string }?, read batch: number? }
+type Activation = { read code: number, read modifiers: { read [number]: string }? }
 type Source = {
   read key: (Source, Activation) -> Result,
   read press: (Source, Activation) -> Result,
   read release: (Source, number) -> Result,
   read reset: (Source) -> boolean,
-  read text: (Source, string, number?) -> Result,
-  read beginBatch: (Source, number) -> (),
+  read text: (Source, string) -> Result,
 }
 type Snapshot = {
   read handle: { read dead: boolean },
@@ -38,7 +36,7 @@ type Fixture = {
   reports: typeof(testing.native().events.reported),
 }
 
-local function fixture(hooks: Hooks?, options: Options?): Fixture
+local function fixture(hooks: Hooks?): Fixture
   local fake = testing.native()
   hooks = hooks or {}
   local events: { string } = {}
@@ -85,7 +83,7 @@ local function fixture(hooks: Hooks?, options: Options?): Fixture
     owns = function(): boolean
       return true
     end,
-  }, {}, options, route)
+  }, {}, route)
   return {
     source = source,
     inverse = inverse,
@@ -159,13 +157,6 @@ test('the next operation, a reset, and disposal each release a held native key f
   expect.equal(table.concat(f.events, ','), 'mods:,14:true,14:false,mods:', 'disposal releases the held key')
 end)
 
-test('a physical source does not hold keys', function()
-  local f = fixture(nil, { mode = 'physical' })
-  expect.equal(f.source:press({ code = 14 }).kind, 'refused', 'a physical press')
-  expect.equal(#f.events, 0, 'nothing reaches the sink')
-  f.inverse()
-end)
-
 test(
   'window text becomes key strokes, host text uses its native operation, and unrepresentable text is refused',
   function()
@@ -190,15 +181,5 @@ test(
     f.inverse()
   end
 )
-
-test('physical native printable keys await text while command chords deliver strokes', function()
-  local f = fixture(nil, { mode = 'physical' })
-  f.source:beginBatch(1)
-  expect.equal(f.source:key({ code = 30, modifiers = { 'shift' }, batch = 1 }).kind, 'unhandled', 'printable key')
-  expect.equal(#f.events, 0, 'no duplicate native printable strokes')
-  expect.equal(f.source:text('a', 1).kind, 'consumed', 'committed native text')
-  expect.equal(f.source:key({ code = 30, modifiers = { 'control' }, batch = 1 }).kind, 'consumed', 'command chord')
-  f.inverse()
-end)
 
 return test

@@ -21,6 +21,8 @@ test('the graph view selects plugins and relationships by pointing at them', fun
       env:node('main/sidebar/lifecycle/remove/face').props.disabledReason,
       'a protected entry explains why it cannot be removed'
     )
+    -- Focusing first keeps the node inside the canvas as the zoom grows around the canvas centre.
+    env:click 'main/browser/camera/focus'
     local before = env:node(card):panelBounds()
     env:click 'main/browser/camera/zoom-in'
     expect.truthy(env:node(card):panelBounds().width > before.width, 'Zoom in enlarges the nodes')

@@ -13,7 +13,7 @@ use crate::{
     plugin::{
         attachment::{
             context, lifecycle,
-            snapshot::{self, PluginRuntimeSnapshot, PluginRuntimeStatus},
+            snapshot::{self, PluginRuntimeStatus, SharedRuntimeSnapshot},
             state::{DefinitionData, RuntimeState},
         },
         contracts::PluginContractToken,
@@ -189,9 +189,10 @@ impl MethodsDescribed for PluginRuntime {
                 )?)
             }
 
-            /// Copies coherent runtime state without lifecycle work, callbacks, or diagnostic consumption.
-            method snapshot(_lua, this) -> PluginRuntimeSnapshot {
-                snapshot::snapshot(&this.state)
+            /// Copies coherent runtime state without lifecycle work, callbacks, or diagnostic consumption. Answers the
+            /// same table as the last read while nothing changed since.
+            method snapshot(lua, this) -> SharedRuntimeSnapshot {
+                snapshot::snapshot(lua, &this.state)
             }
 
             /// Copies runtime lifecycle flags without inspecting instances or performing lifecycle work.

@@ -24,9 +24,6 @@ export type Bend = {
 
 export type Properties = {
   read bend: () -> Bend,
-  -- The stored curve and axis, before any clamp, so an untouched Settings popup restores exactly what it found.
-  read raw: (() -> { curve: number, axis: number })?,
-  read setCurve: (number, number?, boolean?) -> (),
   read axis: boolean,
   read negative: boolean,
   read axisReason: string?,
@@ -49,12 +46,23 @@ export type Options = {
   read properties: Properties?,
 }
 
-function controls.options(context: plugin.Context, panel: panels.Panel, refusal: string?, select: () -> ()): Options
-  local actions: { Action } = {}
+-- The title that a titlebar shows for a panel.
+function controls.title(panel: panels.Panel): string
   local named = if panel.kind == 'window'
     then (panel.source :: lunette.Window).title
     else (panel.source :: lunette.Monitor).name
   local title = panel.title or named or ''
+  return if panel.locked then title .. ' [locked]' else title
+end
+
+-- Whether the options still show the panel. A window's titlebar has no actions of its own, so only its title can differ;
+-- the options of a monitor's are made again and compared.
+function controls.current(options: Options, panel: panels.Panel): boolean
+  return panel.kind == 'window' and options.title == controls.title(panel)
+end
+
+function controls.options(context: plugin.Context, panel: panels.Panel, refusal: string?, select: () -> ()): Options
+  local actions: { Action } = {}
   if panel.kind == 'monitor' then
     local monitor: lunette.Monitor = panel.source :: lunette.Monitor
     table.insert(actions, {
@@ -93,14 +101,6 @@ function controls.options(context: plugin.Context, panel: panels.Panel, refusal:
         height = height,
       }
     end,
-    raw = function(): { curve: number, axis: number }
-      return { curve = panel.curve, axis = panel.curveAxis }
-    end,
-    setCurve = function(curve: number, axis: number?, commit: boolean?): ()
-      if context:active() and not panel.dead and not panel.source.dead then
-        panel:setCurve(curve, axis, commit == true)
-      end
-    end,
     axis = true,
     negative = true,
     axisReason = nil,
@@ -130,7 +130,7 @@ function controls.options(context: plugin.Context, panel: panels.Panel, refusal:
     },
   }
   return {
-    title = if panel.locked then title .. ' [locked]' else title,
+    title = controls.title(panel),
     actions = actions,
     close = function(): ()
       if context:active() and not panel.dead and not panel.source.dead and not panel:close(context) then

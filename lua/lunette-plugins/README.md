@@ -8,16 +8,17 @@ The shipped tree contains independent plugin leaves in responsibility categories
 - [Diagnostics](diagnostics/README.md): Error reporting, retention, and presentation.
 - [Environment](environment/README.md): Background rendering.
 - [Graphics](graphics/README.md): Caller-owned drawing mechanisms.
-- [Input](input/README.md): Keyboard routing, virtual keyboards, and controller attachment.
-- [Interaction](interaction/README.md): Surface offers, pointer gestures, grabs, and drops.
+- [Input](input/README.md): Key bindings and routing, virtual keyboards, controller attachment and gain, the mouse cursor, and the [host capture](input/host-capture/README.md) presentation, entry `desktop/capture`.
+- [Interaction](interaction/README.md): Surface offers, pointer gestures, manipulation sessions, and drops.
 - [Layout](layout/README.md): Layout registration, arrangement, and persistence.
 - [Lifecycle](lifecycle/README.md): Failure-complete cleanup operations.
+- [Manipulation](manipulation/README.md): Direct grab, keyboard chords, selection, the gizmo, the inspector, snapping, and frame handles.
 - [Menu](menu/README.md): Action registration and wrist-menu presentation.
 - [Pacing](pacing/README.md): Window-rate recommendations and application.
 - [Panels](panels/README.md): Panel creation, rendering, decorations, and monitor mirrors.
 - [Registration](registration/README.md): Caller-owned listeners and named values.
 - [Scale](scale/README.md): Output-scale recommendations and application.
-- [Session](session/README.md): Frame dispatch, session actions, and runtime management.
+- [Session](session/README.md): Frame dispatch, the workspace frame, the undo [history](session/history/README.md), entry `history`, session actions, and runtime management.
 - [Storage](storage/README.md): Saved settings and versioned files.
 - [UI](ui/README.md): The UI host, standard kinds, components, notifications, and accessibility.
 - [Window](window/README.md): Rules, placement, and adoption.
@@ -27,7 +28,7 @@ The shipped tree contains independent plugin leaves in responsibility categories
 
 A leaf's entry and its `config` module, where present, are public. Other imports target only the documented category libraries and extensions; remaining production modules are private to their owner. Colocation grants no private access. Entry imports expose definitions or constructors, not live services. Consumers import a [contract](../lunette-contracts/README.md) and use `context:require` for service access. Shared validation belongs in [contract schemas](../lunette-contracts/schemas/README.md), without provider imports or resource acquisition.
 
-Category libraries activate no plugins and register no services. Calls receive data, passes, callbacks, contexts, or owners from the caller. Resource-producing calls use the supplied context or caller-owned cleanup, under each category's guarantees. Imports acquire no module-level resources and remain safe across source reload.
+Category libraries activate no plugins and register no services. A library is one module, or a directory whose `init.luau` is the public module and whose other modules are private to that library. The [manipulation category](manipulation/README.md#category-libraries) keeps the geometry that its mechanisms share in such libraries, so a mechanism imports a library rather than another mechanism. Calls receive data, passes, callbacks, contexts, or owners from the caller. Resource-producing calls use the supplied context or caller-owned cleanup, under each category's guarantees. Imports acquire no module-level resources and remain safe across source reload.
 
 Entry ids, contract ids, and settings keys remain separate from module paths. The `desktop/pacing` entry uses `@lunette-plugins/pacing/controller`; the `desktop/persistence` entry provides `lunette/arrangement` through `@lunette-plugins/layout/persistence`. The keyboard display keeps the entry id `desktop/keyboard` at `@lunette-plugins/input/keyboard-display`. A path change does not rename a settings patch or a service contract.
 
@@ -77,6 +78,8 @@ The hierarchy is a clean break. Removed paths have no forwarding modules or comp
 | `desktop/adoption` | `@lunette-plugins/window/adoption-controller` |
 | `tags` | `@lunette-plugins/workspace/tags` |
 | `desktop/workspaces` | `@lunette-plugins/workspace/controller` |
+
+The [workspace frame provider](session/workspace-frame/README.md), `@lunette-plugins/session/workspace-frame` with the entry `workspace-frame`, replaces `@lunette-plugins/session/playspace-recenter` and its `desktop/recenter` entry. It is a replacement rather than a move: the entry id changes, and the recenter action resets the workspace frame and, where the runtime supports it, the runtime origin, as the provider's README describes. A configuration that disables or replaces `desktop/recenter` names `workspace-frame` instead. The recenter action's id changes from `desktop/playspace/recenter` to `workspace-frame/recenter`. The wrist menu shows a shortcut under the earlier id as the recenter action; it rewrites saved settings that name the earlier id at the start of a session, and maps an id configured in `main.luau` without saving it.
 
 ## Library, schema, and extension migration
 

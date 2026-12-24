@@ -82,14 +82,15 @@ local function withField(run: (Capture) -> ()): ()
         local band = if onset.band == 'bass' then 1 elseif onset.band == 'treble' then 3 else 2
         ends = if band == 1 then { 1, 1, 1, 0 } elseif band == 2 then { 0, 1, 1, 0 } else { 0, 0, 1, 0 }
         waves[1] = { onset.age or 0.15, onset.strength, onset.position or 0.5, band }
-        details[1] = waveUniforms.detail {
+        details[1] = { 0, 0, 0, 0 }
+        waveUniforms.detail(details[1], {
           age = onset.age or 0.15,
           strength = onset.strength,
           position = onset.position or 0.5,
           band = onset.band or 'mid',
           frequency = onset.frequency or 0.5,
           lifetime = 1,
-        }
+        })
       end
       pass:send('backdropWaves', waves)
       pass:send('backdropWaveDetail', details)

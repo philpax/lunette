@@ -23,9 +23,9 @@ local descriptor = schema.object {
   pollSeconds = schema.default(schema.number { minimum = 0 })(0.25),
   recentErrors = schema.default(count)(4),
   columns = schema.default(count)(64),
-  -- Metres in front of the head, along its horizontal facing, where the panel appears when it shows.
+  -- Metres in front of the head, along its facing level in the workspace frame, where the panel appears when it shows.
   distance = schema.default(positive)(0.7),
-  -- Metres below the head.
+  -- Metres below the head, down the workspace frame's up.
   drop = schema.default(schema.number())(0.15),
   width = schema.default(positive)(0.7),
   -- Picking prefers the panel over surfaces with a lower priority, whatever their distance.

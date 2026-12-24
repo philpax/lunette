@@ -7,8 +7,13 @@ use crate::{
     lua::{
         Claim, Drag, ErrorEvent, Monitor, Output, Process, ReportError, Seat, Sink, Spawn, Window,
         audio::{AudioBlock, AudioCapture, AudioSnapshot, AudioSource, AudioState},
+        capture::{
+            InputCaptureStatus, InputCaptureUnavailable, NativeBinding, NativeControllerInput,
+            RelativeMotionSupport,
+        },
         capture_window::CaptureWindow,
         claim::ClaimLayer,
+        cursor::SeatCursorValue,
         declarations::{
             AliasSpec, Aliased, Handle, NullTexture, Record, Recorded, Textured, collect,
         },
@@ -47,6 +52,7 @@ pub fn render() -> String {
         AudioSource::<NullTexture>::ALIAS,
         AudioState::ALIAS,
         AudioSnapshot::<NullTexture>::ALIAS,
+        SeatCursorValue::ALIAS,
         crate::frame_timing::FrameTiming::ALIAS,
     ] {
         render_alias(&mut out, &alias, &handles);
@@ -106,6 +112,11 @@ fn surface() -> Vec<Item> {
         Item::Handle(collect::<Claim<NullTexture>>()),
         Item::Record(ErrorEvent::RECORD),
         Item::Record(ReportError::RECORD),
+        Item::Record(InputCaptureUnavailable::RECORD),
+        Item::Record(InputCaptureStatus::RECORD),
+        Item::Record(NativeControllerInput::RECORD),
+        Item::Record(NativeBinding::RECORD),
+        Item::Record(RelativeMotionSupport::RECORD),
     ];
     // Event payload records are module exports. Their `Window` and `Claim` handle types come from
     // the definitions file because that file cannot name module types.

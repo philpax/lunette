@@ -8,6 +8,17 @@ local inspection = require '@lunette-contracts/inspection'
 
 local OFFER_KEYS: { string } = { 'name', 'list' }
 
+-- Adds what an offer lists. An offer that raises, or that answers no list, adds nothing.
+local function collect(list: () -> { contract.Surface }, into: { contract.Surface }): ()
+  local answered: unknown = list()
+  if type(answered) ~= 'table' then
+    error('the offer answered a ' .. type(answered) .. ', not a list of surfaces', 0)
+  end
+  for _, candidate in ipairs(answered :: { contract.Surface }) do
+    into[#into + 1] = candidate
+  end
+end
+
 local function create(context: plugin.Context): contract.Service
   local offers = registry.new<<() -> { contract.Surface }>>(context, 'surfaces offer')
 
@@ -31,19 +42,7 @@ local function create(context: plugin.Context): contract.Service
       for _, entry in offers:list() do
         -- An offer an earlier one ended during this query contributes nothing.
         if offers:get(entry.name) == entry.value then
-          local listed: { contract.Surface }? = nil
-          local ok = protected.call('surfaces: ' .. entry.name, function(): ()
-            local answered: unknown = entry.value()
-            if type(answered) ~= 'table' then
-              error('the offer answered a ' .. type(answered) .. ', not a list of surfaces', 0)
-            end
-            listed = answered :: { contract.Surface }
-          end)
-          if ok and listed then
-            for _, candidate in ipairs(listed) do
-              result[#result + 1] = candidate
-            end
-          end
+          protected.call('surfaces: ' .. entry.name, collect, entry.value, result)
         end
       end
       return result

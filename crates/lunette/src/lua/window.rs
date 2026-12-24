@@ -3,12 +3,12 @@
 //! Handles refresh their cached values from each frame snapshot. Rust stores no Lua references, so
 //! a Lua state reload leaves no stale handles in native code.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use lunette_compositor::protocol::{
     ChildSurface as SnapshotChild, Command, ContentType, FramePacing, FrameRate, OutputId,
-    PixelSize, ProcessId, SinkId, SourceCrop, Stacking, SurfaceId, ToplevelStates, WindowId,
-    WindowSnapshot,
+    PixelSize, ProcessId, ResizeRequest, SinkId, SourceCrop, Stacking, SurfaceId, ToplevelStates,
+    WindowId, WindowSnapshot,
 };
 use mlua::{LuaString, Value};
 
@@ -102,6 +102,9 @@ struct Known {
     title: Option<String>,
     app_id: Option<String>,
     size: PixelSize,
+    min_size: Option<PixelSize>,
+    max_size: Option<PixelSize>,
+    acknowledged: Option<ResizeRequest>,
     content_type: ContentType,
     source_crop: SourceCrop,
     server_side_decorations: bool,
@@ -121,6 +124,9 @@ impl From<&WindowSnapshot> for Known {
             title: window.title.clone(),
             app_id: window.app_id.clone(),
             size: window.size,
+            min_size: window.min_size,
+            max_size: window.max_size,
+            acknowledged: window.acknowledged,
             content_type: window.content_type,
             source_crop: window.source_crop,
             server_side_decorations: window.server_side_decorations,
@@ -168,6 +174,38 @@ handle! {
         this.refresh();
         Ok(this.known.borrow().size.height)
     }
+
+    /// The least size a resize request asks of the client, in surface coordinates: its minimum
+    /// size hint, or one pixel when it sets none, within its output's bounds. A request is raised
+    /// to it. Nil when the source reports no limits.
+    field minWidth(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().min_size.map(|size| size.width))
+    }
+
+    field minHeight(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().min_size.map(|size| size.height))
+    }
+
+    /// The greatest size a resize request asks of the client, in surface coordinates: its maximum
+    /// size hint, or its output's bounds when it sets none, never below the minimum or 160 pixels
+    /// and never beyond the bounds. A request is lowered to it. Nil when the source reports no
+    /// limits.
+    field maxWidth(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().max_size.map(|size| size.width))
+    }
+
+    field maxHeight(_lua, this) -> Option<u32> {
+        this.refresh();
+        Ok(this.known.borrow().max_size.map(|size| size.height))
+    }
+
+    /// Whether the client has yet to answer the last size requested of it with a commit. The
+    /// commit that answers can carry another size than the one requested, such as a terminal's
+    /// whole cells. False before any request and for a dead window.
+    field configuring(_lua, this) -> bool { Ok(configuring(this)) }
 
     /// Whether the fourth pixel component is padding, so a consumer treats it as opaque. False
     /// until a texture exists.
@@ -409,7 +447,7 @@ fn close<T>(window: &Window<T>) -> bool {
 /// Requests a new toplevel size in pixels.
 ///
 /// The client controls when and what size it commits. `window.width` and `window.height` change
-/// only after a buffer commit.
+/// only after a buffer commit, and `window.configuring` holds until the client answers.
 ///
 /// # Errors
 ///
@@ -420,12 +458,65 @@ fn resize<T>(window: &Window<T>, width: f64, height: f64) -> mlua::Result<bool> 
         return Ok(false);
     }
 
+    let request = window
+        .session
+        .with_resizes(|requests| requests.mint(window.id))
+        .ok_or_else(|| mlua::Error::runtime("lunette: the resize request numbers are exhausted"))?;
     window.session.queue(Command::ConfigureWindow {
         window: window.id,
         size: Some(size),
         states: window.known.borrow().states.clone(),
+        request,
     });
     Ok(true)
+}
+
+/// Whether the latest request this session made of the window is newer than the latest one the
+/// snapshot reports the client answered.
+fn configuring<T>(window: &Window<T>) -> bool {
+    if !window.refresh() {
+        return false;
+    }
+    let Some(latest) = window
+        .session
+        .with_resizes(|requests| requests.latest(window.id))
+    else {
+        return false;
+    };
+    window
+        .known
+        .borrow()
+        .acknowledged
+        .is_none_or(|answered| answered < latest)
+}
+
+/// The latest size request the session made of each window.
+///
+/// The session outlives Lua states, so request numbers keep increasing across a reload and a
+/// request made after one never compares below a request the compositor already answered.
+#[derive(Debug, Default)]
+pub(crate) struct ResizeRequests {
+    minted: u64,
+    latest: HashMap<WindowId, ResizeRequest>,
+}
+
+impl ResizeRequests {
+    /// Names a new request of the window, or `None` once the numbers are exhausted.
+    fn mint(&mut self, window: WindowId) -> Option<ResizeRequest> {
+        let request = ResizeRequest::new(self.minted.checked_add(1)?)?;
+        self.minted = request.get();
+        self.latest.insert(window, request);
+        Some(request)
+    }
+
+    fn latest(&self, window: WindowId) -> Option<ResizeRequest> {
+        self.latest.get(&window).copied()
+    }
+
+    /// Forgets the requests of windows that have closed.
+    pub(crate) fn retain(&mut self, live: &[WindowId]) {
+        self.latest.retain(|window, _| live.contains(window));
+    }
 }
 
 /// Sets a ceiling on the client's frame callback rate.

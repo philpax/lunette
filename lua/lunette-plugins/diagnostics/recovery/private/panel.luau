@@ -3,6 +3,7 @@
 
 local quad = require '@lunette-contracts/quad'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local config = require '../config'
 local layout = require './layout'
@@ -15,6 +16,8 @@ export type ActionId = layout.ActionId
 export type Options = {
   read activate: (ActionId) -> (),
   read live: () -> boolean,
+  -- The workspace frame that the surface's pose is relative to, as a grab moves it.
+  read workspaceFrame: () -> Mat4,
 }
 
 -- The surface fields picking reads, and the methods the interaction service calls.
@@ -41,8 +44,9 @@ export type Panel = {
   read dispose: (Panel) -> (),
 }
 
--- A pose `distance` metres ahead of the head along its horizontal facing and `drop` metres below it, turned to face
--- the head. A head looking straight up or down faces the panel along -z.
+-- A pose `distance` metres ahead of the head along its level facing and `drop` metres below it, turned to face the
+-- head, with level and below taken from the space of the head's pose. A head looking straight up or down faces the
+-- panel along -z.
 function panel.placement(head: Mat4, distance: number, drop: number): Mat4
   local x, y, z = head:getPosition()
   local fx, _, fz = head:mul(0, 0, -1, 0)
@@ -106,7 +110,7 @@ function panel.new(settings: Settings, options: Options): Panel
         return nil, nil, nil
       end
       return quad.hit({
-        pose = surface.pose,
+        pose = workspaceFrame.toRuntime(options.workspaceFrame(), surface.pose),
         width = surface.width,
         height = surface.height,
         pixelWidth = layout.WIDTH,
@@ -162,7 +166,9 @@ function panel.new(settings: Settings, options: Options): Panel
         return
       end
       if not shown then
-        surface.pose:set(panel.placement(headPose(), settings.distance, settings.drop))
+        -- The panel stands upright in the workspace frame, so a reclined user whose frame reclines sees it ahead.
+        local head = workspaceFrame.toFrame(options.workspaceFrame(), headPose())
+        surface.pose:set(panel.placement(head, settings.distance, settings.drop))
         shown = true
       end
       current = layout.build(content, limits)
@@ -186,6 +192,7 @@ function panel.new(settings: Settings, options: Options): Panel
       passState.withRestore(pass, function(): ()
         pass:setShader()
         pass:setMaterial(nil)
+        pass:transform(options.workspaceFrame())
         pass:transform(surface.pose)
         setColor(pass, settings.background)
         pass:plane(0, 0, 0, width, height, 0, 0, 0, 0, 'fill', 1, 1)

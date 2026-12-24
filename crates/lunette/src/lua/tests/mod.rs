@@ -10,7 +10,9 @@
 
 #[cfg(target_os = "linux")]
 mod audio;
+mod capture;
 mod children;
+mod cursors;
 mod drags;
 mod events;
 mod glyphs;
@@ -42,6 +44,7 @@ use pretty_assertions::assert_eq;
 
 use crate::{
     audio::NoAudioRegistry,
+    capture::NoCapture,
     events::{EventSink, RecordingEventSink},
     host::{HostSinks, NoHostSinks},
     layers::LayerPool,
@@ -105,6 +108,7 @@ fn window(raw: u64, title: &str, app_id: &str, size: PixelSize) -> WindowSnapsho
         size,
         min_size: None,
         max_size: None,
+        acknowledged: None,
         parent: None,
         states: ToplevelStates::new(),
         content_type: ContentType::None,
@@ -191,6 +195,7 @@ fn session_without_audio(
         Rc::new(NoAudioRegistry::new(
             "audio capture has no backend in this test",
         )),
+        Rc::new(NoCapture),
     )
 }
 

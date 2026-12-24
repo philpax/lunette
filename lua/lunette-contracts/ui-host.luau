@@ -71,7 +71,7 @@ export type Node = {
   read setState: (Node, { [string]: any } | ({ read [string]: any }) -> { [string]: any }) -> (),
   -- The node's box in panel coordinates.
   read panelBounds: (Node) -> Rect,
-  -- The world pose of the centre of the node's surface, facing out of its panel.
+  -- The pose of the centre of the node's surface in the workspace frame, facing out of its panel.
   read pose: (Node) -> Mat4,
   -- Focuses the node, taking session focus for a text node, and answers whether the node is focusable.
   read focus: (Node) -> boolean,
@@ -247,6 +247,8 @@ export type Actions = {
   read setTransformLocked: (boolean, boolean?) -> (),
   -- Whether the transform lock can apply: a dialog or follow panel has no placement a grab can move.
   read transformAvailable: () -> boolean,
+  -- The surface that the node's panel offers for pointing, or nil once the panel is destroyed.
+  read surface: () -> vocabulary.Surface?,
 }
 
 export type Role =
@@ -436,6 +438,9 @@ export type PanelOptions = {
   -- A panel the user types with, such as a virtual keyboard. A press on it does not dismiss the overlays of other
   -- panels, and dialogs do not block it, because it types into them.
   read inputMethod: boolean?,
+  -- A panel beside what the user works in, such as a notification or the wrist gauntlet. The mouse moving over it leaves
+  -- keyboard focus where it is, as over an input method.
+  read passive: boolean?,
 }
 
 export type Panel = {
@@ -459,6 +464,8 @@ export type Panel = {
   read transformLocked: (Panel) -> boolean,
   read setTransformLocked: (Panel, boolean, boolean?) -> (),
   read grabbable: (Panel) -> boolean,
+  -- The surface that the panel offers for pointing, which pointer edges name, or nil once the panel is destroyed.
+  read surface: (Panel) -> vocabulary.Surface?,
   -- The shared value the properties store saves and restores.
   read properties: (Panel) -> panelProperties.PanelProperties,
   -- Sets a fixed panel's size, or a content-sized panel's maximum, in metres.
@@ -548,7 +555,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 2 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 3 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

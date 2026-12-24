@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use lunette_compositor::protocol::{
     Command, ContentType, FramePacing, OutputId, OutputMode, OutputScale, OutputSnapshot,
-    PixelSize, RefreshRate, Snapshot, SourceCrop, ToplevelState, ToplevelStates, WindowSnapshot,
+    PixelSize, RefreshRate, ResizeRequest, Snapshot, SourceCrop, ToplevelState, ToplevelStates,
+    WindowSnapshot,
 };
 use pretty_assertions::assert_eq;
 
@@ -57,6 +58,32 @@ fn a_snapshot_of_two_windows_becomes_two_handles_and_an_empty_one_none() {
     let empty = crate::lua::tests::session(Vec::new());
     let empty_lua = crate::lua::tests::lua(&empty);
     assert_eq!(run::<usize>(&empty_lua, "return #lunette.windows()"), 0);
+}
+
+#[test]
+fn a_window_reports_its_client_s_size_hints_and_nil_where_its_source_has_none() {
+    let hinted = WindowSnapshot {
+        min_size: Some(PixelSize::new(200, 100)),
+        max_size: Some(PixelSize::new(1600, 900)),
+        ..window(1, "htop", "foot", PixelSize::new(1280, 720))
+    };
+    let session = session(vec![
+        hinted,
+        window(2, "game", "game", PixelSize::new(640, 480)),
+    ]);
+    let lua = lua(&session);
+
+    let limits: (u32, u32, u32, u32) = run(
+        &lua,
+        "local w = lunette.windows()[1] return w.minWidth, w.minHeight, w.maxWidth, w.maxHeight",
+    );
+    assert_eq!(limits, (200, 100, 1600, 900));
+
+    let unknown: (Option<u32>, Option<u32>, Option<u32>, Option<u32>) = run(
+        &lua,
+        "local w = lunette.windows()[2] return w.minWidth, w.minHeight, w.maxWidth, w.maxHeight",
+    );
+    assert_eq!(unknown, (None, None, None, None));
 }
 
 #[test]
@@ -307,6 +334,7 @@ fn resizing_configures_the_toplevel_without_waiting_for_the_client() {
                 window,
                 size,
                 states,
+                ..
             },
         ] => {
             assert_eq!(*window, window_id(1));
@@ -315,6 +343,57 @@ fn resizing_configures_the_toplevel_without_waiting_for_the_client() {
         }
         other => panic!("expected a configure command, got {other:?}"),
     }
+}
+
+#[test]
+fn a_window_is_configuring_from_its_request_until_the_client_answers_it() {
+    let session = session(vec![window(1, "term", "foot", PixelSize::new(640, 480))]);
+    let lua = lua(&session);
+    run::<()>(&lua, "held = lunette.windows()[1]");
+    let configuring = || run::<bool>(&lua, "return held.configuring");
+    let answer = |request: Option<ResizeRequest>| {
+        session.begin(snapshot(
+            vec![WindowSnapshot {
+                acknowledged: request,
+                ..window(1, "term", "foot", PixelSize::new(796, 588))
+            }],
+            Vec::new(),
+        ));
+    };
+
+    assert!(!configuring(), "nothing has been asked of the client");
+    run::<bool>(&lua, "return held:resize(800, 600)");
+    assert!(
+        configuring(),
+        "the request holds at once, before any snapshot reports it"
+    );
+    let first = match session.flush().as_slice() {
+        [Command::ConfigureWindow { request, .. }] => *request,
+        other => panic!("expected a configure command, got {other:?}"),
+    };
+
+    answer(Some(first));
+    assert!(
+        !configuring(),
+        "the client answered, whatever size it committed"
+    );
+
+    run::<bool>(&lua, "return held:resize(1024, 768)");
+    let second = match session.flush().as_slice() {
+        [Command::ConfigureWindow { request, .. }] => *request,
+        other => panic!("expected a configure command, got {other:?}"),
+    };
+    assert!(second > first, "a later request compares greater");
+    answer(Some(first));
+    assert!(
+        configuring(),
+        "an answer to an earlier request leaves the later one waiting"
+    );
+    answer(Some(second));
+    assert!(!configuring());
+
+    session.begin(snapshot(Vec::new(), Vec::new()));
+    assert!(!configuring(), "a closed window waits for nothing");
 }
 
 #[test]

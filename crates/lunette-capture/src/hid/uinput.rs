@@ -16,41 +16,64 @@
 //! inconsistently.
 
 use std::{
-    ffi::c_int,
-    fs::{File, OpenOptions},
+    ffi::{OsStr, OsString, c_int},
+    fs::{self, OpenOptions},
     io::{self, Write},
     mem,
-    os::fd::{AsRawFd, RawFd},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     slice,
 };
 
 use tracing::{debug, warn};
 
-use crate::hid::{
-    HidProvider,
-    evdev::{
-        ABS_X, ABS_Y, BitRequest, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_HWHEEL_HI_RES,
-        REL_WHEEL_HI_RES, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY,
-        UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
-        WHEEL_HI_RES_PER_DETENT,
+use crate::{
+    crash::{CrashClosedFile, Returns},
+    hid::{
+        HidProvider,
+        evdev::{
+            ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, EVIOCGRAB, IntRequest, REL_HWHEEL_HI_RES,
+            REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
+            UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_PHYS,
+            UI_SET_RELBIT, WHEEL_HI_RES_PER_DETENT, ui_get_sysname,
+        },
+        identity::{BUS_VIRTUAL, InjectionGrab, Product, VENDOR},
+        key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
+        pointer::{
+            DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport,
+            WheelDelta,
+        },
+        selection::{ProviderError, ProviderKind},
     },
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
-    selection::{ProviderError, ProviderKind},
 };
 
 /// The device node uinput lives at.
 const DEVICE: &str = "/dev/uinput";
 
-/// Prefix for the names the host reports in `libinput list-devices`. The
-/// provider appends "Keyboard" and "Mouse".
-const DEVICE_PREFIX: &str = "lunette";
+/// Where the kernel lists each input device, by the name `UI_GET_SYSNAME`
+/// reports, with its event node among its entries.
+const SYS_INPUT: &str = "/sys/class/input";
+
+/// Where the event nodes live.
+const DEV_INPUT: &str = "/dev/input";
+
+/// Room for a device's sysfs name, such as `input123`.
+const SYSNAME_BYTES: usize = 64;
 
 /// A keyboard and a mouse, injected below the host's display server.
 pub struct UinputProvider {
     keyboard: UinputDevice,
     mouse: UinputDevice,
+    /// The relative pointer for relative mouse mode, separate from the absolute
+    /// `mouse` because a device reporting absolute axes has its relative
+    /// motion ignored by libinput. `Err` names why it could not be created;
+    /// the absolute devices work without it.
+    relative: Result<UinputDevice, String>,
+    /// The fractions of a device unit relative motion has not yet sent.
+    relative_residue: RelativeMotion,
     pending: PendingPointer,
     modifiers: KeyModifiers,
     desktop_origin: DesktopPoint,
@@ -75,57 +98,80 @@ impl UinputProvider {
     /// kernel refuses part of the setup. `ENOENT` means the `uinput` module is
     /// not loaded; `EACCES` means the user lacks write access.
     pub fn open() -> Result<Self, ProviderError> {
-        let keyboard = UinputDevice::create(
-            Path::new(DEVICE),
-            &format!("{DEVICE_PREFIX} Keyboard"),
-            KEYBOARD_PRODUCT,
-            |device| {
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
-                for key in VirtualKey::ALL {
-                    device.set_bit(UI_SET_KEYBIT, "key", c_int::from(key.evdev_code()))?;
-                }
-                Ok(Vec::new())
-            },
-        )?;
+        let keyboard = UinputDevice::create(Path::new(DEVICE), Product::Keyboard, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            for key in VirtualKey::ALL {
+                device.set_bit(UI_SET_KEYBIT, "key", c_int::from(key.evdev_code()))?;
+            }
+            Ok(Vec::new())
+        })?;
 
-        let mouse = UinputDevice::create(
-            Path::new(DEVICE),
-            &format!("{DEVICE_PREFIX} Mouse"),
-            MOUSE_PRODUCT,
-            |device| {
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_ABS))?;
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
-                device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
-                device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_X))?;
-                device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_Y))?;
-                device.set_bit(
-                    UI_SET_RELBIT,
-                    "relative axis",
-                    c_int::from(REL_WHEEL_HI_RES),
-                )?;
-                device.set_bit(
-                    UI_SET_RELBIT,
-                    "relative axis",
-                    c_int::from(REL_HWHEEL_HI_RES),
-                )?;
-                for button in PointerButton::ALL {
-                    device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
-                }
-                Ok(vec![absolute_axis(ABS_X), absolute_axis(ABS_Y)])
-            },
-        )?;
+        let mouse = UinputDevice::create(Path::new(DEVICE), Product::Mouse, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_ABS))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_X))?;
+            device.set_bit(UI_SET_ABSBIT, "absolute axis", c_int::from(ABS_Y))?;
+            device.set_bit(
+                UI_SET_RELBIT,
+                "relative axis",
+                c_int::from(REL_WHEEL_HI_RES),
+            )?;
+            device.set_bit(
+                UI_SET_RELBIT,
+                "relative axis",
+                c_int::from(REL_HWHEEL_HI_RES),
+            )?;
+            for button in PointerButton::ALL {
+                device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
+            }
+            Ok(vec![absolute_axis(ABS_X), absolute_axis(ABS_Y)])
+        })?;
+
+        // udev tags a device as a mouse only when it reports buttons beside
+        // its relative axes, and libinput ignores an untagged device, so the
+        // device declares the buttons it never sends.
+        let relative = UinputDevice::create(Path::new(DEVICE), Product::RelativeMouse, |device| {
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_REL))?;
+            device.set_bit(UI_SET_EVBIT, "event type", c_int::from(EV_KEY))?;
+            device.set_bit(UI_SET_RELBIT, "relative axis", c_int::from(REL_X))?;
+            device.set_bit(UI_SET_RELBIT, "relative axis", c_int::from(REL_Y))?;
+            for button in PointerButton::ALL {
+                device.set_bit(UI_SET_KEYBIT, "button", c_int::from(button.evdev_code()))?;
+            }
+            Ok(Vec::new())
+        })
+        .map_err(|error| {
+            warn!(%error, "the relative uinput pointer could not be created, so relative mouse mode is unavailable");
+            format!("the relative uinput pointer could not be created: {error}")
+        });
 
         debug!(device = DEVICE, "created uinput keyboard and mouse devices",);
 
         Ok(Self {
             keyboard,
             mouse,
+            relative,
+            relative_residue: RelativeMotion::ZERO,
             pending: PendingPointer::new(),
             modifiers: KeyModifiers::NONE,
             desktop_origin: DesktopPoint::ORIGIN,
             desktop_extent: None,
             warned_about_desktop: false,
         })
+    }
+
+    /// Moves the cursor to `position`, if there is one and the desktop's
+    /// extent is known.
+    fn place(&mut self, position: Option<DesktopPoint>) -> Result<(), ProviderError> {
+        match position.and_then(|position| self.normalise(position)) {
+            Some((x, y)) => self.mouse.emit(&[
+                event(EV_ABS, ABS_X, x),
+                event(EV_ABS, ABS_Y, y),
+                event(EV_SYN, SYN_REPORT, 0),
+            ]),
+            None => Ok(()),
+        }
     }
 
     /// Maps a desktop position into the device's fixed normalised range.
@@ -165,8 +211,23 @@ impl HidProvider for UinputProvider {
         self.pending.move_to(position);
     }
 
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.pending.move_by(delta);
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        match &self.relative {
+            Ok(_) => RelativeSupport::Available,
+            Err(reason) => RelativeSupport::Unavailable(reason.clone()),
+        }
+    }
+
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.pending.press(button, down);
+    }
+
+    fn release_buttons(&mut self) {
+        self.pending.release();
     }
 
     fn wheel(&mut self, delta: WheelDelta) {
@@ -205,22 +266,27 @@ impl HidProvider for UinputProvider {
     fn commit(&mut self) -> Result<(), ProviderError> {
         let batch = self.pending.take();
 
-        if let Some(position) = batch.position
-            && let Some((x, y)) = self.normalise(position)
+        if let Some(delta) = batch.relative
+            && let Ok(device) = &mut self.relative
         {
-            self.mouse.emit(&[
-                event(EV_ABS, ABS_X, x),
-                event(EV_ABS, ABS_Y, y),
-                event(EV_SYN, SYN_REPORT, 0),
-            ])?;
+            let (dx, dy) = whole_units(&mut self.relative_residue, delta);
+            if dx != 0 || dy != 0 {
+                device.emit(&[
+                    event(EV_REL, REL_X, dx),
+                    event(EV_REL, REL_Y, dy),
+                    event(EV_SYN, SYN_REPORT, 0),
+                ])?;
+            }
         }
 
-        if let Some((button, down)) = batch.button {
+        for change in batch.buttons {
+            self.place(change.position)?;
             self.mouse.emit(&[
-                event(EV_KEY, button.evdev_code(), i32::from(down)),
+                event(EV_KEY, change.button.evdev_code(), i32::from(change.down)),
                 event(EV_SYN, SYN_REPORT, 0),
             ])?;
         }
+        self.place(batch.position)?;
 
         if let Some(delta) = batch.wheel {
             let steps = |value: f64| (value * WHEEL_HI_RES_PER_DETENT).round() as i32;
@@ -233,6 +299,53 @@ impl HidProvider for UinputProvider {
 
         Ok(())
     }
+
+    /// Tries to grab each device's event node. A device that cannot be
+    /// probed, such as one whose node lunette may not read, counts as free,
+    /// because nothing shows that it loops.
+    fn injection_grab(&mut self) -> InjectionGrab {
+        let devices = [
+            Some(&self.keyboard),
+            Some(&self.mouse),
+            self.relative.as_ref().ok(),
+        ];
+        let mut grabbed = Vec::new();
+        for device in devices.into_iter().flatten() {
+            match device.grabbed_elsewhere() {
+                Ok(true) => grabbed.push(device.product),
+                Ok(false) => {}
+                Err(error) => debug!(
+                    device = device.product.name(),
+                    %error,
+                    "could not check whether another process grabs a uinput device"
+                ),
+            }
+        }
+        if grabbed.is_empty() {
+            InjectionGrab::Free
+        } else {
+            InjectionGrab::Grabbed(grabbed)
+        }
+    }
+}
+
+/// Splits motion plus the residue left by earlier frames into whole device
+/// units, keeping the fraction for the next frame so slow motion still moves.
+fn whole_units(residue: &mut RelativeMotion, delta: RelativeMotion) -> (i32, i32) {
+    let dx = residue.dx + delta.dx;
+    let dy = residue.dy + delta.dy;
+    let whole = |value: f64| {
+        value
+            .trunc()
+            .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+    };
+    let (whole_x, whole_y) = (whole(dx), whole(dy));
+    *residue = RelativeMotion {
+        dx: dx - whole_x,
+        dy: dy - whole_y,
+    };
+    // The clamp above keeps both in range.
+    (whole_x as i32, whole_y as i32)
 }
 
 /// Checks and access guidance for when the uinput provider cannot be created.
@@ -258,17 +371,6 @@ const MOUSE_EXTENT: f64 = 32768.0;
 /// instead of a pointer.
 const ABS_RESOLUTION: i32 = 10;
 
-/// `BUS_USB`, the bus type a virtual device conventionally reports.
-const BUS_USB: u16 = 0x03;
-
-/// The vendor identifier the created devices report.
-///
-/// Arbitrary, and shared by both devices so that a host rule matching lunette's
-/// input matches all of it.
-const VENDOR: u16 = 0x1d6b;
-const KEYBOARD_PRODUCT: u16 = 0x0001;
-const MOUSE_PRODUCT: u16 = 0x0002;
-
 /// A uinput device the kernel has created, destroyed when it is dropped.
 ///
 /// Distinct from [`OpenNode`], which is the descriptor before `UI_DEV_CREATE`
@@ -278,6 +380,7 @@ const MOUSE_PRODUCT: u16 = 0x0002;
 /// misleading second line to the log.
 struct UinputDevice {
     node: OpenNode,
+    product: Product,
 }
 
 impl UinputDevice {
@@ -287,10 +390,10 @@ impl UinputDevice {
     /// after their `ABSBIT`s and before `UI_DEV_CREATE`.
     fn create(
         path: &Path,
-        name: &str,
-        product: u16,
+        product: Product,
         declare: impl FnOnce(&OpenNode) -> Result<Vec<libc::uinput_abs_setup>, ProviderError>,
     ) -> Result<Self, ProviderError> {
+        let name = product.name();
         let node = OpenNode::open(path, name)?;
 
         for axis in declare(&node)? {
@@ -299,15 +402,16 @@ impl UinputDevice {
 
         let setup = libc::uinput_setup {
             id: libc::input_id {
-                bustype: BUS_USB,
+                bustype: BUS_VIRTUAL,
                 vendor: VENDOR,
-                product,
+                product: product.id(),
                 version: 1,
             },
             name: device_name(name),
             ff_effects_max: 0,
         };
         node.ioctl(UI_DEV_SETUP, "name the device", &raw const setup)?;
+        node.set_phys(product.phys())?;
 
         // SAFETY: `UI_DEV_CREATE` takes no argument, and the descriptor is
         // owned by `node` and open for the duration of the call.
@@ -316,7 +420,58 @@ impl UinputDevice {
             return Err(node.last_error("create the device"));
         }
 
-        Ok(Self { node })
+        Ok(Self { node, product })
+    }
+
+    /// Whether another process holds the grab of the device's event node.
+    ///
+    /// Tries the grab itself and lets go at once. Probing and injecting take
+    /// the same lock, so no injected event arrives while the probe holds it.
+    fn grabbed_elsewhere(&self) -> io::Result<bool> {
+        let mut sysname = [0_u8; SYSNAME_BYTES];
+        // SAFETY: `UI_GET_SYSNAME(len)` writes at most `len` bytes, the size
+        // of `sysname`, which the request number encodes, and the descriptor
+        // is open for the call.
+        let answer = unsafe {
+            libc::ioctl(
+                self.node.raw_fd(),
+                ui_get_sysname::<[u8; SYSNAME_BYTES]>().code(),
+                sysname.as_mut_ptr(),
+            )
+        };
+        if answer < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sysname = sysname.split(|byte| *byte == 0).next().unwrap_or_default();
+        let directory = Path::new(SYS_INPUT).join(OsStr::from_bytes(sysname));
+        let entries = fs::read_dir(&directory)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name());
+        let Some(event) = event_node(entries) else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} has no event node", directory.display()),
+            ));
+        };
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(Path::new(DEV_INPUT).join(event))?;
+        let grab = |value: c_int| {
+            // SAFETY: `EVIOCGRAB` takes its argument by value, and the
+            // descriptor is open for the call.
+            let answer = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB.code(), value) };
+            if answer < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        match grab(1) {
+            // Closing the descriptor would drop the grab too.
+            Ok(()) => grab(0).map(|()| false),
+            Err(error) if error.raw_os_error() == Some(libc::EBUSY) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// Writes a complete event group ending with `EV_SYN`.
@@ -333,6 +488,7 @@ impl UinputDevice {
         };
         self.node
             .file
+            .file()
             .write_all(bytes)
             .map_err(|source| ProviderError::Io {
                 operation: "write an event to",
@@ -362,9 +518,10 @@ impl Drop for UinputDevice {
 /// An open `/dev/uinput` descriptor, before any device exists behind it.
 ///
 /// Deliberately without a `Drop`. Closing the descriptor is all that is
-/// needed; the `File` does it when the field is dropped.
+/// needed; the file does it when the field is dropped. A crash closes it too,
+/// which removes the device and so releases what it holds.
 struct OpenNode {
-    file: File,
+    file: CrashClosedFile,
     path: PathBuf,
     name: String,
 }
@@ -381,20 +538,35 @@ impl OpenNode {
             })?;
 
         Ok(Self {
-            file,
+            file: CrashClosedFile::new(file, Returns::Injection),
             path: path.to_owned(),
             name: name.to_owned(),
         })
     }
 
+    /// Sets the physical path the device reports, which tells lunette's
+    /// devices apart from every other program's.
+    fn set_phys(&self, phys: &str) -> Result<(), ProviderError> {
+        let mut text = phys.as_bytes().to_vec();
+        text.push(0);
+        // SAFETY: `UI_SET_PHYS` reads a NUL-terminated string through the
+        // pointer, which `text` ends with, and the kernel copies it before the
+        // call returns. The descriptor is open for the call.
+        let result = unsafe { libc::ioctl(self.raw_fd(), UI_SET_PHYS.code(), text.as_ptr()) };
+        if result < 0 {
+            return Err(self.last_error("set the physical path"));
+        }
+        Ok(())
+    }
+
     fn set_bit(
         &self,
-        request: BitRequest,
+        request: IntRequest,
         what: &'static str,
         bit: c_int,
     ) -> Result<(), ProviderError> {
-        // SAFETY: `BitRequest` is constructed only for the `UI_SET_*BIT`
-        // requests, every one of which takes the bit by value as an `int`, and
+        // SAFETY: `IntRequest` is constructed only for requests that take
+        // their argument by value as an `int`, as every `UI_SET_*BIT` does, and
         // the descriptor is open for the duration of the call.
         let result = unsafe { libc::ioctl(self.raw_fd(), request.code(), bit) };
         if result < 0 {
@@ -422,7 +594,7 @@ impl OpenNode {
     }
 
     fn raw_fd(&self) -> RawFd {
-        self.file.as_raw_fd()
+        self.file.file().as_raw_fd()
     }
 
     fn last_error(&self, what: &'static str) -> ProviderError {
@@ -432,6 +604,17 @@ impl OpenNode {
             source: io::Error::last_os_error(),
         }
     }
+}
+
+/// The first `event` node among a device's sysfs entries.
+fn event_node(entries: impl Iterator<Item = OsString>) -> Option<OsString> {
+    entries
+        .filter(|name| {
+            name.as_bytes()
+                .strip_prefix(b"event")
+                .is_some_and(|number| !number.is_empty() && number.iter().all(u8::is_ascii_digit))
+        })
+        .min()
 }
 
 /// Builds an event with a zeroed timestamp.
@@ -512,5 +695,52 @@ mod tests {
 
         assert_eq!(rendered(&field).len(), libc::UINPUT_MAX_NAME_SIZE - 1);
         assert_eq!(field[libc::UINPUT_MAX_NAME_SIZE - 1], 0);
+    }
+
+    #[test]
+    fn a_devices_event_node_is_found_among_its_sysfs_entries() {
+        let entries = |names: &[&str]| {
+            names
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(
+            event_node(entries(&[
+                "capabilities",
+                "event12",
+                "mouse3",
+                "name",
+                "power"
+            ])),
+            Some(OsString::from("event12"))
+        );
+        assert_eq!(event_node(entries(&["events", "event", "name"])), None);
+    }
+
+    #[test]
+    fn fractions_of_relative_motion_carry_into_later_frames() {
+        let mut residue = RelativeMotion::ZERO;
+        let quarter = RelativeMotion {
+            dx: 0.25,
+            dy: -0.75,
+        };
+
+        assert_eq!(whole_units(&mut residue, quarter), (0, 0));
+        assert_eq!(whole_units(&mut residue, quarter), (0, -1));
+        assert_eq!(whole_units(&mut residue, quarter), (0, -1));
+        assert_eq!(whole_units(&mut residue, quarter), (1, -1));
+        assert_eq!(residue, RelativeMotion::ZERO);
+    }
+
+    #[test]
+    fn whole_relative_motion_passes_through_and_keeps_its_sign() {
+        let mut residue = RelativeMotion::ZERO;
+
+        assert_eq!(
+            whole_units(&mut residue, RelativeMotion { dx: -7.0, dy: 12.0 }),
+            (-7, 12)
+        );
     }
 }

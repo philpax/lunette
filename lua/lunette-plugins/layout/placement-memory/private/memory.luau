@@ -6,7 +6,7 @@ local config = require '../config'
 
 local memory = {}
 
--- The placement of a surface that has a pose, with its width when it can be resized.
+-- The placement of a surface that has a pose, with its width in metres when it can be scaled.
 function memory.capture(surface: vocabulary.Surface): config.Placement?
   local pose = surface.pose
   if not pose then
@@ -20,7 +20,7 @@ function memory.capture(surface: vocabulary.Surface): config.Placement?
   }
 end
 
--- Moves a surface to a saved placement, and sizes it when the placement and the surface both allow it.
+-- Moves a surface to a saved placement, and scales it when the placement and the surface both allow it.
 function memory.apply(surface: vocabulary.Surface, placement: config.Placement): ()
   local setPose = surface.setPose
   if setPose then

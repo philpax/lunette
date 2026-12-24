@@ -7,6 +7,7 @@ local plugin = require '@lunette-plugin'
 local schema = require '@lunette-plugin/schema'
 local management = require '@lunette-plugin/management'
 local frameProvider = require '@lunette-plugins/session/frame'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 local composition = require '@lunette-contracts/composition'
 local surfaces = require '@lunette-contracts/surfaces'
 local uiHost = require '@lunette-contracts/ui-host'
@@ -77,8 +78,12 @@ local function standIns(host: { appearance: boolean, sets: number }): (adapter.D
   return hostDefinition, componentsDefinition
 end
 
-function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?): Environment
+-- `frame` is the workspace frame that the last run stored.
+function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?, frame: Mat4?): Environment
   local native = testing.native()
+  if frame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
   local host = { appearance = false, sets = 0 }
   local settings: { current: Settings? } = {}
   local env: Environment = {
@@ -131,7 +136,7 @@ function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?):
   entries[8] = {
     id = 'laser',
     definition = builtinEntries.laser,
-    config = { aim = { enabled = false }, triggerLock = { enabled = false } },
+    config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
   }
   for _, entry in
     {
@@ -213,8 +218,13 @@ function fixture.boot(config: { [string]: unknown }?, withoutToolkit: boolean?):
 end
 
 -- Runs a body against a booted composition and closes it even when the body fails.
-function fixture.run(config: { [string]: unknown }?, body: (Environment) -> (), withoutToolkit: boolean?): ()
-  local env = fixture.boot(config, withoutToolkit)
+function fixture.run(
+  config: { [string]: unknown }?,
+  body: (Environment) -> (),
+  withoutToolkit: boolean?,
+  frame: Mat4?
+): ()
+  local env = fixture.boot(config, withoutToolkit, frame)
   local ok, problem = pcall(body, env)
   env:close()
   if not ok then

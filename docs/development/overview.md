@@ -1,6 +1,6 @@
 # Design overview
 
-lunette is an XR window manager and Wayland compositor. Rust owns native resources, LÖVR owns graphics and headset sessions, and Luau owns desktop policy. Applications connect to lunette's compositor; host monitors arrive through capture. Both expose textures and pixel-space input sinks to Lua.
+lunette is an XR window manager and Wayland compositor. Rust owns native resources, LÖVR owns graphics and headset sessions, and Luau owns desktop policy. Applications connect to lunette's compositor; host monitors arrive through capture. Both expose textures and pixel-space input sinks to Lua. Host input capture takes the physical mouse and keyboard from the host desktop and delivers them to Lua.
 
 ## Architectural principles
 
@@ -24,5 +24,6 @@ lunette does not provide a login compositor, application sandboxing, or multi-us
 - [Native Lua API](native/lua-api.md): binding lifetime, reload, errors, and control-socket authority.
 - [Standard plugins](standard-plugins.md): shipped desktop composition boundaries.
 - [UI toolkit design](ui/README.md): the in-session UI toolkit's architecture, decisions, and research.
+- [Manipulation](ui/manipulation.md): moving and shaping panels, the workspace frame, and mouse and keyboard input.
 
 Configuration workflows belong in [the guides](../users/desktop-configuration.md). Plugin authoring and service guarantees belong beside [the facade](../../lua/lunette-plugin/README.md) and [the contracts](../../lua/lunette-contracts/README.md). Plugin behavior belongs beside its implementation.

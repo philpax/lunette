@@ -31,16 +31,102 @@ local pack = require '@self/private/rendering/pack'
 local renderer = require '@self/private/rendering/renderer'
 local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local passState = require '@lunette-plugins/graphics/pass-state'
+local bindings = require '@lunette-contracts/bindings'
+local laser = require '@lunette-contracts/laser'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 export type Config = config.Config
 export type Settings = config.Settings
+
+-- Traversal's controller inputs apply only while the hand's ray points at no surface.
+local function traversalInputs(traversing: boolean, label: string, input: bindings.ControllerInput): bindings.Inputs?
+  return if traversing then { label = label, inputs = { input } } else nil
+end
+
+-- The bindings the host acts on. Its focus route receives the traversal keys, and it reads the controllers itself.
+local function bindingSpecs(settings: Settings): { bindings.Spec }
+  local traversing = settings.controllerTraversal
+  local specs: { bindings.Spec } = {
+    {
+      name = 'activate',
+      description = 'Activates or engages the focused control.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Enter, Space, or keypad Enter',
+        inputs = { { kind = 'key', controls = { 'return', 'space', 'kpenter' } } },
+      },
+      controllers = traversalInputs(
+        traversing,
+        'Lower face button',
+        { kind = 'controller', controls = { 'lower-face' }, surfaces = { 'empty' } }
+      ),
+    },
+    {
+      name = 'dismiss',
+      description = 'Releases an engaged control, closes the innermost overlay, or clears focus.',
+      context = 'focused-control',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' } } } },
+      controllers = traversalInputs(
+        traversing,
+        'Upper face button',
+        { kind = 'controller', controls = { 'upper-face' }, surfaces = { 'empty' } }
+      ),
+    },
+    {
+      name = 'move-focus',
+      description = 'Moves focus to the nearest control in a direction.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Arrow keys',
+        inputs = { { kind = 'key', controls = { 'up', 'down', 'left', 'right' } } },
+      },
+      controllers = traversalInputs(traversing, 'Thumbstick in a direction', {
+        kind = 'controller',
+        controls = { 'thumbstick-up', 'thumbstick-down', 'thumbstick-left', 'thumbstick-right' },
+        surfaces = { 'empty' },
+      }),
+    },
+    {
+      name = 'next-control',
+      description = 'Moves focus to the next control, or to the previous one.',
+      context = 'focused-control',
+      keyboardMouse = {
+        label = 'Tab, or Shift+Tab for the previous one',
+        inputs = {
+          { kind = 'key', controls = { 'tab' } },
+          { kind = 'key', controls = { 'tab' }, modifiers = { 'shift' } },
+        },
+      },
+    },
+  }
+  if settings.appearanceChord then
+    local appearance: bindings.Spec = {
+      name = 'default-appearance',
+      description = 'Switches default appearance on or off.',
+      context = 'always',
+      controllers = {
+        label = `Hold both thumbstick presses for {bindings.DEFAULT_APPEARANCE_HOLD} seconds`,
+        inputs = { bindings.DEFAULT_APPEARANCE },
+      },
+      recovery = true,
+    }
+    table.insert(specs, 1, appearance)
+  end
+  return specs
+end
+
+local HANDS: { 'left' | 'right' } = { 'left', 'right' }
 
 type Live = {
   record: records.Panel,
   surface: vocabulary.Surface,
   -- The creation options of a top-level panel; an overlay panel has none and no public handle.
   options: uiHost.PanelOptions?,
-  packed: pack.Packed?,
+  packed: pack.Packed,
+  -- What an error in the panel's draw is reported under.
+  label: string,
 }
 
 local function build(context: plugin.Context, settings: Settings): uiHost.Service
@@ -60,10 +146,38 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   local recordsOf: { [uiHost.Panel]: records.Panel } = setmetatable({}, { __mode = 'k' }) :: any
   local reportedMissing: { [string]: boolean } = {}
   local held = chord.new()
+  local bound = registrations.connect(context, 'ui-host/bindings', bindingSpecs(settings))
+  local laserService = plugin.connectOptional(context, 'ui-host/laser', laser.capability)
+  local controllers: traversal.Controllers = {
+    face = function(hand: 'left' | 'right', role: 'lower' | 'upper'): boolean
+      local connection = laserService()
+      return connection ~= nil and connection.service:faceButton(hand, role)
+    end,
+    applies = function(binding: string): boolean
+      return bound:applies(binding, 'controllers')
+    end,
+    free = function(hand: 'left' | 'right'): boolean
+      local connection = laserService()
+      if not connection then
+        return true
+      end
+      local service = connection.service
+      for _, other in HANDS do
+        local pointer = service:pointer(other)
+        if pointer and pointer.session ~= nil then
+          return false
+        end
+      end
+      local pointer = service:pointer(hand)
+      return pointer == nil or pointer.hovered == nil
+    end,
+  }
   local panelAdded = listeners.new<<(uiHost.Panel, uiHost.PanelOptions) -> ()>>(context)
   local propertiesChanged = listeners.new<<(uiHost.Panel) -> ()>>(context)
   local resources: renderer.Resources? = nil
   local releaseResources: (() -> ())? = nil
+  -- Panels are posed in the workspace frame; rays, fingertips, the head, and drawing are in runtime space.
+  local workspace = workspaceFrame.follow(context, 'ui-host/workspace-frame')
 
   local env: records.Environment
   local provider: panels.Provider
@@ -80,6 +194,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
     theme = function(): uiHost.Theme
       return current
+    end,
+    workspaceFrame = function(): Mat4
+      return workspace:shared()
     end,
     protect = protected.call,
     carried = function(from: records.Node, to: records.Node): ()
@@ -123,7 +240,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     blurNode = function(node: records.Node): ()
       traversal.blurNode(traverse, node)
     end,
-    pressed = function(pressedPanel: records.Panel, node: records.Node?): ()
+    pressed = function(pressedPanel: records.Panel, node: records.Node?, method: vocabulary.InteractorKind): ()
+      traversal.pressed(traverse, method)
       for _, entry in table.clone(live) do
         local relation = entry.record.overlay
         -- Another panel's overlay may hold the field that an input method types into.
@@ -172,8 +290,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       return
     end
     record.suppressed = suppressed
-    if suppressed and record.focused then
-      env.blurNode(record.focused)
+    if suppressed then
+      traversal.withdraw(traverse, record)
     end
     record.sync()
   end
@@ -182,7 +300,13 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     env = env,
     router = router,
     offer = function(record: records.Panel, surface: vocabulary.Surface): ()
-      table.insert(live, { record = record, surface = surface, options = record.options })
+      table.insert(live, {
+        record = record,
+        surface = surface,
+        options = record.options,
+        packed = pack.new(),
+        label = `ui: panel '{record.name}' draw`,
+      })
       suppress(record)
     end,
     resolve = function(handle: uiHost.Panel): records.Panel
@@ -202,10 +326,17 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     cancelContent = function(record: records.Panel): ()
       env.cancelContent(record)
     end,
+    follow = function(record: records.Panel): boolean
+      return traversal.follow(traverse, record)
+    end,
+    withdraw = function(record: records.Panel): ()
+      traversal.withdraw(traverse, record)
+    end,
     release = function(record: records.Panel): ()
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
+          renderer.forget(entry.packed)
           table.remove(live, index)
           break
         end
@@ -301,7 +432,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     order = -100,
     run = function(dt: number): ()
       -- Overlays opened during this loop are appended to the list and committed after their openers.
-      local head = presentation.head()
+      local head = presentation.head(workspace:shared())
       local faded: { records.Panel } = {}
       local index = 1
       while index <= #live do
@@ -323,12 +454,22 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       for _, record in faded do
         panels.destroy(provider, record)
       end
+      -- The controller traversal bindings apply while a hand is free to traverse, so they do not shadow the laser's
+      -- bindings of the same controls while both rays point or manipulate.
+      local focusedMethods: { bindings.Method } = {}
+      if traversal.active(traverse) ~= nil then
+        focusedMethods[1] = 'keyboardMouse'
+        if settings.controllerTraversal and (controllers.free 'left' or controllers.free 'right') then
+          focusedMethods[2] = 'controllers'
+        end
+      end
+      bound:hold('focused-control', focusedMethods)
       if settings.controllerTraversal then
-        traversal.controllers(traverse, input.pointing(router))
+        traversal.controllers(traverse, controllers)
       end
       if settings.appearanceChord then
         local left, right = chord.read()
-        if chord.step(held, left, right, dt) then
+        if chord.step(held, left, right, dt) and bound:applies('default-appearance', 'controllers') then
           setDefaultAppearance(not kinds.defaultAppearance)
         end
       end
@@ -351,6 +492,29 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     })
   end
 
+  local function visualsOf(name: string): { uiHost.Visual }
+    return registry.visuals(kinds, name)
+  end
+
+  local function drawPanel(entry: Live, pass: Pass, held: renderer.Resources, drawn: { records.Panel }): ()
+    local record, packed = entry.record, entry.packed
+    -- A grab can move the target during pointing, after its attachment was placed for hit testing.
+    if record.presentation == 'attach' and not presentation.attach(record, current) then
+      return
+    end
+    layout.place(record)
+    if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
+      renderer.forget(packed)
+    end
+    packed.count = packed.own
+    for _, marker in touching.markers do
+      if marker.panel == record then
+        pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
+      end
+    end
+    renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
+  end
+
   frameService:onDraw(context, {
     phase = 'scene',
     order = 50,
@@ -368,40 +532,19 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end
       local held = assert(resources)
       renderer.beginFrame(held)
-      local drawn: { records.Panel } = {}
-      for _, entry in live do
-        drawn[#drawn + 1] = entry.record
-      end
-      for _, entry in live do
-        local record = entry.record
-        if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
-          protected.call(`ui: panel '{record.name}' draw`, function(): ()
-            -- A grab can move the target during pointing, after its attachment was placed for hit testing.
-            if record.presentation == 'attach' and not presentation.attach(record, current) then
-              return
-            end
-            layout.place(record)
-            local packed = pack.run(record, env, function(name: string): { uiHost.Visual }
-              return registry.visuals(kinds, name)
-            end, renderer.glyphs(held), entry.packed)
-            entry.packed = packed
-            for _, marker in touching.markers do
-              if marker.panel == record then
-                pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
-              end
-            end
-            renderer.draw(
-              held,
-              pass,
-              record,
-              assert(entry.packed),
-              current,
-              presentation.blocked(record, drawn),
-              protected.call
-            )
-          end)
+      passState.withRestore(pass, function(): ()
+        pass:transform(workspace:shared())
+        local drawn: { records.Panel } = {}
+        for _, entry in live do
+          drawn[#drawn + 1] = entry.record
         end
-      end
+        for _, entry in live do
+          local record = entry.record
+          if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
+            protected.call(entry.label, drawPanel, entry, pass, held, drawn)
+          end
+        end
+      end)
       renderer.endFrame(held)
     end,
   })

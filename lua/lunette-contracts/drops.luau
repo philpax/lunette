@@ -1,4 +1,4 @@
--- Decouples grab handlers from the placement consumers that update saved poses.
+-- Decouples manipulation sessions from the placement consumers that update saved poses.
 
 local plugin = require '@lunette-plugin'
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -7,11 +7,10 @@ local drops = {}
 
 export type Owner = plugin.Owner
 export type Surface = vocabulary.Surface
-export type Pointer = vocabulary.Pointer
 
+-- The surface whose session committed.
 export type Drop = {
   read surface: Surface,
-  read pointer: Pointer,
 }
 
 export type Listener = {
@@ -28,6 +27,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-drops.capability = plugin.capability<<Service>> { name = 'lunette/drops', version = 3 }
+drops.capability = plugin.capability<<Service>> { name = 'lunette/drops', version = 4 }
 
 return drops

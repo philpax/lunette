@@ -11,6 +11,7 @@
 //! boundary. Selection transfers pass the file descriptor between the processes
 //! that own the bytes.
 
+mod cursor;
 mod input;
 mod keymap;
 mod process;
@@ -29,6 +30,7 @@ use crate::surface::BufferImporter;
 pub use crate::{
     pixels::{PixelBuffer, PixelFormat},
     protocol::{
+        cursor::{CursorImage, SeatCursor},
         input::{
             InputDomain, KeyModifier, Keycode, Keysym, PointerButton, SURFACE_UNITS_PER_DETENT,
             ScrollAxis, ScrollDelta,
@@ -67,11 +69,13 @@ pub enum Command {
         window: WindowId,
     },
     /// Configures a toplevel. The client resizes at its own pace, and the new
-    /// size is visible when it commits.
+    /// size is visible when it commits. The snapshot reports the request as
+    /// acknowledged once the client commits an answer to it.
     ConfigureWindow {
         window: WindowId,
         size: Option<PixelSize>,
         states: ToplevelStates,
+        request: ResizeRequest,
     },
     /// Moves a seat's pointer to a position in a sink's pixel space.
     Pointer {
@@ -322,6 +326,10 @@ pub struct WindowSnapshot {
     pub size: PixelSize,
     pub min_size: Option<PixelSize>,
     pub max_size: Option<PixelSize>,
+    /// The latest size request that the client has answered with a commit,
+    /// whatever size it committed. A request that a later configure replaced
+    /// before the client answered counts as answered with that configure.
+    pub acknowledged: Option<ResizeRequest>,
     pub parent: Option<WindowId>,
     pub states: ToplevelStates,
     /// The client's content-type hint.
@@ -480,6 +488,8 @@ pub struct SeatSnapshot {
     pub clipboard_bridge: bool,
     /// The drag this seat's pointer carries, if a client started one.
     pub drag: Option<DragSnapshot>,
+    /// The cursor the client under this seat's pointer requested.
+    pub cursor: SeatCursor,
 }
 
 /// A drag a client started from a press of a seat's pointer.
@@ -511,7 +521,9 @@ pub struct DragIcon {
 /// A displacement in surface coordinates.
 ///
 /// A drag icon starts with its top-left corner at the pointer, and each
-/// `wl_surface.offset` the client commits moves it by that much.
+/// `wl_surface.offset` the client commits moves it by that much. A cursor
+/// image's hotspot moves against the same offsets, so the image moves while
+/// the pointer stays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SurfaceOffset {
     pub x: i32,
@@ -858,6 +870,10 @@ identifier! {
     ProcessId;
     /// One drag-and-drop operation, from its start to its drop or cancellation.
     DragId;
+    /// One size request of a window. The main thread mints them in increasing
+    /// order, so a later request compares greater, and a window's snapshot
+    /// names the latest one its client has answered.
+    ResizeRequest;
 }
 
 #[cfg(test)]

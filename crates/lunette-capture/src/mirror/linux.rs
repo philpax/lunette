@@ -18,7 +18,7 @@ use std::mem;
 
 use tracing::{debug, info, warn};
 
-use super::{MirrorOutcome, SelectionOutcome, SelectionState};
+use super::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState};
 pub use crate::mirror::{
     nodes::{NoNodeWatch, NodeWatch, NodeWatchError, PipewireNodeWatch},
     source::{DirectOpen, MonitorStream, MonitorStreams, NoStreams, PipewireStreams},
@@ -267,6 +267,21 @@ impl<P: ScreenCastPortal> MirrorSet<P> {
         self.active
             .iter()
             .any(|mirror| &mirror.key == key && mirror.node.is_none())
+    }
+
+    /// Reports how the monitor's mirror shows the host cursor. Direct capture
+    /// always draws it into the image, because `wlx-capture` asks
+    /// `wlr-screencopy` to overlay the cursor whatever the policy. A portal
+    /// stream, and a mirror not yet running, follow the cursor policy.
+    #[must_use]
+    pub fn host_cursor(&self, key: &MonitorKey) -> HostCursor {
+        if self.is_direct(key) {
+            return HostCursor::Embedded;
+        }
+        match self.cursor {
+            CursorPolicy::Visible => HostCursor::Embedded,
+            CursorPolicy::Hidden => HostCursor::Absent,
+        }
     }
 
     /// Returns whether a monitor has been requested, whether or not it is running.

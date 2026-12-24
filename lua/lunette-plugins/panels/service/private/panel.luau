@@ -14,6 +14,7 @@ local frame = require './frame'
 local silhouette = require './silhouette'
 local children = require './children'
 local curved = require '@lunette-plugins/graphics/curved-surface'
+local content = require './content'
 
 local panel = {}
 
@@ -40,8 +41,12 @@ export type Host = {
   read lockChanged: (State) -> (),
   read curveChanged: (State) -> (),
   read transformLockChanged: (State) -> (),
+  read hiddenChanged: (State) -> (),
   -- Whether the headset composites curved layers, cached once per update.
   read layerCurve: () -> boolean,
+  -- A temporary runtime-space pose for a pose in the workspace frame.
+  read toRuntime: (Mat4) -> Mat4,
+  read pointToRuntime: (vector) -> vector,
 }
 
 type Override = {
@@ -54,8 +59,16 @@ type PanelData = {
   pose: Mat4,
   width: number,
   height: number,
-  sizeAxis: 'width' | 'height' | 'fixed',
+  -- content.luau describes the content size, the density, and a window's request.
+  sizeAxis: content.SizeAxis,
   sourceAspect: number,
+  density: number?,
+  seenWidth: number?,
+  seenHeight: number?,
+  contentWidth: number?,
+  contentHeight: number?,
+  requested: content.Request?,
+  resizing: boolean,
   priority: number,
   title: string?,
   chrome: boolean,
@@ -81,7 +94,7 @@ type PanelData = {
   meshCurve: number?,
   meshCurveAxis: number?,
   meshTransform: string?,
-  meshCrop: string?,
+  meshCrop: drawing.Crop?,
   outline: drawing.Outline?,
   childMeshes: children.Cache?,
   contour: silhouette.Cache?,
@@ -94,6 +107,10 @@ type PanelMethods = {
   read setHighlighted: (vocabulary.Surface, boolean) -> (),
   read setPose: (vocabulary.Surface, Mat4) -> (),
   read setSize: (vocabulary.Surface, number?, number?) -> (),
+  read setCurvature: (vocabulary.Surface, vocabulary.Curvature, boolean) -> (),
+  read setContentSize: ((vocabulary.Surface, number, number, number?) -> ())?,
+  read contentLimits: ((vocabulary.Surface) -> vocabulary.ContentLimits)?,
+  read abandonResize: ((vocabulary.Surface) -> ())?,
   read raycast: (vocabulary.Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read sink: (vocabulary.Surface) -> lunette.Sink?,
   read update: (Panel) -> (),
@@ -125,6 +142,46 @@ local function checkAxis(axis: unknown, level: number): number
   return curved.normalizeAxis(axis :: number)
 end
 
+-- Draws a panel that is alive and shown, with its outline and its title in a chrome of its own.
+local function drawPanel(target: State, pass: Pass, paint: appearance.Paint, font: Font?): ()
+  pass:setShader()
+  pass:setMaterial(nil)
+  pass:setColor(1, 1, 1, 1)
+  if target.granted then
+    local previous = target.mesh
+    target.mesh, target.meshKey, target.meshCurveAxis = nil, nil, nil
+    if previous then
+      previous:release()
+    end
+    if target.chrome then
+      drawing.border(target, pass, paint.style)
+    else
+      drawing.clearOutline(target)
+    end
+  end
+  if target.chrome and font and not (target.frame and target.frame.live) then
+    pass:setFont(font)
+    drawing.chrome(target, pass, paint.style, font)
+  end
+  local host = target.host
+  if
+    not host.active()
+    or target.dead
+    or target.hidden
+    or target.source.dead
+    or host.paint() ~= paint
+    or target.granted
+  then
+    return
+  end
+  if target.chrome or frame.joined(target.frame) then
+    drawing.border(target, pass, paint.style)
+  else
+    drawing.clearOutline(target)
+  end
+  drawing.content(target, pass, paint.style, host.contentShader)
+end
+
 function panel.new(host: Host, owner: Owner, source: Source, options: Options?): State
   if source.source == nil then
     error('panels: a panel is over a source, and nil is not one', 4)
@@ -139,6 +196,29 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   local curve = checkCurve(if settings.curve == nil then 0 else settings.curve, 4)
   local curveAxis = checkAxis(if settings.curveAxis == nil then 0 else settings.curveAxis, 4)
   local created: State
+
+  -- A commit notifies even when the value is unchanged; a preview of the same value does nothing.
+  local function bend(curve: number, axis: number?, commit: boolean): boolean
+    local value = checkCurve(curve, 3)
+    local angle = if axis == nil then created.curveAxis else checkAxis(axis, 3)
+    if created.dead then
+      return false
+    end
+    local changed = created.curve ~= value or created.curveAxis ~= angle
+    if not changed and not commit then
+      return false
+    end
+    created.curve, created.curveAxis = value, angle
+    -- The next update re-decides whether the layer or the scene draws the curve.
+    if created.claim then
+      layer.release(created)
+    end
+    if commit then
+      host.curveChanged(created)
+    end
+    return true
+  end
+
   local exposed: PanelMethods = {
     attachFrame = function(
       _self: vocabulary.Surface,
@@ -156,8 +236,28 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       created.pose:set(pose)
     end,
     setSize = function(_self: vocabulary.Surface, width: number?, height: number?)
-      panel.resize(created, width, height)
+      content.resize(created, width, height)
     end,
+    -- The interaction service bends a panel through this, so a session previews the curve and its commit saves it.
+    setCurvature = function(_self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean)
+      bend(curvature.curve, curvature.axis, commit)
+    end,
+    -- A monitor mirror's content size is fixed, so it scales and does not resize.
+    setContentSize = if source.kind == 'window'
+      then function(_self: vocabulary.Surface, width: number, height: number, metres: number?)
+        content.request(created, width, height, metres)
+      end
+      else nil,
+    contentLimits = if source.kind == 'window'
+      then function(_self: vocabulary.Surface): vocabulary.ContentLimits
+        return content.limits(created)
+      end
+      else nil,
+    abandonResize = if source.kind == 'window'
+      then function(_self: vocabulary.Surface): ()
+        content.abandon(created)
+      end
+      else nil,
     raycast = function(
       _self: vocabulary.Surface,
       origin: vector,
@@ -182,46 +282,8 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       if created.dead or created.hidden or created.source.dead then
         return
       end
-      local paint = host.paint()
-      local function current(): boolean
-        return host.active() and not created.dead and not created.hidden and not created.source.dead
-      end
-      local function render(font: Font?): ()
-        passState.withRestore(pass, function()
-          pass:setShader()
-          pass:setMaterial(nil)
-          pass:setColor(1, 1, 1, 1)
-          if created.granted then
-            local previous = created.mesh
-            created.mesh, created.meshKey, created.meshCurveAxis = nil, nil, nil
-            if previous then
-              previous:release()
-            end
-            if created.chrome then
-              drawing.border(created, pass, paint.style)
-            else
-              drawing.clearOutline(created)
-            end
-          end
-          if created.chrome and font and not (created.frame and created.frame.live) then
-            pass:setFont(font)
-            drawing.chrome(created, pass, paint.style, font)
-          end
-          if current() and host.paint() == paint and not created.granted then
-            if created.chrome or frame.joined(created.frame) then
-              drawing.border(created, pass, paint.style)
-            else
-              drawing.clearOutline(created)
-            end
-            drawing.content(created, pass, paint.style, host.contentShader)
-          end
-        end)
-      end
-      if created.chrome then
-        render(paint.font)
-      else
-        render(nil)
-      end
+      local font = if created.chrome then lovr.graphics.getDefaultFont() else nil
+      passState.withRestore(pass, drawPanel, created, pass, host.paint(), font)
     end,
     setHidden = function(_self: Panel, caller: Owner, hidden: boolean): plugin.Effect
       if type(hidden) ~= 'boolean' then
@@ -242,25 +304,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       return true
     end,
     setCurve = function(_self: Panel, curve: number, axis: number?, commit: boolean?): boolean
-      local value = checkCurve(curve, 2)
-      local angle = if axis == nil then created.curveAxis else checkAxis(axis, 2)
-      if created.dead then
-        return false
-      end
-      local changed = created.curve ~= value or created.curveAxis ~= angle
-      -- A commit notifies even when the value is unchanged; a preview of the same value does nothing.
-      if not changed and commit ~= true then
-        return false
-      end
-      created.curve, created.curveAxis = value, angle
-      -- The next update re-decides whether the layer or the scene draws the curve.
-      if created.claim then
-        layer.release(created)
-      end
-      if commit == true then
-        host.curveChanged(created)
-      end
-      return true
+      return bend(curve, axis, commit == true)
     end,
     setTransformLocked = function(_self: Panel, caller: Owner, locked: boolean): boolean
       if type(locked) ~= 'boolean' then
@@ -307,6 +351,13 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     height = 0,
     sizeAxis = 'fixed',
     sourceAspect = host.settings.aspect,
+    density = nil,
+    seenWidth = nil,
+    seenHeight = nil,
+    contentWidth = nil,
+    contentHeight = nil,
+    requested = nil,
+    resizing = false,
     priority = priority,
     title = settings.title,
     chrome = chrome,
@@ -329,11 +380,25 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   }
   created = (setmetatable(target, metatable) :: unknown) :: State
 
-  if settings.width or settings.height then
-    panel.resize(created, settings.width, settings.height)
-  else
-    panel.resize(created, nil, host.settings.height)
+  local contentWidth, contentHeight = settings.contentWidth, settings.contentHeight
+  if (contentWidth == nil) ~= (contentHeight == nil) then
+    error('panels: a content size has a width and a height', 4)
   end
+  if settings.width or settings.height then
+    content.resize(created, settings.width, settings.height)
+  else
+    content.resize(created, nil, host.settings.height)
+  end
+  if contentWidth and contentHeight then
+    if created.kind ~= 'window' then
+      error('panels: only a window panel requests a content size', 4)
+    end
+    -- The density comes from the width, or from the height where only a height is given.
+    local height = settings.height
+    local metres = settings.width or (if height then height * contentWidth / contentHeight else nil)
+    content.request(created, contentWidth, contentHeight, metres)
+  end
+  content.follow(created)
   return created
 end
 
@@ -419,6 +484,7 @@ local function settle(target: State): ()
   if hidden then
     layer.release(target)
   end
+  target.host.hiddenChanged(target)
 end
 
 function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.Effect
@@ -454,14 +520,6 @@ function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.
   return acquired
 end
 
-function panel.sourceSize(target: State): (number?, number?)
-  local source: lunette.Textured = target.source
-  if source.dead then
-    return nil, nil
-  end
-  return source.width, source.height
-end
-
 -- A layer copy takes the window's texture pixel for pixel, so a claim is sized by the texture, which
 -- is larger than the window when the client scales it down with a viewport or a buffer scale.
 function panel.textureSize(target: State): (number?, number?)
@@ -493,36 +551,6 @@ local function cropViewport(target: State, textureWidth: number, textureHeight: 
   }
 end
 
-local function sourceAspect(target: State): number
-  if target.kind == 'monitor' then
-    local width, height = target.source.logicalWidth, target.source.logicalHeight
-    if width and height and width > 0 and height > 0 then
-      return width / height
-    end
-  end
-  local width, height = panel.sourceSize(target)
-  if width and height and width > 0 and height > 0 then
-    return width / height
-  end
-  return target.host.settings.aspect
-end
-
-function panel.resize(target: State, width: number?, height: number?)
-  local aspect = sourceAspect(target)
-
-  if not width and not height then
-    error 'panels: a size needs a width, a height, or both'
-  end
-  local w: number = width or (height or 0) * aspect
-  local h: number = height or w / aspect
-  if not (w > 0) or not (h > 0) then
-    error('panels: a panel is at least as large as nothing, and ' .. w .. 'x' .. h .. ' is not', 3)
-  end
-  target.width, target.height = w, h
-  target.sizeAxis = if width and height then 'fixed' else if width then 'width' else 'height'
-  target.sourceAspect = aspect
-end
-
 -- The flat quad, or the arc a nonzero curve gives.
 function panel.raycast(
   target: State,
@@ -530,8 +558,13 @@ function panel.raycast(
   direction: vector,
   backFace: boolean?
 ): (number?, number?, number?)
-  local pixelWidth, pixelHeight = panel.sourceSize(target)
+  local pixelWidth, pixelHeight = content.sourceSize(target)
   if not pixelWidth or not pixelHeight then
+    return nil, nil, nil
+  end
+  local pose = target.pose
+  local radius = curved.bound(target.width, target.height, math.max(pose:getScale()))
+  if not curved.reaches(target.host.pointToRuntime(vector.pack(pose:getPosition())), radius, origin, direction) then
     return nil, nil, nil
   end
   local polygon
@@ -541,9 +574,10 @@ function panel.raycast(
       polygon = contour
     end
   end
+  -- The frame is rigid, so a hit's distance along the runtime ray is its distance in the frame.
   return shape.hit({
     polygon = polygon,
-    pose = target.pose,
+    pose = target.host.toRuntime(target.pose),
     width = target.width,
     height = target.height,
     pixelWidth = pixelWidth,
@@ -598,15 +632,8 @@ function panel.update(target: State)
     return
   end
   target.host.paint()
-  local aspect = sourceAspect(target)
-  if aspect ~= target.sourceAspect then
-    target.sourceAspect = aspect
-    if target.sizeAxis == 'width' then
-      target.height = target.width / aspect
-    elseif target.sizeAxis == 'height' then
-      target.width = target.height * aspect
-    end
-  end
+  content.followAspect(target)
+  content.follow(target)
   if target.hidden then
     if target.claim then
       layer.release(target)
@@ -614,7 +641,7 @@ function panel.update(target: State)
     return
   end
 
-  local pixelWidth, pixelHeight = panel.sourceSize(target)
+  local pixelWidth, pixelHeight = content.sourceSize(target)
   if not pixelWidth or not pixelHeight or pixelWidth <= 0 or pixelHeight <= 0 then
     return
   end
@@ -632,8 +659,9 @@ function panel.update(target: State)
   local textureWidth, textureHeight = panel.textureSize(target)
   if textureWidth and textureHeight then
     layer.drive(target, cropViewport(target, textureWidth, textureHeight), function(held: Layer): ()
-      held:setPosition(target.pose:getPosition())
-      held:setOrientation(target.pose:getOrientation())
+      local pose = target.host.toRuntime(target.pose)
+      held:setPosition(pose:getPosition())
+      held:setOrientation(pose:getOrientation())
       held:setDimensions(target.width, target.height)
       -- One shared clamp serves the layer, the hit test, and the scene mesh.
       held:setCurve(curved.curvature(target.width, target.height, target.curve, target.curveAxis))

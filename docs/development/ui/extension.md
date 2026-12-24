@@ -60,7 +60,7 @@ An override therefore preserves identity only where its expansion preserves the 
 
 ## Default appearance
 
-Default appearance selects the base kind registration, base visual, and base theme for every toolkit panel. Accessibility settings still apply. Holding both thumbstick clicks toggles it unless that chord is disabled in the host's options. It belongs to the current host activation rather than a saved preference.
+Default appearance selects the base kind registration, base visual, and base theme for every toolkit panel. Accessibility settings still apply. The default appearance binding toggles it unless the host's options disable that binding; the [bindings reference](../../users/bindings/README.md) records the binding. It belongs to the current host activation rather than a saved preference.
 
 The user can enable default appearance, reach the plugin manager, and disable or reconfigure a broken override. Inspection attributes overrides to their owners. The recovery plugin provides a path when the host itself is unavailable. Pick hooks are not implemented, so bypassing them is a requirement of [#70](https://github.com/philpax/lunette/issues/70), not current default-appearance behavior.
 
@@ -76,7 +76,7 @@ Outlets serve custom interface. Searchable and reorderable content, such as acti
 
 ## Interaction extension
 
-The session interaction contracts support their current public providers and surface protocol. Grab-sphere interactors, transferable gesture claims, and shared manipulation are deferred in [#69](https://github.com/philpax/lunette/issues/69). Owner-scoped pick hooks and angular proximity queries are deferred in [#70](https://github.com/philpax/lunette/issues/70).
+The session interaction contracts support their public providers and surface protocol. Manipulation extends through mechanism plugins, which start manipulation sessions, and through constraint stages registered with the interaction service, as [Manipulation](manipulation.md#mechanisms) describes. Transferable gesture claims between nodes and grab sphere tuning are deferred in [#69](https://github.com/philpax/lunette/issues/69). Owner-scoped pick hooks and angular proximity queries are deferred in [#70](https://github.com/philpax/lunette/issues/70).
 
 A plugin can use the host's public traversal and inspection operations. Inspection alone does not grant authority over another owner's panel or provide an unrestricted semantic-event dispatch API.
 

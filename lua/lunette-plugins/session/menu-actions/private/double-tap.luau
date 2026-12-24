@@ -1,4 +1,5 @@
--- The gesture that hides and shows panels: two taps of the left controller's upper face button, as in WayVR.
+-- The gesture that hides and shows panels: two taps of the left controller's upper face button, as in WayVR. The
+-- laser maps the face-button role to the controller's buttons.
 
 local doubleTap = {}
 
@@ -14,6 +15,12 @@ export type DoubleTap = {
 -- The button counts as held at first, so one held across a reload is not a tap.
 function doubleTap.new(): DoubleTap
   return { down = true, sinceTap = nil }
+end
+
+-- Forgets an unpaired tap and follows the button without counting a tap, for a frame on which the binding does not
+-- apply. Neither a tap before that time nor a press held across it pairs with a tap after it.
+function doubleTap.reset(state: DoubleTap, down: boolean): ()
+  state.down, state.sinceTap = down, nil
 end
 
 -- Advances the gesture by a frame and answers whether the second tap started on this frame.
@@ -34,17 +41,6 @@ function doubleTap.step(state: DoubleTap, down: boolean, dt: number): boolean
   end
   state.sinceTap = 0
   return false
-end
-
--- Reads the left controller's upper face button, which LÖVR names `y` on Touch-style controllers and `b` on those
--- whose hands are labelled alike, such as Index. Tracking is not consulted, because a hold that spans a tracking loss
--- would read as two taps.
-function doubleTap.read(): boolean
-  local headset = lovr.headset
-  if not headset or not headset.isDown then
-    return false
-  end
-  return headset.isDown('hand/left', 'y') == true or headset.isDown('hand/left', 'b') == true
 end
 
 return doubleTap

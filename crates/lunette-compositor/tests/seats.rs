@@ -16,16 +16,19 @@
 )]
 mod harness;
 
+use std::time::Instant;
+
 use harness::WINDOW_SIZE;
 use lunette_compositor::{
     config::{CompositorConfig, DEFAULT_SEAT},
     keymap::Keymap,
     protocol::{
         Command, KeyModifier, KeyboardConfig, Keycode, KeymapConfig, KeymapDefaults, ModifierState,
-        PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatId, WindowSnapshot,
+        PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatCursor, SeatId,
+        WindowSnapshot,
     },
     test_client::{Driver, PointerEvent, TestClient},
-    testing::{CursorImage, TestCompositor},
+    testing::{DEADLINE, TestCompositor},
 };
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_pointer::WlPointer;
@@ -272,16 +275,27 @@ fn each_seat_keeps_its_own_cursor_image() {
     });
 
     let cursor = client.open_plain_surface(&mut compositor, WINDOW_SIZE);
-    client.set_cursor(&mut compositor, &left_pointer, &cursor);
+    client.set_cursor(&mut compositor, &left_pointer, Some(&cursor), (0, 0));
 
+    let cursor_of = |compositor: &TestCompositor, seat: SeatId| {
+        compositor
+            .snapshot()
+            .seats
+            .iter()
+            .find(|entry| entry.seat == seat)
+            .map(|entry| entry.cursor.clone())
+    };
+    let deadline = Instant::now() + DEADLINE;
+    while !matches!(cursor_of(&compositor, LEFT.0), Some(SeatCursor::Image(_))) {
+        assert!(
+            Instant::now() < deadline,
+            "the seat the client set a cursor on did not record it"
+        );
+        client.settle_quiet(&mut compositor);
+    }
     assert_eq!(
-        compositor.cursor_image(LEFT.0),
-        Some(CursorImage::Surface),
-        "the seat the client set a cursor on did not record it"
-    );
-    assert_eq!(
-        compositor.cursor_image(RIGHT.0),
-        Some(CursorImage::Named),
+        cursor_of(&compositor, RIGHT.0),
+        Some(SeatCursor::Default),
         "a cursor set on one seat must not follow the other hand"
     );
 }

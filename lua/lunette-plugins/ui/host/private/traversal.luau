@@ -5,9 +5,11 @@
 local plugin = require '@lunette-plugin'
 local focusContract = require '@lunette-contracts/focus'
 local keys = require '@lunette-contracts/keys'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local focus = require './focus'
 local motion = require './motion'
+local presentation = require './presentation'
 
 local traversal = {}
 
@@ -23,6 +25,9 @@ export type Traversal = {
   -- Edge state of the controller inputs, per hand.
   stick: { [string]: string? },
   buttons: { [string]: { [string]: boolean } },
+  -- The keyboard that the user types on, judged by how they last acted on a host panel. The mouse goes with the physical
+  -- one, and a controller or a hand with the virtual one, which a text field then asks for.
+  typing: focusContract.SourceKind,
 }
 
 function traversal.new(
@@ -31,7 +36,20 @@ function traversal.new(
   env: records.Environment,
   panels: () -> { records.Panel }
 ): Traversal
-  return { context = context, service = service, env = env, panels = panels, stick = {}, buttons = {} }
+  return {
+    context = context,
+    service = service,
+    env = env,
+    panels = panels,
+    stick = {},
+    buttons = {},
+    typing = 'virtual',
+  }
+end
+
+-- Records the input method of a press on a host panel.
+function traversal.pressed(state: Traversal, method: vocabulary.InteractorKind): ()
+  state.typing = if method == 'mouse' then 'physical' else 'virtual'
 end
 
 -- Closes the innermost open overlay opened from the panel, or from an overlay of it.
@@ -71,14 +89,25 @@ local function actions(state: Traversal): focus.Actions
   }
 end
 
--- Registers the panel with the focus service, or registers it again when whether it wants the keyboard changed.
-local function session(state: Traversal, node: records.Node, wantsKeyboard: boolean): focusContract.TargetHandle?
-  local panel = node.panel
+-- Registers the panel with the focus service, or registers it again when whether it wants the virtual keyboard changed. A
+-- node is the one that the panel must still focus then; without one the panel takes keys whatever it focuses. `text` is
+-- whether the panel takes them for a text field, whose blur ends the focus.
+local function session(
+  state: Traversal,
+  panel: records.Panel,
+  node: records.Node?,
+  text: boolean,
+  wantsKeyboard: boolean
+): focusContract.TargetHandle?
   local current = panel.session
-  if panel.dead or node.dead or panel.focused ~= node then
+  local function lost(): boolean
+    return panel.dead or (node ~= nil and (node.dead or panel.focused ~= node))
+  end
+  if lost() then
     return nil
   end
   if current and not current.handle.dead and current.wantsKeyboard == wantsKeyboard then
+    current.text = text
     return current.handle
   end
   -- Disposal notifies focus listeners synchronously; they can close the panel or acquire replacement focus.
@@ -86,11 +115,12 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
   if current and not current.handle.dead then
     current.handle:destroy()
   end
-  if panel.dead or node.dead or panel.focused ~= node or panel.session ~= nil then
+  if lost() or panel.session ~= nil then
     return nil
   end
   local receiver: focusContract.Receiver = {
     key = function(event: focusContract.KeyEvent): boolean
+      state.typing = event.source
       return focus.key(state.env, actions(state), panel, {
         kind = 'key',
         code = event.code,
@@ -100,9 +130,9 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
       })
     end,
     text = function(text: string): boolean
-      local node = panel.focused
-      if node and not node.dead then
-        return state.env.dispatch(node, { kind = 'text', text = text })
+      local focused = panel.focused
+      if focused and not focused.dead then
+        return state.env.dispatch(focused, { kind = 'text', text = text })
       end
       return false
     end,
@@ -112,24 +142,36 @@ local function session(state: Traversal, node: records.Node, wantsKeyboard: bool
     receiver = receiver,
     keymapSeat = nil,
     wantsKeyboard = wantsKeyboard,
+    surface = panel.surface,
   })
-  if panel.dead or node.dead or panel.focused ~= node or panel.session ~= nil or handle.dead then
+  if lost() or panel.session ~= nil or handle.dead then
     if not handle.dead then
       handle:destroy()
     end
     return nil
   end
-  panel.session = { handle = handle, wantsKeyboard = wantsKeyboard }
+  panel.session = { handle = handle, text = text, wantsKeyboard = wantsKeyboard }
   return handle
 end
 
+-- Whether the panel's target has the virtual keyboard: it wants it, and it holds focus or waits for it.
+local function hasKeyboard(state: Traversal, panel: records.Panel): boolean
+  local current = panel.session
+  return current ~= nil
+    and current.wantsKeyboard
+    and not current.handle.dead
+    and (current.handle.suspended or state.service:focused() == current.handle)
+end
+
 -- Focuses a node. A text node takes session focus so typing reaches it; a pointer node becomes the panel's focused
--- node without it, and does not take focus from a focused text node in its panel.
+-- node without it, and does not take focus from a focused text node in its panel. A text node wants the virtual keyboard
+-- when the user types on it, and keeps one that it already has.
 function traversal.focusNode(state: Traversal, node: records.Node, visible: boolean): boolean
   local panel = node.panel
   if panel.dead or node.dead then
     return false
   end
+  local kept = panel.focused == node and hasKeyboard(state, panel)
   local policy = focus.policy(state.env, node)
   if policy == 'none' or panel.dead or node.dead then
     return false
@@ -144,12 +186,14 @@ function traversal.focusNode(state: Traversal, node: records.Node, visible: bool
   then
     return false
   end
+  local text = policy == 'text'
+  local wantsKeyboard = text and (kept or state.typing == 'virtual')
   focus.set(panel, node, visible)
   if panel.dead or node.dead or panel.focused ~= node then
     return false
   end
-  if policy == 'text' or visible then
-    local handle = session(state, node, policy == 'text')
+  if text or visible then
+    local handle = session(state, panel, node, text, wantsKeyboard)
     if not handle then
       return false
     end
@@ -171,9 +215,52 @@ function traversal.blurNode(state: Traversal, node: records.Node): ()
   if panel.focused == node then
     focus.set(panel, nil, false)
     local current = panel.session
-    if current and current.wantsKeyboard and not current.handle.dead then
+    if current and current.text and not current.handle.dead then
       current.handle:blur()
     end
+  end
+end
+
+-- Gives a panel session focus because the mouse moved onto its content, and answers whether it has focus then. A panel
+-- and the overlays opened from it are one panel to the user, so focus stays with whichever of them has it. A field that
+-- the mouse left takes up where it was; otherwise the panel takes keys for traversal, without the virtual keyboard.
+function traversal.follow(state: Traversal, panel: records.Panel): boolean
+  local panels = state.panels()
+  if
+    panel.passive
+    or panel.locked
+    or panel.closing
+    or not motion.shown(panel)
+    or presentation.blocked(panel, panels)
+  then
+    return false
+  end
+  local owner = presentation.owner(panel)
+  local focused = state.service:focused()
+  local waiting: focusContract.TargetHandle? = nil
+  for _, member in panels do
+    local current = member.session
+    local held: focusContract.TargetHandle? = if current then current.handle else nil
+    if held and not held.dead and presentation.owner(member) == owner then
+      if held == focused then
+        return true
+      elseif held.suspended and (waiting == nil or member == panel) then
+        waiting = held
+      end
+    end
+  end
+  local handle: focusContract.TargetHandle? = waiting or session(state, panel, nil, false, false)
+  return handle ~= nil and handle:follow()
+end
+
+-- Ends the focus of a panel that no longer shows.
+function traversal.withdraw(state: Traversal, panel: records.Panel): ()
+  if panel.focused then
+    traversal.blurNode(state, panel.focused)
+  end
+  local current = panel.session
+  if current and not current.handle.dead then
+    current.handle:blur()
   end
 end
 
@@ -202,6 +289,7 @@ function traversal.key(
   if not panel then
     return false
   end
+  state.typing = if source == 'physical' then 'physical' else 'virtual'
   return focus.key(state.env, actions(state), panel, {
     kind = 'key',
     code = code,
@@ -249,17 +337,33 @@ local DIRECTION_CODES: { [string]: number } = {
   right = keys.CODES.right,
 }
 
--- Reads each controller's thumbstick and face buttons. They traverse only while a host panel holds session focus
--- and no ray points at a host panel, so they do not take the thumbstick from scrolling or the session.
-function traversal.controllers(state: Traversal, pointing: boolean): ()
+-- What controller traversal reads beside the thumbstick: each hand's face buttons by role, through the laser's
+-- mapping, whether each traversal binding applies, and whether a hand is free to traverse: its ray points at no surface
+-- and no ray drives a session.
+export type Controllers = {
+  read face: (hand: 'left' | 'right', role: 'lower' | 'upper') -> boolean,
+  read applies: (binding: string) -> boolean,
+  read free: (hand: 'left' | 'right') -> boolean,
+}
+
+-- The face-button role that activates and the one that dismisses, with the binding each belongs to.
+local FACES: { { role: 'lower' | 'upper', code: number, binding: string } } = {
+  { role = 'lower', code = keys.CODES.enter, binding = 'activate' },
+  { role = 'upper', code = keys.CODES.escape, binding = 'dismiss' },
+}
+
+-- Reads each controller's thumbstick and face buttons. A hand traverses only while a host panel holds session focus,
+-- its ray points at no surface, and no ray drives a session, so traversal never takes the thumbstick or a face button
+-- from pointing, scrolling, or a manipulation.
+function traversal.controllers(state: Traversal, controllers: Controllers): ()
   local headset = lovr.headset
   if not headset or not headset.getAxis or not headset.isDown then
     return
   end
   local active = traversal.active(state)
-  local hands: { 'hand/left' | 'hand/right' } = { 'hand/left', 'hand/right' }
+  local hands: { 'left' | 'right' } = { 'left', 'right' }
   for _, hand in hands do
-    local device = hand
+    local device: Device = if hand == 'left' then 'hand/left' else 'hand/right'
     local buttons = state.buttons[hand] or {}
     state.buttons[hand] = buttons
     local tracked = headset.isTracked(device)
@@ -269,21 +373,21 @@ function traversal.controllers(state: Traversal, pointing: boolean): ()
     end
     local direction = stickDirection(x or 0, y or 0)
     local previous = state.stick[hand]
+    local free = active and controllers.free(hand)
     if direction and direction ~= previous then
       state.stick[hand] = direction
-      if active and not pointing then
+      if free and controllers.applies 'move-focus' then
         traversal.key(state, DIRECTION_CODES[direction], 'controller')
       end
     elseif not direction and math.max(math.abs(x or 0), math.abs(y or 0)) < STICK_RELEASE then
       state.stick[hand] = nil
     end
-    local faces: { [string]: number } = { a = keys.CODES.enter, b = keys.CODES.escape }
-    for button, code in faces do
-      local down = tracked and headset.isDown(device, button :: any) == true
-      if down and not buttons[button] and active and not pointing then
-        traversal.key(state, code, 'controller')
+    for _, face in FACES do
+      local down = tracked and controllers.face(hand, face.role)
+      if down and not buttons[face.role] and free and controllers.applies(face.binding) then
+        traversal.key(state, face.code, 'controller')
       end
-      buttons[button] = down
+      buttons[face.role] = down
     end
   end
 end
@@ -293,6 +397,8 @@ function traversal.release(panel: records.Panel): ()
   local current = panel.session
   panel.session = nil
   if current and not current.handle.dead then
+    -- The focus service tells its listeners of a blur, and of no end.
+    current.handle:blur()
     current.handle:destroy()
   end
 end

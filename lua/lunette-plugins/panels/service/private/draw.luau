@@ -15,6 +15,9 @@ export type Source =
   { read kind: 'window', read source: lunette.Window }
   | { read kind: 'monitor', read source: lunette.Monitor }
 
+-- The part of a texture a panel shows, as fractions of the texture's size.
+export type Crop = { read x: number, read y: number, read width: number, read height: number }
+
 export type Outline = {
   width: number?,
   height: number?,
@@ -25,6 +28,8 @@ export type Outline = {
   headerRadius: number?,
   thickness: number?,
   mesh: Mesh?,
+  -- Where the outline is drawn, which every draw writes again.
+  pose: Mat4,
 }
 export type Drawable = {
   read pose: Mat4,
@@ -42,7 +47,7 @@ export type Drawable = {
   meshCurve: number?,
   meshCurveAxis: number?,
   meshTransform: string?,
-  meshCrop: string?,
+  meshCrop: Crop?,
   outline: Outline?,
   childMeshes: children.Cache?,
 } & Source
@@ -78,17 +83,18 @@ local function transformUv(u: number, v: number, transform: CaptureTransform): (
   return u, v
 end
 
--- The part of a texture a panel shows, as fractions of the texture's size.
-type Crop = { read x: number, read y: number, read width: number, read height: number }
-
 local FULL_CROP: Crop = { x = 0, y = 0, width = 1, height = 1 }
 
 local function isFull(crop: Crop): boolean
   return crop.x == 0 and crop.y == 0 and crop.width == 1 and crop.height == 1
 end
 
-local function cropKey(crop: Crop): string
-  return `{crop.x},{crop.y},{crop.width},{crop.height}`
+local function sameCrop(first: Crop?, second: Crop): boolean
+  return first ~= nil
+    and first.x == second.x
+    and first.y == second.y
+    and first.width == second.width
+    and first.height == second.height
 end
 
 local function buildMesh(vertices: { { number } }, indices: { number }): Mesh
@@ -109,7 +115,6 @@ end
 local function contentMesh(target: Drawable, transform: CaptureTransform, crop: Crop, style: appearance.Style): Mesh
   local bounds, profile, polygon, rounded = silhouette.get(target, style)
   local contour = target.contour
-  local cropped = cropKey(crop)
   if
     target.mesh
     and contour
@@ -117,7 +122,7 @@ local function contentMesh(target: Drawable, transform: CaptureTransform, crop: 
     and target.meshCurve == target.curve
     and target.meshCurveAxis == target.curveAxis
     and target.meshTransform == transform
-    and target.meshCrop == cropped
+    and sameCrop(target.meshCrop, crop)
   then
     return target.mesh
   end
@@ -146,11 +151,37 @@ local function contentMesh(target: Drawable, transform: CaptureTransform, crop: 
   local previous = target.mesh
   target.mesh, target.meshKey = made, key
   target.meshCurve, target.meshCurveAxis = target.curve, target.curveAxis
-  target.meshTransform, target.meshCrop = transform, cropped
+  target.meshTransform, target.meshCrop = transform, crop
   if previous then
     previous:release()
   end
   return made
+end
+
+-- Draws a panel's own content, without the children of a window.
+local function drawSurface(
+  target: Drawable,
+  pass: Pass,
+  style: appearance.Style,
+  texture: Texture,
+  shader: Shader,
+  transform: CaptureTransform,
+  crop: Crop
+): ()
+  pass:setBlendMode('alpha', 'premultiplied')
+  pass:setShader(shader)
+  pass:setMaterial(texture)
+  local transformed = transform ~= 'normal' and transform ~= 'undefined'
+  if target.curve ~= 0 or transformed or silhouette.radius(target, style) > 0 or not isFull(crop) then
+    pass:draw(contentMesh(target, transform, crop, style), target.pose)
+    return
+  end
+  local previous = target.mesh
+  target.mesh, target.meshKey, target.meshCurveAxis = nil, nil, nil
+  if previous then
+    previous:release()
+  end
+  pass:plane(lovr.math.mat4(target.pose):scale(target.width, target.height, 1), 'fill', 1, 1)
 end
 
 -- A window's popups and subsurfaces are drawn with it, those below its own surface first, and are clipped
@@ -189,17 +220,23 @@ function draw.content(target: Drawable, pass: Pass, style: appearance.Style, con
     draw.clearChildren(target)
     return
   end
+  if #list == 0 then
+    draw.clearChildren(target)
+    passState.withRestore(pass, drawSurface, target, pass, style, sampled, shader, transform, crop)
+    return
+  end
   local cache: children.Cache = target.childMeshes or {}
   target.childMeshes = cache
   local drawn: { number } = {}
-  passState.withRestore(pass, function()
+  passState.withRestore(pass, function(): ()
     pass:setBlendMode('alpha', 'premultiplied')
-    local bounds, profile, polygon, rounded = silhouette.get(target, style)
+    local bounds, profile, polygon = silhouette.get(target, style)
+    local contour = target.contour
     local drawing: children.Drawing = {
       target = target,
       pose = target.pose,
       polygon = polygon,
-      shapeKey = geometry.key(bounds, profile),
+      shapeKey = if contour and contour.key then contour.key else geometry.key(bounds, profile),
       windowWidth = windowWidth,
       windowHeight = windowHeight,
       cache = cache,
@@ -207,26 +244,7 @@ function draw.content(target: Drawable, pass: Pass, style: appearance.Style, con
       newMesh = buildMesh,
     }
     children.draw(pass, drawing, list, true, drawn)
-    pass:setShader(shader)
-    pass:setMaterial(sampled)
-    local transformed = transform ~= 'normal' and transform ~= 'undefined'
-    local mesh = if target.curve ~= 0
-        or transformed
-        or rounded
-        or not isFull(crop)
-      then contentMesh(target, transform, crop, style)
-      else nil
-    if mesh then
-      pass:draw(mesh, target.pose)
-    else
-      local previous = target.mesh
-      target.mesh, target.meshKey, target.meshCurveAxis = nil, nil, nil
-      if previous then
-        previous:release()
-      end
-      local transform = lovr.math.newMat4():set(target.pose):scale(target.width, target.height, 1)
-      pass:plane(transform, 'fill', 1, 1)
-    end
+    drawSurface(target, pass, style, sampled, shader, transform, crop)
     children.draw(pass, drawing, list, false, drawn)
   end)
   children.prune(cache, drawn)
@@ -239,6 +257,16 @@ function draw.clearChildren(target: { childMeshes: children.Cache? }): ()
   if cache then
     children.prune(cache, nil)
   end
+end
+
+local function drawOutline(pass: Pass, mesh: Mesh, pose: Mat4, color: { read [number]: number }): ()
+  pass:setShader()
+  pass:setMaterial(nil)
+  pass:setCullMode 'none'
+  pass:setDepthTest 'gequal'
+  pass:setDepthWrite(color[4] == 1)
+  pass:setColor(color[1], color[2], color[3], color[4])
+  pass:draw(mesh, pose)
 end
 
 function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
@@ -256,7 +284,7 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
   local radius = if target.granted then 0 else silhouette.radius(target, style)
   local headerHeight, headerRadius =
     if header then header.headerHeight else 0, if header then header.headerRadius else 0
-  local cache: Outline = target.outline or {}
+  local cache: Outline = target.outline or { pose = lovr.math.newMat4() }
   target.outline = cache
   if
     not cache.mesh
@@ -297,17 +325,8 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
     end
   end
   local depth = if header then header.borderDepth else style.borderDepth
-  local pose = lovr.math.newMat4(target.pose):translate(0, 0, -depth)
-  local mesh = cache.mesh :: Mesh
-  passState.withRestore(pass, function(): ()
-    pass:setShader()
-    pass:setMaterial(nil)
-    pass:setCullMode 'none'
-    pass:setDepthTest 'gequal'
-    pass:setDepthWrite(color[4] == 1)
-    pass:setColor(color[1], color[2], color[3], color[4])
-    pass:draw(mesh, pose)
-  end)
+  cache.pose:set(target.pose):translate(0, 0, -depth)
+  passState.withRestore(pass, drawOutline, pass, cache.mesh :: Mesh, cache.pose, color)
 end
 
 function draw.clearOutline(target: { outline: Outline? }): ()

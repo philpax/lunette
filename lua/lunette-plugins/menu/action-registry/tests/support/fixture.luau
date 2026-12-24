@@ -2,6 +2,7 @@ local testing = require '@testing'
 local plugin = require '@lunette-plugin'
 local adapter = require '@lunette-plugin/adapter'
 local contract = require '@lunette-contracts/menu'
+local vocabulary = require '@lunette-contracts/vocabulary'
 
 local fixture = {}
 
@@ -45,6 +46,21 @@ end
 
 function fixture.action(id: string, run: (() -> ())?): contract.Action
   return { id = id, label = 'Action ' .. id, run = run or function() end }
+end
+
+-- The smallest surface that the registry reads: a name for the callbacks to tell surfaces apart, and the dead flag.
+function fixture.surface(name: string): vocabulary.Surface
+  return {
+    name = name,
+    dead = false,
+    raycast = function(): (number?, number?, number?)
+      return nil, nil, nil
+    end,
+  } :: any
+end
+
+function fixture.panelAction(id: string, run: ((vocabulary.Surface) -> ())?): contract.PanelAction
+  return { id = id, label = 'Panel ' .. id, run = run or function() end }
 end
 
 return fixture

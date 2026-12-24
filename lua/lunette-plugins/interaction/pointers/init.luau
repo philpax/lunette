@@ -1,55 +1,67 @@
--- Owns pointer lifetimes and orders input capture, native focus, and spatial grabs.
+-- Owns pointer lifetimes and orders input capture, native focus, and manipulation sessions.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/interaction'
 local dropsContract = require '@lunette-contracts/drops'
 local focusContract = require '@lunette-contracts/focus'
+local frameContract = require '@lunette-contracts/frame'
+local bindings = require '@lunette-contracts/bindings'
 local panelsContract = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
-local grab = require '@self/private/grab'
 local picking = require '@lunette-plugins/interaction/picking'
 local input = require '@self/private/input'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local nativeFocus = require '@self/private/native-focus'
+local sessions = require '@self/private/sessions'
+local surfaceTarget = require '@self/private/surface-target'
+local manipulationHistory = require '@self/private/manipulation-history'
+local refusals = require '@self/private/refusals'
 local inspection = require '@lunette-contracts/inspection'
 local config = require '@self/config'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local listeners = require '@lunette-plugins/registration/listeners'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 local CLEANUP = 'interaction: pointer cleanup'
+-- The order of key routing within the binding phase: before the bindings broker, which takes the default order.
+local KEY_ROUTING_ORDER = -100
 
 type Service = contracts.Service
 type Pointer = contracts.Pointer
 type Surface = contracts.Surface
-type State = input.State & nativeFocus.State & grab.PointerState & {
+type State = input.State & nativeFocus.State & {
+  kind: contracts.InteractorKind,
+  tuning: contracts.Tuning,
+  session: contracts.Session?,
+  pointer: Pointer?,
   gripped: boolean,
-  grabInput: 'grip' | 'trigger',
   pulse: ((contracts.Haptic) -> boolean)?,
+  resting: (() -> (Surface?, number?, number?))?,
+  -- Whether the user has moved the pointer since the motion observers last heard of it.
+  moved: boolean,
 }
 
 export type DriveBase = config.DriveBase
 export type Drive = config.Drive
-export type ConstrainBase = config.ConstrainBase
-export type Constrain = config.Constrain
 export type Settings = config.Settings
 export type Config = config.Config
 
 local READABLE: { [string]: boolean } = {
+  kind = true,
   seat = true,
   tuning = true,
   hovered = true,
   hitX = true,
   hitY = true,
   distance = true,
-  grabbed = true,
+  session = true,
   dead = true,
 }
+local KINDS: { [contracts.InteractorKind]: boolean } = { controller = true, hand = true, mouse = true }
 local BUTTONS: { [string]: boolean } = {}
 for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
   BUTTONS[button] = true
-end
-
-local function unchanged(_surface: Surface, pose: Mat4): Mat4
-  return pose
 end
 
 local function build(context: plugin.Context, settings: Settings): Service
@@ -94,42 +106,191 @@ local function build(context: plugin.Context, settings: Settings): Service
       and lockCleanup == 0
   end
 
-  local carrying = grab.new {
-    pointers = function(): { grab.PointerState }
-      local result: { grab.PointerState } = {}
-      for _, pointer in ipairs(pointers) do
-        local state = states[pointer]
-        if state and not state.dead then
-          result[#result + 1] = state
-        end
+  -- The state of each pointer bound to a session, kept after its destruction so that the session's end can unbind it.
+  local bound: { [Pointer]: State } = setmetatable({}, { __mode = 'k' }) :: any
+  local producer: manipulationHistory.Producer
+  -- The provider holds the session context for the input methods that drive live sessions, and the key routing
+  -- context for the mouse and keyboard while a session holds key routing, so the bindings of those contexts apply and
+  -- shadow the less specific bindings of the same controls.
+  local contexts = registrations.connect(context, 'interaction/bindings', {
+    {
+      name = 'cancel',
+      description = 'Cancels the manipulation that the mouse or the keyboard drives and returns the panel to where it '
+        .. 'started.',
+      context = 'key-routing',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' } } } },
+    },
+  })
+  local phases = listeners.new<<(contracts.Phase) -> ()>>(context)
+  local function publish(phase: contracts.Phase): ()
+    phases:each('interaction: phase observer', function(run: (contracts.Phase) -> ()): ()
+      run(phase)
+    end)
+  end
+
+  local manipulation = sessions.new {
+    context = context,
+    kindOf = function(pointer: Pointer): contracts.InteractorKind?
+      local state = states[pointer]
+      if not state or not live(state) or state.session ~= nil then
+        return nil
       end
-      return result
+      return state.kind
     end,
-    state = function(pointer: Pointer): grab.PointerState
-      return assert(states[pointer], 'interaction: unknown pointer')
+    bind = function(pointer: Pointer, session: contracts.Session): boolean
+      local state = states[pointer]
+      if not state or not live(state) or state.session ~= nil then
+        return false
+      end
+      state.session = session
+      bound[pointer] = state
+      -- A session's interactor delivers no gestures, but keeps its native presses until their releases.
+      cleanup.run(CLEANUP, input.detach(state, pointer, nil, 'session', false))
+      return live(state) and state.session == session
     end,
-    dropped = function(target: Surface, pointer: Pointer)
+    unbind = function(pointer: Pointer): ()
+      local state = bound[pointer]
+      bound[pointer] = nil
+      if state and state.session then
+        state.session = nil
+        state.generation += 1
+      end
+    end,
+    observed = function(): boolean
+      return phases:any()
+    end,
+    hover = function(session: contracts.Session, state: contracts.TargetState): ()
+      if active then
+        publish(table.freeze { kind = 'hover' :: 'hover', session = session, state = state })
+      end
+    end,
+    dropped = function(target: contracts.Target, state: contracts.TargetState): ()
       -- Pending unload forbids acquisition but still permits this terminal notification before cleanup.
       if active then
-        dropService:emit(context, { surface = target, pointer = pointer })
+        publish(table.freeze { kind = 'drop' :: 'drop', target = target, state = state })
+        local surface = target.surface
+        if surface then
+          dropService:emit(context, { surface = surface })
+        end
       end
     end,
-    constrain = function(target: Surface, pose: Mat4): Mat4
-      return settings.constrain(target, pose, unchanged)
+    committed = function(
+      target: contracts.Target,
+      ending: { read before: contracts.TargetState, read after: contracts.TargetState }
+    ): ()
+      producer.committed(target, ending)
     end,
-    current = function(pointer: Pointer): () -> boolean
-      local state = states[pointer]
-      local generation = state and state.generation
-      return function(): boolean
-        return state ~= nil and live(state) and states[pointer] == state and state.generation == generation
+    driven = function(methods: { bindings.Method }, routed: boolean): ()
+      contexts:hold('session', methods)
+      contexts:hold('key-routing', if routed then { 'keyboardMouse' :: bindings.Method } else {})
+    end,
+    cancels = function(): boolean
+      return contexts:applies('cancel', 'keyboardMouse')
+    end,
+    grace = settings.trackingGrace,
+    coalescing = settings.coalescingInterval,
+    deadline = settings.resizeDeadline,
+  }
+  -- Host input capture that ends, whatever the reason, hands the mouse and the keyboard back to the host desktop, so the
+  -- sessions they drive cancel. docs/development/native/host-desktop.md#activation-and-release lists the releases.
+  context:on {
+    event = lunette.onInputCaptureChanged,
+    run = function(event: lunette.InputCaptureChangedEvent): ()
+      if active and event.change == 'ended' then
+        manipulation.sourceEnded()
       end
     end,
   }
+  -- A target holds its surface, and a weak-keyed table marks its values strongly, so a cache weak only in its keys
+  -- would keep every surface it ever saw. A target that nothing else holds is rebuilt on the next request.
+  local targets: { [Surface]: contracts.Target } = setmetatable({}, { __mode = 'kv' }) :: any
+
+  local function targetFor(surface: Surface): contracts.Target?
+    if surface.dead then
+      return nil
+    end
+    local target = targets[surface]
+    if target == nil then
+      target = surfaceTarget.new(surface)
+      targets[surface] = target
+      if target then
+        producer.seen(surface)
+      end
+    end
+    return target
+  end
+
+  producer = manipulationHistory.new {
+    context = context,
+    targetFor = targetFor,
+    sessionOf = manipulation.sessionOf,
+    begin = function(owner: contracts.Owner, target: contracts.Target): contracts.SessionControl?
+      return if active then manipulation.begin(owner, { target = target }) else nil
+    end,
+    panels = function(): panelsContract.Service?
+      return panelService
+    end,
+    settle = function(): ()
+      if active then
+        manipulation.settleCoalescing()
+      end
+    end,
+    waiting = function(target: contracts.Target?): boolean
+      return active and manipulation.waiting(target)
+    end,
+    settled = function(target: contracts.Target, run: (contracts.TargetState) -> ()): ()
+      if active then
+        manipulation.settled(target, run)
+      end
+    end,
+  }
+  context:child(producer.definition)
+  local refused = refusals.new(context, manipulation.sessionOf)
+  local edges = plugin.ordered<<contracts.EdgeObserver>>(context)
+  local motions = listeners.new<<(Pointer, contracts.Under?) -> ()>>(context)
+
+  -- What lies under a pointer, from the surface that it hovers, or rests on without hovering.
+  local function underneath(state: State): contracts.Under?
+    local surface: Surface?, x: number?, y: number? = state.hovered, state.hitX, state.hitY
+    local resting = state.resting
+    if surface == nil and resting then
+      protected.call('interaction: resting pointer', function(): ()
+        surface, x, y = resting()
+      end)
+    end
+    if surface == nil or surface.dead then
+      return nil
+    end
+    local found: Surface = surface
+    local panel, frame = found, false
+    protected.call('interaction: surface under a pointer', function(): ()
+      local redirect = found.grabTarget
+      panel = if redirect then redirect(found) or found else found
+      local frameAt = found.frameAt
+      frame = frameAt ~= nil and x ~= nil and y ~= nil and frameAt(found, x, y) == true
+    end)
+    local under: contracts.Under = { surface = found, panel = panel, part = if frame then 'frame' else 'content' }
+    return table.freeze(under)
+  end
+
+  local function reportMotion(state: State, pointer: Pointer): ()
+    if not state.moved or state.session or next(state.held) ~= nil or not motions:any() then
+      return
+    end
+    state.moved = false
+    local found = underneath(state)
+    motions:each('interaction: motion observer', function(run: (Pointer, contracts.Under?) -> ()): ()
+      run(pointer, found)
+    end)
+  end
 
   -- Press observers, oldest first; each ends with its owner.
   local observers: { contracts.PressObserver } = {}
 
-  local function host(state: State): input.Host
+  -- Live `holdHostCursor` effects.
+  local cursorHolds = 0
+
+  local function newHost(state: State): input.Host
     return {
       live = function(): boolean
         return live(state)
@@ -138,10 +299,19 @@ local function build(context: plugin.Context, settings: Settings): Service
       focus = function(sink: lunette.Sink?)
         if settings.focusOnPress and allowed(sink, nil) then
           local generation = state.generation
-          nativeFocus.give(state, sink, context, focusService, function(): boolean
+          nativeFocus.give(state, sink, 'press', context, focusService, function(): boolean
             return live(state) and state.generation == generation
           end)
         end
+      end,
+      lead = function(sink: lunette.Sink): ()
+        if state.kind == 'mouse' then
+          focusService:leadModifiers(sink)
+        end
+      end,
+      focusesFirst = state.kind == 'mouse',
+      hostCursorHeld = function(): boolean
+        return cursorHolds > 0
       end,
       pressed = function(target: Surface?): ()
         for _, observer in table.clone(observers) do
@@ -164,20 +334,34 @@ local function build(context: plugin.Context, settings: Settings): Service
     }
   end
 
-  local function endGrab(state: State, pointer: Pointer): boolean
-    state.generation += 1
-    return carrying.endGrab(pointer)
+  local function host(state: State): input.Host
+    local made = state.host or newHost(state)
+    state.host = made
+    return made
   end
 
-  local function withdraw(state: State, pointer: Pointer, reason: contracts.CancelReason, revokeFocus: boolean): ()
+  -- `interactorLost` says whether the pointer stops driving its session, as on tracking loss or destruction. A pointer
+  -- withdrawn from content because the panels provider was replaced keeps its session, which the removal of its
+  -- target ends.
+  local function withdraw(
+    state: State,
+    pointer: Pointer,
+    reason: contracts.CancelReason,
+    revokeFocus: boolean,
+    interactorLost: boolean
+  ): ()
     state.withdrawing = true
     if reason == 'tracking-loss' then
       state.quarantined = true
     end
     local inverses = input.detach(state, pointer, nil, reason)
-    local carried = carrying.detachGrab(state, pointer)
-    if carried then
-      inverses[#inverses + 1] = carried
+    local session = state.session
+    if session and interactorLost then
+      -- A destroyed pointer cannot return within the grace period.
+      local immediate = state.dead
+      inverses[#inverses + 1] = function(): ()
+        manipulation.lose(session, pointer, immediate)
+      end
     end
     for _, inverse in ipairs(input.clearHover(state, pointer, host(state))) do
       inverses[#inverses + 1] = inverse
@@ -194,21 +378,6 @@ local function build(context: plugin.Context, settings: Settings): Service
     if not ok then
       error(failure, 0)
     end
-  end
-
-  local function beginGrab(state: State, pointer: Pointer, target: Surface, pose: Mat4?): boolean
-    -- Every caller passes here, so a transform-locked surface refuses a grab even through a direct pointer call.
-    if not live(state) or target.dead or target.transformLocked == true or not pose or not target.setPose then
-      return false
-    end
-    local inverses = input.detach(state, pointer, nil, 'grab', false)
-    local generation = state.generation
-    cleanup.run(CLEANUP, inverses)
-    if not live(state) or state.generation ~= generation or target.dead then
-      return false
-    end
-    state.grabInput = 'grip'
-    return carrying.beginGrab(pointer, target, pose)
   end
 
   local function defaultDrive(pointer: Pointer, frame: contracts.Input, offered: { read [number]: Surface }): ()
@@ -233,53 +402,25 @@ local function build(context: plugin.Context, settings: Settings): Service
     local function current(): boolean
       return live(state) and state.generation == generation
     end
-    local offeredSet: { [Surface]: boolean } = {}
-    for index = 1, #offered do
-      offeredSet[offered[index]] = true
-    end
     local sample = input.sample(state, frame.buttons or {})
     input.resolve(state, pointer, offered)
     if not current() then
       return
     end
-    state.handPosition = frame.pose and vector.pack(frame.pose:getPosition()) or nil
-    local gripped, grabbed = frame.grip, state.grabbed
-    if grabbed then
+    local gripped = frame.grip
+    local session = state.session
+    if session then
       state.gripped = gripped
-      -- A transform lock that engages mid-grab ends it rather than continue moving a panel the user cannot move.
-      if grabbed.transformLocked == true then
-        if if state.grabInput == 'trigger' then sample.held.left == true else gripped then
-          state.blocked.left = true
-        end
-        local detach = carrying.detachGrab(state, pointer)
-        if detach then
-          cleanup.run(CLEANUP, { detach })
-        end
-        return
-      end
-      local held = if state.grabInput == 'trigger' then sample.held.left == true else gripped
-      if grabbed.dead or not held or not offeredSet[grabbed] then
-        local releases = input.releases(state, pointer, sample)
-        local inverses = {
-          function()
-            endGrab(state, pointer)
-          end,
-          function()
-            cleanup.run(CLEANUP, releases)
-          end,
-        }
-        cleanup.run(CLEANUP, inverses)
-        return
-      elseif state.scaling then
-        carrying.scaleWith(pointer, frame.pose)
-      else
-        carrying.push(pointer, frame.scrollY or 0, frame.dt or 0)
-        if current() then
-          carrying.dragTo(pointer, frame.pose)
+      local target = session.target
+      -- A transform lock that engages mid-session commits it, and the held input cannot then press the content.
+      if target.transformLocked and not target.dead then
+        for button in sample.held do
+          state.blocked[button] = true
         end
       end
-      if current() then
-        input.buttons(state, pointer, sample, nil, nil, host(state), false)
+      manipulation.drive(session, pointer, frame, offered)
+      if live(state) then
+        cleanup.run(CLEANUP, input.releases(state, pointer, sample))
       end
       return
     end
@@ -296,51 +437,90 @@ local function build(context: plugin.Context, settings: Settings): Service
     if not current() then
       return
     end
-    local startingGrab = hit and gripped and not state.gripped and hit.grabbable ~= false
+    local gripDown = gripped and not state.gripped
     state.gripped = gripped
-    local triggerGrab = false
-    if hit and hit.triggerGrabs and sample.down.left and x ~= nil and y ~= nil then
-      local answer = hit:triggerGrabs(x, y)
+    -- The rest of a gesture whose press a mechanism took is that mechanism's, whether or not a session came of it.
+    if input.taken(state) then
+      cleanup.run(CLEANUP, input.releases(state, pointer, sample))
+      return
+    end
+    local primaryDown = sample.down.left == true
+    local secondaryDown = sample.down.right == true
+    local deadZone = state.tuning.scrollDeadZone
+    local scrolled = math.abs(frame.scrollX or 0) > deadZone or math.abs(frame.scrollY or 0) > deadZone
+    local consumed = false
+    local unclaimed: (() -> ())? = nil
+    local pressed = gripDown or primaryDown or secondaryDown or scrolled
+    if pressed and not hit then
+      local miss: contracts.Miss =
+        table.freeze { grip = gripDown, primary = primaryDown, secondary = secondaryDown, scroll = scrolled }
+      for _, entry in edges:list() do
+        local observer = entry.value.miss
+        if observer and entry.active and context:owns(entry.owner) and current() then
+          protected.call('interaction: edge observer', function(): ()
+            observer(pointer, frame, miss)
+          end)
+        end
+      end
+    elseif pressed and hit then
+      local edge: contracts.Edge = table.freeze {
+        surface = hit,
+        x = x,
+        y = y,
+        distance = distance,
+        grip = gripDown,
+        primary = primaryDown,
+        secondary = secondaryDown,
+        scroll = scrolled,
+        offered = function(candidate: Surface): boolean
+          return table.find(offered :: any, candidate) ~= nil
+        end,
+        consume = function(): ()
+          consumed = true
+        end,
+        claim = function(run: () -> ()): ()
+          unclaimed = unclaimed or run
+        end,
+      }
+      for _, entry in edges:list() do
+        if state.session or consumed or not current() then
+          break
+        end
+        if entry.active and context:owns(entry.owner) then
+          local observer = entry.value
+          protected.call('interaction: edge observer', function(): ()
+            observer.run(pointer, frame, edge)
+          end)
+        end
+      end
+      local report = unclaimed
+      if report and not state.session and not consumed then
+        consumed = true
+        protected.call('interaction: claimed edge', report)
+      end
+      -- A pointer that joined a session delivers nothing this frame, and the edge it pressed waits for a release, as a
+      -- consumed press does.
+      if state.session or consumed then
+        input.take(state, sample)
+      end
+      if state.session then
+        return
+      end
+      if input.taken(state) then
+        cleanup.run(CLEANUP, input.releases(state, pointer, sample))
+        return
+      end
       if not current() or hit.dead then
         return
       end
-      assert(type(answer) == 'boolean', 'interaction: surface triggerGrabs answers a boolean')
-      triggerGrab = answer
-    end
-    local grabTarget: Surface? = hit
-    if (startingGrab or triggerGrab) and hit and hit.grabTarget then
-      grabTarget = hit:grabTarget()
-      if not current() then
-        return
-      end
-    end
-    -- A transform lock refuses grip, titlebar trigger drags, and two-handed resize from both the hit surface and the
-    -- surface the grab would move.
-    local transformLocked = (hit ~= nil and hit.transformLocked == true)
-      or (grabTarget ~= nil and grabTarget.transformLocked == true)
-    if
-      (startingGrab or triggerGrab)
-      and not transformLocked
-      and grabTarget
-      and offeredSet[grabTarget]
-      and beginGrab(state, pointer, grabTarget, frame.pose)
-    then
-      state.grabInput = if startingGrab then 'grip' else 'trigger'
-      if triggerGrab then
-        state.blocked.left = true
-      end
-      return
-    end
-    if not current() then
-      return
     end
     input.motion(state, pointer, frame, hit, sink, state.tuning.reach, host(state))
     if not current() then
       return
     end
     local dx, dy = picking.scrollDelta {
-      x = frame.scrollX or 0,
-      y = frame.scrollY or 0,
+      x = if consumed then 0 else frame.scrollX or 0,
+      y = if consumed then 0 else frame.scrollY or 0,
       dt = frame.dt,
       tuning = state.tuning,
     }
@@ -378,7 +558,7 @@ local function build(context: plugin.Context, settings: Settings): Service
           local inverses: { () -> () } = {}
           for pointer, state in pairs(states) do
             inverses[#inverses + 1] = function(): ()
-              withdraw(state, pointer, 'provider-replaced', true)
+              withdraw(state, pointer, 'provider-replaced', true, false)
             end
           end
           cleanup.run(CLEANUP, inverses)
@@ -397,7 +577,77 @@ local function build(context: plugin.Context, settings: Settings): Service
             revoke()
           end,
         })
+        -- A closed or hidden panel cancels its session at once, and a transform lock commits it where the user stopped
+        -- it.
+        panels:onRemoved(child, {
+          run = function(removed: panelsContract.Panel): ()
+            manipulation.surfaceRemoved(removed :: any)
+            producer.removed(removed :: any)
+          end,
+        })
+        panels:onTransformLockChanged(child, {
+          run = function(changed: panelsContract.Panel): ()
+            manipulation.surfaceChanged(changed :: any)
+          end,
+        })
+        panels:onHiddenChanged(child, {
+          run = function(changed: panelsContract.Panel): ()
+            manipulation.surfaceChanged(changed :: any)
+          end,
+        })
       end
+    end,
+  }).definition)
+
+  -- A state proposed in the old frame, or against the old runtime origin, means nothing after a change, so every
+  -- session reverts. A provider that starts with the frame already held changes nothing.
+  local workspace = workspaceFrame.follow(
+    context,
+    'interaction/workspace-frame',
+    function(_kind: workspaceFrame.Kind): ()
+      manipulation.cancelAll 'frame'
+    end
+  )
+  -- The frame provider drives the session clock and key routing. It reports origin changes made outside lunette as
+  -- changes, and leaves out the reports of its own runtime recenters; while none runs, every origin change the runtime
+  -- reports cancels the sessions here.
+  context:child(plugin.consumer<<{}, {}>>({
+    name = 'interaction/frame',
+    requires = { frameContract.capability },
+    init = function(child: plugin.Context, _settings: {}): ()
+      local frames: frameContract.Service = child:require(frameContract.capability)
+      frames:onRecenter(child, {
+        run = function(): ()
+          if active and not workspace:connected() then
+            manipulation.cancelAll 'frame'
+          end
+        end,
+      })
+      -- Before pointing, so a lost interactor's grace runs out before its pointer would drive the session again.
+      frames:onUpdate(child, {
+        phase = 'input',
+        run = function(dt: number): ()
+          if active then
+            manipulation.tick(dt)
+            refused:tick(dt)
+          end
+        end,
+      })
+      -- Key routing precedes the bindings broker in the binding phase.
+      frames:onKey(child, {
+        phase = 'binding',
+        order = KEY_ROUTING_ORDER,
+        run = function(event: frameContract.HostKeyEvent): boolean?
+          return active and manipulation.key(event)
+        end,
+      })
+      frames:onText(child, {
+        phase = 'binding',
+        order = KEY_ROUTING_ORDER,
+        run = function(event: frameContract.HostTextEvent): boolean?
+          return active and manipulation.text(event)
+        end,
+      })
     end,
   }).definition)
 
@@ -418,12 +668,18 @@ local function build(context: plugin.Context, settings: Settings): Service
     if pulse ~= nil and type(pulse) ~= 'function' then
       error("interaction: a pointer's vibrate is a function, not a " .. type(pulse), 3)
     end
+    local resting = options and options.resting
+    if resting ~= nil and type(resting) ~= 'function' then
+      error("interaction: a pointer's resting is a function, not a " .. type(resting), 3)
+    end
+    local kind = options and options.kind or 'controller'
+    if not KINDS[kind] then
+      error("interaction: a pointer's kind is controller, hand, or mouse, not " .. tostring(kind), 3)
+    end
     local state = {
+      kind = kind,
       tuning = tuningFor(options and options.tuning),
-      handPosition = nil,
-      grabbed = nil,
-      grab = nil,
-      scaling = nil,
+      session = nil,
       pointer = nil,
       dead = false,
       failed = false,
@@ -433,20 +689,23 @@ local function build(context: plugin.Context, settings: Settings): Service
       focusTarget = nil,
       focused = nil,
       pulse = pulse,
+      resting = resting,
+      moved = false,
       hovered = nil,
       hoveredSink = nil,
       hitX = nil,
       hitY = nil,
       distance = nil,
       gripped = false,
-      grabInput = 'grip',
       held = {},
       pressed = {},
       blocked = {},
+      taken = {},
       quarantined = false,
       captures = {},
       pendingCaptures = {},
       pressedSink = {},
+      host = nil,
     } :: State
     local cleanupEffect: plugin.Effect? = nil
     local public: Pointer
@@ -460,7 +719,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         table.remove(pointers, index)
       end
       states[public], owners[public] = nil, nil
-      withdraw(state, public, reason, true)
+      withdraw(state, public, reason, true, true)
       return true
     end
     local function destroy(reason: contracts.CancelReason): boolean
@@ -481,6 +740,15 @@ local function build(context: plugin.Context, settings: Settings): Service
       })
       return true
     end
+    local function give(sink: lunette.Sink?, manner: nativeFocus.Manner): ()
+      if live(state) and allowed(sink, nil) then
+        state.generation += 1
+        local generation = state.generation
+        nativeFocus.give(state, sink, manner, context, focusService, function(): boolean
+          return live(state) and state.generation == generation
+        end)
+      end
+    end
     local methods = {
       hover = function(self: Pointer, target: Surface?)
         if live(state) then
@@ -493,13 +761,11 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end,
       focus = function(_self: Pointer, sink: lunette.Sink?)
-        if live(state) and allowed(sink, nil) then
-          state.generation += 1
-          local generation = state.generation
-          nativeFocus.give(state, sink, context, focusService, function(): boolean
-            return live(state) and state.generation == generation
-          end)
-        end
+        give(sink, 'press')
+      end,
+      followFocus = function(_self: Pointer, sink: lunette.Sink): boolean
+        give(sink, 'follow')
+        return focusService:focusedSink() == sink
       end,
       setButton = function(self: Pointer, given: contracts.ButtonState)
         local button = given.button or 'left'
@@ -522,35 +788,11 @@ local function build(context: plugin.Context, settings: Settings): Service
       end,
       withdraw = function(self: Pointer)
         if live(state) then
-          withdraw(state, self, 'tracking-loss', false)
+          withdraw(state, self, 'tracking-loss', false, true)
         end
       end,
       destroy = function(_self: Pointer): boolean
         return destroy(if active then 'pointer-destroyed' else 'provider-replaced')
-      end,
-      beginGrab = function(self: Pointer, target: Surface, pose: Mat4?): boolean
-        return beginGrab(state, self, target, pose)
-      end,
-      scaleWith = function(self: Pointer, pose: Mat4?)
-        if live(state) then
-          state.generation += 1
-          carrying.scaleWith(self, pose)
-        end
-      end,
-      push = function(self: Pointer, given: contracts.Push)
-        if live(state) then
-          state.generation += 1
-          carrying.push(self, given.deflection, given.dt)
-        end
-      end,
-      dragTo = function(self: Pointer, pose: Mat4?)
-        if live(state) then
-          state.generation += 1
-          carrying.dragTo(self, pose)
-        end
-      end,
-      endGrab = function(self: Pointer): boolean
-        return if live(state) then endGrab(state, self) else false
       end,
       vibrate = function(_self: Pointer, haptic: contracts.Haptic): boolean
         local send = state.pulse
@@ -560,7 +802,13 @@ local function build(context: plugin.Context, settings: Settings): Service
         if live(state) then
           state.generation += 1
           input.observe(state, frame.buttons)
+          state.moved = state.moved or frame.moved == true
+          local driving = state.session ~= nil
           settings.drive(self, frame, surfaces, defaultDrive)
+          -- An update that a session took picked nothing, so what the pointer hovers is older than the motion.
+          if live(state) and not driving then
+            reportMotion(state, self)
+          end
         end
       end,
     }
@@ -593,8 +841,16 @@ local function build(context: plugin.Context, settings: Settings): Service
 
   context:effect(function(): () -> ()
     return function()
+      -- A resize that waits for its client is published while the provider can still emit its drop.
+      manipulation.flush()
       active = false
-      local inverses: { () -> () } = {}
+      local inverses: { () -> () } = {
+        -- Mechanisms that require this provider stop before it, so a session left here belongs to an owner that is
+        -- stopping with it.
+        function(): ()
+          manipulation.cancelAll 'owner'
+        end,
+      }
       for _, pointer in ipairs(table.clone(pointers)) do
         inverses[#inverses + 1] = function()
           pointer:destroy()
@@ -640,6 +896,50 @@ local function build(context: plugin.Context, settings: Settings): Service
       local reports = near[hand]
       return reports ~= nil and next(reports) ~= nil
     end,
+    holdHostCursor = function(_self: Service, owner: contracts.Owner): plugin.Effect
+      context:checkOwner(owner)
+      return context:acquire(owner, function(): () -> ()
+        cursorHolds += 1
+        return function(): ()
+          cursorHolds -= 1
+        end
+      end)
+    end,
+    hovered = function(_self: Service, surface: Surface): boolean
+      for _, state in pairs(states) do
+        if not state.dead and state.hovered == surface then
+          return true
+        end
+      end
+      return false
+    end,
+    under = function(_self: Service, kind: contracts.InteractorKind): contracts.Under?
+      if not KINDS[kind] then
+        error('interaction: under takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
+      end
+      for _, pointer in ipairs(pointers) do
+        local state = states[pointer]
+        if state and not state.dead and state.kind == kind then
+          local found = underneath(state)
+          if found then
+            return found
+          end
+        end
+      end
+      return nil
+    end,
+    pointerOf = function(_self: Service, kind: contracts.InteractorKind): Pointer?
+      if not KINDS[kind] then
+        error('interaction: pointerOf takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
+      end
+      for _, pointer in ipairs(pointers) do
+        local state = states[pointer]
+        if state and state.kind == kind and live(state) then
+          return pointer
+        end
+      end
+      return nil
+    end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}
       for _, pointer in ipairs(pointers) do
@@ -651,8 +951,9 @@ local function build(context: plugin.Context, settings: Settings): Service
           end
         end
         local details: { [string]: string | number | boolean } = {
+          kind = state.kind,
           hovered = state.hovered ~= nil,
-          grabbed = state.grabbed ~= nil,
+          session = state.session ~= nil,
           gripped = state.gripped,
           pressedButtons = pressedButtons,
         }
@@ -668,14 +969,85 @@ local function build(context: plugin.Context, settings: Settings): Service
           details
         )
       end
+      for _, registration in manipulation.inspect() do
+        result[#result + 1] = registration
+      end
+      for _, registration in phases:inspect 'interaction.onPhase' do
+        result[#result + 1] = registration
+      end
+      for _, registration in motions:inspect 'interaction.onMotion' do
+        result[#result + 1] = registration
+      end
+      for position, entry in edges:list() do
+        result[#result + 1] = inspection.registration(
+          'listener',
+          'interaction.onEdge',
+          entry.owner,
+          nil,
+          active and entry.active and context:owns(entry.owner),
+          { position = position }
+        )
+      end
       return inspection.snapshot(
         result,
         { active = active, leftNear = next(near.left) ~= nil, rightNear = next(near.right) ~= nil },
-        { 'hovered and grabbed surface identities are not retained as inspection ids' }
+        { 'hovered surfaces and session targets are not retained as inspection ids' }
       )
     end,
     newPointer = function(_self: Service, owner: contracts.Owner, options: contracts.PointerOptions?): Pointer
       return newPointer(owner, options)
+    end,
+    onPhase = function(_self: Service, owner: contracts.Owner, observer: contracts.PhaseObserver): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('interaction onPhase', observer)
+      return phases:add(owner, observer.run)
+    end,
+    onMotion = function(_self: Service, owner: contracts.Owner, observer: contracts.MotionObserver): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('interaction onMotion', observer)
+      return motions:add(owner, observer.run)
+    end,
+    onEdge = function(_self: Service, owner: contracts.Owner, observer: contracts.EdgeObserver): plugin.Effect
+      context:checkOwner(owner)
+      if type(observer) ~= 'table' then
+        error('interaction: onEdge takes an observer table, not a ' .. type(observer), 2)
+      end
+      plugin.rejectUnknownFields('interaction: onEdge', observer, { 'run', 'miss' }, 2)
+      if type(observer.run) ~= 'function' then
+        error('interaction: an edge observer has a run function, not a ' .. type(observer.run), 2)
+      end
+      if observer.miss ~= nil and type(observer.miss) ~= 'function' then
+        error('interaction: miss is a function, not a ' .. type(observer.miss), 2)
+      end
+      return edges:add(owner, observer)
+    end,
+    targetFor = function(_self: Service, surface: Surface): contracts.Target?
+      if type(surface) ~= 'table' then
+        error('interaction: targetFor takes a surface, not a ' .. type(surface), 2)
+      end
+      return targetFor(surface)
+    end,
+    sessionOf = function(_self: Service, target: contracts.Target): contracts.Session?
+      return manipulation.sessionOf(target)
+    end,
+    begin = function(
+      _self: Service,
+      owner: contracts.Owner,
+      request: contracts.SessionRequest
+    ): contracts.SessionControl?
+      if not active then
+        return nil
+      end
+      return manipulation.begin(owner, request)
+    end,
+    refused = function(_self: Service, owner: contracts.Owner, refusal: contracts.Refusal): ()
+      context:checkOwner(owner)
+      if active then
+        refused:report(refusal)
+      end
+    end,
+    addStage = function(_self: Service, owner: contracts.Owner, stage: contracts.Stage): plugin.Effect
+      return manipulation.addStage(owner, stage)
     end,
   }
 end

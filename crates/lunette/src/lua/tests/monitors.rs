@@ -7,15 +7,16 @@ use std::cell::RefCell;
 use lunette_capture::{
     FrameTransform,
     hid::{
-        KeyModifiers, PanelPoint, PointerButton as HostButton, VirtualKey, WheelDelta, XkbKeymap,
+        KeyModifiers, PanelPoint, PointerButton as HostButton, RelativeMotion, RelativeSupport,
+        VirtualKey, WheelDelta, XkbKeymap, identity::InjectionGrab,
     },
-    mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
+    mirror::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{
         ConnectorKind, ConnectorName, LogicalGeometry, LogicalPosition, LogicalSize, MonitorKey,
         PixelExtent,
     },
 };
-use lunette_compositor::protocol::PixelPoint;
+use lunette_compositor::protocol::{PixelPoint, SURFACE_UNITS_PER_DETENT};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -56,11 +57,17 @@ impl FakeMirrors {
     }
 
     /// Detaches every monitor, as unplugging them does.
-    fn detach_all(&self) {
+    pub(super) fn detach_all(&self) {
         self.states.borrow_mut().clear();
     }
 
-    fn set_mirrored(&self, mirrored: bool) {
+    fn set_cursor(&self, cursor: HostCursor) {
+        for state in self.states.borrow_mut().iter_mut() {
+            state.cursor = cursor;
+        }
+    }
+
+    pub(super) fn set_mirrored(&self, mirrored: bool) {
         for state in self.states.borrow_mut().iter_mut() {
             state.mirrored = mirrored;
         }
@@ -120,6 +127,8 @@ impl MirrorRegistry for FakeMirrors {
 #[derive(Debug, Default)]
 pub(super) struct RecordingHost {
     events: RefCell<Vec<HostEvent>>,
+    /// What [`HostSinks::injection_grab`] answers.
+    pub(super) grab: RefCell<InjectionGrab>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +155,10 @@ pub(super) enum HostEvent {
         text: String,
     },
     Committed,
+    Relative {
+        delta: RelativeMotion,
+    },
+    ReleasedHeld,
 }
 
 impl RecordingHost {
@@ -163,10 +176,11 @@ impl HostSinks for RecordingHost {
         true
     }
 
-    fn button(&self, button: HostButton, pressed: bool) {
+    fn button(&self, button: HostButton, pressed: bool) -> bool {
         self.events
             .borrow_mut()
             .push(HostEvent::Button { button, pressed });
+        true
     }
 
     fn wheel(&self, delta: WheelDelta) {
@@ -197,6 +211,25 @@ impl HostSinks for RecordingHost {
     fn commit(&self) {
         self.events.borrow_mut().push(HostEvent::Committed);
     }
+
+    fn relative(&self, delta: RelativeMotion) -> bool {
+        self.events.borrow_mut().push(HostEvent::Relative { delta });
+        true
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
+    }
+
+    fn release_held(&self) {
+        self.events.borrow_mut().push(HostEvent::ReleasedHeld);
+    }
+
+    fn capture_end_applied(&self) {}
+
+    fn injection_grab(&self) -> InjectionGrab {
+        self.grab.borrow().clone()
+    }
 }
 
 fn key(index: u32) -> MonitorKey {
@@ -214,6 +247,7 @@ fn state(index: u32, mirrored: bool) -> MonitorState {
         pixels: PixelExtent::new(3840, 2160),
         mirrored,
         pending: false,
+        cursor: HostCursor::Embedded,
     }
 }
 
@@ -288,6 +322,28 @@ fn a_monitor_reports_its_identity_and_its_resolution() {
             1920,
         ),
         "width and height are pixels, because that is the size a captured frame arrives at",
+    );
+}
+
+#[test]
+fn a_monitor_reports_whether_its_mirror_carries_the_host_cursor() {
+    let (session, mirrors, _host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    let lua = lua(&session);
+    lua.load("monitor = lunette.monitors()[1]")
+        .exec()
+        .expect("the handle is held across the change");
+
+    let read = || -> String {
+        lua.load("return monitor.hostCursor")
+            .eval()
+            .expect("the field reads")
+    };
+    assert_eq!(read(), "embedded");
+    mirrors.set_cursor(HostCursor::Absent);
+    assert_eq!(
+        read(),
+        "absent",
+        "a capture that leaves the cursor out is told apart, so a consumer draws its own"
     );
 }
 
@@ -447,6 +503,32 @@ fn an_unplugged_monitor_and_its_sink_go_inert_rather_than_raising() {
     );
 }
 
+#[cfg(not(windows))]
+#[test]
+fn a_monitor_that_goes_mid_drag_still_releases_the_button_on_the_host() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    let lua = lua(&session);
+    lua.load("sink = lunette.monitors()[1].sink sink:button('left', true)")
+        .exec()
+        .expect("the press is sent");
+
+    mirrors.detach_all();
+
+    let (released, pressed): (bool, bool) = lua
+        .load("return sink:button('left', false), sink:button('left', true)")
+        .eval()
+        .expect("a dead sink answers rather than raising");
+    assert_eq!((released, pressed), (true, false));
+    assert_eq!(
+        host.events(),
+        [true, false].map(|pressed| HostEvent::Button {
+            button: HostButton::Left,
+            pressed,
+        }),
+        "the host holds the button, so only its release is taken",
+    );
+}
+
 #[test]
 fn a_monitors_sink_is_in_the_host_domain_and_a_windows_in_the_window_domain() {
     let (session, _mirrors, _host) = mirrored_session(
@@ -570,6 +652,31 @@ fn two_sinks_in_different_domains_route_independently_in_one_frame() {
                 pressed: true,
             },
         ],
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_host_sink_scrolls_one_detent_for_each_scroll_unit_per_detent() {
+    let (session, mirrors, host) = mirrored_session(Vec::new(), FakeMirrors::one());
+    mirrors.set_mirrored(true);
+    let lua = lua(&session);
+
+    let units: f64 = lua
+        .load(
+            "local units = lunette.scrollUnitsPerDetent()
+             lunette.monitors()[1].sink:scroll(units, -2 * units)
+             return units",
+        )
+        .eval()
+        .expect("a host sink scrolls by the units of a detent");
+
+    assert!((units - SURFACE_UNITS_PER_DETENT).abs() < f64::EPSILON);
+    assert_eq!(
+        host.events(),
+        vec![HostEvent::Wheel {
+            delta: WheelDelta::new(1.0, -2.0),
+        }],
     );
 }
 

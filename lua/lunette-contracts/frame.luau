@@ -1,4 +1,5 @@
--- Handlers run by phase, order, and registration. A key or text handler that returns true consumes the event.
+-- Handlers run by phase, order, and registration. A key or text handler that returns true consumes the event. The repeats
+-- and the text of a key follow its press, as docs/input.md#frame-dispatch states.
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -11,23 +12,13 @@ export type UpdatePhase = 'input' | 'scene' | 'pointing' | 'overlay'
 export type DrawPhase = UpdatePhase | 'feedback'
 export type InputPhase = 'binding' | 'delivery'
 
--- IDs increase within one provider activation, not across replacements.
--- Each update opens a batch before update handlers; the first key or text callback opens one if none exists.
--- Key and text callbacks between update boundaries share the batch.
-export type Batch = {
-  read id: number,
-  -- Binding key consumption or blockText blocks physical text until the next batch, without key/text correlation.
-  read textBlocked: boolean,
-}
-
-export type BatchHandler = {
-  read run: (Batch) -> (),
-}
+-- Where a key, text, or mouse event came from: the desktop window while it has input, or host input capture while
+-- capture is active. Both pass through the same phases and handlers.
+export type InputSource = 'window' | 'capture'
 
 -- What lovr.keypressed reports, translated once for every handler. `isRepeat` is LÖVR's isrepeat, renamed because
 -- `repeat` is reserved.
 export type HostKeyEvent = {
-  read batch: number,
   read key: KeyCode,
   read scancode: number,
   read isRepeat: boolean,
@@ -37,14 +28,25 @@ export type HostKeyEvent = {
   read modifiers: { read [number]: lunette.ModifierName },
   -- Nil means the backend cannot report modifiers at the host event boundary.
   read physicalModifiers: keys.PhysicalModifiers?,
+  read source: InputSource,
 }
 
--- What lovr.textinput reports: the text, its first code point, and the modifiers held now.
+-- What lovr.keyreleased reports. `ended` marks a key that is let go because its source stopped reaching lunette, as when
+-- host input capture ends, rather than because the user released it.
+export type HostKeyRelease = {
+  read key: KeyCode,
+  read code: number?,
+  read source: InputSource,
+  read ended: boolean,
+}
+
+-- What lovr.textinput reports: the text, its first code point, and the modifiers held now. Captured text comes from
+-- the session keymap, because captured keys pass through no host input method.
 export type HostTextEvent = {
-  read batch: number,
   read text: string,
   read code: number,
   read modifiers: { read [number]: lunette.ModifierName },
+  read source: InputSource,
 }
 
 export type UpdateHandler = {
@@ -69,24 +71,42 @@ export type KeyHandler = {
   read run: (HostKeyEvent) -> boolean?,
 }
 
+export type KeyReleaseHandler = {
+  read phase: InputPhase?,
+  read order: number?,
+  read run: (HostKeyRelease) -> (),
+}
+
+-- Runs before a key that the user pressed or released counts as held or let go, and before any handler hears it. A plugin
+-- that keeps mouse input until the next update delivers it here, so that input reaches its target under the modifiers
+-- that were held with it, however many events one frame brings.
+export type BeforeKeyHandler = {
+  read run: () -> (),
+}
+
 export type TextHandler = {
   read phase: InputPhase?,
   read order: number?,
   read run: (HostTextEvent) -> boolean?,
 }
 
--- What LÖVR's mouse callbacks report while its desktop window has input. Positions and movement are window pixels with
--- y downward, and `button` is LÖVR's number: 1 is primary, 2 secondary, and 3 middle. Wheel deltas are positive
--- rightward and upward.
+-- What LÖVR's mouse callbacks report. From the desktop window, positions and movement are window pixels with y
+-- downward. From host input capture, movement is the mouse's relative motion in device units with y downward, and the
+-- position is that motion summed since capture started, which no window bounds. `button` is LÖVR's number: 1 is
+-- primary, 2 secondary, 3 middle, and captured side buttons follow from 4. Wheel deltas are detents, positive rightward
+-- and upward.
 export type HostMouseEvent =
-  { read kind: 'move', read x: number, read y: number, read dx: number, read dy: number }
-  | { read kind: 'press', read x: number, read y: number, read button: number }
-  | { read kind: 'release', read x: number, read y: number, read button: number }
-  | { read kind: 'wheel', read dx: number, read dy: number }
+  { read kind: 'move', read x: number, read y: number, read dx: number, read dy: number, read source: InputSource }
+  | { read kind: 'press', read x: number, read y: number, read button: number, read source: InputSource }
+  | { read kind: 'release', read x: number, read y: number, read button: number, read source: InputSource }
+  | { read kind: 'wheel', read dx: number, read dy: number, read source: InputSource }
 
--- Mouse handlers run in registration order and cannot consume an event.
+-- A mouse handler that returns true consumes the event. The delivery phase is the default, so the bindings broker, in the
+-- binding phase, has decided whose gesture an event is before any other handler reads it.
 export type MouseHandler = {
-  read run: (HostMouseEvent) -> (),
+  read phase: InputPhase?,
+  read order: number?,
+  read run: ((HostMouseEvent) -> ()) | ((HostMouseEvent) -> boolean?),
 }
 
 -- Simulate handlers run in registration order from `lovr.simulate`, which LÖVR calls each frame before the update
@@ -100,21 +120,39 @@ export type QuitHandler = {
   read run: () -> (),
 }
 
+-- Recenter handlers run in registration order from `lovr.recenter`, which LÖVR calls after the runtime reports that
+-- its reference space origin changed, whether lunette or the runtime itself moved it.
+export type RecenterHandler = {
+  read run: () -> (),
+}
+
 local inspection = require '@lunette-contracts/inspection'
 
 export type Service = {
   read inspect: (Service) -> inspection.Snapshot,
-  -- Returns false for a batch id that is not current. lua/lunette-contracts/docs/input.md#physical-input-batches states the protocol.
-  read blockText: (Service, number) -> boolean,
-  -- Registration reports the current batch immediately if one exists.
-  read onBatch: (Service, Owner, BatchHandler) -> plugin.Effect,
+  -- Runs the delivery handlers for a key press that a binding handler consumed, and answers whether one consumed it. A
+  -- broker forwards a withheld modifier this way. A press forwards once, only while its key is held or its release is
+  -- being dispatched, and a press that no binding handler consumed forwards nothing and answers false.
+  read forwardKey: (Service, HostKeyEvent) -> boolean,
+  -- Whether a key is held in the desktop window or through host input capture. LÖVR's key state reports only the
+  -- window's keys.
+  read isKeyDown: (Service, KeyCode) -> boolean,
+  -- Whether the dispatched events show a key other than a modifier held, from either source.
+  read isTyping: (Service) -> boolean,
+  -- The evdev codes of the modifier keys that the source's dispatched events show held, in press order. The events
+  -- decide rather than the key state, which can already show a later release.
+  read heldModifiers: (Service, InputSource) -> { number },
   read onUpdate: (Service, Owner, UpdateHandler) -> plugin.Effect,
   read onDraw: (Service, Owner, DrawHandler) -> plugin.Effect,
   read onKey: (Service, Owner, KeyHandler) -> plugin.Effect,
+  -- Every release handler hears every release, in phase order, whoever took the press.
+  read onKeyRelease: (Service, Owner, KeyReleaseHandler) -> plugin.Effect,
+  read onBeforeKey: (Service, Owner, BeforeKeyHandler) -> plugin.Effect,
   read onText: (Service, Owner, TextHandler) -> plugin.Effect,
   read onMouse: (Service, Owner, MouseHandler) -> plugin.Effect,
   read onSimulate: (Service, Owner, SimulateHandler) -> plugin.Effect,
   read onQuit: (Service, Owner, QuitHandler) -> plugin.Effect,
+  read onRecenter: (Service, Owner, RecenterHandler) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
@@ -128,6 +166,6 @@ frame.DRAW_PHASES = table.freeze { 'input', 'scene', 'pointing', 'overlay', 'fee
 -- The key and text phases in the order they run.
 frame.INPUT_PHASES = table.freeze { 'binding', 'delivery' } :: { InputPhase }
 
-frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 4 }
+frame.capability = plugin.capability<<Service>> { name = 'lunette/frame', version = 10 }
 
 return frame

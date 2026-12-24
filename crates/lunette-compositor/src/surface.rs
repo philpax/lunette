@@ -278,6 +278,7 @@ impl Application {
     /// first content.
     pub(crate) fn remember_committed_size(&mut self, surface: &WlSurface, id: SurfaceId) {
         self.remember_drag_icon(surface);
+        self.remember_cursor_image(surface);
         let Some((size, source_crop)) = with_states(surface, committed_view) else {
             return;
         };
@@ -291,7 +292,7 @@ impl Application {
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        window.refresh_constraints(bounds);
+        let limited = window.refresh_constraints(bounds);
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states
@@ -301,9 +302,10 @@ impl Application {
         });
         let opened = window.map().then_some(window.id);
         let resized = window.remember_committed_size(size, configure_serial);
+        let answered = window.settle_request();
         let cropped = window.remember_source_crop(source_crop);
 
-        if opened.is_some() || resized || cropped {
+        if opened.is_some() || resized || answered || cropped || limited {
             self.touch();
         }
         if let Some(window) = opened {
@@ -331,6 +333,7 @@ impl Application {
     /// Releases the state retained for a destroyed surface. Releasing its
     /// retained `wl_buffer` lets the client's dmabuf be collected.
     pub(crate) fn forget_surface(&mut self, surface: &WlSurface) {
+        self.forget_cursor_image(surface);
         let Some(id) = self.surfaces.forget(surface) else {
             return;
         };

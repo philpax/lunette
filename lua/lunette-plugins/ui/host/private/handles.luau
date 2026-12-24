@@ -2,8 +2,11 @@
 
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local shape = require './shape'
+local motion = require './motion'
+local stale = require './stale'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 
 local handles = {}
@@ -36,8 +39,10 @@ function handles.setState(node: records.Node, update: any): ()
   end
   if changed then
     node.dirty = true
-    node.primitives = nil
     node.panel.dirty = true
+    stale.recording(node)
+    -- The state can hold a scroll offset, which placement reads.
+    stale.placement(node.panel)
     handles.refreshState(node, node.handle)
   end
 end
@@ -139,6 +144,9 @@ function handles.new(node: records.Node, env: records.Environment): uiHost.Node
       node.channels[name] = channel
     end
     channel.target = target
+    if not node.dead then
+      motion.wake(node)
+    end
   end
   handle.channel = function(_self: uiHost.Node, name: string): number
     local channel = node.channels[name]
@@ -218,7 +226,7 @@ end
 
 -- Marks a node whose host state changed for redrawing, and a composite for expanding again.
 function handles.hostChanged(node: records.Node): ()
-  node.primitives = nil
+  stale.recording(node)
   if node.kind.composite then
     node.dirty = true
     node.panel.dirty = true
@@ -283,6 +291,9 @@ function handles.actions(node: records.Node): uiHost.Actions
     -- A world or attached panel has placement a grab moves; a dialog or follow panel has none.
     transformAvailable = function(): boolean
       return panel.grabbable
+    end,
+    surface = function(): vocabulary.Surface?
+      return if panel.dead then nil else panel.surface
     end,
   }
 end

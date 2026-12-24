@@ -16,8 +16,8 @@ use smithay::{
 
 use crate::{
     protocol::{
-        ContentType, OutputId, PixelSize, SinkId, SourceCrop, SurfaceId, ToplevelState, WindowId,
-        WindowSnapshot,
+        ContentType, OutputId, PixelSize, ResizeRequest, SinkId, SourceCrop, SurfaceId,
+        ToplevelState, WindowId, WindowSnapshot,
     },
     wayvr::window::{Window, WindowManager},
 };
@@ -30,12 +30,46 @@ impl Window {
     }
 
     /// Refreshes the client's size limits before sizing, with the same floor
-    /// on the maximum that `new` applies.
-    pub(crate) fn refresh_constraints(&mut self, bounds: Size<i32, Logical>) {
+    /// on the maximum that `new` applies, and answers whether the limits that
+    /// the snapshot publishes changed.
+    pub(crate) fn refresh_constraints(&mut self, bounds: Size<i32, Logical>) -> bool {
+        let published = self.configure_limits();
         let (min_size, max_size) = size_constraints(&self.toplevel, bounds);
         self.bounds = bounds;
         self.min_size = min_size;
         self.max_size = max_size.clamp(Size::new(160, 160), bounds);
+        self.configure_limits() != published
+    }
+
+    /// The least and the greatest size a configure asks of the client: the
+    /// limits `clamp_configure_size` holds a request within, so what Lua reads
+    /// is what the compositor sends.
+    pub(crate) fn configure_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        // Clamping the smallest and the largest sizes there are yields the
+        // limits themselves, because the minimum is at least one pixel and
+        // neither limit exceeds the bounds.
+        (
+            self.clamp_configure_size(Size::new(1, 1), self.bounds),
+            self.clamp_configure_size(self.bounds, self.bounds),
+        )
+    }
+
+    /// Records a size request before its configure is sent.
+    pub(crate) const fn note_request(&mut self, request: ResizeRequest) {
+        self.requested = Some(request);
+    }
+
+    /// Records that the client answered the latest size request once no
+    /// configure awaits its acknowledgement, and answers whether that changed
+    /// what the snapshot reports. A request whose size matched a pending
+    /// configure sent nothing of its own, so the answer to that configure
+    /// answers it, and so does the answer to a configure that replaced it.
+    pub(crate) fn settle_request(&mut self) -> bool {
+        if self.pending_configure.is_some() || self.acknowledged == self.requested {
+            return false;
+        }
+        self.acknowledged = self.requested;
+        true
     }
 
     /// Marks the window mapped after a buffer commit, and returns whether it
@@ -78,6 +112,7 @@ impl Window {
     /// The decoration mode is kept per surface by `Application`, which
     /// passes it in.
     pub(crate) fn snapshot(&self, server_side_decorations: bool) -> WindowSnapshot {
+        let (min_size, max_size) = self.configure_limits();
         WindowSnapshot {
             window: self.id,
             surface: self.surface,
@@ -87,8 +122,9 @@ impl Window {
             title: self.title.clone(),
             app_id: self.app_id.clone(),
             size: self.size(),
-            min_size: Some(pixel_size(self.min_size)),
-            max_size: Some(pixel_size(self.max_size)),
+            min_size: Some(pixel_size(min_size)),
+            max_size: Some(pixel_size(max_size)),
+            acknowledged: self.acknowledged,
             parent: None,
             states: self.states.clone(),
             content_type: self.content_type,
@@ -152,8 +188,6 @@ impl WindowManager {
     }
 }
 
-/// Reads the current size limits from the surface's cached xdg state. An empty
-/// minimum means one pixel, and an empty maximum means the supplied output bound.
 /// The identifiers lunette gives a window, which Lua sees.
 pub(crate) struct WindowIds {
     pub(crate) id: WindowId,
@@ -162,6 +196,8 @@ pub(crate) struct WindowIds {
     pub(crate) output: OutputId,
 }
 
+/// Reads the current size limits from the surface's cached xdg state. An empty
+/// minimum means one pixel, and an empty maximum means the supplied output bound.
 pub(crate) fn size_constraints(
     toplevel: &ToplevelSurface,
     bounds: Size<i32, Logical>,

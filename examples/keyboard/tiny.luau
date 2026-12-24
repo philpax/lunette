@@ -28,7 +28,7 @@ return plugin.provider<<Config, Settings, keyboard.Service>> {
     local boards: { [keyboard.Keyboard]: keyboard.Owner } = {}
 
     local function create(options: keyboard.Options, dispose: () -> ()): (keyboard.Keyboard, () -> ())
-      local source = focus:newSource(context, { mode = 'virtual' })
+      local source = focus:newSource(context)
       local made, panel = pcall(host.newPanel, host, context, {
         name = options.name or 'tiny-keyboard',
         size = 'content',

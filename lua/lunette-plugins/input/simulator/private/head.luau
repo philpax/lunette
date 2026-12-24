@@ -55,6 +55,14 @@ local function angles(x: number, y: number, width: number, height: number, view:
   return math.atan(tx), math.atan(ty)
 end
 
+-- The direction through a window point in the head's frame, where -Z is forward, +X right, and +Y up. It is not of
+-- unit length.
+function head.windowDirection(x: number, y: number, width: number, height: number, view: View): vector
+  local tx = -math.tan(view.left) + x / width * (math.tan(view.right) + math.tan(view.left))
+  local ty = math.tan(view.up) - y / height * (math.tan(view.up) + math.tan(view.down))
+  return vector.pack(tx, ty, -1)
+end
+
 -- The turn that keeps the scene under a cursor dragged from (x0, y0) to (x1, y1) in window pixels, scaled by
 -- `scale`: a drag right turns the view left, as if the scene were held and pulled. Answers the yaw and pitch to add.
 function head.drag(

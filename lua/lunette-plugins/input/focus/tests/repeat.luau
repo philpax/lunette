@@ -31,7 +31,7 @@ test('the configured repeat policy reaches every seat and repeats a held local k
     wantsKeyboard = true,
   })
   target:focus()
-  local source = focus:newSource(owner, { mode = 'virtual' })
+  local source = focus:newSource(owner)
   expect.equal(source:press({ code = 14 }).kind, 'consumed', 'the held press')
   session:update(0.2)
   expect.equal(#log, 1, 'no repeat within the configured delay')

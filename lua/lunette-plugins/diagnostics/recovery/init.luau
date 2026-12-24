@@ -13,6 +13,7 @@ local decision = require '@self/private/decision'
 local layout = require '@self/private/layout'
 local panels = require '@self/private/panel'
 local restore = require '@self/private/restore'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -189,10 +190,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
+  local workspace = workspaceFrame.follow(context, 'diagnostics/recovery/workspace-frame')
   local panel = panels.new(settings, {
     activate = activate,
     live = function(): boolean
       return context:active()
+    end,
+    workspaceFrame = function(): Mat4
+      return workspace:current()
     end,
   })
   context:effect(function(): () -> ()

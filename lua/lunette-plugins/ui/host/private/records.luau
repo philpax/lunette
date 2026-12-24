@@ -4,6 +4,7 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 
 export type Kind = {
   name: string,
@@ -99,6 +100,12 @@ export type Node = {
   y: number,
   width: number,
   height: number,
+  -- The box that holds every point of the node and of what is in it, less what the node clips, which placement keeps. A
+  -- hit test skips the nodes whose box the point is outside.
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
   -- Metres above the parent's surface, from the kind, and the animated hover and press offset.
   elevation: number,
   lift: number,
@@ -136,10 +143,22 @@ export type Panel = {
   rootChild: number?,
   mount: Mount,
   nodes: { [number]: Node },
+  -- The nodes with an animation channel that is not at rest, which are the only ones that motion advances.
+  moving: { [Node]: boolean },
   nextId: number,
   changes: { lunette.LayoutChange },
   -- Set when a node's state, the theme, or an expansion requires a commit without a framework render.
   dirty: boolean,
+  -- Set when anything that placement reads changed for the whole panel: the layout, or a node's elevation or scroll
+  -- offset. The nodes with only a new lift are in `raised`.
+  unplaced: boolean,
+  raised: { [Node]: boolean },
+  -- Set when the whole packed drawing no longer shows what the nodes' recordings and places say. The nodes that alone
+  -- have another recording or place are in `redrawn`.
+  unpacked: boolean,
+  redrawn: { [Node]: boolean },
+  -- Whether the native tree has computed a layout. Without changes, a computed layout stays as it is.
+  computed: boolean,
   sizing: 'fixed' | 'content',
   maxWidth: number?,
   -- An attached panel's least width: its target's width.
@@ -174,7 +193,12 @@ export type Panel = {
   -- an axis turned anticlockwise from the panel's vertical by curveAxis radians; zero is flat.
   curve: number,
   curveAxis: number,
-  -- A uniform zoom about the panel's centre. Layout stays in unscaled metres; drawing and hit testing scale them.
+  -- The geometry of the panel's surface and of an attached panel's target, kept while their shapes stay the same.
+  surfaceShape: curved.Surface?,
+  targetShape: curved.Surface?,
+  -- The middle of the target's bottom edge in the target's own frame, from its geometry.
+  targetEdge: Mat4?,
+  -- A uniform scale about the panel's centre. Layout stays in unscaled metres; drawing and hit testing scale them.
   scale: number,
   -- The surface an attached panel sits below, and the gap between them.
   target: vocabulary.Surface?,
@@ -196,6 +220,8 @@ export type Panel = {
   suppressed: boolean,
   -- An input method's presses dismiss no overlays, and dialogs do not block it.
   inputMethod: boolean,
+  -- The mouse moving over a passive panel leaves keyboard focus where it is.
+  passive: boolean,
   -- The follow presentation's current target, which it moves to only when the head turns far enough away.
   followTarget: Mat4?,
   -- Set for a world panel made without a pose, until the host places it ahead of the head or its owner poses it.
@@ -206,6 +232,8 @@ export type Panel = {
   placementKey: string?,
   -- The outlet instances placed in the panel, whose contributions render in its commits.
   placements: { Placement },
+  -- The surface the panel offers for pointing, once it is made.
+  surface: vocabulary.Surface?,
 }
 
 -- A live contribution to an outlet, by its owner.
@@ -292,8 +320,9 @@ export type Environment = {
   -- Opens or updates the overlay of a portal node with its children, and closes it.
   read portal: (Panel, Node) -> (),
   read unportal: (Node) -> (),
-  -- Reports a press on a panel, at the node under it, so overlays outside the press's chain are dismissed.
-  read pressed: (Panel, Node?) -> (),
+  -- Reports a press on a panel, at the node under it, with its input method. Overlays outside the press's chain are
+  -- dismissed, and a text field that takes focus next asks for the virtual keyboard unless the mouse pressed.
+  read pressed: (Panel, Node?, vocabulary.InteractorKind) -> (),
   -- Whether an open modal dialog blocks presses on the panel.
   read blocked: (Panel) -> boolean,
   -- A committed property change on a top-level panel: the properties listeners hear it, and the store saves from it.
@@ -309,6 +338,9 @@ export type Environment = {
   read blurNode: (Node) -> (),
   -- The children of an outlet node: a wrapper around each contribution's content, with its slots.
   read outlet: (Panel, Node) -> ({ uiHost.Element }, { string }),
+  -- The workspace frame, from frame space, where panels are posed, to runtime space, where rays, fingertips, and the
+  -- head are tracked. The caller neither changes nor keeps it.
+  read workspaceFrame: () -> Mat4,
 }
 
 return {}

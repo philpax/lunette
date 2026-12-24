@@ -55,6 +55,8 @@ function service.panelOptions(properties: Properties, window: lunette.Window): p
     pose = poseFrom(properties.pose, window),
     width = properties.width,
     height = properties.height,
+    contentWidth = properties.contentWidth,
+    contentHeight = properties.contentHeight,
     title = properties.title,
     priority = properties.priority,
     chrome = properties.chrome,
