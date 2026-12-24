@@ -455,6 +455,20 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
   expect.equal(#volumes, 0)
 end)
 
+test('a pack that raises leaves no drawing that counts as current', function(): ()
+  local env = environment()
+  local tokens = env.theme()
+  local panel = { root = node(0, 0, 0, { box(), text() }), opacity = { value = 1 }, ghosts = {} }
+  local packed = pack.run(panel, env, {}, glyphs, nil, 0)
+  expect.truthy(pack.current(packed, panel, tokens, 0), 'a complete pack is current')
+  expect.raises(function(): ()
+    pack.run(panel, env, {}, function(): pack.Glyph?
+      error 'the atlas is gone'
+    end, packed, 0)
+  end, 'the atlas is gone')
+  expect.falsy(pack.current(packed, panel, tokens, 0), 'and a partial one is not')
+end)
+
 test('a nested pack during glyph lookup cannot overwrite the outer invocation placement', function(): ()
   local env, fixture = environment(), mixed()
   local source = { name = 'outer-image' }

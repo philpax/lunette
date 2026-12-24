@@ -17,7 +17,8 @@ local TRANSPARENT = table.freeze { 0, 0, 0, 0 }
 
 -- A glyph's place in the atlas, as `GlyphAtlas:glyph` answers it, or nil for a glyph that draws nothing.
 export type Glyph = lunette.GlyphPlacement
-export type Glyphs = (face: number, id: number) -> Glyph?
+-- The second answer says that the glyph is still being generated, so it can draw on a later frame.
+export type Glyphs = (face: number, id: number) -> (Glyph?, boolean?)
 
 export type ImageRun = {
   source: uiHost.ImageSource,
@@ -51,6 +52,21 @@ export type Packed = {
   glyphCounts: { [number]: number },
   images: { ImageRun },
   volumes: { VolumeRun },
+  -- The boxes of the panel itself, which `count` exceeds by the markers added for one frame.
+  own: number,
+  -- What the panel was packed from, beside its nodes. While all of it stays the same, so does the packed drawing.
+  basis: Basis?,
+  -- The instance data as uploaded, kept while the packed drawing lasts.
+  uploaded: { boxes: Buffer?, glyphs: { [number]: Buffer } },
+}
+
+-- `epoch` is the glyph atlas's, whose advance moves glyphs. `passing` says that the drawing holds only for this frame,
+-- because a glyph was still being generated or an exiting node was fading.
+export type Basis = {
+  read epoch: number,
+  read opacity: number,
+  read lift: number,
+  read passing: boolean,
 }
 
 -- The grid chords of a curved box rise above the ideal cylinder between samples. Lift text and images by the
@@ -87,6 +103,35 @@ local function outside(clip: { number }, node: records.Node): boolean
   return node.x >= clip[3] or node.y >= clip[4] or node.x + node.width <= clip[1] or node.y + node.height <= clip[2]
 end
 
+function pack.new(): Packed
+  return {
+    boxes = {},
+    count = 0,
+    glyphs = {},
+    glyphCounts = {},
+    images = {},
+    volumes = {},
+    own = 0,
+    basis = nil,
+    uploaded = { boxes = nil, glyphs = {} },
+  }
+end
+
+local function opacityOf(panel: records.Panel): number
+  return (if panel.fade then math.clamp(panel.fade.value, 0, 1) else 1) * math.clamp(panel.opacity.value, 0, 1)
+end
+
+-- Whether the packed drawing still shows the panel. A new theme has every node recorded again, which `unpacked` covers.
+function pack.current(packed: Packed, panel: records.Panel, theme: uiHost.Theme, epoch: number): boolean
+  local basis = packed.basis
+  return basis ~= nil
+    and not panel.unpacked
+    and not basis.passing
+    and basis.epoch == epoch
+    and basis.opacity == opacityOf(panel)
+    and basis.lift == pack.contentLift(panel, theme)
+end
+
 local function color(target: { number }, at: number, value: uiHost.Color): ()
   target[at], target[at + 1], target[at + 2], target[at + 3] = value[1], value[2], value[3], value[4] or 1
 end
@@ -115,9 +160,15 @@ function pack.run(
   env: records.Environment,
   visuals: record.Visuals,
   glyphs: Glyphs,
-  into: Packed?
+  into: Packed?,
+  epoch: number?
 ): Packed
-  local packed: Packed = into or { boxes = {}, count = 0, glyphs = {}, glyphCounts = {}, images = {}, volumes = {} }
+  local packed: Packed = into or pack.new()
+  -- Cleared first, so that a visual that changes the panel while it is packed has it packed again.
+  panel.unpacked = false
+  -- Set again at the end, so that a run that raises leaves nothing that counts as current.
+  packed.basis = nil
+  local waiting = false
   local boxes = packed.boxes
   local count = 0
   table.clear(packed.glyphCounts)
@@ -209,7 +260,8 @@ function pack.run(
         for _, line in primitive.lines do
           local baseline = at.y + primitive.y + line.baseline
           for _, shaped in line.glyphs do
-            local placement = glyphs(shaped.face, shaped.id)
+            local placement, pending = glyphs(shaped.face, shaped.id)
+            waiting = waiting or pending == true
             if placement then
               glyph(
                 placement,
@@ -226,8 +278,7 @@ function pack.run(
       end
     end
   end
-  local panelOpacity = (if panel.fade then math.clamp(panel.fade.value, 0, 1) else 1)
-    * math.clamp(panel.opacity.value, 0, 1)
+  local panelOpacity = opacityOf(panel)
   local function visit(node: records.Node, clip: { number }, inherited: number): ()
     if outside(clip, node) then
       return
@@ -286,7 +337,13 @@ function pack.run(
     end
   end
   -- Entries past this frame's count are left in place and not drawn.
-  packed.count = count
+  packed.count, packed.own = count, count
+  packed.basis = {
+    epoch = epoch or 0,
+    opacity = panelOpacity,
+    lift = contentOffset,
+    passing = waiting or #panel.ghosts > 0,
+  }
   return packed
 end
 

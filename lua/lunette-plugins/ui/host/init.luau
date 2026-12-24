@@ -328,6 +328,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
+          if entry.packed then
+            renderer.forget(entry.packed)
+          end
           table.remove(live, index)
           break
         end
@@ -515,24 +518,21 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
                 return
               end
               layout.place(record)
-              local packed = pack.run(record, env, function(name: string): { uiHost.Visual }
-                return registry.visuals(kinds, name)
-              end, renderer.glyphs(held), entry.packed)
+              local packed = entry.packed or pack.new()
               entry.packed = packed
+              if not pack.current(packed, record, current, held.epoch) then
+                renderer.forget(packed)
+                pack.run(record, env, function(name: string): { uiHost.Visual }
+                  return registry.visuals(kinds, name)
+                end, renderer.glyphs(held), packed, held.epoch)
+              end
+              packed.count = packed.own
               for _, marker in touching.markers do
                 if marker.panel == record then
                   pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
                 end
               end
-              renderer.draw(
-                held,
-                pass,
-                record,
-                assert(entry.packed),
-                current,
-                presentation.blocked(record, drawn),
-                protected.call
-              )
+              renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
             end)
           end
         end

@@ -27,7 +27,7 @@ test('UI uploads preserve padded batch ranges and do not copy inactive source ta
   expect.equal(layout.stride % lovr.graphics.getLimits().uniformBufferAlign, 0)
   local data = values(20)
   data[21], data[22] = 0 / 0, math.huge
-  upload.draw(layout, fake.events.pass, mesh, lovr.math.newMat4(), data, 5)
+  upload.once(layout, fake.events.pass, mesh, lovr.math.newMat4(), data, 5)
   expect.equal(#fake.events.draw, 4, 'each batch sends and draws once')
   local first, second = fake.events.draw[1], fake.events.draw[3]
   expect.equal(first[1], 'send')
@@ -48,7 +48,7 @@ test('UI uploads preserve padded batch ranges and do not copy inactive source ta
   expect.equal(#recorder.bufferReleases, 1, 'the upload releases after recording')
   expect.truthy(recorder.bufferAcquisitions[1].released)
   data[1] = 99
-  upload.draw(layout, fake.events.pass, mesh, lovr.math.newMat4(), data, 1)
+  upload.once(layout, fake.events.pass, mesh, lovr.math.newMat4(), data, 1)
   local later = fake.events.draw[5][3] :: { { number } }
   expect.equal(later[1][1], 99)
   for index = 5, 12 do
@@ -65,10 +65,10 @@ test('UI uploads handle contiguous batches and empty draws without extra acquisi
   local batch = lovr.graphics.getLimits().uniformBufferAlign / 16
   local layout = upload.layout('Instances', 1, batch)
   expect.equal(layout.stride, layout.bytes)
-  upload.draw(layout, fake.events.pass, mesh, lovr.math.newMat4(), {}, 0)
+  upload.once(layout, fake.events.pass, mesh, lovr.math.newMat4(), {}, 0)
   expect.equal(#fake.events.render.bufferAcquisitions, 0)
   expect.equal(#fake.events.draw, 0)
-  upload.draw(layout, fake.events.pass, mesh, lovr.math.newMat4(), values((batch + 1) * 4), batch + 1)
+  upload.once(layout, fake.events.pass, mesh, lovr.math.newMat4(), values((batch + 1) * 4), batch + 1)
   expectRange(fake.events.draw[1][3], 1, batch * 4)
   expectRange(fake.events.draw[3][3], batch * 4 + 1, 4)
   expect.equal(#fake.events.render.bufferReleases, 1)
@@ -81,7 +81,7 @@ test('UI uploads release buffers when a write or a pass recording fails', functi
   local mesh = lovr.graphics.newMesh(0)
   local layout = upload.layout('Instances', 1, 1)
   expect.raises(function()
-    upload.draw(layout, fake.events.pass, mesh, lovr.math.newMat4(), { 1, 2, 3, math.huge }, 1)
+    upload.once(layout, fake.events.pass, mesh, lovr.math.newMat4(), { 1, 2, 3, math.huge }, 1)
   end, 'buffer value')
   expect.equal(#fake.events.render.bufferReleases, 1, 'a rejected write releases its acquisition')
   local pass = {
@@ -90,7 +90,7 @@ test('UI uploads release buffers when a write or a pass recording fails', functi
     end,
   }
   expect.raises(function()
-    upload.draw(layout, pass, mesh, lovr.math.newMat4(), { 1, 2, 3, 4 }, 1)
+    upload.once(layout, pass, mesh, lovr.math.newMat4(), { 1, 2, 3, 4 }, 1)
   end, 'rejected send')
   expect.equal(#fake.events.render.bufferAcquisitions, 2)
   expect.equal(#fake.events.render.bufferReleases, 2)

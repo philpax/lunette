@@ -2,6 +2,7 @@
 -- receives a new target keeps its velocity, so a hover that ends during the lift turns around smoothly.
 
 local records = require './records'
+local stale = require './stale'
 
 local motion = {}
 
@@ -68,13 +69,15 @@ function motion.panel(panel: records.Panel, dt: number, duration: number): boole
     if motion.step(lift, dt, duration) then
       resting = false
       node.lift = lift.value
-      panel.unplaced = true
+      stale.placement(panel)
     end
     for name, channel in node.channels do
       if name ~= 'elevation' and motion.step(channel, dt, duration) then
         resting = false
-        if name ~= 'opacity' then
-          node.primitives = nil
+        if name == 'opacity' then
+          stale.packing(panel)
+        else
+          stale.recording(node)
         end
       end
     end

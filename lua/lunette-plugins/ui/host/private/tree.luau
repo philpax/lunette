@@ -8,6 +8,7 @@ local records = require './records'
 local handles = require './handles'
 local focus = require './focus'
 local motion = require './motion'
+local stale = require './stale'
 
 local tree = {}
 
@@ -143,7 +144,7 @@ end
 function tree.invalidate(panel: records.Panel): ()
   for _, node in panel.nodes do
     node.dirty = true
-    node.primitives = nil
+    stale.recording(node)
   end
   panel.dirty = true
 end
@@ -331,7 +332,7 @@ local function restyle(panel: records.Panel, env: Environment, node: records.Nod
   local resolved = resolve(env, node)
   if node.elevation ~= resolved.elevation then
     node.elevation = resolved.elevation
-    panel.unplaced = true
+    stale.placement(panel)
   end
   if not equal(resolved.style, node.style) then
     node.style = resolved.style
@@ -441,7 +442,7 @@ updateNode = function(panel: records.Panel, env: Environment, node: records.Node
   if changedProps then
     validate(env, node)
   end
-  node.primitives = nil
+  stale.recording(node)
   if element.ref ~= node.ref then
     if node.ref then
       node.ref.current = nil

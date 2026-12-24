@@ -5,6 +5,7 @@ local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local records = require '../records'
 local shape = require '../shape'
+local stale = require '../stale'
 local shader = require './shader'
 local pack = require './pack'
 local images = require './images'
@@ -204,7 +205,7 @@ end
 function renderer.glyphs(resources: Resources): pack.Glyphs
   local placements = resources.placements
   local atlas = resources.atlas
-  return function(face: number, id: number): pack.Glyph?
+  return function(face: number, id: number): (pack.Glyph?, boolean?)
     local known = placements[face]
     if not known then
       known = {}
@@ -214,16 +215,16 @@ function renderer.glyphs(resources: Resources): pack.Glyphs
     if placement == nil then
       local found, failure, pending = atlas:glyph(face, id)
       if pending then
-        return nil
+        return nil, true
       end
       if failure then
         resources.report(failure)
       end
       local answer: pack.Glyph | false = found or false
       known[id] = answer
-      return found
+      return found, false
     end
-    return placement or nil
+    return placement or nil, false
   end
 end
 
@@ -303,7 +304,15 @@ local function drawBoxes(
   local light, dark = theme.colors.edgeLight, theme.colors.edgeDark
   pass:send('edgeLight', { light[1], light[2], light[3], light[4] })
   pass:send('edgeDark', { dark[1], dark[2], dark[3], dark[4] })
-  upload.draw(resources.boxes, pass, mesh, centre(panel), packed.boxes, packed.count)
+  if packed.count > packed.own then
+    -- The markers are this frame's, so the data with them is too.
+    upload.once(resources.boxes, pass, mesh, centre(panel), packed.boxes, packed.count)
+    return
+  end
+  local uploaded = packed.uploaded
+  local buffer = uploaded.boxes or upload.buffer(resources.boxes, packed.boxes, packed.count)
+  uploaded.boxes = buffer
+  upload.draw(resources.boxes, pass, mesh, centre(panel), buffer, packed.count)
 end
 
 local function drawImages(
@@ -368,6 +377,7 @@ local function drawVolumes(
       pass:pop 'state'
       if not ok then
         primitive.failed = true
+        stale.packing(panel)
       end
     end
   end
@@ -398,7 +408,10 @@ local function drawGlyphs(
     local data = packed.glyphs[index]
     if texture and data and total > 0 then
       pass:setMaterial(texture)
-      upload.draw(resources.glyphData, pass, resources.quad, lovr.math.mat4(), data, total)
+      local uploaded = packed.uploaded.glyphs
+      local buffer = uploaded[index] or upload.buffer(resources.glyphData, data, total)
+      uploaded[index] = buffer
+      upload.draw(resources.glyphData, pass, resources.quad, lovr.math.mat4(), buffer, total)
     end
   end
   pass:setMaterial(nil)
@@ -407,6 +420,19 @@ end
 -- Ends a frame's drawing, releasing image textures that have gone unused.
 function renderer.endFrame(resources: Resources): ()
   images.collect(resources.images)
+end
+
+-- Releases what a packed drawing uploaded, before the panel is packed again or once it is gone.
+function renderer.forget(packed: pack.Packed): ()
+  local uploaded = packed.uploaded
+  if uploaded.boxes then
+    uploaded.boxes:release()
+    uploaded.boxes = nil
+  end
+  for index, buffer in uploaded.glyphs do
+    buffer:release()
+    uploaded.glyphs[index] = nil
+  end
 end
 
 -- How far a panel that a dialog blocks moves towards black, so it is plain that it takes no presses.

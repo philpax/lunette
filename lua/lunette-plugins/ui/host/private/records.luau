@@ -150,6 +150,8 @@ export type Panel = {
   dirty: boolean,
   -- Set when anything that placement reads changed: the layout, or a node's elevation, lift, or scroll offset.
   unplaced: boolean,
+  -- Set when the packed drawing no longer shows what the nodes' recordings and places say.
+  unpacked: boolean,
   -- Whether the native tree has computed a layout. Without changes, a computed layout stays as it is.
   computed: boolean,
   sizing: 'fixed' | 'content',

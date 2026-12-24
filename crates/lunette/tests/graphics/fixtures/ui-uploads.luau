@@ -2,19 +2,12 @@
 
 local testing = require '@testing'
 local lunette = require '@lunette'
+local pack = require '@lunette-plugins/ui/host/private/rendering/pack'
 local renderer = require '@lunette-plugins/ui/host/private/rendering/renderer'
 local test = testing.suite()
 
 type Keep = <T>(value: T) -> T
 type Defer = (release: () -> ()) -> ()
-type Packed = {
-  boxes: { number },
-  count: number,
-  glyphs: { [number]: { number } },
-  glyphCounts: { [number]: number },
-  images: { any },
-  volumes: { any },
-}
 type Panel = { width: number, height: number, curve: number, curveAxis: number, scale: number, pose: Mat4 }
 type Step = {
   boxes: number,
@@ -24,6 +17,8 @@ type Step = {
   beginFrame: boolean?,
   endFrame: boolean?,
   blocked: boolean?,
+  -- Draws what the step before it packed and uploaded.
+  still: boolean?,
 }
 
 local WIDTH, HEIGHT = 384, 256
@@ -134,7 +129,7 @@ local function oracle(
   textures: { [number]: Texture },
   pass: Pass,
   panel: Panel,
-  packed: Packed,
+  packed: pack.Packed,
   blocked: boolean
 ): ()
   local scrim = { 0, 0, 0, if blocked then 0.45 else 0 }
@@ -173,18 +168,15 @@ local function oracle(
   pass:pop 'state'
 end
 
-local function packedArrays(): Packed
-  return { boxes = {}, count = 0, glyphs = {}, glyphCounts = {}, images = {}, volumes = {} }
-end
-
 local function fill(
-  packed: Packed,
+  packed: pack.Packed,
   boxCount: number,
   glyphCount: number,
   phase: number,
   placements: { lunette.GlyphPlacement }
 ): ()
-  packed.count = boxCount
+  renderer.forget(packed)
+  packed.count, packed.own = boxCount, boxCount
   -- Only logical counts shrink: the existing records after each active prefix deliberately remain in the arrays.
   table.clear(packed.glyphCounts)
   for index = 1, boxCount do
@@ -280,7 +272,7 @@ end
 local function compare(
   resources: renderer.Resources,
   textures: { [number]: Texture },
-  packed: Packed,
+  packed: pack.Packed,
   placements: { lunette.GlyphPlacement },
   steps: { Step },
   label: string
@@ -293,7 +285,9 @@ local function compare(
       if step.beginFrame then
         renderer.beginFrame(resources)
       end
-      fill(packed, step.boxes, step.glyphs, step.phase, placements)
+      if not step.still then
+        fill(packed, step.boxes, step.glyphs, step.phase, placements)
+      end
       visible = visible or step.boxes > 0 or step.glyphs > 0
       renderer.draw(
         resources,
@@ -354,7 +348,7 @@ test('box uploads match table sends across batching boundaries, shrinking tails,
     local resources = acquire(defer)
     local placements = glyphPlacements(resources)
     local textures = atlasTextures(resources, placements, keep)
-    local packed = packedArrays()
+    local packed = pack.new()
     local flat = panel(0, lovr.math.newMat4():rotate(0.18, 0, 1, 0))
     local curved = panel(1.4)
     for phase, count in { 0, 1, 128, 129, 257, 128, 1, 0, 257 } do
@@ -373,7 +367,7 @@ test('native atlas glyph uploads match table sends across batching boundaries an
     local resources = acquire(defer)
     local placements = glyphPlacements(resources)
     local textures = atlasTextures(resources, placements, keep)
-    local packed = packedArrays()
+    local packed = pack.new()
     for phase, count in { 0, 1, 200, 201, 401, 200, 1, 0, 401 } do
       local current = step(0, count, phase, panel(if phase % 2 == 0 then 1.4 else 0))
       current.blocked = phase % 3 == 0
@@ -399,7 +393,7 @@ test('forced upload padding matches table sends across batches, shrinking tails,
     testing.expect.equal(resources.glyphData.stride % alignment, 0, 'glyph stride respects uniform-buffer alignment')
     local placements = glyphPlacements(resources)
     local textures = atlasTextures(resources, placements, keep)
-    local packed = packedArrays()
+    local packed = pack.new()
     local surface = panel(0.8)
     compare(resources, textures, packed, placements, {
       step(257, 401, 0, surface),
@@ -414,7 +408,7 @@ test('panels and repeated beginFrame calls retain distinct uploads until one def
     local resources = acquire(defer)
     local placements = glyphPlacements(resources)
     local textures = atlasTextures(resources, placements, keep)
-    local packed = packedArrays()
+    local packed = pack.new()
     local left = panel(0, lovr.math.newMat4():translate(-0.27, 0.19, 0):rotate(0.15, 0, 1, 0):scale(0.48))
     local right = panel(1.4, lovr.math.newMat4():translate(0.27, 0.19, 0):scale(0.48))
     local lower = panel(0.8, lovr.math.newMat4():translate(0, -0.2, 0.01):scale(0.45))
@@ -425,6 +419,25 @@ test('panels and repeated beginFrame calls retain distinct uploads until one def
       local third = step(1, 1, frame * 3 + 2, lower)
       compare(resources, textures, packed, placements, { first, second, third }, `deferred frame {frame}`)
     end
+  end)
+end)
+
+test('a panel that packs once draws the same upload on every later frame', function()
+  scope(function(keep: Keep, defer: Defer): ()
+    local resources = acquire(defer)
+    local placements = glyphPlacements(resources)
+    local textures = atlasTextures(resources, placements, keep)
+    local packed = pack.new()
+    for frame = 1, 6 do
+      -- Moving and bending the panel leaves its instance data as it is.
+      local surface = panel(if frame % 2 == 0 then 1.4 else 0, lovr.math.newMat4():rotate(frame * 0.05, 0, 1, 0))
+      local current = step(257, 401, 0, surface)
+      current.still = frame > 1
+      local boxes = packed.uploaded.boxes
+      compare(resources, textures, packed, placements, { current }, `kept upload, frame {frame}`)
+      testing.expect.truthy(frame == 1 or packed.uploaded.boxes == boxes, 'the upload is kept')
+    end
+    renderer.forget(packed)
   end)
 end)
 

@@ -6,6 +6,7 @@ local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local shape = require './shape'
 local motion = require './motion'
+local stale = require './stale'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 
 local handles = {}
@@ -38,9 +39,10 @@ function handles.setState(node: records.Node, update: any): ()
   end
   if changed then
     node.dirty = true
-    node.primitives = nil
+    node.panel.dirty = true
+    stale.recording(node)
     -- The state can hold a scroll offset, which placement reads.
-    node.panel.dirty, node.panel.unplaced = true, true
+    stale.placement(node.panel)
     handles.refreshState(node, node.handle)
   end
 end
@@ -224,7 +226,7 @@ end
 
 -- Marks a node whose host state changed for redrawing, and a composite for expanding again.
 function handles.hostChanged(node: records.Node): ()
-  node.primitives = nil
+  stale.recording(node)
   if node.kind.composite then
     node.dirty = true
     node.panel.dirty = true

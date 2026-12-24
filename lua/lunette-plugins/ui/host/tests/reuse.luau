@@ -1,11 +1,16 @@
 -- Covers what the host keeps from one frame to the next. A long run of random changes to a panel is compared after every
--- frame with the work done in full: every node's placement, the channels at rest, and what a hit test finds.
+-- frame with the work done in full: every node's placement, the channels at rest, what a hit test finds, and the packed
+-- drawing with what reached the pass.
 local testing = require '@testing'
 local fixture = require '@testing/ui-host'
 local layout = require '../private/layout'
 local input = require '../private/input'
 local records = require '../private/records'
+local pack = require '../private/rendering/pack'
+local renderer = require '../private/rendering/renderer'
+local shader = require '../private/rendering/shader'
 local uiHost = require '@lunette-contracts/ui-host'
+local themeContract = require '@lunette-contracts/theme'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -17,6 +22,40 @@ local place = layout.place
 layout.place = function(panel: records.Panel): ()
   panels[panel] = true
   place(panel)
+end
+
+-- What packed each panel, and the drawing that the last frame drew for it, with the draw calls that it recorded.
+type Packing = { env: any, visuals: any, glyphs: any, epoch: number? }
+type Drawn = { packed: pack.Packed, sent: { { any } }, markers: boolean }
+local packings: { [records.Panel]: Packing } = {}
+local drawn: { [records.Panel]: Drawn } = {}
+local packs = 0
+local run, draw = pack.run, renderer.draw
+pack.run = function(panel: records.Panel, env: any, visuals: any, glyphs: any, into: pack.Packed?, epoch: number?): any
+  packs += 1
+  packings[panel] = { env = env, visuals = visuals, glyphs = glyphs, epoch = epoch }
+  return run(panel, env, visuals, glyphs, into, epoch)
+end
+local calls: { { any } } = {}
+renderer.draw = function(resources: any, pass: any, panel: records.Panel, packed: pack.Packed, ...: any): ()
+  local first = #calls
+  draw(resources, pass, panel, packed, ...)
+  drawn[panel] =
+    { packed = packed, sent = table.move(calls, first + 1, #calls, 1, {}), markers = packed.count > packed.own }
+end
+
+-- Draws frames until the panel's text is complete. The glyph atlas generates on threads of its own, and a panel packs on
+-- every frame until it has them all, which would hide a change that does not have it pack.
+local function settle(state: fixture.State, panel: records.Panel): ()
+  for _ = 1, 20000 do
+    state.fixture:step(1 / 90)
+    state.fixture:draw()
+    local last = drawn[panel]
+    if last and last.packed.basis and not last.packed.basis.passing then
+      return
+    end
+  end
+  error 'the glyphs of the panel are never complete'
 end
 
 -- A small generator of its own, so a failure repeats.
@@ -54,6 +93,62 @@ local function deepest(panel: records.Panel, x: number, y: number): records.Node
     return if inside then node else nil
   end
   return if panel.root then visit(panel.root) else nil
+end
+
+local function equalValues(actual: any, wanted: any, what: string): ()
+  if type(actual) ~= 'table' or type(wanted) ~= 'table' then
+    expect.equal(actual, wanted, what)
+    return
+  end
+  for name, value in wanted do
+    equalValues(actual[name], value, `{what} {tostring(name)}`)
+  end
+  for name in actual do
+    expect.truthy(wanted[name] ~= nil, `{what} has no {tostring(name)}`)
+  end
+end
+
+-- The instance data that the last frame's draws sent from the block, in order and without the padding of a batch.
+local function sent(last: Drawn, block: string, total: number, slots: number, batch: number): { number }
+  local result: { number } = {}
+  for _, call in last.sent do
+    if call[1] == 'send' and call[2] == block and #result < total * slots * 4 then
+      local count = math.min(batch * slots * 4, total * slots * 4 - #result)
+      table.move(call[3][1], 1, count, #result + 1, result)
+    end
+  end
+  return result
+end
+
+local function checkDrawing(panel: records.Panel, last: Drawn, after: string): ()
+  local packing = packings[panel]
+  local packed = last.packed
+  local fresh = run(panel, packing.env, packing.visuals, packing.glyphs, nil, packing.epoch)
+  expect.equal(packed.own, fresh.own, `{after}: the boxes of {panel.name}`)
+  local length = fresh.own * shader.SLOTS * 4
+  for index = 1, length do
+    if packed.boxes[index] ~= fresh.boxes[index] then
+      expect.equal(packed.boxes[index], fresh.boxes[index], `{after}: value {index} of the boxes of {panel.name}`)
+    end
+  end
+  equalValues(packed.glyphCounts, fresh.glyphCounts, `{after}: the glyphs of {panel.name}`)
+  for page, count in fresh.glyphCounts do
+    for index = 1, count * shader.GLYPH_SLOTS * 4 do
+      if packed.glyphs[page][index] ~= fresh.glyphs[page][index] then
+        expect.equal(packed.glyphs[page][index], fresh.glyphs[page][index], `{after}: value {index} of page {page}`)
+      end
+    end
+  end
+  expect.equal(#packed.images, #fresh.images, `{after}: the images of {panel.name}`)
+  expect.equal(#packed.volumes, #fresh.volumes, `{after}: the volumes of {panel.name}`)
+  local boxes = sent(last, 'Boxes', packed.own, shader.SLOTS, shader.BATCH)
+  expect.equal(#boxes, length, `{after}: the boxes of {panel.name} reach the pass`)
+  for index, value in boxes do
+    -- The recorder holds what a buffer does, which is single precision.
+    if math.abs(value - fresh.boxes[index]) > 1e-3 * math.max(1, math.abs(value)) then
+      expect.near(value, fresh.boxes[index], 1e-3, `{after}: value {index} that reached the pass`)
+    end
+  end
 end
 
 local function check(after: string): ()
@@ -111,7 +206,9 @@ test('placement, motion, and hit tests agree with the work done in full after an
     end,
   }
   local c = assert(state.components)
-  local rows, label, shown, text, height = 12, 'Row', true, 'text', 0.001
+  local theme = assert(assert(state.fixture.session):observe(themeContract.capability).context)
+  -- The first content has every character that a later one shows.
+  local rows, label, shown, text, height = 16, 'Row A much longer label', true, 'text', 0.001
   local function element(): any
     local list: { any } = {}
     for index = 1, rows do
@@ -130,8 +227,10 @@ test('placement, motion, and hit tests agree with the work done in full after an
       },
     }
   end
+  table.clear(panels)
   fixture.show(state, element())
   local controls = state.fixture
+  settle(state, assert(next(panels), 'the host places the panel'))
   controls:tracked('right', true)
   local function node(): any
     local names = { 'body/view/list/row1/face', 'body/view/list/row2/face', 'body/fading/extra/face', 'body/field' }
@@ -207,23 +306,59 @@ test('placement, motion, and hit tests agree with the work done in full after an
         state.panel:setVisible(random(4) > 1)
       end,
     },
+    {
+      name = 'another opacity',
+      run = function(): ()
+        state.panel:setOpacity(0.4 + random(60) / 100)
+      end,
+    },
+    {
+      name = 'another curve',
+      run = function(): ()
+        state.panel:setCurve(random(4) / 2, random(3) / 2)
+      end,
+    },
+    {
+      name = 'another theme',
+      run = function(): ()
+        theme:require(themeContract.capability):setMode(if random(2) == 1 then 'light' else 'dark')
+      end,
+    },
     { name = 'a still frame', run = function(): () end },
   }
-  for _ = 1, 250 do
+  local kept = 0
+  for _ = 1, 400 do
+    -- Half of the changes meet a panel at rest, whose drawing only that change can end.
+    if random(2) == 1 then
+      for _ = 1, 3 do
+        controls:step(1)
+      end
+      controls:draw()
+    end
     local action = actions[random(#actions)]
     action.run()
     controls:step(1 / 90)
+    table.clear(drawn)
+    calls = state.fixture.native.events.draw :: any
+    packs = 0
     controls:draw()
+    if packs == 0 and next(drawn) then
+      kept += 1
+    end
+    for panel, last in drawn do
+      checkDrawing(panel, last, action.name)
+    end
     -- A panel that does not draw is placed by its next frame.
     for panel in panels do
       place(panel)
     end
     check(action.name)
   end
+  expect.truthy(kept > 20, `enough frames draw what an earlier one packed: {kept}`)
   controls:close()
 end)
 
-test('a panel that nobody touches moves no node', function()
+test('a panel that nobody touches moves no node and packs nothing', function()
   table.clear(panels)
   local state = fixture.boot { width = 0.3, height = 0.2, standard = true }
   local c = assert(state.components)
@@ -235,6 +370,23 @@ test('a panel that nobody touches moves no node', function()
   end
   expect.equal(next(record.moving), nil, 'every node rests')
   expect.falsy(record.unplaced, 'and placement waits for a change')
+  settle(state, record)
+  packs = 0
+  for _ = 1, 10 do
+    state.fixture:step(1 / 90)
+    state.fixture:draw()
+  end
+  expect.equal(packs, 0, 'a still panel draws what it packed before')
+  -- An atlas that clears a page advances its epoch, and moves the glyphs that it places again.
+  local begin = renderer.beginFrame
+  renderer.beginFrame = function(resources: any): ()
+    begin(resources)
+    resources.epoch += 1
+  end
+  state.fixture:draw()
+  renderer.beginFrame = begin
+  expect.equal(packs, 1, 'which another epoch of the atlas ends')
+  state.fixture:draw()
   state.fixture:aim(fixture.nodeGeometry(face), 0.5, 0.5, 'right')
   state.fixture:tracked('right', true)
   local lifted = 0
@@ -248,6 +400,43 @@ test('a panel that nobody touches moves no node', function()
   end
   expect.equal(next(record.moving), nil, 'which then rests again')
   expect.truthy(face:channel 'elevation' > 0, 'raised')
+  state.fixture:close()
+end)
+
+test('a fingertip marker reaches the pass on its own frame and leaves the kept drawing alone', function()
+  table.clear(panels)
+  local state = fixture.boot { width = 0.3, height = 0.2 }
+  fixture.show(state, uiHost.element('box', { key = 'plain', style = { width = 0.3, height = 0.2 } }))
+  local record = assert(next(panels), 'the host places the panel')
+  settle(state, record)
+  local events = state.fixture.native.events
+  local headset = lovr.headset :: any
+  headset.getSkeleton = function(device: string): { { number } }?
+    return if device == 'hand/right' and events.pokePoses['hand/right/poke'] then {} else nil
+  end
+  local function boxes(x: number?): (number, number)
+    events.pokePoses['hand/right/poke'] = if x then state.panel:pose():mul(vector.pack(x, 0, 0.02)) else nil
+    -- The fingertip enters on one frame and has its marker on the next.
+    state.fixture:step(1 / 90)
+    state.fixture:step(1 / 90)
+    calls = events.draw :: any
+    state.fixture:draw()
+    local last = drawn[record]
+    local values = sent(last, 'Boxes', last.packed.count, shader.SLOTS, shader.BATCH)
+    local at = last.packed.own * shader.SLOTS * 4
+    return last.packed.count, values[at + 1]
+  end
+  state.fixture:tracked('right', true)
+  local own = boxes()
+  packs = 0
+  local count, first = boxes(0.02)
+  expect.equal(count, own + 1, 'the marker is one more box')
+  local later, second = boxes(0.05)
+  expect.equal(later, own + 1, 'and stays one')
+  expect.near(second - first, 0.03, 1e-4, 'which follows the fingertip')
+  expect.equal(boxes(), own, 'and goes with it')
+  expect.equal(packs, 0, 'while the panel keeps its drawing')
+  headset.getSkeleton = nil
   state.fixture:close()
 end)
 

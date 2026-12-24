@@ -60,9 +60,11 @@ An overlay on a curved opener remains flat and tangent to the opener's curve at 
 
 ## Draw cost
 
-Visual recording caches primitive descriptions until they become dirty. Luau packs those primitives for drawing and sends bounded batches to LÖVR. There is no native per-node instance allocator, persistent per-node draw-buffer slot contract, or separate animation buffer. An unchanged component tree can still require draw preparation and uploads each frame.
+Visual recording caches primitive descriptions until they become dirty. Luau packs those primitives for drawing and sends bounded batches to LÖVR. A panel keeps its packed instances and their buffers until something in it changes, so a still panel records its draws again without preparing or uploading data. Moving a panel changes uniforms, not instances. Bending one packs it again only when the height of its content above the curve changes.
 
-Rendering cost therefore needs measurement against representative dense panels and text. A retained authoring model avoids unnecessary component renders; it does not guarantee zero CPU or upload cost for an idle panel.
+The panel is the unit of reuse. One animated node, one glyph that is still being generated, or one fading node has the whole panel packed and uploaded again on that frame. There is no native per-node instance allocator, persistent per-node draw-buffer slot contract, or separate animation buffer. Rendering cost therefore needs measurement against representative dense panels and text while a pointer moves over them.
+
+Code that changes what placement or packing reads marks the panel through [`stale.luau`](../../../lua/lunette-plugins/ui/host/private/stale.luau). A change that skips it leaves the old drawing on screen.
 
 ## Open questions
 

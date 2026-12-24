@@ -4,6 +4,7 @@
 local lunette = require '@lunette'
 local records = require './records'
 local handles = require './handles'
+local stale = require './stale'
 
 local layout = {}
 
@@ -82,7 +83,8 @@ function layout.commit(panel: records.Panel, env: records.Environment): boolean
   elseif panel.computed then
     return false
   end
-  panel.computed, panel.unplaced = true, true
+  panel.computed = true
+  stale.placement(panel)
   local width = if panel.sizing == 'content' then panel.maxWidth else nil
   local height = if panel.sizing == 'content' then panel.maxHeight else nil
   local flat, failures = panel.tree:compute(layout.ROOT, width, height)
@@ -105,7 +107,7 @@ function layout.commit(panel: records.Panel, env: records.Environment): boolean
       local node = panel.nodes[id]
       if node then
         if node.width ~= w or node.height ~= h then
-          node.primitives = nil
+          stale.recording(node)
         end
         node.u, node.v, node.width, node.height = u, v, w, h
         handles.refreshBounds(node)

@@ -413,6 +413,7 @@ function panel.record(
     changes = {},
     dirty = false,
     unplaced = true,
+    unpacked = true,
     computed = false,
     sizing = sizing,
     maxWidth = if sizing == 'content' then width else nil,
