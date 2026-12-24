@@ -264,6 +264,7 @@ local function mixed(): any
       root = root,
       fade = { value = 0.5 },
       opacity = { value = 1 },
+      redrawn = {},
       ghosts = {
         {
           opacity = { value = 0.25 },
@@ -423,7 +424,7 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
   }
   local root = node(70, 80, 7, { box(), label })
   local result = pack.run(
-    { root = root, fade = { value = 2 }, opacity = { value = 1 }, ghosts = {} },
+    { root = root, fade = { value = 2 }, opacity = { value = 1 }, redrawn = {}, ghosts = {} },
     env,
     {},
     glyphs,
@@ -448,7 +449,7 @@ test('reusing packed output shrinks active buffers and clears images, volumes, a
   glyphBuffers(result, { [9] = { expectedGlyph({ 71.375, 80.375, 1.5, 2 }, ATLAS_A, 1, UNCLIPPED, 7.015625) } })
   expect.equal(#images, 0)
   expect.equal(#volumes, 0)
-  expect.equal(pack.run({ opacity = { value = 1 }, ghosts = {} }, env, {}, glyphs, result), result)
+  expect.equal(pack.run({ opacity = { value = 1 }, redrawn = {}, ghosts = {} }, env, {}, glyphs, result), result)
   expect.equal(result.count, 0)
   glyphBuffers(result, {})
   expect.equal(#images, 0)
@@ -458,7 +459,7 @@ end)
 test('a pack that raises leaves no drawing that counts as current', function(): ()
   local env = environment()
   local tokens = env.theme()
-  local panel = { root = node(0, 0, 0, { box(), text() }), opacity = { value = 1 }, ghosts = {} }
+  local panel = { root = node(0, 0, 0, { box(), text() }), opacity = { value = 1 }, redrawn = {}, ghosts = {} }
   local packed = pack.run(panel, env, {}, glyphs, nil, 0)
   expect.truthy(pack.current(packed, panel, tokens, 0), 'a complete pack is current')
   expect.raises(function(): ()
@@ -467,6 +468,113 @@ test('a pack that raises leaves no drawing that counts as current', function(): 
     end, packed, 0)
   end, 'the atlas is gone')
   expect.falsy(pack.current(packed, panel, tokens, 0), 'and a partial one is not')
+end)
+
+-- A panel of three nodes, of which the test changes the second and leaves the others on both sides of it.
+local function row(): (any, any)
+  local root = node(0, 0, 0, { box() })
+  root.width, root.height = 40, 40
+  root.kind.registration.clip = true
+  local changing = node(1, 1, 0.1, { box(), text() })
+  root.children = { changing, node(10, 1, 0.1, primitives { name = 'image' }) }
+  return { root = root, opacity = { value = 1 }, redrawn = {}, ghosts = {} }, changing
+end
+
+-- Compares a packed drawing with one packed afresh from the same panel.
+local function sameAsFresh(packed: pack.Packed, panel: any, env: any, lookup: pack.Glyphs, context: string): ()
+  local fresh = pack.run(panel, env, {}, lookup, nil, 0)
+  expect.equal(packed.count, fresh.count, `{context}: boxes`)
+  numbers(packed.boxes, table.move(fresh.boxes, 1, fresh.count * 28, 1, {}), `{context}: box`)
+  for page, count in fresh.glyphCounts do
+    expect.equal(packed.glyphCounts[page], count, `{context}: glyphs of page {page}`)
+    numbers(packed.glyphs[page], table.move(fresh.glyphs[page], 1, count * 20, 1, {}), `{context}: page {page}`)
+  end
+  for page in packed.glyphCounts do
+    expect.truthy(fresh.glyphCounts[page], `{context}: page {page} is in use`)
+  end
+  expect.equal(#packed.images, #fresh.images, `{context}: images`)
+  expect.equal(#packed.volumes, #fresh.volumes, `{context}: volumes`)
+  for index, run in fresh.images do
+    fields(packed.images[index], { source = run.source, x = run.x, y = run.y }, `{context}: image {index}`)
+  end
+  for index, run in fresh.volumes do
+    fields(packed.volumes[index], { primitive = run.primitive, x = run.x, y = run.y }, `{context}: volume {index}`)
+  end
+end
+
+test('a node that draws something else is written in its place, or has the panel packed again', function(): ()
+  local env = environment()
+  local other = primitives { name = 'another image' }
+  local function label(ids: { number }): any
+    local result, list = text(), {}
+    for index, id in ids do
+      list[index] = { face = 3, id = id, size = 1, x = index, xOffset = 0, yOffset = 0 }
+    end
+    result.lines = { { baseline = 1, glyphs = list } }
+    return result
+  end
+  local far = box()
+  far.x = 3
+  -- Glyph 33 is on another page than 11, and glyph 5 is still being generated.
+  local function lookup(face: number, id: number): (pack.Glyph?, boolean?)
+    if id == 5 then
+      return nil, true
+    end
+    return glyphs(if id == 22 then 4 else face, id), false
+  end
+  local cases: { { read [number]: any } } = {
+    { 'another place', { box(), label { 11, 11 } }, { far, label { 11, 11 } } },
+    { 'more boxes', { box(), label { 11 } }, { box(), box(), label { 11 } } },
+    { 'fewer boxes', { box(), box(), label { 11 } }, { box(), label { 11 } } },
+    { 'an image', { box() }, { box(), other[2] } },
+    { 'no image', { box(), other[2] }, { box() } },
+    { 'a volume', { box() }, { box(), other[3] } },
+    { 'no volume', { box(), other[3] }, { box() } },
+    { 'more text', { label { 11 } }, { label { 11, 11 } } },
+    { 'less text', { label { 11, 11 } }, { label { 11 } } },
+    { 'text on another page', { label { 11, 11 } }, { label { 11, 22 } } },
+    { 'text that is not there yet', { label { 11, 11 } }, { label { 11, 5, 11 } } },
+  }
+  for _, case in cases do
+    local panel, changing = row()
+    changing.primitives = case[2]
+    local packed = pack.run(panel, env, {}, lookup, nil, 0)
+    changing.primitives = case[3]
+    panel.redrawn[changing] = true
+    expect.truthy(pack.refresh(packed, panel, env, {}, lookup, 0), `{case[1]}: the drawing changed`)
+    expect.equal(next(panel.redrawn), nil, `{case[1]}: nothing is left to draw`)
+    sameAsFresh(packed, panel, env, lookup, case[1])
+    local pending = case[1] == 'text that is not there yet'
+    expect.equal(pack.refresh(packed, panel, env, {}, lookup, 0), pending, `{case[1]}: the next frame`)
+  end
+end)
+
+test('a node that no longer draws leaves the places of the others alone', function(): ()
+  local env = environment()
+  local panel, changing = row()
+  local packed = pack.run(panel, env, {}, glyphs, nil, 0)
+  changing.x = 100
+  panel.unpacked = true
+  expect.truthy(pack.refresh(packed, panel, env, {}, glyphs, 0), 'the node moves out of view')
+  changing.x, changing.primitives = 1, { box(), text() }
+  panel.redrawn[changing] = true
+  pack.refresh(packed, panel, env, {}, glyphs, 0)
+  changing.x = 100
+  sameAsFresh(packed, panel, env, glyphs, 'a hidden node')
+end)
+
+test('a node that raises while it is written has the panel packed again', function(): ()
+  local env = environment()
+  local panel, changing = row()
+  local packed = pack.run(panel, env, {}, glyphs, nil, 0)
+  panel.redrawn[changing] = true
+  expect.raises(function(): ()
+    pack.refresh(packed, panel, env, {}, function(): pack.Glyph?
+      error 'the atlas is gone'
+    end, 0)
+  end, 'the atlas is gone')
+  expect.truthy(pack.refresh(packed, panel, env, {}, glyphs, 0), 'the next frame draws it')
+  sameAsFresh(packed, panel, env, glyphs, 'after the error')
 end)
 
 test('a nested pack during glyph lookup cannot overwrite the outer invocation placement', function(): ()
@@ -485,7 +593,7 @@ test('a nested pack during glyph lookup cannot overwrite the outer invocation pl
   local calls = 0
   local outer = pack.run(
     -- The host's fade and the owner's opacity multiply.
-    { root = root, fade = { value = 0.8 }, opacity = { value = 0.625 }, ghosts = {} },
+    { root = root, fade = { value = 0.8 }, opacity = { value = 0.625 }, redrawn = {}, ghosts = {} },
     env,
     {},
     function(face: number, id: number): pack.Glyph?

@@ -34,7 +34,9 @@ end
 test('a glyph crosses into the atlas once, and a failure is reported once', function()
   local placement = { page = 1, u0 = 0, v0 = 0, u1 = 0.1, v1 = 0.1, left = 0, top = 0.7, width = 0.5, height = 0.8 }
   local held, calls, reports = resources { [1] = placement, [2] = nil, [3] = 'glyph atlas: too large' }
-  local lookup = renderer.glyphs(held)
+  local function lookup(face: number, id: number): (any, boolean?)
+    return renderer.glyph(held, face, id)
+  end
   for _ = 1, 3 do
     expect.equal(lookup(0, 1), placement, 'the placement')
     expect.equal(lookup(0, 2), nil, 'a glyph with no outline')
@@ -51,7 +53,9 @@ test('a glyph still generating is asked for again until it is placed', function(
   local placement = { page = 1, u0 = 0, v0 = 0, u1 = 0.1, v1 = 0.1, left = 0, top = 0.7, width = 0.5, height = 0.8 }
   local answers: { [number]: any } = { [1] = 'pending' }
   local held, calls, reports = resources(answers)
-  local lookup = renderer.glyphs(held)
+  local function lookup(face: number, id: number): (any, boolean?)
+    return renderer.glyph(held, face, id)
+  end
   expect.equal(lookup(0, 1), nil, 'a pending glyph draws nothing')
   expect.equal(lookup(0, 1), nil, 'and still draws nothing')
   expect.equal(#calls, 2, 'a pending glyph is asked for each time')
@@ -69,7 +73,9 @@ test('a cleared atlas page makes placed glyphs be asked for again', function()
   atlas.epoch = 0
   atlas.update = function() end
   held.epoch = 0
-  local lookup = renderer.glyphs(held)
+  local function lookup(face: number, id: number): (any, boolean?)
+    return renderer.glyph(held, face, id)
+  end
   lookup(0, 1)
   renderer.beginFrame(held)
   lookup(0, 1)

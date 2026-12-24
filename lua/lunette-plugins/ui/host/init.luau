@@ -486,6 +486,10 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     })
   end
 
+  local function visualsOf(name: string): { uiHost.Visual }
+    return registry.visuals(kinds, name)
+  end
+
   frameService:onDraw(context, {
     phase = 'scene',
     order = 50,
@@ -520,11 +524,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
               layout.place(record)
               local packed = entry.packed or pack.new()
               entry.packed = packed
-              if not pack.current(packed, record, current, held.epoch) then
+              if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
                 renderer.forget(packed)
-                pack.run(record, env, function(name: string): { uiHost.Visual }
-                  return registry.visuals(kinds, name)
-                end, renderer.glyphs(held), packed, held.epoch)
               end
               packed.count = packed.own
               for _, marker in touching.markers do

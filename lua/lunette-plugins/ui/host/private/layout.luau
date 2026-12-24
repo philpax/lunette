@@ -122,19 +122,40 @@ end
 -- primitives of one node step by less, so a node's whole drawing stays below its children's.
 local NEST_STEP = 0.0001
 
+-- The surface height of a node on its parent's surface.
+local function height(node: records.Node, surface: number): number
+  return surface
+    + node.elevation
+    + node.lift
+    + (if node.parent and node.parent.panel == node.panel then NEST_STEP else 0)
+end
+
+-- Gives a node and what is in it the heights of the node's new lift, which moves nothing across the panel.
+local function raise(node: records.Node, surface: number): ()
+  node.z = height(node, surface)
+  for _, child in node.children do
+    raise(child, node.z)
+  end
+end
+
 -- Positions every node in panel coordinates: layout less ancestor scroll, and surface height from elevation, the
 -- animated lift, and the nesting step. Positions last until something they depend on changes.
 function layout.place(panel: records.Panel): ()
+  local raised = panel.raised
   if not panel.unplaced then
+    for node in raised do
+      local parent = node.parent
+      raise(node, if parent and parent.panel == panel then parent.z else 0)
+      panel.redrawn[node] = true
+    end
+    table.clear(raised)
     return
   end
   panel.unplaced = false
+  table.clear(raised)
   local function visit(node: records.Node, scrollX: number, scrollY: number, surface: number): ()
     node.x, node.y = node.u - scrollX, node.v - scrollY
-    node.z = surface
-      + node.elevation
-      + node.lift
-      + (if node.parent and node.parent.panel == panel then NEST_STEP else 0)
+    node.z = height(node, surface)
     local childScrollX, childScrollY = scrollX, scrollY
     if node.kind.registration.clip then
       -- The offset is clamped to the content, so content that shrinks does not leave the box scrolled past its end.

@@ -40,6 +40,8 @@ export type Resources = {
   report: (string) -> (),
   -- The atlas epoch the placements were answered in.
   epoch: number,
+  -- `renderer.glyph` with these resources, made once for every pack.
+  glyphs: pack.Glyphs,
 }
 
 export type Template = { vertices: { { number } }, indices: { number } }
@@ -142,6 +144,32 @@ local function quad(keep: <T>(T) -> T): Mesh
   return mesh
 end
 
+-- Finds a glyph's placement in the atlas, remembering each answer, so a glyph crosses into the native atlas once it is
+-- placed. A glyph whose field is still being generated draws nothing and is asked for again on a later frame. A glyph the
+-- atlas could not generate is remembered as drawing nothing for as long as the resources live, rather than tried and
+-- reported again every frame.
+function renderer.glyph(resources: Resources, face: number, id: number): (pack.Glyph?, boolean?)
+  local known = resources.placements[face]
+  if not known then
+    known = {}
+    resources.placements[face] = known
+  end
+  local placement = known[id]
+  if placement == nil then
+    local found, failure, pending = resources.atlas:glyph(face, id)
+    if pending then
+      return nil, true
+    end
+    if failure then
+      resources.report(failure)
+    end
+    local answer: pack.Glyph | false = found or false
+    known[id] = answer
+    return found, false
+  end
+  return placement or nil, false
+end
+
 -- Creates the GPU resources. The returned function releases them. `report` receives a glyph the atlas could not
 -- generate.
 function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
@@ -172,7 +200,8 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       grid:setIndices(template.indices)
       return grid
     end
-    return {
+    local resources: Resources
+    resources = {
       mesh = mesh,
       columns = gridMesh(GRID_DIVISIONS, 1),
       rows = gridMesh(1, GRID_DIVISIONS),
@@ -189,43 +218,17 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       placements = {},
       report = report,
       epoch = 0,
+      glyphs = function(face: number, id: number): (pack.Glyph?, boolean?)
+        return renderer.glyph(resources, face, id)
+      end,
     }
+    return resources
   end)
   if not ok then
     release()
     error(result, 0)
   end
   return result, release
-end
-
--- Answers a function that finds a glyph's placement in the atlas, remembering each answer, so a glyph crosses into
--- the native atlas once it is placed. A glyph whose field is still being generated draws nothing and is asked for
--- again on a later frame. A glyph the atlas could not generate is remembered as drawing nothing for as long as the
--- resources live, rather than tried and reported again every frame.
-function renderer.glyphs(resources: Resources): pack.Glyphs
-  local placements = resources.placements
-  local atlas = resources.atlas
-  return function(face: number, id: number): (pack.Glyph?, boolean?)
-    local known = placements[face]
-    if not known then
-      known = {}
-      placements[face] = known
-    end
-    local placement = known[id]
-    if placement == nil then
-      local found, failure, pending = atlas:glyph(face, id)
-      if pending then
-        return nil, true
-      end
-      if failure then
-        resources.report(failure)
-      end
-      local answer: pack.Glyph | false = found or false
-      known[id] = answer
-      return found, false
-    end
-    return placement or nil, false
-  end
 end
 
 -- Starts a frame's drawing, placing the glyphs the atlas's workers have finished since the last frame. A page the

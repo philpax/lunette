@@ -69,7 +69,7 @@ function motion.panel(panel: records.Panel, dt: number, duration: number): boole
     if motion.step(lift, dt, duration) then
       resting = false
       node.lift = lift.value
-      stale.placement(panel)
+      stale.lift(node)
     end
     for name, channel in node.channels do
       if name ~= 'elevation' and motion.step(channel, dt, duration) then

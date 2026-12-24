@@ -36,6 +36,15 @@ pack.run = function(panel: records.Panel, env: any, visuals: any, glyphs: any, i
   packings[panel] = { env = env, visuals = visuals, glyphs = glyphs, epoch = epoch }
   return run(panel, env, visuals, glyphs, into, epoch)
 end
+-- How many panels had only some nodes placed and packed again.
+local patches = 0
+local refresh = pack.refresh
+pack.refresh = function(...: any): boolean
+  local before = packs
+  local wrote = refresh(...)
+  patches += if wrote and packs == before then 1 else 0
+  return wrote
+end
 local calls: { { any } } = {}
 renderer.draw = function(resources: any, pass: any, panel: records.Panel, packed: pack.Packed, ...: any): ()
   local first = #calls
@@ -139,8 +148,18 @@ local function checkDrawing(panel: records.Panel, last: Drawn, after: string): (
       end
     end
   end
-  expect.equal(#packed.images, #fresh.images, `{after}: the images of {panel.name}`)
-  expect.equal(#packed.volumes, #fresh.volumes, `{after}: the volumes of {panel.name}`)
+  for _, list in { 'images', 'volumes' } do
+    local kept: { any }, wanted: { any } = (packed :: any)[list], (fresh :: any)[list]
+    expect.equal(#kept, #wanted, `{after}: the {list} of {panel.name}`)
+    for index, run in wanted do
+      for _, name in { 'source', 'primitive', 'kind', 'opacity', 'x', 'y', 'z', 'width', 'height' } do
+        expect.equal(kept[index][name], run[name], `{after}: the {name} of one of the {list}`)
+      end
+      for _, name in { 'clip', 'tint' } do
+        equalValues(kept[index][name] or {}, run[name] or {}, `{after}: the {name} of one of the {list}`)
+      end
+    end
+  end
   local boxes = sent(last, 'Boxes', packed.own, shader.SLOTS, shader.BATCH)
   expect.equal(#boxes, length, `{after}: the boxes of {panel.name} reach the pass`)
   for index, value in boxes do
@@ -203,6 +222,32 @@ test('placement, motion, and hit tests agree with the work done in full after an
         end,
       })
       service:registerKind(owner, { name = 'test/fading', motion = { enter = 'fade', exit = 'fade' } })
+      -- An image and a volume that hover lifts, with a control in front of them.
+      local texture = owner:resource(owner, function(): (Texture, () -> ())
+        local made = lovr.graphics.newTexture(1, 1)
+        return made, function(): ()
+          made:release()
+        end
+      end)
+      service:registerKind(owner, {
+        name = 'test/picture',
+        layout = {
+          kind = 'container',
+          style = function(): any
+            return { width = 0.08, height = 0.03 }
+          end,
+        },
+        interactive = function(): boolean
+          return true
+        end,
+        response = { lift = true },
+        visuals = { 'test/picture' },
+      })
+      service:registerVisual(owner, 'test/picture', function(node: uiHost.Node, draw: uiHost.Draw): ()
+        draw:box(nil, { fill = node.theme.colors.raised })
+        draw:image(nil, { source = { kind = 'texture', texture = texture } })
+        draw:volume(nil, { depth = 0.01, draw = function(): () end })
+      end)
     end,
   }
   local c = assert(state.components)
@@ -218,6 +263,7 @@ test('placement, motion, and hit tests agree with the work done in full after an
       title = 'Title',
       c.Body {
         key = 'body',
+        uiHost.element('test/picture', { key = 'picture', c.Button { key = 'over', label = 'Over' } }),
         c.ScrollView { key = 'view', height = 0.1, c.Column { key = 'list', list } },
         if shown
           then uiHost.element('test/fading', { key = 'fading', c.Button { key = 'extra', label = 'Extra' } })
@@ -233,7 +279,14 @@ test('placement, motion, and hit tests agree with the work done in full after an
   settle(state, assert(next(panels), 'the host places the panel'))
   controls:tracked('right', true)
   local function node(): any
-    local names = { 'body/view/list/row1/face', 'body/view/list/row2/face', 'body/fading/extra/face', 'body/field' }
+    local names = {
+      'body/picture',
+      'body/picture/over/face',
+      'body/view/list/row1/face',
+      'body/view/list/row2/face',
+      'body/fading/extra/face',
+      'body/field',
+    }
     return state.panel:find(names[random(#names)])
   end
   local actions: { { read name: string, read run: () -> () } } = {
@@ -327,6 +380,7 @@ test('placement, motion, and hit tests agree with the work done in full after an
     { name = 'a still frame', run = function(): () end },
   }
   local kept = 0
+  patches = 0
   for _ = 1, 400 do
     -- Half of the changes meet a panel at rest, whose drawing only that change can end.
     if random(2) == 1 then
@@ -341,8 +395,9 @@ test('placement, motion, and hit tests agree with the work done in full after an
     table.clear(drawn)
     calls = state.fixture.native.events.draw :: any
     packs = 0
+    local before = patches
     controls:draw()
-    if packs == 0 and next(drawn) then
+    if packs == 0 and patches == before and next(drawn) then
       kept += 1
     end
     for panel, last in drawn do
@@ -355,6 +410,7 @@ test('placement, motion, and hit tests agree with the work done in full after an
     check(action.name)
   end
   expect.truthy(kept > 20, `enough frames draw what an earlier one packed: {kept}`)
+  expect.truthy(patches > 50, `enough frames pack only the nodes that changed: {patches}`)
   controls:close()
 end)
 
@@ -400,6 +456,13 @@ test('a panel that nobody touches moves no node and packs nothing', function()
   end
   expect.equal(next(record.moving), nil, 'which then rests again')
   expect.truthy(face:channel 'elevation' > 0, 'raised')
+  state.fixture:draw()
+  packs, patches = 0, 0
+  for _ = 1, 5 do
+    state.fixture:step(1 / 90)
+    state.fixture:draw()
+  end
+  expect.equal(packs + patches, 0, 'and packs nothing once it rests')
   state.fixture:close()
 end)
 

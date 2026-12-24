@@ -148,10 +148,14 @@ export type Panel = {
   changes: { lunette.LayoutChange },
   -- Set when a node's state, the theme, or an expansion requires a commit without a framework render.
   dirty: boolean,
-  -- Set when anything that placement reads changed: the layout, or a node's elevation, lift, or scroll offset.
+  -- Set when anything that placement reads changed for the whole panel: the layout, or a node's elevation or scroll
+  -- offset. The nodes with only a new lift are in `raised`.
   unplaced: boolean,
-  -- Set when the packed drawing no longer shows what the nodes' recordings and places say.
+  raised: { [Node]: boolean },
+  -- Set when the whole packed drawing no longer shows what the nodes' recordings and places say. The nodes that alone
+  -- have another recording or place are in `redrawn`.
   unpacked: boolean,
+  redrawn: { [Node]: boolean },
   -- Whether the native tree has computed a layout. Without changes, a computed layout stays as it is.
   computed: boolean,
   sizing: 'fixed' | 'content',
