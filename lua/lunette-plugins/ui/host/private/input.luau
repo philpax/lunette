@@ -4,6 +4,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local handles = require './handles'
+local motion = require './motion'
 
 local input = {}
 
@@ -75,8 +76,8 @@ end
 -- are tested first.
 function input.deepest(panel: records.Panel, x: number, y: number): records.Node?
   local function visit(node: records.Node): records.Node?
-    local inside = contains(node, x, y)
-    if node.kind.registration.clip and not inside then
+    -- A clipping node's box is its own, so this honours the clip as well.
+    if x < node.left or y < node.top or x > node.right or y > node.bottom then
       return nil
     end
     for index = #node.children, 1, -1 do
@@ -85,7 +86,7 @@ function input.deepest(panel: records.Panel, x: number, y: number): records.Node
         return found
       end
     end
-    return if inside then node else nil
+    return if contains(node, x, y) then node else nil
   end
   return if panel.root then visit(panel.root) else nil
 end
@@ -237,7 +238,12 @@ local function respond(node: records.Node): ()
   elseif response and response.lift and node.host.hovers > 0 then
     target = tokens.hoverLift
   end
-  node.liftTarget = target
+  if node.liftTarget ~= target then
+    node.liftTarget = target
+    if not node.dead then
+      motion.wake(node)
+    end
+  end
   handles.hostChanged(node)
 end
 

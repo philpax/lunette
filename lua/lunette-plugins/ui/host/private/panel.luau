@@ -408,9 +408,12 @@ function panel.record(
     rootChild = nil,
     mount = { adapter = nil, scheduled = false, committed = false, rendering = false },
     nodes = {},
+    moving = {},
     nextId = layout.ROOT + 1,
     changes = {},
     dirty = false,
+    unplaced = true,
+    computed = false,
     sizing = sizing,
     maxWidth = if sizing == 'content' then width else nil,
     maxHeight = if sizing == 'content' then height else nil,
@@ -520,7 +523,9 @@ function panel.commit(provider: Provider, record: records.Panel): ()
     mount.rendering = false
   end
   for _ = 1, CONTRIBUTION_PASSES do
-    placements.render(env, record)
+    if placements.pending(record) then
+      placements.render(env, record)
+    end
     if record.dirty then
       record.dirty = false
       tree.refresh(record, env)

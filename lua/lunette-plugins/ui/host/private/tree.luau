@@ -7,6 +7,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local records = require './records'
 local handles = require './handles'
 local focus = require './focus'
+local motion = require './motion'
 
 local tree = {}
 
@@ -328,7 +329,10 @@ end
 
 local function restyle(panel: records.Panel, env: Environment, node: records.Node): ()
   local resolved = resolve(env, node)
-  node.elevation = resolved.elevation
+  if node.elevation ~= resolved.elevation then
+    node.elevation = resolved.elevation
+    panel.unplaced = true
+  end
   if not equal(resolved.style, node.style) then
     node.style = resolved.style
     push(panel, { op = 'style', id = node.id, style = resolved.style })
@@ -380,6 +384,10 @@ createNode = function(
     y = 0,
     width = 0,
     height = 0,
+    left = 0,
+    top = 0,
+    right = 0,
+    bottom = 0,
     elevation = 0,
     lift = 0,
     liftTarget = 0,
@@ -397,6 +405,7 @@ createNode = function(
   local transitions = registration.motion
   if transitions and transitions.enter == 'fade' then
     node.channels.opacity = { value = 0, target = 1, velocity = 0 }
+    motion.wake(node)
   end
   local resolved = resolve(env, node)
   node.style = resolved.style
@@ -487,7 +496,7 @@ removeNode = function(panel: records.Panel, env: Environment, node: records.Node
   end
   node.children = {}
   node.dead = true
-  panel.nodes[node.id] = nil
+  panel.nodes[node.id], panel.moving[node] = nil, nil
   push(panel, { op = 'remove', id = node.id })
   if node.ref and node.ref.current == node.handle then
     node.ref.current = nil

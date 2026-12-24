@@ -5,6 +5,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local shape = require './shape'
+local motion = require './motion'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 
 local handles = {}
@@ -38,7 +39,8 @@ function handles.setState(node: records.Node, update: any): ()
   if changed then
     node.dirty = true
     node.primitives = nil
-    node.panel.dirty = true
+    -- The state can hold a scroll offset, which placement reads.
+    node.panel.dirty, node.panel.unplaced = true, true
     handles.refreshState(node, node.handle)
   end
 end
@@ -140,6 +142,9 @@ function handles.new(node: records.Node, env: records.Environment): uiHost.Node
       node.channels[name] = channel
     end
     channel.target = target
+    if not node.dead then
+      motion.wake(node)
+    end
   end
   handle.channel = function(_self: uiHost.Node, name: string): number
     local channel = node.channels[name]

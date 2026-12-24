@@ -99,6 +99,12 @@ export type Node = {
   y: number,
   width: number,
   height: number,
+  -- The box that holds every point of the node and of what is in it, less what the node clips, which placement keeps. A
+  -- hit test skips the nodes whose box the point is outside.
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
   -- Metres above the parent's surface, from the kind, and the animated hover and press offset.
   elevation: number,
   lift: number,
@@ -136,10 +142,16 @@ export type Panel = {
   rootChild: number?,
   mount: Mount,
   nodes: { [number]: Node },
+  -- The nodes with an animation channel that is not at rest, which are the only ones that motion advances.
+  moving: { [Node]: boolean },
   nextId: number,
   changes: { lunette.LayoutChange },
   -- Set when a node's state, the theme, or an expansion requires a commit without a framework render.
   dirty: boolean,
+  -- Set when anything that placement reads changed: the layout, or a node's elevation, lift, or scroll offset.
+  unplaced: boolean,
+  -- Whether the native tree has computed a layout. Without changes, a computed layout stays as it is.
+  computed: boolean,
   sizing: 'fixed' | 'content',
   maxWidth: number?,
   -- An attached panel's least width: its target's width.
