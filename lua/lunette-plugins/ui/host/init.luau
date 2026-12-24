@@ -124,7 +124,9 @@ type Live = {
   surface: vocabulary.Surface,
   -- The creation options of a top-level panel; an overlay panel has none and no public handle.
   options: uiHost.PanelOptions?,
-  packed: pack.Packed?,
+  packed: pack.Packed,
+  -- What an error in the panel's draw is reported under.
+  label: string,
 }
 
 local function build(context: plugin.Context, settings: Settings): uiHost.Service
@@ -298,7 +300,13 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     env = env,
     router = router,
     offer = function(record: records.Panel, surface: vocabulary.Surface): ()
-      table.insert(live, { record = record, surface = surface, options = record.options })
+      table.insert(live, {
+        record = record,
+        surface = surface,
+        options = record.options,
+        packed = pack.new(),
+        label = `ui: panel '{record.name}' draw`,
+      })
       suppress(record)
     end,
     resolve = function(handle: uiHost.Panel): records.Panel
@@ -328,9 +336,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
-          if entry.packed then
-            renderer.forget(entry.packed)
-          end
+          renderer.forget(entry.packed)
           table.remove(live, index)
           break
         end
@@ -490,6 +496,25 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     return registry.visuals(kinds, name)
   end
 
+  local function drawPanel(entry: Live, pass: Pass, held: renderer.Resources, drawn: { records.Panel }): ()
+    local record, packed = entry.record, entry.packed
+    -- A grab can move the target during pointing, after its attachment was placed for hit testing.
+    if record.presentation == 'attach' and not presentation.attach(record, current) then
+      return
+    end
+    layout.place(record)
+    if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
+      renderer.forget(packed)
+    end
+    packed.count = packed.own
+    for _, marker in touching.markers do
+      if marker.panel == record then
+        pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
+      end
+    end
+    renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
+  end
+
   frameService:onDraw(context, {
     phase = 'scene',
     order = 50,
@@ -516,25 +541,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         for _, entry in live do
           local record = entry.record
           if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
-            protected.call(`ui: panel '{record.name}' draw`, function(): ()
-              -- A grab can move the target during pointing, after its attachment was placed for hit testing.
-              if record.presentation == 'attach' and not presentation.attach(record, current) then
-                return
-              end
-              layout.place(record)
-              local packed = entry.packed or pack.new()
-              entry.packed = packed
-              if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
-                renderer.forget(packed)
-              end
-              packed.count = packed.own
-              for _, marker in touching.markers do
-                if marker.panel == record then
-                  pack.marker(packed, marker.x, marker.y, marker.surface, marker.depth, current)
-                end
-              end
-              renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
-            end)
+            protected.call(entry.label, drawPanel, entry, pass, held, drawn)
           end
         end
       end)

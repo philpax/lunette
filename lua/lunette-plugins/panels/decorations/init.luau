@@ -109,24 +109,27 @@ return plugin.consumer<<Config, Settings>> {
       local theme = host:theme()
       local height = settings.height or theme.sizes.header
       local live: { [panels.Panel]: boolean } = {}
+      local ended: { panels.Panel } = {}
       for _, target in registry:all() do
         if target.dead or target.source.dead then
           continue
         end
         live[target] = true
-        local options = controls.options(context, target, refusal, function(): ()
-          if context:active() and not target.dead and not target.source.dead then
-            local accepted, reason = lunette.selectMonitors()
-            refusal = if accepted then nil else reason
-            refresh()
-          end
-        end)
         local entry = entries[target]
+        local options = if entry and controls.current(entry.options:get(), target)
+          then nil
+          else controls.options(context, target, refusal, function(): ()
+            if context:active() and not target.dead and not target.source.dead then
+              local accepted, reason = lunette.selectMonitors()
+              refusal = if accepted then nil else reason
+              refresh()
+            end
+          end)
         if entry then
-          if not controls.sameContent(entry.options:get(), options) then
+          if options and not controls.sameContent(entry.options:get(), options) then
             entry.options:set(options)
           end
-        else
+        elseif options then
           local store = ui.store(options)
           local menu = ui.store(false)
           local surface = (target :: any) :: vocabulary.Surface
@@ -158,10 +161,13 @@ return plugin.consumer<<Config, Settings>> {
         current.panel:setGap(if joined then 0 else theme.spacing.sm)
         current.panel:setVisible(not target.hidden)
       end
-      for target in table.clone(entries) do
+      for target in entries do
         if not live[target] then
-          remove(target)
+          ended[#ended + 1] = target
         end
+      end
+      for _, target in ended do
+        remove(target)
       end
     end
     -- A removed panel's titlebar ends at once, so it is never offered after its panel.

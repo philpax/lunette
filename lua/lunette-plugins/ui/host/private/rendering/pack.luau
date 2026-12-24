@@ -30,6 +30,8 @@ export type ImageRun = {
   z: number,
   tint: uiHost.Color,
   clip: { number },
+  -- What the renderer sends for the image on every frame, once it has drawn it.
+  sent: { read class: number, read rect: { number }, read elevation: { number } }?,
 }
 
 -- A volume to call this frame, placed in panel coordinates with its base at z.
@@ -77,6 +79,10 @@ export type Packed = {
   -- The span of each node that draws, and the tables that the spans reuse.
   spans: { [records.Node]: Span },
   pool: { Span },
+  -- The uniforms of the panel's size, and of its bend for boxes and for the rest, which every draw fills in again.
+  size: { number },
+  boxBend: { number },
+  contentBend: { number },
   -- The instance data as uploaded, kept while the packed drawing lasts.
   uploaded: { boxes: Buffer?, glyphs: { [number]: Buffer } },
 }
@@ -138,6 +144,9 @@ function pack.new(): Packed
     pool = {},
     own = 0,
     basis = nil,
+    size = { 0, 0, 0, 0 },
+    boxBend = { 0, 0, 0, 0 },
+    contentBend = { 0, 0, 0, 0 },
     uploaded = { boxes = nil, glyphs = {} },
   }
 end

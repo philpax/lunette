@@ -26,13 +26,13 @@ type RecordedField = {
   read draws: number,
   read computes: number,
 }
+-- What a draw sends about its frame, which each draw fills in again.
 type Input = {
-  read frame: model.Frame,
+  frame: model.Frame,
   read response: { number },
-  read waves: { { number } },
-  read details: { { number } },
-  read ends: { number },
-  read live: number,
+  read spectrum: { { number } },
+  read stereo: { { number } },
+  read waves: waveUniforms.Waves,
 }
 type PendingFields = { sky: boolean, onset: boolean }
 type Resources = {
@@ -55,7 +55,7 @@ type Resources = {
   onsetField: RecordedField?,
 }
 local acquireResources: (plugin.Context, config.Settings) -> Resources
-local prepareInput: (model.Frame) -> Input
+local prepareInput: (Input?, model.Frame) -> Input
 local sceneState: (Pass) -> ()
 local record: (Pass, Resources, Input, Destination, (PendingFields) -> ()) -> ()
 local prepareFields: (Pass, Resources, config.Settings, Input, Destination, number, PendingFields) -> ()
@@ -85,7 +85,13 @@ local LAYER_FOCUS = table.freeze {
 -- The diagnostic view is read every frame, so the controls panel can switch it live.
 function draw.new(context: plugin.Context, settings: config.Settings, diagnostic: () -> selection.Diagnostic): Renderer
   local resources: Resources? = nil
+  local input: Input? = nil
   local lowResolution = halfResolution.new(context)
+  local function prepared(frame: model.Frame): Input
+    local filled = prepareInput(input, frame)
+    input = filled
+    return filled
+  end
   return table.freeze {
     render = function(pass: Pass, frame: model.Frame, headPosition: vector, facing: number?): frameContract.DrawPasses?
       if frame.visibility <= 0 or not context:active() then
@@ -94,7 +100,7 @@ function draw.new(context: plugin.Context, settings: config.Settings, diagnostic
       local view = DIAGNOSTIC[diagnostic()]
       local held: Resources = resources or acquireResources(context, settings)
       resources = held
-      local input = prepareInput(frame)
+      local input = prepared(frame)
       -- Preparation resets its owned pass even for the same Frame, invalidating its recorded field dispatches.
       if held.skyField and held.skyField.destination == 'preparation' then
         held.skyField = nil
@@ -141,7 +147,7 @@ function draw.new(context: plugin.Context, settings: config.Settings, diagnostic
       end
       local held: Resources = resources or acquireResources(context, settings)
       resources = held
-      local input = prepareInput(frame)
+      local input = prepared(frame)
       record(pass, held, input, 'main', function(pending: PendingFields): ()
         passState.withRestore(pass, function(): ()
           pass:scale(radius / settings.distance)
@@ -160,16 +166,28 @@ function draw.new(context: plugin.Context, settings: config.Settings, diagnostic
   }
 end
 
-prepareInput = function(frame: model.Frame): Input
-  local waves, details, ends, live = waveUniforms.prepare(frame.waves, frame.responseStrength)
-  return {
-    frame = frame,
-    response = { frame.bass, frame.mid, frame.treble, frame.brightness },
-    waves = waves,
-    details = details,
-    ends = ends,
-    live = live,
-  }
+local function lanes(into: { { number } }, values: { read [number]: number }): ()
+  for index = 1, 8 do
+    into[(index + 3) // 4][(index - 1) % 4 + 1] = values[index]
+  end
+end
+
+prepareInput = function(into: Input?, frame: model.Frame): Input
+  local input: Input = into
+    or {
+      frame = frame,
+      response = { 0, 0, 0, 0 },
+      spectrum = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
+      stereo = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
+      waves = waveUniforms.new(),
+    }
+  input.frame = frame
+  local response = input.response
+  response[1], response[2], response[3], response[4] = frame.bass, frame.mid, frame.treble, frame.brightness
+  lanes(input.spectrum, frame.spectrum)
+  lanes(input.stereo, frame.stereo)
+  waveUniforms.fill(input.waves, frame.waves, frame.responseStrength)
+  return input
 end
 
 sceneState = function(pass: Pass): ()
@@ -262,15 +280,15 @@ prepareFields = function(
   if
     view == 0
     and frame.brightness > 0
-    and input.live > 8
+    and input.waves.live > 8
     and not reusable(held.onsetField, frame, destination, pass)
   then
     held.onsetField = nil
     pass:setShader(held.curtainCompute)
-    pass:send('backdropWaves', input.waves)
-    pass:send('backdropWaveDetail', input.details)
-    pass:send('backdropWaveCount', input.live)
-    pass:send('backdropWaveEnds', input.ends)
+    pass:send('backdropWaves', input.waves.waves)
+    pass:send('backdropWaveDetail', input.waves.details)
+    pass:send('backdropWaveCount', input.waves.live)
+    pass:send('backdropWaveEnds', input.waves.ends)
     pass:send('onsetPulsesImage', held.onsetPulses)
     pass:send('onsetZonesImage', held.onsetZones)
     pass:compute(64, 8, 1)
@@ -311,30 +329,23 @@ drawCurtains = function(
   facing: number?
 ): ()
   local frame = input.frame
-  local spectrum, stereo = frame.spectrum, frame.stereo
   pass:setShader(held.curtainShader)
   pass:send('onsetPulses', held.onsetPulses)
   pass:send('onsetZones', held.onsetZones)
   pass:send('onsetSampler', held.onsetSampler)
   pass:send('backdropResponse', input.response)
-  pass:send('backdropSpectrum', {
-    { spectrum[1], spectrum[2], spectrum[3], spectrum[4] },
-    { spectrum[5], spectrum[6], spectrum[7], spectrum[8] },
-  })
-  pass:send('backdropStereo', {
-    { stereo[1], stereo[2], stereo[3], stereo[4] },
-    { stereo[5], stereo[6], stereo[7], stereo[8] },
-  })
+  pass:send('backdropSpectrum', input.spectrum)
+  pass:send('backdropStereo', input.stereo)
   pass:send('backdropFacing', { facing or 0.5, 0, 0, 0 })
   pass:send('backdropLow', settings.palette.low)
   pass:send('backdropHigh', settings.palette.high)
   pass:send('backdropBass', settings.palette.bass)
   pass:send('backdropMid', settings.palette.mid)
   pass:send('backdropTreble', settings.palette.treble)
-  pass:send('backdropWaves', input.waves)
-  pass:send('backdropWaveDetail', input.details)
-  pass:send('backdropWaveCount', input.live)
-  pass:send('backdropWaveEnds', input.ends)
+  pass:send('backdropWaves', input.waves.waves)
+  pass:send('backdropWaveDetail', input.waves.details)
+  pass:send('backdropWaveCount', input.waves.live)
+  pass:send('backdropWaveEnds', input.waves.ends)
   for layer = 0, 2 do
     pass:send('backdropScene', { visibility, frame.time, layer, settings.distance })
     pass:send('backdropFocus', LAYER_FOCUS[layer + 1])
@@ -349,8 +360,8 @@ drawStars = function(pass: Pass, held: Resources, settings: config.Settings, inp
   pass:send('backdropResponse', input.response)
   pass:send('backdropGlint', settings.palette.glint)
   pass:send('backdropTreble', settings.palette.treble)
-  pass:send('backdropWaves', input.waves)
-  pass:send('backdropWaveCount', input.live)
+  pass:send('backdropWaves', input.waves.waves)
+  pass:send('backdropWaveCount', input.waves.live)
   pass:draw(held.stars)
 end
 

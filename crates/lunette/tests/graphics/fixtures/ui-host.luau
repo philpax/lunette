@@ -4,6 +4,7 @@ local testing = require '@testing'
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local ui = require './support/ui'
+local pack = require '@lunette-plugins/ui/host/private/rendering/pack'
 local renderer = require '@lunette-plugins/ui/host/private/rendering/renderer'
 local test = testing.suite()
 
@@ -308,27 +309,23 @@ test('images retain panel placement, UV, tint, and clipping through poses and en
       pass:draw(mesh)
       pass:pop 'state'
     else
+      local packed = pack.new()
+      packed.images[1] = {
+        x = rect.x,
+        y = rect.y,
+        width = rect.width,
+        height = rect.height,
+        z = rect.z,
+        clip = clip,
+        tint = tint,
+        source = { kind = 'texture', texture = texture },
+        sent = nil,
+      }
       renderer.draw(
         resources,
         pass,
         panel,
-        {
-          count = 0,
-          volumes = {},
-          glyphCounts = {},
-          images = {
-            {
-              x = rect.x,
-              y = rect.y,
-              width = rect.width,
-              height = rect.height,
-              z = rect.z,
-              clip = clip,
-              tint = tint,
-              source = { kind = 'texture', texture = texture },
-            },
-          },
-        } :: any,
+        packed,
         scene.service:theme(),
         true,
         function(_label: string, draw: () -> ()): boolean

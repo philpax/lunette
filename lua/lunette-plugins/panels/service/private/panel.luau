@@ -94,7 +94,7 @@ type PanelData = {
   meshCurve: number?,
   meshCurveAxis: number?,
   meshTransform: string?,
-  meshCrop: string?,
+  meshCrop: drawing.Crop?,
   outline: drawing.Outline?,
   childMeshes: children.Cache?,
   contour: silhouette.Cache?,
@@ -140,6 +140,46 @@ local function checkAxis(axis: unknown, level: number): number
     error('panels: a curve axis is a finite angle, not ' .. tostring(axis), level)
   end
   return curved.normalizeAxis(axis :: number)
+end
+
+-- Draws a panel that is alive and shown, with its outline and its title in a chrome of its own.
+local function drawPanel(target: State, pass: Pass, paint: appearance.Paint, font: Font?): ()
+  pass:setShader()
+  pass:setMaterial(nil)
+  pass:setColor(1, 1, 1, 1)
+  if target.granted then
+    local previous = target.mesh
+    target.mesh, target.meshKey, target.meshCurveAxis = nil, nil, nil
+    if previous then
+      previous:release()
+    end
+    if target.chrome then
+      drawing.border(target, pass, paint.style)
+    else
+      drawing.clearOutline(target)
+    end
+  end
+  if target.chrome and font and not (target.frame and target.frame.live) then
+    pass:setFont(font)
+    drawing.chrome(target, pass, paint.style, font)
+  end
+  local host = target.host
+  if
+    not host.active()
+    or target.dead
+    or target.hidden
+    or target.source.dead
+    or host.paint() ~= paint
+    or target.granted
+  then
+    return
+  end
+  if target.chrome or frame.joined(target.frame) then
+    drawing.border(target, pass, paint.style)
+  else
+    drawing.clearOutline(target)
+  end
+  drawing.content(target, pass, paint.style, host.contentShader)
 end
 
 function panel.new(host: Host, owner: Owner, source: Source, options: Options?): State
@@ -242,46 +282,8 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       if created.dead or created.hidden or created.source.dead then
         return
       end
-      local paint = host.paint()
-      local function current(): boolean
-        return host.active() and not created.dead and not created.hidden and not created.source.dead
-      end
-      local function render(font: Font?): ()
-        passState.withRestore(pass, function()
-          pass:setShader()
-          pass:setMaterial(nil)
-          pass:setColor(1, 1, 1, 1)
-          if created.granted then
-            local previous = created.mesh
-            created.mesh, created.meshKey, created.meshCurveAxis = nil, nil, nil
-            if previous then
-              previous:release()
-            end
-            if created.chrome then
-              drawing.border(created, pass, paint.style)
-            else
-              drawing.clearOutline(created)
-            end
-          end
-          if created.chrome and font and not (created.frame and created.frame.live) then
-            pass:setFont(font)
-            drawing.chrome(created, pass, paint.style, font)
-          end
-          if current() and host.paint() == paint and not created.granted then
-            if created.chrome or frame.joined(created.frame) then
-              drawing.border(created, pass, paint.style)
-            else
-              drawing.clearOutline(created)
-            end
-            drawing.content(created, pass, paint.style, host.contentShader)
-          end
-        end)
-      end
-      if created.chrome then
-        render(lovr.graphics.getDefaultFont())
-      else
-        render(nil)
-      end
+      local font = if created.chrome then lovr.graphics.getDefaultFont() else nil
+      passState.withRestore(pass, drawPanel, created, pass, host.paint(), font)
     end,
     setHidden = function(_self: Panel, caller: Owner, hidden: boolean): plugin.Effect
       if type(hidden) ~= 'boolean' then
