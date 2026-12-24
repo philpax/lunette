@@ -95,6 +95,53 @@ test('text draws in the colour it was given, as a box does', function()
   scene.fixture:close()
 end)
 
+test('a panel keeps its text when the workspace frame turns', function()
+  local store = require '@lunette-plugins/session/workspace-frame-store' :: any
+  local read = store.read
+  local function picture(frame: Mat4): Image
+    store.read = function(): any
+      return { kind = 'frame', frame = lovr.math.newMat4(frame), eyeHeight = store.EYE_HEIGHT }
+    end
+    local ok, result = pcall(function(): Image
+      local scene = ui.boot({}, {}, function(context: any)
+        local service = context:require(uiHost.capability)
+        kinds(service, context)
+        local panel =
+          service:newPanel(context, { name = 'turned', width = 0.2, height = 0.12, pose = lovr.math.newMat4() })
+        panel.root:bind {
+          render = function()
+            panel.root:submit(element('test/panel', {
+              element('test/text', { key = 'stem', text = 'I', size = 0.08, color = { 0.2, 0.3, 0.45, 1 } }),
+            }))
+          end,
+        }
+      end)
+      local function placed(x: number, y: number, z: number): vector
+        return vector.pack(frame:mul(x, y, z))
+      end
+      local image = ui.render(scene, 320, 200, placed(0, 0, 0.32), placed(0, 0, 0))
+      scene.fixture:close()
+      return image
+    end)
+    store.read = read
+    assert(ok, result)
+    return result
+  end
+  -- The camera moves with the frame, so the frame shows only where something ignores it. It turns about the vertical,
+  -- which the camera keeps upright.
+  local still = picture(lovr.math.newMat4())
+  local turned = picture(lovr.math.newMat4():translate(0.4, 0.1, -0.3):rotate(0.6, 0, 1, 0))
+  local different = 0
+  for y = 0, 199 do
+    for x = 0, 319 do
+      local r, g, b = channels(still, x, y)
+      local tr, tg, tb = channels(turned, x, y)
+      different += if math.max(math.abs(r - tr), math.abs(g - tg), math.abs(b - tb)) > 24 / 255 then 1 else 0
+    end
+  end
+  testing.expect.truthy(different < 40, `{different} pixels differ once the frame turns`)
+end)
+
 test('an SVG image is rasterised and drawn over its node', function()
   local svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000"/></svg>'
