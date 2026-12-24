@@ -132,20 +132,23 @@ fn leave_no_core() {
     }
 }
 
-/// How much more the signal frames of an overflow take on some processors than
-/// on the others, for both of the frames that nest.
-const LARGER_FRAMES: usize = 640;
+/// The room for the handlers of an overflow beside their signal frames. They
+/// need about 700 bytes in a debug build, and 1100 if the crash handler runs
+/// again for the abort.
+const HANDLER_ROOM: usize = 900;
 
-/// Leaves the thread's handlers the room that they have on a processor with
-/// larger signal frames, whichever one runs the test. The Rust runtime gives a
-/// thread the same alternate stack on all of them.
+/// Leaves the thread's handlers little more than they need. The Rust runtime
+/// makes an alternate stack of one size for most processors, although their
+/// signal frames differ, so a handler that uses too much would fail only on
+/// some.
 fn shrink_alternate_stack() {
-    // SAFETY: both calls read or write live locals, and the smaller stack lies
+    // SAFETY: the calls read or write live locals, and the smaller stack lies
     // within the one that the runtime made and keeps until the thread ends.
     unsafe {
+        let frame = libc::getauxval(libc::AT_MINSIGSTKSZ) as usize;
         let mut stack: libc::stack_t = mem::zeroed();
         libc::sigaltstack(ptr::null(), &raw mut stack);
-        stack.ss_size -= LARGER_FRAMES;
+        stack.ss_size = stack.ss_size.min(2 * frame + HANDLER_ROOM);
         assert_eq!(
             libc::sigaltstack(&raw const stack, ptr::null_mut()),
             0,
