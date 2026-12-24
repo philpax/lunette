@@ -156,6 +156,9 @@ local function build(context: plugin.Context, settings: Settings): Service
     toRuntime = function(pose: Mat4): Mat4
       return workspace:toRuntime(pose)
     end,
+    pointToRuntime = function(point: vector): vector
+      return workspace:pointToRuntime(point)
+    end,
     removed = function(target: panel.State)
       local index = table.find(state.panels, target)
       if index then

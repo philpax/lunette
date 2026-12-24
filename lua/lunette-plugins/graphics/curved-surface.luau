@@ -50,6 +50,26 @@ function curved.surface(width: number, height: number, curve: number, axis: numb
   }
 end
 
+-- The radius of a sphere about a panel's centre that holds the whole panel, flat or bent, because bending brings no point
+-- farther from the centre. `scale` is the greatest scale that the panel's transform carries.
+function curved.bound(width: number, height: number, scale: number): number
+  return math.sqrt(width * width + height * height) / 2 * scale
+end
+
+-- Whether a ray can meet anything within a sphere, so that a hit test can skip its exact work for the panels that a ray
+-- passes by. The direction need not be unit length. A value that is not finite answers true and leaves the decision to
+-- the exact test.
+function curved.reaches(centre: vector, radius: number, origin: vector, direction: vector): boolean
+  -- The margin covers the rounding of single-precision vectors.
+  local limit = radius * 1.001 + 1e-4
+  local offset = centre - origin
+  local across = vector.cross(offset, direction)
+  if vector.dot(across, across) > limit * limit * vector.dot(direction, direction) then
+    return false
+  end
+  return not (vector.dot(offset, direction) < 0 and vector.dot(offset, offset) > limit * limit)
+end
+
 -- An axis angle in radians, wrapped into (-pi, pi] so equivalent angles compare and persist canonically. A
 -- non-finite angle is a caller error.
 function curved.normalizeAxis(angle: number): number

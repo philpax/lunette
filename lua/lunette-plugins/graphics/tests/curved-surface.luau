@@ -154,4 +154,47 @@ test('a zero-size panel has no bend', function()
   expect.falsy((curved.ray(surface(0, 0, 1, 0), vector.pack(0, 0, 1), vector.pack(0, 0, -1), true)), 'no hit')
 end)
 
+test('a ray that meets a panel always reaches its bound, flat or bent and at any scale', function()
+  local seed = 7
+  local function random(): number
+    seed = (seed * 48271) % 2147483647
+    return seed / 2147483647 * 2 - 1
+  end
+  local hits, passed = 0, 0
+  for _ = 1, 4000 do
+    local width, height = 0.2 + math.abs(random()) * 2, 0.2 + math.abs(random()) * 2
+    local curve = if random() > 0 then random() * 4 else 0
+    local panel = surface(width, height, curve, random() * math.pi)
+    local scale = 0.2 + math.abs(random()) * 3
+    local pose = lovr.math
+      .newMat4()
+      :translate(random() * 3, random() * 3, random() * 3)
+      :rotate(random() * math.pi, random(), random(), 1)
+      :scale(scale, scale, scale)
+    local origin = vector.pack(random() * 4, random() * 4, random() * 4)
+    local aim = vector.pack(pose:getPosition()) + vector.pack(random(), random(), random()) * 2 * scale
+    local direction = (aim - origin) * (0.1 + math.abs(random()))
+    local inverse = lovr.math.newMat4(pose):invert()
+    local localOrigin = vector.pack(inverse:mul(origin.x, origin.y, origin.z))
+    local localAim = vector.pack(inverse:mul(aim.x, aim.y, aim.z))
+    local met = curved.ray(panel, localOrigin, localAim - localOrigin, true, true) ~= nil
+    local centre = vector.pack(pose:getPosition())
+    local reached = curved.reaches(centre, curved.bound(width, height, scale), origin, direction)
+    if met then
+      hits += 1
+      expect.truthy(reached, 'the bound holds the hit')
+    elseif not reached then
+      passed += 1
+    end
+  end
+  expect.truthy(hits > 200, `enough rays meet a panel: {hits}`)
+  expect.truthy(passed > 200, `and enough pass by: {passed}`)
+end)
+
+test('a bound that is not finite leaves the decision to the exact test', function()
+  local nan = 0 / 0
+  expect.truthy(curved.reaches(vector.pack(nan, 0, 0), 1, vector.zero, vector.pack(0, 0, -1)), 'a centre')
+  expect.truthy(curved.reaches(vector.pack(0, 9, 0), math.huge, vector.zero, vector.pack(0, 0, -1)), 'a radius')
+end)
+
 return test

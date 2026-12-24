@@ -21,6 +21,7 @@ export type Follower = {
   read toFrame: (Follower, Mat4) -> Mat4,
   read toRuntime: (Follower, Mat4) -> Mat4,
   read pointToFrame: (Follower, vector) -> vector,
+  read pointToRuntime: (Follower, vector) -> vector,
   read directionToFrame: (Follower, vector) -> vector,
 }
 
@@ -43,6 +44,8 @@ end
 function follower.follow(context: plugin.Context, name: string, changed: ((Kind) -> ())?): Follower
   local loaded = store.read()
   local held = if loaded.kind == 'frame' then loaded.frame else lovr.math.newMat4()
+  -- Kept beside the frame, because every ray and every head sample converts through it.
+  local inverse = lovr.math.newMat4(held):invert()
   local connected = false
   context:child(plugin.consumer<<{}, {}>>({
     name = name,
@@ -51,6 +54,7 @@ function follower.follow(context: plugin.Context, name: string, changed: ((Kind)
       local service: workspaceFrame.Service = child:require(workspaceFrame.capability)
       local function adopt(kind: Kind): ()
         held:set(service:current())
+        inverse:set(held):invert()
         if changed then
           changed(kind)
         end
@@ -79,16 +83,22 @@ function follower.follow(context: plugin.Context, name: string, changed: ((Kind)
       return lovr.math.mat4(held)
     end,
     toFrame = function(_self: Follower, pose: Mat4): Mat4
-      return workspaceFrame.toFrame(held, pose)
+      return lovr.math.mat4(inverse):mul(pose)
     end,
     toRuntime = function(_self: Follower, pose: Mat4): Mat4
       return workspaceFrame.toRuntime(held, pose)
     end,
     pointToFrame = function(_self: Follower, point: vector): vector
-      return workspaceFrame.pointToFrame(held, point)
+      local x, y, z = inverse:mul(point.x, point.y, point.z, 1)
+      return vector.pack(x, y, z)
+    end,
+    pointToRuntime = function(_self: Follower, point: vector): vector
+      local x, y, z = held:mul(point.x, point.y, point.z, 1)
+      return vector.pack(x, y, z)
     end,
     directionToFrame = function(_self: Follower, direction: vector): vector
-      return workspaceFrame.directionToFrame(held, direction)
+      local x, y, z = inverse:mul(direction.x, direction.y, direction.z, 0)
+      return vector.pack(x, y, z)
     end,
   }
   return table.freeze(result)

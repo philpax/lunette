@@ -46,6 +46,7 @@ export type Host = {
   read layerCurve: () -> boolean,
   -- A temporary runtime-space pose for a pose in the workspace frame.
   read toRuntime: (Mat4) -> Mat4,
+  read pointToRuntime: (vector) -> vector,
 }
 
 type Override = {
@@ -557,6 +558,11 @@ function panel.raycast(
 ): (number?, number?, number?)
   local pixelWidth, pixelHeight = content.sourceSize(target)
   if not pixelWidth or not pixelHeight then
+    return nil, nil, nil
+  end
+  local pose = target.pose
+  local radius = curved.bound(target.width, target.height, math.max(pose:getScale()))
+  if not curved.reaches(target.host.pointToRuntime(vector.pack(pose:getPosition())), radius, origin, direction) then
     return nil, nil, nil
   end
   local polygon

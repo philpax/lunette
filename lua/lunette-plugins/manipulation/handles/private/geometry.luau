@@ -40,6 +40,8 @@ export type Built = {
   read surface: curved.Surface,
   read lines: { read [number]: { read [number]: vector } },
   read handle: vector,
+  -- The radius about the panel's centre that holds the whole frame.
+  read radius: number,
 }
 
 -- The scale handle's diameter in frame thicknesses, a little more than the frame's own, which a hit and the drawing
@@ -186,11 +188,14 @@ function geometry.build(shape: Shape, segments: number): Built
     end
     lines[index] = placed
   end
-  local u, v = geometry.scaleHandle(shape)
+  local u, v, handleRadius = geometry.scaleHandle(shape)
+  -- The scale handle is the farthest part of the frame, measured along the surface, which a bend only shortens.
+  local reach = math.sqrt((u - shape.width / 2) ^ 2 + (v - shape.height / 2) ^ 2) + handleRadius
   return table.freeze {
     surface = surface,
     lines = lines,
     handle = geometry.place(surface, vector.create(u, v, 0)),
+    radius = reach,
   }
 end
 

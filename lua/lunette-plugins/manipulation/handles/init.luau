@@ -14,6 +14,7 @@ local focusContract = require '@lunette-contracts/focus'
 local selectionContract = require '@lunette-contracts/selection'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local config = require '@self/config'
 local geometry = require '@self/private/geometry'
 
@@ -236,6 +237,10 @@ local function init(context: plugin.Context, settings: Settings): ()
       ): (number?, number?, number?)
         local pose = record.panel.pose
         if record.surface.dead or not record.visible or pose == nil then
+          return nil, nil, nil
+        end
+        local centre = follower:pointToRuntime(vector.create(pose:getPosition()))
+        if not curved.reaches(centre, record.built.radius * math.max(pose:getScale()), origin, direction) then
           return nil, nil, nil
         end
         local localOrigin, localDirection = toPanel(follower, pose, origin, direction)

@@ -47,6 +47,14 @@ function shape.frame(panel: records.Panel, u: number, v: number, elevation: numb
   return shape.basis(panel):mul(curved.frame(shape.surface(panel), u, v, elevation))
 end
 
+-- Whether a runtime-space ray passes near enough to the panel to meet it, which the exact test decides.
+function shape.reaches(panel: records.Panel, frame: Mat4, origin: vector, direction: vector): boolean
+  local pose = panel.pose
+  local x, y, z = frame:mul(pose:getPosition())
+  local radius = curved.bound(panel.width, panel.height, panel.scale * math.max(pose:getScale()))
+  return curved.reaches(vector.pack(x, y, z), radius, origin, direction)
+end
+
 -- A runtime-space ray in the panel's local frame, through the workspace frame that the panel is posed in.
 function shape.localRay(panel: records.Panel, frame: Mat4, origin: vector, direction: vector): (vector, vector)
   local inverse = lovr.math.mat4(frame):mul(shape.basis(panel)):invert()
