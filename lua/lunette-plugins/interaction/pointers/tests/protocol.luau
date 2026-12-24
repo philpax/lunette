@@ -73,6 +73,22 @@ test('a dead surface cancels its capture and a held trigger cannot press a repla
   f:close()
 end)
 
+test('a surface that is no longer offered cancels its capture', function()
+  local f = fixture()
+  local pointer, target, other = f:pointer(), f:surface 'plate', f:surface 'other'
+  f:update(pointer, { other, target }, { buttons = { left = true } })
+  local pressed = f:matching('press', pointer, other, 'left')
+  local held = if #pressed > 0 then other else target
+  local left = if held == other then target else other
+  f:update(pointer, { target, other }, { buttons = { left = true } })
+  expect.equal(#f:matching('cancel', pointer, held), 0, 'the order of the surfaces does not matter')
+  f:update(pointer, { left }, { buttons = { left = true } })
+  local cancelled = f:matching('cancel', pointer, held, 'left')
+  expect.equal(#cancelled, 1, 'the capture cancels once')
+  expect.equal(cancelled[1].reason, 'surface-withdrawn', 'the surface left the offer')
+  f:close()
+end)
+
 test('explicit cancellation affects one pointer and requires a fresh press', function()
   local f = fixture()
   local first, second, target = f:pointer(), f:pointer(), f:surface 'plate'

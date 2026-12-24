@@ -168,6 +168,9 @@ local function notify(surface: Surface, event: contracts.PointerEvent): ()
   end
 end
 
+-- The inverses of an operation that detached nothing.
+local NOTHING: { Inverse } = table.freeze({} :: { Inverse })
+
 local function detachButton(
   state: State,
   pointer: Pointer,
@@ -294,10 +297,14 @@ function input.detach(
   return inverses
 end
 
+-- Whether any button holds a surface or a sink, without which there is nothing to detach.
+local function holding(state: State): boolean
+  return next(state.captures) ~= nil or next(state.pressedSink) ~= nil
+end
+
 function input.resolve(state: State, pointer: Pointer, surfaces: { read [number]: Surface }): ()
-  local offered: { [Surface]: boolean } = {}
-  for index = 1, #surfaces do
-    offered[surfaces[index]] = true
+  if not holding(state) then
+    return
   end
   local inverses: { Inverse } = {}
   for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
@@ -307,7 +314,7 @@ function input.resolve(state: State, pointer: Pointer, surfaces: { read [number]
     if surface then
       if surface.dead then
         reason = SURFACE_DEAD
-      elseif not offered[surface] then
+      elseif not table.find(surfaces :: any, surface) then
         reason = SURFACE_WITHDRAWN
       end
     end
@@ -565,6 +572,14 @@ function input.revoke(state: State, pointer: Pointer, host: Host, changed: Surfa
 end
 
 function input.releases(state: State, pointer: Pointer, sample: Sample): { Inverse }
+  if not holding(state) then
+    for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
+      if not sample.held[button] then
+        state.pressed[button] = nil
+      end
+    end
+    return NOTHING
+  end
   local releases: { Inverse } = {}
   for _, button in ipairs(vocabulary.POINTER_BUTTONS) do
     if not sample.held[button] then

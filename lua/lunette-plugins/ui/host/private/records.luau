@@ -4,6 +4,7 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 
 export type Kind = {
   name: string,
@@ -192,6 +193,9 @@ export type Panel = {
   -- an axis turned anticlockwise from the panel's vertical by curveAxis radians; zero is flat.
   curve: number,
   curveAxis: number,
+  -- The geometry of the panel's surface and of an attached panel's target, kept while their shapes stay the same.
+  surfaceShape: curved.Surface?,
+  targetShape: curved.Surface?,
   -- A uniform scale about the panel's centre. Layout stays in unscaled metres; drawing and hit testing scale them.
   scale: number,
   -- The surface an attached panel sits below, and the gap between them.

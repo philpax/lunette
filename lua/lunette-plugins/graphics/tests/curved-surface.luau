@@ -197,4 +197,17 @@ test('a bound that is not finite leaves the decision to the exact test', functio
   expect.truthy(curved.reaches(vector.pack(0, 9, 0), math.huge, vector.zero, vector.pack(0, 0, -1)), 'a radius')
 end)
 
+test('a kept surface is made again when any of its values changes', function()
+  -- The curve wraps the panel more than once, so another curve can be reduced to the same one.
+  local held = curved.kept(nil, 1, 0.5, 20, 0.1)
+  expect.equal(curved.kept(held, 1, 0.5, 20, 0.1), held, 'the same values keep it')
+  for _, values in { { 2, 0.5, 20, 0.1 }, { 1, 0.6, 20, 0.1 }, { 1, 0.5, 3, 0.1 }, { 1, 0.5, 20, 0.2 } } do
+    local width, height, curve, axis = table.unpack(values)
+    local made, wanted = curved.kept(held, width, height, curve, axis), curved.surface(width, height, curve, axis)
+    for _, name in { 'width', 'height', 'curve', 'axis' } do
+      expect.equal((made :: any)[name], (wanted :: any)[name], name)
+    end
+  end
+end)
+
 return test

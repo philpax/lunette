@@ -402,10 +402,6 @@ local function build(context: plugin.Context, settings: Settings): Service
     local function current(): boolean
       return live(state) and state.generation == generation
     end
-    local offeredSet: { [Surface]: boolean } = {}
-    for index = 1, #offered do
-      offeredSet[offered[index]] = true
-    end
     local sample = input.sample(state, frame.buttons or {})
     input.resolve(state, pointer, offered)
     if not current() then
@@ -477,7 +473,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         secondary = secondaryDown,
         scroll = scrolled,
         offered = function(candidate: Surface): boolean
-          return offeredSet[candidate] == true
+          return table.find(offered :: any, candidate) ~= nil
         end,
         consume = function(): ()
           consumed = true

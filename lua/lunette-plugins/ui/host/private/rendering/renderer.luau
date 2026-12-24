@@ -280,21 +280,6 @@ local function page(resources: Resources, index: number): Texture?
   return texture
 end
 
--- What the draws of one panel share: its resources, its place, and the scrim over it.
-type Scene = {
-  resources: Resources,
-  pass: Pass,
-  panel: records.Panel,
-  packed: pack.Packed,
-  theme: uiHost.Theme,
-  scrim: { number },
-  -- The transform of the panel's centre, from its pose and scale.
-  centre: Mat4,
-  -- The curve that the panel is drawn with.
-  curve: number,
-  protect: (string, () -> ()) -> boolean,
-}
-
 -- Fills in the panel's size and bend. The shaders read the bend as the drawn curve, whether boxes use the bendable grid,
 -- and the axis's cosine and sine.
 local function measure(packed: pack.Packed, panel: records.Panel, curve: number): ()
@@ -305,42 +290,56 @@ local function measure(packed: pack.Packed, panel: records.Panel, curve: number)
   contentBend[1], contentBend[2], contentBend[3], contentBend[4] = curve, 0, across, along
 end
 
-local function drawBoxes(scene: Scene): ()
-  local resources, pass, packed = scene.resources, scene.pass, scene.packed
+local function drawBoxes(
+  resources: Resources,
+  pass: Pass,
+  packed: pack.Packed,
+  scrim: { number },
+  centre: Mat4,
+  curve: number,
+  axis: number,
+  theme: uiHost.Theme
+): ()
   if packed.count == 0 then
     return
   end
   pass:setShader(resources.boxShader)
-  pass:send('panelScrim', scene.scrim)
+  pass:send('panelScrim', scrim)
   pass:send('panelSize', packed.size)
   pass:send('panelCurve', packed.boxBend)
-  local mesh = if scene.curve ~= 0 then gridFor(resources, scene.panel.curveAxis) else resources.mesh
-  pass:send('edgeLight', scene.theme.colors.edgeLight)
-  pass:send('edgeDark', scene.theme.colors.edgeDark)
+  local mesh = if curve ~= 0 then gridFor(resources, axis) else resources.mesh
+  pass:send('edgeLight', theme.colors.edgeLight)
+  pass:send('edgeDark', theme.colors.edgeDark)
   if packed.count > packed.own then
     -- The markers are this frame's, so the data with them is too.
-    upload.once(resources.boxes, pass, mesh, scene.centre, packed.boxes, packed.count)
+    upload.once(resources.boxes, pass, mesh, centre, packed.boxes, packed.count)
     return
   end
   local uploaded = packed.uploaded
   local buffer = uploaded.boxes or upload.buffer(resources.boxes, packed.boxes, packed.count)
   uploaded.boxes = buffer
-  upload.draw(resources.boxes, pass, mesh, scene.centre, buffer, packed.count)
+  upload.draw(resources.boxes, pass, mesh, centre, buffer, packed.count)
 end
 
-local function drawImages(scene: Scene): ()
-  local resources, pass, packed = scene.resources, scene.pass, scene.packed
+local function drawImages(
+  resources: Resources,
+  pass: Pass,
+  packed: pack.Packed,
+  scrim: { number },
+  centre: Mat4,
+  curve: number
+): ()
   if #packed.images == 0 then
     return
   end
   pass:setShader(resources.imageShader)
-  pass:send('panelScrim', scene.scrim)
+  pass:send('panelScrim', scrim)
   pass:setDepthWrite(false)
   pass:send('panelCurve', packed.contentBend)
   pass:send('panelSize', packed.size)
   -- On a curved panel the quad is subdivided so that the vertex stage bends it with the surface beneath; a single
   -- quad would cut a chord through the curve and sink into the face it sits on.
-  local segments = if scene.curve ~= 0 then CELL_DIVISIONS else 1
+  local segments = if curve ~= 0 then CELL_DIVISIONS else 1
   for _, run in packed.images do
     local sent = run.sent
       or {
@@ -355,15 +354,20 @@ local function drawImages(scene: Scene): ()
     pass:send('imageClip', run.clip)
     pass:send('imageRect', sent.rect)
     pass:send('imageElevation', sent.elevation)
-    pass:plane(scene.centre, 'fill', segments, segments)
+    pass:plane(centre, 'fill', segments, segments)
   end
   pass:setMaterial(nil)
 end
 
 -- Calls each volume's draw with the pass at the centre of its base. A curved panel's base sits on the cylinder at
 -- the volume's centre, turned to the tangent there, as `bend` in the shaders places a point.
-local function drawVolumes(scene: Scene): ()
-  local pass, panel, packed, scrim, protect = scene.pass, scene.panel, scene.packed, scene.scrim, scene.protect
+local function drawVolumes(
+  pass: Pass,
+  panel: records.Panel,
+  packed: pack.Packed,
+  scrim: { number },
+  protect: (string, () -> ()) -> boolean
+): ()
   for _, run in packed.volumes do
     local primitive = run.primitive
     if primitive.kind == 'volume' then
@@ -392,15 +396,14 @@ local function drawVolumes(scene: Scene): ()
   end
 end
 
-local function drawGlyphs(scene: Scene): ()
-  local resources, pass, packed = scene.resources, scene.pass, scene.packed
+local function drawGlyphs(resources: Resources, pass: Pass, packed: pack.Packed, scrim: { number }, centre: Mat4): ()
   if next(packed.glyphCounts) == nil then
     return
   end
   pass:setShader(resources.glyphShader)
-  pass:send('panelScrim', scene.scrim)
+  pass:send('panelScrim', scrim)
   pass:setDepthWrite(false)
-  pass:send('panelPose', scene.centre)
+  pass:send('panelPose', centre)
   pass:send('panelCurve', packed.contentBend)
   pass:send('panelSize', packed.size)
   local atlas = resources.atlas
@@ -443,15 +446,24 @@ local BLOCKED_SCRIM = 0.45
 local CLEAR = table.freeze { 0, 0, 0, 0 }
 local BLOCKED = table.freeze { 0, 0, 0, BLOCKED_SCRIM }
 
-local function drawScene(scene: Scene): ()
-  local pass = scene.pass
+local function drawPacked(
+  resources: Resources,
+  pass: Pass,
+  panel: records.Panel,
+  packed: pack.Packed,
+  theme: uiHost.Theme,
+  scrim: { number },
+  protect: (string, () -> ()) -> boolean
+): ()
+  local curve, centre = shape.curvature(panel), shape.basis(panel)
+  measure(packed, panel, curve)
   pass:setCullMode 'none'
   pass:setBlendMode('alpha', 'alphamultiply')
   pass:setColor(1, 1, 1, 1)
-  drawBoxes(scene)
-  drawVolumes(scene)
-  drawImages(scene)
-  drawGlyphs(scene)
+  drawBoxes(resources, pass, packed, scrim, centre, curve, panel.curveAxis, theme)
+  drawVolumes(pass, panel, packed, scrim, protect)
+  drawImages(resources, pass, packed, scrim, centre, curve)
+  drawGlyphs(resources, pass, packed, scrim, centre)
 end
 
 -- Draws a packed panel. A blocked panel is drawn under a scrim.
@@ -464,20 +476,9 @@ function renderer.draw(
   blocked: boolean?,
   protect: (string, () -> ()) -> boolean
 ): ()
-  local curve = shape.curvature(panel)
-  measure(packed, panel, curve)
   pass:push 'state'
-  local ok, failure = pcall(drawScene, {
-    resources = resources,
-    pass = pass,
-    panel = panel,
-    packed = packed,
-    theme = theme,
-    scrim = if blocked then BLOCKED else CLEAR,
-    centre = shape.basis(panel),
-    curve = curve,
-    protect = protect,
-  })
+  local scrim = if blocked then BLOCKED else CLEAR
+  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, scrim, protect)
   pass:pop 'state'
   if not ok then
     error(failure, 0)

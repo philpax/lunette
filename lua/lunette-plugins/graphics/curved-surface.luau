@@ -10,6 +10,8 @@ export type Surface = {
   read height: number,
   read curve: number,
   read axis: number,
+  -- The curve that `curve` was reduced from.
+  read given: number,
 }
 
 -- The arc wraps at most half a turn to either side of the centre line, so a panel wraps its cylinder once at most.
@@ -47,7 +49,16 @@ function curved.surface(width: number, height: number, curve: number, axis: numb
     height = height,
     curve = curved.curvature(width, height, curve, axis),
     axis = axis,
+    given = curve,
   }
+end
+
+-- Answers the held surface while it has these values, or a new one, for a caller that needs a panel's on every frame.
+function curved.kept(held: Surface?, width: number, height: number, curve: number, axis: number): Surface
+  if held and held.width == width and held.height == height and held.given == curve and held.axis == axis then
+    return held
+  end
+  return curved.surface(width, height, curve, axis)
 end
 
 -- The radius of a sphere about a panel's centre that holds the whole panel, flat or bent, because bending brings no point

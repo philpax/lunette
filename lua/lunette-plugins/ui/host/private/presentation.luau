@@ -54,7 +54,8 @@ function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolea
   end
   -- The panel sits tangent to the target's bottom edge, including when the target is curved.
   local width, height = target.width or 0, target.height or 0
-  local surface = curved.surface(width, height, target.curve or 0, target.curveAxis or 0)
+  local surface = curved.kept(record.targetShape, width, height, target.curve or 0, target.curveAxis or 0)
+  record.targetShape = surface
   local below = record.gap + record.height / 2
   record.pose:set(
     lovr.math

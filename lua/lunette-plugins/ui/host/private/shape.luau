@@ -16,7 +16,9 @@ function shape.curvature(panel: records.Panel): number
 end
 
 function shape.surface(panel: records.Panel): curved.Surface
-  return curved.surface(panel.width, panel.height, panel.curve, panel.curveAxis)
+  local surface = curved.kept(panel.surfaceShape, panel.width, panel.height, panel.curve, panel.curveAxis)
+  panel.surfaceShape = surface
+  return surface
 end
 
 -- Maps a point in the panel's local frame, with the panel's centre at the origin, y up, and z towards the viewer, to
