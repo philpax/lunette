@@ -38,10 +38,11 @@ function shape.ray(
   return curved.ray(shape.surface(panel), origin, direction, bounded)
 end
 
--- The panel's pose with its scale: the transform from panel-frame metres to the world.
-function shape.basis(panel: records.Panel): Mat4
+-- The panel's pose with its scale: the transform from panel-frame metres to the world. A caller that needs it on every
+-- frame gives a matrix of its own to write it to.
+function shape.basis(panel: records.Panel, into: Mat4?): Mat4
   local scale = panel.scale
-  return lovr.math.mat4(panel.pose):scale(scale, scale, scale)
+  return (into or lovr.math.mat4()):set(panel.pose):scale(scale, scale, scale)
 end
 
 -- The world pose of a point on the panel at an elevation, facing out of the surface there, with the panel's scale.
@@ -57,9 +58,16 @@ function shape.reaches(panel: records.Panel, frame: Mat4, origin: vector, direct
   return curved.reaches(vector.pack(x, y, z), radius, origin, direction)
 end
 
+-- Every hit test writes this matrix again, because each matrix is an object that the collector follows. The first test
+-- makes it, once LÖVR has loaded its modules.
+local toLocal: Mat4? = nil
+
 -- A runtime-space ray in the panel's local frame, through the workspace frame that the panel is posed in.
 function shape.localRay(panel: records.Panel, frame: Mat4, origin: vector, direction: vector): (vector, vector)
-  local inverse = lovr.math.mat4(frame):mul(shape.basis(panel)):invert()
+  local scale = panel.scale
+  local inverse: Mat4 = toLocal or lovr.math.newMat4()
+  toLocal = inverse
+  inverse:set(frame):mul(panel.pose):scale(scale, scale, scale):invert()
   local ox, oy, oz = inverse:mul(origin.x, origin.y, origin.z)
   local tx, ty, tz = inverse:mul(origin.x + direction.x, origin.y + direction.y, origin.z + direction.z)
   return vector.pack(ox, oy, oz), vector.pack(tx - ox, ty - oy, tz - oz)

@@ -79,6 +79,8 @@ export type Packed = {
   -- The span of each node that draws, and the tables that the spans reuse.
   spans: { [records.Node]: Span },
   pool: { Span },
+  -- The transform of the panel's centre, which every draw writes again.
+  centre: Mat4,
   -- The uniforms of the panel's size, and of its bend for boxes and for the rest, which every draw fills in again.
   size: { number },
   boxBend: { number },
@@ -144,6 +146,7 @@ function pack.new(): Packed
     pool = {},
     own = 0,
     basis = nil,
+    centre = lovr.math.newMat4(),
     size = { 0, 0, 0, 0 },
     boxBend = { 0, 0, 0, 0 },
     contentBend = { 0, 0, 0, 0 },

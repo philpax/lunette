@@ -447,7 +447,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       local text = readout.text(entry.state, entry.amount)
       local transform = readout.place(pose, width, height, head(), UP)
       passState.withRestore(pass, function(): ()
-        pass:transform(follower:current())
+        pass:transform(follower:shared())
         shared.draw(pass, transform, text, themes:current().colors, lovr.graphics.getDefaultFont())
       end)
     end,

@@ -362,7 +362,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       passState.withRestore(pass, function(): ()
         pass:setShader()
         pass:setMaterial(nil)
-        pass:transform(follower:current())
+        pass:transform(follower:shared())
         for _, gizmo in byTarget do
           local placement = gizmo.placement
           if placement and not gizmo.surface.dead then

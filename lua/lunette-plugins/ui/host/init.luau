@@ -196,7 +196,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       return current
     end,
     workspaceFrame = function(): Mat4
-      return workspace:current()
+      return workspace:shared()
     end,
     protect = protected.call,
     carried = function(from: records.Node, to: records.Node): ()
@@ -432,7 +432,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     order = -100,
     run = function(dt: number): ()
       -- Overlays opened during this loop are appended to the list and committed after their openers.
-      local head = presentation.head(workspace:current())
+      local head = presentation.head(workspace:shared())
       local faded: { records.Panel } = {}
       local index = 1
       while index <= #live do
@@ -533,7 +533,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       local held = assert(resources)
       renderer.beginFrame(held)
       passState.withRestore(pass, function(): ()
-        pass:transform(workspace:current())
+        pass:transform(workspace:shared())
         local drawn: { records.Panel } = {}
         for _, entry in live do
           drawn[#drawn + 1] = entry.record

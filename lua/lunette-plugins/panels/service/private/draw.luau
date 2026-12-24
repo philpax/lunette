@@ -28,6 +28,8 @@ export type Outline = {
   headerRadius: number?,
   thickness: number?,
   mesh: Mesh?,
+  -- Where the outline is drawn, which every draw writes again.
+  pose: Mat4,
 }
 export type Drawable = {
   read pose: Mat4,
@@ -282,7 +284,7 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
   local radius = if target.granted then 0 else silhouette.radius(target, style)
   local headerHeight, headerRadius =
     if header then header.headerHeight else 0, if header then header.headerRadius else 0
-  local cache: Outline = target.outline or {}
+  local cache: Outline = target.outline or { pose = lovr.math.newMat4() }
   target.outline = cache
   if
     not cache.mesh
@@ -323,8 +325,8 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
     end
   end
   local depth = if header then header.borderDepth else style.borderDepth
-  local pose = lovr.math.mat4(target.pose):translate(0, 0, -depth)
-  passState.withRestore(pass, drawOutline, pass, cache.mesh :: Mesh, pose, color)
+  cache.pose:set(target.pose):translate(0, 0, -depth)
+  passState.withRestore(pass, drawOutline, pass, cache.mesh :: Mesh, cache.pose, color)
 end
 
 function draw.clearOutline(target: { outline: Outline? }): ()

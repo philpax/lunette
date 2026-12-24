@@ -34,6 +34,8 @@ export type Resources = {
   atlas: lunette.GlyphAtlas,
   -- The distance that a glyph's field covers, across and down an atlas page.
   glyphRange: { number },
+  -- Glyph instances carry panel coordinates, so their draws have no transform of their own.
+  identity: Mat4,
   -- A texture per atlas page and the page revision it holds.
   pages: { [number]: { texture: Texture, revision: number } },
   -- Placements by face and glyph id; false marks a glyph that draws nothing.
@@ -219,6 +221,7 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       glyphData = upload.layout('Glyphs', shader.GLYPH_SLOTS, shader.GLYPH_BATCH),
       atlas = atlas,
       glyphRange = { range, range, 0, 0 },
+      identity = lovr.math.newMat4(),
       pages = pages,
       placements = {},
       report = report,
@@ -417,7 +420,7 @@ local function drawGlyphs(resources: Resources, pass: Pass, packed: pack.Packed,
       local uploaded = packed.uploaded.glyphs
       local buffer = uploaded[index] or upload.buffer(resources.glyphData, data, total)
       uploaded[index] = buffer
-      upload.draw(resources.glyphData, pass, resources.quad, lovr.math.mat4(), buffer, total)
+      upload.draw(resources.glyphData, pass, resources.quad, resources.identity, buffer, total)
     end
   end
   pass:setMaterial(nil)
@@ -455,7 +458,7 @@ local function drawPacked(
   scrim: { number },
   protect: (string, () -> ()) -> boolean
 ): ()
-  local curve, centre = shape.curvature(panel), shape.basis(panel)
+  local curve, centre = shape.curvature(panel), shape.basis(panel, packed.centre)
   measure(packed, panel, curve)
   pass:setCullMode 'none'
   pass:setBlendMode('alpha', 'alphamultiply')

@@ -49,20 +49,18 @@ end
 
 function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
   local target = record.target
-  if not target or target.dead or not target.pose then
+  local pose = if target then target.pose else nil
+  if not target or target.dead or not pose then
     return false
   end
   -- The panel sits tangent to the target's bottom edge, including when the target is curved.
   local width, height = target.width or 0, target.height or 0
   local surface = curved.kept(record.targetShape, width, height, target.curve or 0, target.curveAxis or 0)
-  record.targetShape = surface
+  local held = if surface == record.targetShape then record.targetEdge else nil
+  local edge = held or curved.frame(surface, width / 2, height, 0)
+  record.targetShape, record.targetEdge = surface, edge
   local below = record.gap + record.height / 2
-  record.pose:set(
-    lovr.math
-      .mat4(target.pose)
-      :mul(curved.frame(surface, width / 2, height, 0))
-      :translate(0, -below, theme.elevation.contentOffset)
-  )
+  record.pose:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
   return true
 end
 

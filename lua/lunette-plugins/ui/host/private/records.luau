@@ -196,6 +196,8 @@ export type Panel = {
   -- The geometry of the panel's surface and of an attached panel's target, kept while their shapes stay the same.
   surfaceShape: curved.Surface?,
   targetShape: curved.Surface?,
+  -- The middle of the target's bottom edge in the target's own frame, from its geometry.
+  targetEdge: Mat4?,
   -- A uniform scale about the panel's centre. Layout stays in unscaled metres; drawing and hit testing scale them.
   scale: number,
   -- The surface an attached panel sits below, and the gap between them.
@@ -336,8 +338,8 @@ export type Environment = {
   read blurNode: (Node) -> (),
   -- The children of an outlet node: a wrapper around each contribution's content, with its slots.
   read outlet: (Panel, Node) -> ({ uiHost.Element }, { string }),
-  -- The workspace frame, as a temporary transform from frame space, where panels are posed, to runtime space, where
-  -- rays, fingertips, and the head are tracked.
+  -- The workspace frame, from frame space, where panels are posed, to runtime space, where rays, fingertips, and the
+  -- head are tracked. The caller neither changes nor keeps it.
   read workspaceFrame: () -> Mat4,
 }
 

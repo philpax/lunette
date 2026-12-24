@@ -18,6 +18,9 @@ export type Follower = {
   -- Whether a frame provider runs, so its changes reach `changed`.
   read connected: (Follower) -> boolean,
   read current: (Follower) -> Mat4,
+  -- The frame itself, which a later change writes to. A caller that converts many values a frame reads it and neither
+  -- changes nor keeps it, because every matrix is an object of its own.
+  read shared: (Follower) -> Mat4,
   read toFrame: (Follower, Mat4) -> Mat4,
   read toRuntime: (Follower, Mat4) -> Mat4,
   read pointToFrame: (Follower, vector) -> vector,
@@ -81,6 +84,9 @@ function follower.follow(context: plugin.Context, name: string, changed: ((Kind)
     end,
     current = function(_self: Follower): Mat4
       return lovr.math.mat4(held)
+    end,
+    shared = function(_self: Follower): Mat4
+      return held
     end,
     toFrame = function(_self: Follower, pose: Mat4): Mat4
       return lovr.math.mat4(inverse):mul(pose)

@@ -584,7 +584,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       passState.withRestore(pass, function(): ()
         pass:setShader()
         pass:setMaterial(nil)
-        pass:transform(follower:current())
+        pass:transform(follower:shared())
         for _, record in byPanel do
           if record.visible and not record.panel.dead and record.panel.hidden ~= true then
             drawFrame(pass, record, quiet, typed, lit)

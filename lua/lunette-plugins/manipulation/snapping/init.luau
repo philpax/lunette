@@ -249,7 +249,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         pass:setColor(color[1], color[2], color[3], color[4])
         pass:setDepthTest()
         pass:setDepthWrite(false)
-        pass:transform(frame:current())
+        pass:transform(frame:shared())
         for _, guides in active do
           for _, guide in guides do
             pass:capsule(guide.from, guide.to, thickness * reach((guide.from + guide.to) / 2) / 2)

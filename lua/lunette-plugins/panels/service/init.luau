@@ -328,7 +328,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     draw = function(_self: Service, pass: Pass)
       currentPaint()
       passState.withRestore(pass, function(): ()
-        pass:transform(workspace:current())
+        pass:transform(workspace:shared())
         for _, target in ipairs(livePanels(state)) do
           target:draw(pass)
         end
