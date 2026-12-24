@@ -312,7 +312,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- holds keyboard focus, its frame takes the keys, it is selected, or a session moves or shapes it. Only then does its
   -- frame show and take input.
   local function attended(record: Frame, target: Target, attached: { Surface }?): boolean
-    for pointer in table.clone(record.hovered) do
+    for pointer in record.hovered do
       if pointer.dead or pointer.hovered ~= record.surface then
         record.hovered[pointer] = nil
       end
@@ -320,16 +320,19 @@ local function init(context: plugin.Context, settings: Settings): ()
     if next(record.hovered) ~= nil or service:hovered(record.panel) then
       return true
     end
-    for _, other in attached or {} do
-      if service:hovered(other) then
-        return true
+    if attached then
+      for _, other in attached do
+        if service:hovered(other) then
+          return true
+        end
       end
     end
     return taking == record.panel or service:sessionOf(target) ~= nil or focused(record.panel) or selected(target)
   end
 
-  -- Frames each framed panel for this frame, keeps the geometry of each frame whose shape is unchanged, decides which
-  -- frames the user attends to, and retires the frames of panels that left.
+  -- Decides which panels the user attends to, shapes the frames of those for this frame, keeps the geometry of each
+  -- frame whose shape is unchanged, and retires the frames of panels that left. The frame of a panel that the user does
+  -- not attend to neither draws nor takes input, so its shape waits.
   local function refresh(): ()
     -- Before this plugin's own offer is rebuilt, because the cursor can rest on a frame.
     taking = takesKeys()
@@ -386,16 +389,17 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       seen[panel] = true
       local record = byPanel[panel]
-      local shape = shapeOf(panel, if record then record.shape else nil, target.supports.contentSize == true)
       if record == nil then
-        record = newFrame(panel, shape)
+        record = newFrame(panel, shapeOf(panel, nil, target.supports.contentSize == true))
         byPanel[panel] = record
         bySurface[record.surface] = record
-      elseif not geometry.same(record.shape, shape) then
-        record.shape, record.built = shape, geometry.build(shape, CURVE_SEGMENTS)
       end
       record.visible = attended(record, target, attached[panel])
       if record.visible then
+        local shape = shapeOf(panel, record.shape, target.supports.contentSize == true)
+        if not geometry.same(record.shape, shape) then
+          record.shape, record.built = shape, geometry.build(shape, CURVE_SEGMENTS)
+        end
         listed[#listed + 1] = record.surface
       end
     end

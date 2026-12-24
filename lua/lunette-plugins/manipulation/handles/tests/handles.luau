@@ -321,6 +321,21 @@ test('a frame shows and takes input only while its panel is hovered, focused, or
   env.close()
 end)
 
+test('a panel resized while nobody attends to it shows a frame of its size at once', function()
+  local env = start()
+  local panel = window(env, 5)
+  local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
+  env.session:update(0.016)
+  panel:setSize(1.6, nil)
+  env.session:update(0.016)
+  attend(env, pointer, panel)
+  -- The frame's right edge lies beyond the panel's new width.
+  pointer:update(aim(panel, onPanel(panel, 1.6 + BAND / 2, 0.6), false), env.offered:all())
+  local hovered = pointer.hovered
+  expect.truthy(hovered and hovered ~= panel and hovered.setPose == nil, 'the frame takes the ray at its new edge')
+  env.close()
+end)
+
 test('a selected panel shows its frame until the selection clears', function()
   local env = start()
   local panel = window(env, 9)
