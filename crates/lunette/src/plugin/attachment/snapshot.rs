@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use lunette_luau::{Type, Typed, closed_set};
-use mlua::{IntoLua, Lua, Value};
+use mlua::{IntoLua, Lua, Table, Value};
 
 use crate::{
     lua::declarations::{Record, RecordField, Recorded, of},
@@ -52,7 +52,7 @@ macro_rules! snapshot_enum {
 snapshot_enum!(PluginEffectState, PluginAuthority);
 
 /// All lists in a snapshot are immutable, including their elements.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SnapshotList<T>(Vec<T>);
 
 impl<T: Typed> Typed for SnapshotList<T> {
@@ -71,7 +71,7 @@ impl<T: IntoLua> IntoLua for SnapshotList<T> {
 
 macro_rules! snapshot_record {
     ($name:ident { $($field:ident => $lua_name:literal : $ty:ty),* $(,)? }) => {
-        #[derive(Debug)]
+        #[derive(Clone, Debug, PartialEq)]
         pub(crate) struct $name { $(pub(crate) $field: $ty,)* }
         impl Typed for $name {
             fn luau() -> Type { Type::Named(stringify!($name)) }
@@ -160,8 +160,60 @@ pub(super) fn status(runtime: &Rc<RefCell<RuntimeState>>) -> mlua::Result<Plugin
     })
 }
 
+/// The last snapshot that Lua received, as captured and as the table that it became.
+#[derive(Debug)]
+pub(super) struct PublishedSnapshot {
+    captured: PluginRuntimeSnapshot,
+    table: Table,
+}
+
+/// A runtime snapshot as its Lua table, which more than one caller can hold.
+#[derive(Debug)]
+pub(crate) struct SharedRuntimeSnapshot(Table);
+
+impl Typed for SharedRuntimeSnapshot {
+    fn luau() -> Type {
+        PluginRuntimeSnapshot::luau()
+    }
+}
+
+impl IntoLua for SharedRuntimeSnapshot {
+    fn into_lua(self, _lua: &Lua) -> mlua::Result<Value> {
+        Ok(Value::Table(self.0))
+    }
+}
+
+/// Answers the runtime's state as an immutable table: the last one while nothing changed since, because the tables of a
+/// whole graph cost far more than capturing and comparing it, and a reader can skip its own work for a table it has
+/// seen.
+pub(super) fn snapshot(
+    lua: &Lua,
+    runtime: &Rc<RefCell<RuntimeState>>,
+) -> mlua::Result<SharedRuntimeSnapshot> {
+    let captured = capture(runtime)?;
+    if let Ok(state) = runtime.try_borrow()
+        && let Some(published) = &state.published_snapshot
+        && published.captured == captured
+    {
+        return Ok(SharedRuntimeSnapshot(published.table.clone()));
+    }
+    // No borrow lasts here, because allocating in Lua can collect garbage, which runs destructors.
+    let Value::Table(table) = captured.clone().into_lua(lua)? else {
+        return Err(mlua::Error::runtime(
+            "plugin snapshot: the runtime snapshot is not a table",
+        ));
+    };
+    if let Ok(mut state) = runtime.try_borrow_mut() {
+        state.published_snapshot = Some(PublishedSnapshot {
+            captured,
+            table: table.clone(),
+        });
+    }
+    Ok(SharedRuntimeSnapshot(table))
+}
+
 /// Takes one borrow to copy coherent native state, releasing it before any Lua allocation.
-pub(super) fn snapshot(runtime: &Rc<RefCell<RuntimeState>>) -> mlua::Result<PluginRuntimeSnapshot> {
+fn capture(runtime: &Rc<RefCell<RuntimeState>>) -> mlua::Result<PluginRuntimeSnapshot> {
     let state = runtime
         .try_borrow()
         .map_err(|_| mlua::Error::runtime("plugin snapshot: runtime state is mutably borrowed"))?;

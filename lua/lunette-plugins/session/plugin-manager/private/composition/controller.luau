@@ -1,6 +1,7 @@
 -- Owns manager domain transitions, schema drafts, graph gestures, and session composition actions. Graph positions
 -- are canvas pixels from the canvas's top-left corner.
 
+local lunette = require '@lunette'
 local composition = require '@lunette-contracts/composition'
 local graph = require '../inspection/graph'
 local view = require '../inspection/view'
@@ -18,6 +19,8 @@ export type Action = controllerActions.Action
 type Registration = typeof(require('@lunette-contracts/inspection').snapshot({}).registrations[1])
 
 export type State = controllerActions.State & {
+  -- The runtime snapshot that `projected` came from.
+  snapshot: lunette.PluginRuntimeSnapshot?,
   projected: projection.Projected,
   entries: { composition.Entry },
   readers: { brokers.Reader },
@@ -45,6 +48,7 @@ function controller.new(service: composition.Service, readers: { brokers.Reader 
   local state: State = {
     view = view.new { x = 1, y = 1 },
     service = service,
+    snapshot = nil,
     projected = projection.snapshot(service:snapshot()),
     entries = {},
     readers = readers,
@@ -367,7 +371,13 @@ selectedEntry = function(state: State): composition.Entry?
 end
 
 refresh = function(state: State): ()
-  state.projected = projection.snapshot(state.service:snapshot())
+  -- The runtime answers the same snapshot while nothing changed, and the manager reads it several times a second.
+  local snapshot = state.service:snapshot()
+  local graphChanged = snapshot ~= state.snapshot
+  if graphChanged then
+    state.snapshot = snapshot
+    state.projected = projection.snapshot(snapshot)
+  end
   state.entries = state.service:entries()
   state.catalog = state.service:catalog()
   state.savedSettings = state.service:savedSettings()
@@ -381,7 +391,9 @@ refresh = function(state: State): ()
       state.savedSelection = nil
     end
   end
-  view.update(state.view, state.projected.graph)
+  if graphChanged then
+    view.update(state.view, state.projected.graph)
+  end
   local entry = selectedEntry(state)
   if not entry or (state.draftEntry and state.draftEntry ~= entry.id) then
     state.draft, state.draftEntry, state.row = nil, nil, nil

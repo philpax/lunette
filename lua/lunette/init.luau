@@ -870,7 +870,8 @@ export type PluginRuntime = {
   -- Installs a definition with its configuration.
   read use: (self: PluginRuntime, definition: PluginDefinition, config: unknown) -> PluginInstance,
   -- Copies coherent runtime state without lifecycle work, callbacks, or
-  -- diagnostic consumption.
+  -- diagnostic consumption. Answers the same table as the last read while
+  -- nothing changed since.
   read snapshot: (self: PluginRuntime) -> PluginRuntimeSnapshot,
   -- Copies runtime lifecycle flags without inspecting instances or performing
   -- lifecycle work.

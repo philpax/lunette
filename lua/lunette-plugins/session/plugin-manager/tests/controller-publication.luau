@@ -195,6 +195,8 @@ test('entry and option ordering, counts, status, and visible graph membership pu
     local snapshot = table.clone(state.view.snapshot)
     snapshot.nodes = {}
     state.view.snapshot = snapshot
+    -- The runtime answers a new snapshot for a changed graph, which the manager then takes up.
+    state.snapshot = nil
     expect.equal(controller.update(state), true, 'graph node membership controls entry visibility')
   end)
 end)
