@@ -2,6 +2,7 @@ local testing = require '@testing'
 local panels = require '../private/panel'
 local input = require '../private/input'
 local motion = require '../private/motion'
+local presentation = require '../private/presentation'
 local fixture = require '@testing/ui-host'
 local expect = testing.expect
 local test = testing.suite()
@@ -507,6 +508,41 @@ test('an attached panel stays tangent to a curved, tilted target at its bottom e
   expect.near(vector.dot(vector.pack(fx, fy, fz), facing), 1, 1e-4, 'the panel faces along the surface normal')
   title:destroy()
   state.fixture:close()
+end)
+
+test('a panel with an opening place opens there facing the head, and one without opens straight ahead', function()
+  local eyes = vector.create(1, 1.5, 0)
+  local head = { position = eyes, forward = vector.create(0, 0, -1) }
+  local function opened(opens: any): (vector, vector)
+    local record: any = {
+      presentation = 'world',
+      placeAhead = true,
+      visible = true,
+      options = { name = 'opening', opens = opens },
+      pose = lovr.math.newMat4(),
+    }
+    presentation.place(record, head, 0, {} :: any)
+    return vector.pack(record.pose:getPosition()), vector.create(record.pose:mul(0, 0, 1, 0))
+  end
+  local at, front = opened { distance = 0.6, drop = 0.7 }
+  expect.near(vector.magnitude(at - vector.create(1, 0.8, -0.6)), 0, 1e-5, '0.6 m ahead and 0.7 m below the eyes')
+  expect.near(vector.dot(front, vector.normalize(eyes - at)), 1, 1e-5, 'its front points at the head')
+  local ahead, level = opened(nil)
+  expect.near(ahead.y, 1.45, 1e-5, 'without one, just below eye level')
+  expect.near(level.y, 0, 1e-6, 'and upright')
+end)
+
+test('a panel opens at a pose or at a place relative to the head, not both', function()
+  local provider = made()
+  local function make(options: { [string]: any }): () -> ()
+    return function()
+      options.name = 'opening'
+      panels.new(provider, {} :: any, options :: any)
+    end
+  end
+  expect.raises(make { opens = { distance = 0.6, drop = 0.7 }, pose = lovr.math.newMat4() }, 'a pose or relative')
+  expect.raises(make { opens = { distance = 0, drop = 0.7 } }, 'opening distance is a positive length')
+  expect.raises(make { opens = { distance = 0.6, drop = 0 / 0 } }, 'an opening drop is a finite length')
 end)
 
 return test

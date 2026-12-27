@@ -69,6 +69,16 @@ function panel.new(
   assert(type(options.name) == 'string' and options.name ~= '', 'ui: a panel has a name')
   positive(options.width, 'width')
   positive(options.height, 'height')
+  local opens = options.opens
+  if opens ~= nil then
+    assert(type(opens) == 'table' and options.pose == nil, 'ui: a panel opens at a pose or relative to the head')
+    positive(opens.distance, 'opening distance')
+    local drop = opens.drop
+    assert(
+      type(drop) == 'number' and drop == drop and math.abs(drop) < math.huge,
+      'ui: an opening drop is a finite length'
+    )
+  end
   local sizing = options.size or (if options.width and options.height then 'fixed' else 'content')
   assert(sizing == 'fixed' or sizing == 'content', `ui: '{tostring(sizing)}' is not a panel size`)
   if sizing == 'fixed' then

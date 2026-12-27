@@ -400,6 +400,10 @@ export type Contribution = {
   read bind: (OutletMount) -> (),
 }
 
+-- A place relative to the head: metres ahead of it along the ground, and metres below eye level. The panel leans back or
+-- forward to face the head.
+export type Opening = { read distance: number, read drop: number }
+
 export type PanelOptions = {
   read name: string,
   -- Fixed sizes in metres; a content-sized panel takes its content's size, up to these when given.
@@ -409,6 +413,8 @@ export type PanelOptions = {
   -- A world panel without a pose opens ahead of the head and stays there until it is moved. A grabbable world panel
   -- that a grab left somewhere in an earlier session opens there instead.
   read pose: Mat4?,
+  -- Where a world panel without a pose opens instead of straight ahead.
+  read opens: Opening?,
   read grabbable: boolean?,
   -- A panel created hidden shows when setVisible is called.
   read visible: boolean?,
@@ -555,7 +561,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 3 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 4 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

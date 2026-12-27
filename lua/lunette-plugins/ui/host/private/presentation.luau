@@ -1,5 +1,6 @@
 -- Places panels whose presentation the host controls: dialogs in front of their parent, or of the head, follow
--- panels lazily ahead of the head, and world panels made without a pose ahead of the head when they first show.
+-- panels lazily ahead of the head, and world panels made without a pose ahead of the head, or where their options say,
+-- when they first show.
 
 local uiHost = require '@lunette-contracts/ui-host'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
@@ -42,6 +43,12 @@ local function facing(point: vector, head: vector): Mat4
   return lovr.math.mat4():translate(point.x, point.y, point.z):rotate(angle, 0, 1, 0)
 end
 
+-- A pose at the point whose front points at the head from any height.
+local function leaning(point: vector, head: vector): Mat4
+  local level = vector.magnitude(vector.pack(head.x - point.x, 0, head.z - point.z))
+  return facing(point, head):rotate(-math.atan2(head.y - point.y, level), 1, 0, 0)
+end
+
 local function ahead(head: Head, distance: number, drop: number): vector
   local point = head.position + head.forward * distance
   return vector.pack(point.x, point.y - drop, point.z)
@@ -79,7 +86,12 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
     -- where it opened until it is moved.
     if record.placeAhead and record.visible and head then
       record.placeAhead = nil
-      record.pose:set(facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position))
+      local opens = if record.options then record.options.opens else nil
+      record.pose:set(
+        if opens
+          then leaning(ahead(head, opens.distance, opens.drop), head.position)
+          else facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+      )
     end
   elseif record.presentation == 'dialog' then
     local parent = record.parent
