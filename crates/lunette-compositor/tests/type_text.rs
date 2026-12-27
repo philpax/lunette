@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Integration tests for `Sink:typeText` with a real Wayland client over an in-process socket pair.
 //!
 //! They verify `wl_keyboard` event ordering, restoration of the client's original keymap after

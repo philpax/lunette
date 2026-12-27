@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests verify drag-and-drop between two clients' windows.
 //!
 //! The commands follow what Lua sends while a laser drags: the press goes to

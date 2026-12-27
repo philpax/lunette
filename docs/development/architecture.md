@@ -22,7 +22,9 @@ The compositor owns authoritative native state outside Lua. The plugin attachmen
 
 The main state's standard library is frozen before configuration code runs, and its builtin global names cannot be rebound. Luau's builtin fast paths assume unchanged builtins and are enabled only in a safe environment, so this protection is what lets them run. Imports are still looked up when they run, because the host and tests rebind tables such as `lovr.graphics` after code loads; [`environment.rs`](../../crates/lunette/src/environment.rs) owns the protected set.
 
-`lunette-compositor` must not depend on `lunette-lovr`. This preserves logic-headless testing. `lunette-capture` implements host integration seams declared by the compositor; the compositor does not depend on capture.
+`lunette-compositor` must not depend on `lunette-lovr`. This preserves logic-headless testing. `lunette-protocol` declares the types and seams the compositor, capture, and the frame loop share. `lunette-capture` implements the host clipboard seam; the compositor and capture do not depend on each other.
+
+`lunette-compositor` and `lunette-host-backends` contain all of the code derived from WayVR, which is GPL-3.0-only. Every other crate is MIT. The library crates must not depend on either, so that they can be used without them. Only `lunette` does, and only on Linux; `lunette-generate-definitions` inherits that through it. `lunette-capture` therefore declares the capture seam that `lunette-host-backends` implements, and `linux_main.rs` supplies the implementation. The exporter for direct capture derives from WayVR too, so it lives in `lunette-host-backends` and reaches LÖVR's device through the `ExportDevice` trait.
 
 ## Plugin runtime
 

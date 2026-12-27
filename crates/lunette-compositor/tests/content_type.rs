@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Exercises `wp_content_type_v1` through a real `wayland-client` connection.
 //! The suite covers the protocol's `None` default and every non-default variant
 //! in lunette's closed set, and verifies that committed client state reaches the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `wlx-capture`'s D-Bus ScreenCast client behind lunette's seam.
 //!
 //! The only place in this crate that names a `wlx-capture` portal type.

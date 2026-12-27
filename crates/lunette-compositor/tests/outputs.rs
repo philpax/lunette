@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Tests the `wl_output` state visible to a Wayland client.
 //!
 //! The tests use `wayland-client` over an in-process socket pair because output

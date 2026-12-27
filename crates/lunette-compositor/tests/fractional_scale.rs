@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Exercises the client-visible output-scale protocols over a real
 //! `wayland-client` connection.
 //!

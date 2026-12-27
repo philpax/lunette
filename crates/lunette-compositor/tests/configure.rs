@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Toplevel configures requested through `Command::ConfigureWindow`.
 //!
 //! A configure stays pending until the client commits with its serial

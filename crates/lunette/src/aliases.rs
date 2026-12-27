@@ -170,6 +170,21 @@ pub const INSTALL_ARTIFACTS: &[InstallArtifact] = &[
         destination: "lua/.luaurc",
     },
     InstallArtifact {
+        source: "LICENSE-MIT",
+        destination: "licenses/Lunette-MIT.txt",
+    },
+    // The Linux binary links the GPL-3.0-only crates, and no other binary does.
+    #[cfg(target_os = "linux")]
+    InstallArtifact {
+        source: "LICENSE",
+        destination: "licenses/Lunette.txt",
+    },
+    #[cfg(target_os = "linux")]
+    InstallArtifact {
+        source: "LICENSE-GPL",
+        destination: "licenses/Lunette-GPL.txt",
+    },
+    InstallArtifact {
         source: "vendor/lovr/deps/openvr/LICENSE",
         destination: "licenses/OpenVR.txt",
     },

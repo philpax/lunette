@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! The harness runs the real compositor with a client connected over an in-process
 //! `UnixStream::pair()` and a fake buffer importer, so these protocol tests do not
 //! require a GPU.

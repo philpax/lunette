@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The compositor's start-up configuration.
 
 pub(crate) use lunette_protocol::{DEFAULT_OUTPUT, DEFAULT_SEAT, DmabufSupport};

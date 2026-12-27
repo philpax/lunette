@@ -1,12 +1,16 @@
 # Provenance
 
-The compositor vendors WayVR's `wayvr/src/backend/wayvr/` at commit `42e9deb54cc5c36037b49237867afa3dc4593f4a` from <https://github.com/wayvr-org/wayvr>. The code is GPL-3.0-only, by galister and oo8dev. [Credits](../../CREDITS.md) records attribution; [Compositor](../../docs/development/native/compositor.md) records the integration constraints.
+The compositor vendors WayVR's `wayvr/src/backend/wayvr/` at commit `42e9deb54cc5c36037b49237867afa3dc4593f4a` from <https://github.com/wayvr-org/wayvr>. The vendored code is GPL-3.0-only, by galister and oo8dev. [Credits](../../CREDITS.md) records attribution; [Compositor](../../docs/development/native/compositor.md) records the integration constraints.
 
 ## Maintaining the vendor
 
-`src/wayvr/` preserves upstream file names, identifiers, formatting, and attribution headers. It is excluded from rustfmt. Commit `fff5975` adds the upstream files verbatim; `git diff fff5975 -- crates/lunette-compositor/src/wayvr` shows lunette's changes. Compare an upstream fix against the recorded revision before applying it.
+`src/wayvr/` preserves upstream file names, identifiers, formatting, and attribution headers. It is excluded from rustfmt. Commit `5105b1a1` adds the upstream files verbatim; `git diff 5105b1a1 -- crates/lunette-compositor/src/wayvr` shows lunette's changes. Compare an upstream fix against the recorded revision before applying it.
 
 Every file in `src/wayvr/` names its upstream source and revision in a GPL-3.0-only attribution header. A file that takes fragments from several upstream files names each source. Lunette-authored files outside the directory do not carry that header.
+
+## Licence of each file
+
+Every Rust file starts with an `SPDX-License-Identifier` line. A file is MIT when it contains no fragment of WayVR and uses no item of `src/wayvr/`, directly or through a re-export. Every other file is GPL-3.0-only, including the destinations below and the lunette-authored files that extend WayVR's types. Built together, the crate is GPL-3.0-only.
 
 ## Relocated fragments
 
@@ -20,9 +24,9 @@ The upstream `client.rs`, `comp.rs`, `hit_test.rs`, `mod.rs`, `process.rs`, and 
 | `mod.rs`: process creation, adoption, and polling | `src/spawn/table.rs` |
 | `mod.rs`: task drain | `src/commands/mod.rs` |
 | `client.rs`: xwayland-satellite lifetime | `src/satellite.rs` |
-| `image_importer.rs`: `wl_shm` repacking | `../lunette/src/import/shm.rs` |
+| `image_importer.rs`: `wl_shm` repacking | `src/shm.rs` |
 
-GPU submission and buffer copies belong to the frame thread; this crate has no graphics dependency. Host input capture belongs to `lunette-capture`. Upstream overlay and IPC code is not ported. Git history records the implementation changes and removed symbols.
+GPU submission and buffer copies belong to the frame thread; this crate has no graphics dependency. Host input injection belongs to `lunette-host-backends`. Upstream overlay and IPC code is not ported. Git history records the implementation changes and removed symbols.
 
 ## Upstream defects lunette fixes
 

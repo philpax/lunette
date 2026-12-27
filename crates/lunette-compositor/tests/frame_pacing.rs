@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Exercises frame pacing through a real `wayland-client`: withholding a
 //! `wl_surface.frame` callback is observable only when its `done` event does not
 //! arrive.

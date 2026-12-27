@@ -20,7 +20,9 @@ default-members = ["crates/lunette"]
 
 [workspace.package]
 edition = "2024"
-license = "GPL-3.0-only"
+# lunette-compositor and lunette-host-backends carry WayVR's GPL-3.0-only code and
+# state their own licences. Only lunette depends on them, and only for Linux.
+license = "MIT"
 
 # The restriction lints the CONTRIBUTING checks rely on. Each crate opts in
 # with `[lints] workspace = true`; lunette-compositor does not, so the

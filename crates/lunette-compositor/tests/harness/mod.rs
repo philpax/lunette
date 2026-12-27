@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Linux-only: shared setup for logic-headless Wayland integration tests.
 //!
 //! The harness runs the real display and handlers through a real Wayland client.

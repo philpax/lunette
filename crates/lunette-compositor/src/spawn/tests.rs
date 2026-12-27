@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 #![expect(
     clippy::expect_used,
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"

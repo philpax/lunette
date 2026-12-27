@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Captures a portal's PipeWire nodes through `wlx-capture`.
 
 use std::{fmt, num::NonZeroUsize, sync::Arc};

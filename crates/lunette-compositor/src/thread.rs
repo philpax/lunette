@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The compositor owns the Wayland display and smithay state on a dedicated thread.
 //!
 //! `calloop::EventLoop` is not `Send`, so the compositor constructs all of its

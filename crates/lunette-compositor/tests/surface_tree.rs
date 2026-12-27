@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! A window's snapshot reports its popups and subsurfaces, so a consumer can
 //! draw what the compositor hit-tests. `surface_routing.rs` covers the hit
 //! tests themselves.

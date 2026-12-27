@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Captures the host's monitors through `wlx-capture`.
 //!
 //! [`PreferredStreams`] opens a monitor through wlr-screencopy where the host supports it, and

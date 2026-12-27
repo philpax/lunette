@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: host monitor capture and host input built on WayVR.
 //!
 //! The crate holds every part of the host integration that derives from WayVR or

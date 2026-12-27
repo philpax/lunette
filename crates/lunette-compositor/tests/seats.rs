@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests verify that each `wl_seat` keeps independent pointer and keyboard state.
 //!
 //! Seat names let clients distinguish protocol objects. Pointer position and hover, cursor images,

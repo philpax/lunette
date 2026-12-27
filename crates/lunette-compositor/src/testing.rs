@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Test support for a compositor driven on the calling thread.
 //!
 //! [`TestCompositor`] uses the real event loop, display, and handlers. Tests

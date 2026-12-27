@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Adapts the pinned WayVR screencopy backend without replacing its protocol.
 //!
 //! Upstream owns the request workers, including their pause, drop, and failure limitations.

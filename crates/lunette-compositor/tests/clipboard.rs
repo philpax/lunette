@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Tests selection transfers between a real Wayland client and a fake host.
 //!
 //! The compositor advertises both selection protocols and both data-control

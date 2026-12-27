@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Repacking a client's `wl_shm` buffer into pixels the frame thread can
 //! upload.
 //!

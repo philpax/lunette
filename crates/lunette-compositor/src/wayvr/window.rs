@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Adapted from WayVR's `backend/wayvr/window.rs` at commit
 //! 42e9deb54cc5c36037b49237867afa3dc4593f4a.
 //! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.

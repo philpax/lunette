@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Tests replacing the graphics importer while Wayland clients remain connected.
 //!
 //! These logic-headless tests use a recording importer. The compositor thread

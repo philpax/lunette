@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests use a real `wayland-client` over an in-process socket pair instead
 //! of calling handlers directly. The fake buffer importer keeps the protocol
 //! tests independent of a graphics device.

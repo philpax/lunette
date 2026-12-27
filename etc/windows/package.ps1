@@ -82,7 +82,6 @@ foreach ($file in 'main.luau', 'conf.luau') {
     Add-PackageFile "$repository/etc/xdg/lunette/$file" "config/$file"
 }
 Add-PackageFile "$PSScriptRoot/README.txt" 'README.txt'
-Add-PackageFile "$repository/LICENSE" 'licenses/Lunette.txt'
 Add-PackageFile "$repository/CREDITS.md" 'licenses/CREDITS.md'
 Add-PackageFile "$repository/vendor/lovr/LICENSE" 'licenses/LOVR.txt'
 Add-PackageFile "$repository/vendor/lovr/deps/luau/LICENSE.txt" 'licenses/Luau.txt'

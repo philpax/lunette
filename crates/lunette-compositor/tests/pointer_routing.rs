@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests verify pointer events at the Wayland client boundary.
 //!
 //! The client records protocol events, not compositor focus state. The

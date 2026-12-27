@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! A provider that records what it was asked to do.
 //!
 //! Tests substitute this fake for the [`crate::hid::HidProvider`] trait. The

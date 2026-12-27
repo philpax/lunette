@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests exercise host-selection validation without a host connection or
 //! a Wayland client.
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Records Wayland events from the test client for assertions.
 //!
 //! Dispatch handlers preserve event arrival order and key records by the object

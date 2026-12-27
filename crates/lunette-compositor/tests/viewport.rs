@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! `wp_viewport` cropping and scaling, observed through the snapshot and the
 //! client's pointer events.
 //!

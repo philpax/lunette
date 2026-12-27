@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: binds a Wayland listening socket under `XDG_RUNTIME_DIR`.
 //!
 //! The Wayland socket the application binds before the compositor thread

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Per-surface state for the compositor's commit path.
 //!
 //! [`SurfaceRegistry`] maps compositor-thread `wl_surface` objects to stable

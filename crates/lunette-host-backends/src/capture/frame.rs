@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Converts `wlx-capture`'s frames into lunette's.
 
 use std::os::fd::BorrowedFd;

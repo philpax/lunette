@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Clipboard and primary-selection bridging across the host boundary.
 //!
 //! lunette advertises `wl_data_device`, `zwp_primary_selection_v1`,
