@@ -8,6 +8,7 @@ Each entry's file lists the bindings that the plugin entry registers, grouped by
 
 The contexts are listed from most to least specific, matching the [context order](../../../lua/lunette-contracts/docs/manipulation.md#contexts).
 
+- During a keyboard manipulation: while a manipulation that a key chord started, such as a keyboard move, is in progress. Applies to mouse and keyboard bindings.
 - During a manipulation that holds key routing: while a manipulation that holds key routing is in progress, such as a keyboard manipulation or any manipulation that the mouse drives. The manipulation receives every key before any other binding. Applies to mouse and keyboard bindings.
 - During a manipulation: while a manipulation of a panel is in progress. Applies to the bindings of the input method that drives the manipulation.
 - While grabbing: while a grab holds a panel. Applies to the bindings of the input method that grabs.

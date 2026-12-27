@@ -20,6 +20,7 @@ function specs.of(buttons: { read [number]: input.Mapping }, faces: input.FaceBu
   end
   local press: bindings.Spec = {
     name = 'press',
+    title = 'Press',
     description = 'Presses the primary button on the content under the ray, and drags while held.',
     context = 'always',
     controllers = if #controls > 0
@@ -40,6 +41,7 @@ function specs.of(buttons: { read [number]: input.Mapping }, faces: input.FaceBu
   }
   local scroll: bindings.Spec = {
     name = 'scroll',
+    title = 'Scroll',
     description = 'Scrolls the content under the ray.',
     context = 'always',
     controllers = {
@@ -60,6 +62,7 @@ function specs.of(buttons: { read [number]: input.Mapping }, faces: input.FaceBu
   }
   local precision: bindings.Spec = {
     name = 'precision',
+    title = 'Slow down',
     description = 'Reduces the gain of the ray, of a grab, and of its thumbstick axes, and suspends alignment snapping, '
       .. 'while held.',
     context = 'always',

@@ -6,8 +6,10 @@ local spec = {}
 
 spec.FIELDS = {
   'name',
+  'title',
   'description',
   'context',
+  'subject',
   'availability',
   'keyboardMouse',
   'controllers',
@@ -36,6 +38,10 @@ function spec.problem(raw: { [unknown]: unknown }): string?
   then
     return 'name is lowercase words joined by hyphens, not ' .. tostring(name)
   end
+  local title = raw.title
+  if type(title) ~= 'string' or not string.match(title, '%S') or string.find(title, '[\r\n]') then
+    return 'title is a few words on one line, not ' .. tostring(title)
+  end
   local description = raw.description
   if type(description) ~= 'string' or description == '' then
     return 'description is a nonempty string, not ' .. tostring(description)
@@ -43,6 +49,10 @@ function spec.problem(raw: { [unknown]: unknown }): string?
   local context = raw.context
   if type(context) ~= 'string' or not CONTEXT_NAMES[context] then
     return 'context is one of the binding contexts, not ' .. tostring(context)
+  end
+  local subject = raw.subject
+  if subject ~= nil and subject ~= 'panel' and subject ~= 'session' then
+    return 'subject is panel or session, not ' .. tostring(subject)
   end
   local availability = raw.availability
   if availability ~= nil and availability ~= 'simulator' then

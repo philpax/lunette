@@ -47,6 +47,7 @@ end
 local function chord(name: string, key: KeyCode, context: contract.Context?): contract.Spec
   return {
     name = name,
+    title = 'Test',
     description = 'A test chord.',
     context = context or 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { key }, modifiers = { 'lunette' } } } },
@@ -57,6 +58,7 @@ end
 local function grip(name: string, context: contract.Context): contract.Spec
   return {
     name = name,
+    title = 'Test',
     description = 'A test grip.',
     context = context,
     controllers = { inputs = { { kind = 'controller', controls = { 'grip' }, gestures = { 'hold' } } } },
@@ -83,9 +85,9 @@ test('a registration takes its entry id, and inspection lists every registration
   expect.falsy(clash:accepted(), 'the leader holds its chord')
   expect.falsy(clash:applies 'keyboardMouse', 'a refused binding does not apply')
   local listing = service:list()
-  expect.equal(#listing.contexts, 7, 'every context')
-  expect.equal(listing.contexts[1].name, 'key-routing', 'the most specific context first')
-  expect.truthy(listing.contexts[7].description ~= '', 'each context has its description')
+  expect.equal(#listing.contexts, #contract.CONTEXTS, 'every context')
+  expect.equal(listing.contexts[1].name, 'keyboard-manipulation', 'the most specific context first')
+  expect.truthy(listing.contexts[#listing.contexts].description ~= '', 'each context has its description')
   expect.equal(listing.modifier, 'logo', 'the lunette modifier')
   local leader = find(service, 'bindings.leader')
   expect.equal(leader.executor, 'broker', 'the broker runs the leader chord')
@@ -120,18 +122,25 @@ test('a malformed registration raises with the problem', function()
   end
   local inputs = { inputs = { { kind = 'key', controls = { 'f' } } } }
   expect.raises(
-    register { name = 'Bad Name', description = 'd', context = 'always', keyboardMouse = inputs },
+    register { name = 'Bad Name', title = 'Test', description = 'd', context = 'always', keyboardMouse = inputs },
     'name is'
   )
-  expect.raises(register { name = 'x', description = 'd', context = 'nowhere', keyboardMouse = inputs }, 'context is')
-  expect.raises(register { name = 'x', description = 'd', context = 'always' }, 'at least one input method')
   expect.raises(
-    register { name = 'x', description = 'd', context = 'always', keyboardMouse = inputs, extra = 1 },
+    register { name = 'x', title = 'Test', description = 'd', context = 'nowhere', keyboardMouse = inputs },
+    'context is'
+  )
+  expect.raises(
+    register { name = 'x', title = 'Test', description = 'd', context = 'always' },
+    'at least one input method'
+  )
+  expect.raises(
+    register { name = 'x', title = 'Test', description = 'd', context = 'always', keyboardMouse = inputs, extra = 1 },
     'extra'
   )
   expect.raises(
     register {
       name = 'x',
+      title = 'Test',
       description = 'd',
       context = 'always',
       controllers = { inputs = { { kind = 'controller', controls = { 'grip' }, modifiers = { 'shift' } } } },
@@ -141,6 +150,7 @@ test('a malformed registration raises with the problem', function()
   expect.raises(
     register {
       name = 'x',
+      title = 'Test',
       description = 'd',
       context = 'always',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'f' }, gestures = { 'wiggle' } } } },
@@ -150,6 +160,7 @@ test('a malformed registration raises with the problem', function()
   expect.raises(
     register {
       name = 'x',
+      title = 'Test',
       description = 'd',
       context = 'always',
       controllers = { inputs = { { kind = 'controller', controls = { 'grip' } } } },
@@ -158,17 +169,57 @@ test('a malformed registration raises with the problem', function()
     'run needs a tapped key input'
   )
   expect.raises(
-    register { name = 'x', description = 'd', context = 'always', keyboardMouse = inputs, repeats = true },
+    register { name = 'x', title = 'Test', description = 'd', context = 'always', keyboardMouse = inputs, repeats = true },
     'repeats needs run'
   )
   expect.raises(
-    register { name = 'x', description = 'd', context = 'always', keyboardMouse = inputs, repeats = 'yes' },
+    register {
+      name = 'x',
+      title = 'Test',
+      description = 'd',
+      context = 'always',
+      keyboardMouse = inputs,
+      repeats = 'yes',
+    },
     'repeats is a boolean'
   )
   expect.raises(function()
     service:register(owner, chord('toggle', 'h'))
     service:register(owner, chord('toggle', 'j'))
   end, 'is already registered')
+  session:close()
+end)
+
+test('a listed binding carries its title and what it acts on, the session unless it says otherwise', function()
+  local session = testing.boot { 'frame', 'bindings' }
+  local into = seen()
+  session:use(registrant('hotkeys', { chord('toggle', 'g') }, into))
+  local service, owner = assert(into.service), assert(into.owner)
+  local inputs: contract.Inputs = { inputs = { { kind = 'key', controls = { 'f' } } } }
+  service:register(owner, {
+    name = 'fold',
+    title = 'Fold a panel',
+    description = 'Folds the panel under the cursor.',
+    context = 'always',
+    subject = 'panel',
+    keyboardMouse = inputs,
+  })
+  local fold, toggle = find(service, 'hotkeys.fold'), find(service, 'hotkeys.toggle')
+  expect.equal(fold.title .. ', ' .. fold.subject, 'Fold a panel, panel')
+  expect.equal(toggle.subject, 'session', 'the default subject')
+  expect.equal(find(service, 'native/capture.chord').title, 'End capture', 'a native binding has a title')
+  for wanted, spec: { [string]: unknown } in
+    {
+      ['title is a few words'] = { subject = 'panel' },
+      ['title is a few words on one line'] = { title = 'two\nlines' },
+      ['subject is panel or session'] = { title = 'Fold', subject = 'window' },
+    }
+  do
+    spec.name, spec.description, spec.context, spec.keyboardMouse = 'other', 'd', 'always', inputs
+    expect.raises(function()
+      service:register(owner, spec :: any)
+    end, wanted)
+  end
   session:close()
 end)
 
@@ -281,6 +332,44 @@ test('a context is entered for a nonempty list of input methods', function()
   expect.equal(service:inspect().state.contexts, 'grab:controllers grab:hands', 'inspection names each method')
   effect:dispose()
   expect.equal(service:inspect().state.contexts, '', 'disposing the effect leaves the context')
+  session:close()
+end)
+
+test('a listener hears when the listing changes and when a context becomes active or inactive', function()
+  local session = testing.boot { 'frame', 'bindings' }
+  local into, listening = seen(), seen()
+  session:use(registrant('hotkeys', { chord('toggle', 'g') }, into))
+  session:use(registrant('listener', { chord('list', 'l') }, listening))
+  local service, owner = assert(into.service), assert(into.owner)
+  local heard: { string } = {}
+  -- Another plugin's owner, because an owner hears nothing while one of its own effects ends.
+  service:onChanged(assert(listening.owner), {
+    run = function(change: contract.Change): ()
+      local active = service:entered('grab', 'keyboardMouse')
+      heard[#heard + 1] = if change == 'contexts' then `grab {active}` else change
+    end,
+  })
+  local function since(): string
+    local text = table.concat(heard, ', ')
+    table.clear(heard)
+    return text
+  end
+  local first = service:enter(owner, 'grab', { 'keyboardMouse' })
+  expect.equal(since(), 'grab true', 'the first holder makes the context active')
+  expect.falsy(service:entered('grab', 'controllers'), 'for the input method it names')
+  local second = service:enter(owner, 'grab', { 'keyboardMouse' })
+  first:dispose()
+  expect.equal(since(), '', 'another holder keeps it active')
+  second:dispose()
+  expect.equal(since(), 'grab false', 'and the last one to leave ends it')
+  local added = service:register(owner, chord('later', 'k'))
+  expect.equal(since(), 'listing', 'a registration')
+  added:dispose()
+  expect.equal(since(), 'listing', 'and its end')
+  expect.truthy(service:entered('always', 'hands'), 'the always context is active for every method')
+  expect.raises(function()
+    service:entered('nowhere' :: any, 'hands')
+  end, 'one of the binding contexts')
   session:close()
 end)
 

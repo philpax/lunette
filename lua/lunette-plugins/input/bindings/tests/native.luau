@@ -28,6 +28,7 @@ end
 local function key(name: string, control: KeyCode, modifiers: { contract.Modifier }?): contract.Spec
   return {
     name = name,
+    title = 'Test',
     description = 'A test key.',
     context = 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { control }, modifiers = modifiers } } },

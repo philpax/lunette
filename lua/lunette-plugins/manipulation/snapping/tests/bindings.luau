@@ -16,6 +16,7 @@ test(
     local service, owner = assert(observed.service), assert(observed.context)
     local hide = service:register(owner, {
       name = 'hide-panels',
+      title = 'Test',
       description = 'Hides every panel, or shows them again.',
       context = 'always',
       controllers = {

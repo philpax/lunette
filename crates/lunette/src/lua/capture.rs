@@ -152,6 +152,8 @@ record! {
         /// The pseudo-entry id binding inspection lists it under: `native/capture` or `native/safe-mode`.
         entry: String,
         id: String,
+        /// The action in a few words, for a list that shows it beside its input.
+        title: String,
         /// What the binding does, as the bindings reference states it.
         description: String,
         /// `always` for a binding reserved in every context, and `safe-mode` for one reserved only within safe mode.
@@ -178,6 +180,7 @@ pub(crate) fn native_bindings<T>(session: &Session<T>) -> Vec<NativeBinding> {
         .map(|binding| NativeBinding {
             entry: binding.entry.to_owned(),
             id: binding.id.to_owned(),
+            title: binding.title.to_owned(),
             description: binding.description.to_owned(),
             context: NativeContextName(binding.context),
             keys: binding.keys.into_iter().map(LovrKeyName).collect(),

@@ -33,6 +33,7 @@ local function start(): Environment
       env.bindings = context:require(bindingsContract.capability)
       env.bindings:register(context, {
         name = 'erase',
+        title = 'Test',
         description = 'Records the press.',
         context = 'always',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'backspace' }, modifiers = { 'alt', 'control' } } } },
@@ -42,6 +43,7 @@ local function start(): Environment
       })
       env.bindings:register(context, {
         name = 'step',
+        title = 'Test',
         description = 'Records each press and repeat.',
         context = 'always',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'pagedown' }, modifiers = { 'control' } } } },
@@ -52,6 +54,7 @@ local function start(): Environment
       })
       env.bindings:register(context, {
         name = 'fail',
+        title = 'Test',
         description = 'Raises.',
         context = 'always',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'f9' } } } },
@@ -61,6 +64,7 @@ local function start(): Environment
       })
       env.twin = env.bindings:register(context, {
         name = 'twin',
+        title = 'Test',
         description = 'Takes the erase chord a second time.',
         context = 'always',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'backspace' }, modifiers = { 'control', 'alt' } } } },

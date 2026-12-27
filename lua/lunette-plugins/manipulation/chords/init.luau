@@ -281,6 +281,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         local entry = current
         if entry and entry.control == ended then
           current = nil
+          bound:hold('keyboard-manipulation', {})
         end
       end,
     })
@@ -332,6 +333,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       amount = 0,
       repeating = false,
     }
+    bound:hold('keyboard-manipulation', { 'keyboardMouse' })
     return true
   end
 

@@ -253,6 +253,7 @@ test('the selection binding context applies to every input method while the set 
       local service: bindings.Service = context:require(bindings.capability)
       probe = service:register(context, {
         name = 'probe',
+        title = 'Test',
         description = 'Probes the selection context.',
         context = 'selection',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'f9' } } } },

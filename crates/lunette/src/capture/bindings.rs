@@ -19,6 +19,8 @@ use crate::{
 pub(crate) struct NativeBinding {
     pub entry: &'static str,
     pub id: &'static str,
+    /// The action in a few words, for a list that shows it beside its input.
+    pub title: &'static str,
     pub description: &'static str,
     pub context: NativeContext,
     /// LÖVR's names for the keys held together. A modifier stands for either
@@ -49,6 +51,11 @@ pub(crate) fn native_bindings(settings: &CaptureSettings) -> [NativeBinding; 2] 
         NativeBinding {
             entry: "native/capture",
             id: "native/capture.chord",
+            title: if settings.listen {
+                "Start or end capture"
+            } else {
+                "End capture"
+            },
             description: if settings.listen {
                 "Starts or ends host input capture, and releases capture in an emergency."
             } else {
@@ -61,6 +68,7 @@ pub(crate) fn native_bindings(settings: &CaptureSettings) -> [NativeBinding; 2] 
         NativeBinding {
             entry: "native/safe-mode",
             id: "native/safe-mode.reload",
+            title: "Reload the configuration",
             description: "Loads the configuration again.",
             context: NativeContext::SafeMode,
             keys: vec![RELOAD_KEY],

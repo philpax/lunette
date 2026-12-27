@@ -137,8 +137,10 @@ local function define(): plugin.Definition<Config>
       registrations.connect(context, 'history/bindings', {
         {
           name = 'undo',
+          title = 'Undo',
           description = 'Reverts the last change in the history.',
           context = 'always',
+          subject = 'panel',
           keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette' } } } },
           run = function(): ()
             if context:active() then
@@ -148,8 +150,10 @@ local function define(): plugin.Definition<Config>
         },
         {
           name = 'redo',
+          title = 'Redo',
           description = 'Applies the last undone change again.',
           context = 'always',
+          subject = 'panel',
           keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette', 'shift' } } } },
           run = function(): ()
             if context:active() then

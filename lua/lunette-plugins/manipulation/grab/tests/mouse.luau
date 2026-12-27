@@ -165,6 +165,7 @@ test('Super+Z during a wheel burst commits the burst and reaches its binding', f
   local ran = 0
   assert(observed.service):register(assert(observed.context), {
     name = 'undo-probe',
+    title = 'Test',
     description = 'Stands for the undo binding.',
     context = 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette' } } } },

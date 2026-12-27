@@ -20,6 +20,7 @@ export type Settings = config.Settings
 local SPECS: { bindings.Spec } = {
   {
     name = 'clear-focus',
+    title = 'Clear keyboard focus',
     description = 'Ends the keyboard focus that the mouse gave a panel.',
     context = 'always',
     keyboardMouse = {

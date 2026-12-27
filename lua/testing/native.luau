@@ -388,6 +388,7 @@ local function nativeBindings(): { lunette.NativeBinding }
     {
       entry = 'native/capture',
       id = 'native/capture.chord',
+      title = 'End capture',
       description = 'Ends host input capture, whatever else is held.',
       context = 'always',
       keys = { 'escape', 'lshift', 'lgui' },
@@ -395,6 +396,7 @@ local function nativeBindings(): { lunette.NativeBinding }
     {
       entry = 'native/safe-mode',
       id = 'native/safe-mode.reload',
+      title = 'Reload the configuration',
       description = 'Loads the configuration again.',
       context = 'safe-mode',
       keys = { 'f5' },

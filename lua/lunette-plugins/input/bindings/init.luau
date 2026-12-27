@@ -38,7 +38,9 @@ type Record = {
   read id: string,
   read entry: string,
   read name: string,
+  read title: string,
   read description: string,
+  read subject: contract.Subject,
   read owner: plugin.Owner,
   read candidate: resolution.Candidate,
   read run: ((contract.Press) -> ())?,
@@ -65,6 +67,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   local state = broker.new(modifier)
   local heardArmed = listeners.new<<(boolean) -> ()>>(context)
   local heardSwallowed = listeners.new<<() -> ()>>(context)
+  local heardChanged = listeners.new<<(contract.Change) -> ()>>(context)
   local leaderSpenders = plugin.ordered<<() -> boolean>>(context)
   local claimants: { [contract.Route]: plugin.Ordered<() -> contract.Claim?> } = {
     keys = plugin.ordered<<() -> contract.Claim?>>(context),
@@ -142,6 +145,12 @@ local function build(context: plugin.Context, settings: Settings): Service
     natives[#natives + 1] = { binding = binding, methods = methods }
   end
 
+  local function changed(change: contract.Change): ()
+    heardChanged:each('bindings: changed listener', function(run: (contract.Change) -> ()): ()
+      run(change)
+    end)
+  end
+
   local order: { Record } = {}
   local candidates: { resolution.Candidate } = {}
   local outcomes: { string | false } = {}
@@ -166,6 +175,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       record.refused = reason
     end
+    changed 'listing'
   end
   registry = plugin.ordered<<Record>>(context, resolve)
 
@@ -297,8 +307,10 @@ local function build(context: plugin.Context, settings: Settings): Service
         id = record.id,
         entry = record.entry,
         name = record.name,
+        title = record.title,
         description = record.description,
         context = candidate.context,
+        subject = record.subject,
         availability = candidate.availability,
         keyboardMouse = described(candidate.methods.keyboardMouse),
         controllers = described(candidate.methods.controllers),
@@ -314,8 +326,10 @@ local function build(context: plugin.Context, settings: Settings): Service
         id = binding.entry .. '.' .. binding.name,
         entry = binding.entry,
         name = binding.name,
+        title = binding.title,
         description = binding.description,
         context = 'always',
+        subject = 'session',
         availability = binding.availability,
         keyboardMouse = described(item.methods.keyboardMouse),
         controllers = described(item.methods.controllers),
@@ -409,7 +423,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         id = id,
         entry = entry,
         name = spec.name,
+        title = spec.title,
         description = spec.description,
+        subject = spec.subject or 'session',
         owner = owner,
         candidate = table.freeze {
           id = id,
@@ -518,15 +534,36 @@ local function build(context: plugin.Context, settings: Settings): Service
       return context:acquire(owner, function(): () -> ()
         local counts = held[name] or {}
         held[name] = counts
-        for _, method in methods do
-          counts[method] = (counts[method] or 0) + 1
-        end
-        return function(): ()
+        -- Only the first holder to enter and the last to leave change whether the context is active.
+        local function count(step: number): ()
+          local turned = false
           for _, method in methods do
-            counts[method] -= 1
+            local before = counts[method] or 0
+            counts[method] = before + step
+            turned = turned or (before == 0) ~= (before + step == 0)
+          end
+          if turned then
+            changed 'contexts'
           end
         end
+        count(1)
+        return function(): ()
+          count(-1)
+        end
       end)
+    end,
+    entered = function(_self: Service, name: contract.Context, method: contract.Method): boolean
+      if type(name) ~= 'string' or not specs.CONTEXTS[name] then
+        error('bindings entered: the context is one of the binding contexts, not ' .. tostring(name), 2)
+      elseif type(method) ~= 'string' or not METHOD_NAMES[method] then
+        error('bindings entered: the input method is one the contract lists, not ' .. tostring(method), 2)
+      end
+      return context:active() and current.active(name, method)
+    end,
+    onChanged = function(_self: Service, owner: contract.Owner, listener: contract.ChangedListener): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('bindings onChanged', listener)
+      return heardChanged:add(owner, listener.run)
     end,
   }
 
@@ -568,6 +605,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   local label: { [string]: string } = { logo = 'Super', alt = 'Alt', control = 'Ctrl' }
   service:register(context, {
     name = 'modifier',
+    title = "Mark a gesture as lunette's",
     description = 'Marks a chord or a mouse gesture as a lunette binding.',
     context = 'always',
     keyboardMouse = {
@@ -577,6 +615,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   })
   service:register(context, {
     name = 'leader',
+    title = 'Give lunette the next key',
     description = 'Arms lunette for the next chord or mouse gesture, as if the lunette modifier were held for it, '
       .. 'whichever target holds keyboard focus. Pressed twice, it goes to the focused application itself. Escape or '
       .. 'an unbound key disarms.',

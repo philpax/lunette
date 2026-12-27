@@ -135,6 +135,7 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
     local bound = registrations.connect(context, 'desktop/actions/panels/bindings', {
       {
         name = 'hide-panels',
+        title = 'Hide or show every panel',
         description = 'Hides every panel, or shows them again.',
         context = 'always',
         controllers = {

@@ -28,8 +28,10 @@ local MODIFIER_KEYS: { KeyCode } = { 'lctrl', 'rctrl', 'lalt', 'ralt', 'lshift',
 local SPECS: { bindings.Spec } = {
   {
     name = 'context-menu',
+    title = "Open the panel's menu",
     description = "Opens the panel's context menu.",
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Secondary button on a titlebar',
       -- The press opens the menu, as a desktop titlebar's does, so the binding takes every gesture that the press

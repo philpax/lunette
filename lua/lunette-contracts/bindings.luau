@@ -15,7 +15,15 @@ export type Owner = plugin.Owner
 -- The contexts in which a binding applies. `bindings.CONTEXTS` lists them from most to least specific, with the
 -- description that inspection reports for each. Every context other than always is active for the input methods that
 -- its holders name, so a context that a controller grab makes active leaves the mouse and keyboard bindings alone.
-export type Context = 'key-routing' | 'session' | 'grab' | 'payload' | 'selection' | 'focused-control' | 'always'
+export type Context =
+  'keyboard-manipulation'
+  | 'key-routing'
+  | 'session'
+  | 'grab'
+  | 'payload'
+  | 'selection'
+  | 'focused-control'
+  | 'always'
 
 export type ContextDescription = {
   read name: Context,
@@ -24,6 +32,12 @@ export type ContextDescription = {
 }
 
 bindings.CONTEXTS = table.freeze {
+  table.freeze {
+    name = 'keyboard-manipulation',
+    title = 'During a keyboard manipulation',
+    description = 'While a manipulation that a key chord started, such as a keyboard move, is in progress. Applies to '
+      .. 'mouse and keyboard bindings.',
+  },
   table.freeze {
     name = 'key-routing',
     title = 'During a manipulation that holds key routing',
@@ -173,11 +187,18 @@ export type Press = {
   read isRepeat: boolean,
 }
 
+-- What a binding acts on: a panel, or the session as a whole. A reader of the listing groups bindings by it.
+export type Subject = 'panel' | 'session'
+
 export type Spec = {
   -- Lowercase words joined by hyphens. The binding's id is the registering entry's id, a full stop, and the name.
   read name: string,
+  -- A few words that name the action beside its input, such as `Move`, where the description is too long.
+  read title: string,
   read description: string,
   read context: Context,
+  -- The session by default.
+  read subject: Subject?,
   read availability: 'simulator'?,
   read keyboardMouse: Inputs?,
   read controllers: Inputs?,
@@ -232,6 +253,11 @@ export type Claim = 'host' | 'lunette'
 
 export type ArmedListener = { read run: (boolean) -> () }
 
+-- What changed: the listing, as when a binding joins, leaves, or is refused, or which contexts are active for an input
+-- method.
+export type Change = 'listing' | 'contexts'
+export type ChangedListener = { read run: (Change) -> () }
+
 -- Runs when a key reaches no target because the keys are lunette's and no chord takes it.
 export type SwallowedListener = { read run: () -> () }
 
@@ -246,8 +272,10 @@ export type Listed = {
   -- The registering entry's id, or a native pseudo-entry id such as `native/capture`.
   read entry: string,
   read name: string,
+  read title: string,
   read description: string,
   read context: Context,
+  read subject: Subject,
   read availability: Availability?,
   read keyboardMouse: Described?,
   read controllers: Described?,
@@ -278,6 +306,9 @@ export type Service = {
   -- of owners can hold one context, and the always context is always active for every method. Raises for the always
   -- context, an empty list, or a name that is not a method.
   read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
+  -- Whether the context is active for the input method now.
+  read entered: (Service, Context, Method) -> boolean,
+  read onChanged: (Service, Owner, ChangedListener) -> plugin.Effect,
   -- Asks the owner, at each event, whether it claims the route now, and for whom. The first claim in composition order
   -- decides. An owner that raises claims nothing. While the payload context is active for the mouse, the mouse carries
   -- something of lunette's, and no claim takes it.
@@ -297,6 +328,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 7 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 8 }
 
 return bindings

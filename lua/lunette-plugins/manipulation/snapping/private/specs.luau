@@ -6,8 +6,10 @@ local bindings = require '@lunette-contracts/bindings'
 local specs: { bindings.Spec } = {
   {
     name = 'increment',
+    title = 'Move in fixed steps',
     description = 'Rounds movement, rotation, and scale to fixed steps in place of alignment snapping while held.',
     context = 'session',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Hold Ctrl during a mouse drag',
       inputs = { { kind = 'key', controls = { 'lctrl', 'rctrl' }, gestures = { 'hold' } } },
@@ -19,8 +21,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'suspend',
+    title = 'Turn snapping off',
     description = 'Suspends alignment snapping while held, as the precision modifier does.',
     context = 'session',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Hold Alt during a mouse drag',
       inputs = { { kind = 'key', controls = { 'lalt', 'ralt' }, gestures = { 'hold' } } },

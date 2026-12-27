@@ -51,6 +51,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
   local specs: { bindings.Spec } = {
     {
       name = 'activate',
+      title = 'Activate',
       description = 'Activates or engages the focused control.',
       context = 'focused-control',
       keyboardMouse = {
@@ -65,6 +66,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'dismiss',
+      title = 'Back out',
       description = 'Releases an engaged control, closes the innermost overlay, or clears focus.',
       context = 'focused-control',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'escape' } } } },
@@ -76,6 +78,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'move-focus',
+      title = 'Move between controls',
       description = 'Moves focus to the nearest control in a direction.',
       context = 'focused-control',
       keyboardMouse = {
@@ -90,6 +93,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'next-control',
+      title = 'Next control',
       description = 'Moves focus to the next control, or to the previous one.',
       context = 'focused-control',
       keyboardMouse = {
@@ -104,6 +108,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
   if settings.appearanceChord then
     local appearance: bindings.Spec = {
       name = 'default-appearance',
+      title = 'Default appearance',
       description = 'Switches default appearance on or off.',
       context = 'always',
       controllers = {

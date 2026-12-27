@@ -36,6 +36,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
   return {
     {
       name = 'look',
+      title = 'Look around',
       description = 'Turns the head by dragging the scene.',
       context = 'always',
       availability = 'simulator',
@@ -46,6 +47,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'move',
+      title = 'Move',
       description = 'Moves the head forward, back, left, or right along its view.',
       context = 'always',
       availability = 'simulator',
@@ -56,6 +58,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'rise',
+      title = 'Move up',
       description = 'Moves the head up.',
       context = 'always',
       availability = 'simulator',
@@ -63,6 +66,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'descend',
+      title = 'Move down',
       description = 'Moves the head down.',
       context = 'always',
       availability = 'simulator',
@@ -70,6 +74,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'faster',
+      title = 'Move faster',
       description = 'Moves the head faster while held.',
       context = 'always',
       availability = 'simulator',
@@ -77,6 +82,7 @@ local function bindingSpecs(settings: Settings): { bindings.Spec }
     },
     {
       name = 'slower',
+      title = 'Move slower',
       description = 'Moves the head slower while held.',
       context = 'always',
       availability = 'simulator',

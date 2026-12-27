@@ -67,6 +67,7 @@ test('the hide panels binding does nothing while an earlier entry holds its inpu
     init = function(context: adapter.Context)
       context:require(bindings.capability):register(context, {
         name = 'taps',
+        title = 'Test',
         description = 'Takes the double tap first.',
         context = 'always',
         controllers = {

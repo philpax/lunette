@@ -691,6 +691,8 @@ export type NativeBinding = {
   -- `native/safe-mode`.
   entry: string,
   id: string,
+  -- The action in a few words, for a list that shows it beside its input.
+  title: string,
   -- What the binding does, as the bindings reference states it.
   description: string,
   -- `always` for a binding reserved in every context, and `safe-mode` for one

@@ -26,6 +26,7 @@ export type Fixture = {
 local function chord(name: string, key: KeyCode, modifiers: { bindings.Modifier }, into: { string }): bindings.Spec
   return {
     name = name,
+    title = 'Test',
     description = 'Records its key.',
     context = if key == 'k' then 'selection' else 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { key }, modifiers = modifiers } } },
@@ -53,6 +54,7 @@ function fixture.start(config: { [string]: any }?): Fixture
         chord('select-chord', 'k', { 'control' }, ran),
         {
           name = 'gesture',
+          title = 'Test',
           description = 'A mouse gesture.',
           context = 'always',
           keyboardMouse = { inputs = { { kind = 'mouse', controls = { 'primary' }, modifiers = { 'lunette' } } } },

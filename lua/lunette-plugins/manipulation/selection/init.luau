@@ -102,8 +102,10 @@ local function build(context: plugin.Context): contract.Service
   bound = registrations.connect(context, 'selection/bindings', {
     {
       name = 'adjust',
+      title = 'Adjust precisely',
       description = 'Selects the panel, or clears the selection when the panel is already selected.',
       context = 'always',
+      subject = 'panel',
       keyboardMouse = {
         label = 'Super+A over a panel',
         inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette' } } },

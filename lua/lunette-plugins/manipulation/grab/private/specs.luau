@@ -6,8 +6,10 @@ local PANEL: { bindings.SurfaceClass } = { 'content', 'titlebar', 'frame-edge', 
 local specs: { bindings.Spec } = {
   {
     name = 'grab',
+    title = 'Move',
     description = 'Grabs a grabbable surface and carries it with the interactor.',
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Super+primary drag anywhere on a panel',
       inputs = {
@@ -27,8 +29,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'titlebar-grab',
+    title = 'Move',
     description = 'Grabs a panel by its titlebar and carries it with the interactor.',
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Primary drag on a titlebar outside its buttons',
       inputs = { { kind = 'mouse', controls = { 'primary' }, gestures = { 'drag' }, surfaces = { 'titlebar' } } },
@@ -46,8 +50,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'depth',
+    title = 'Nearer or farther',
     description = 'Moves the panel under the cursor nearer or farther without grabbing it.',
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Super+wheel over a panel',
       inputs = { { kind = 'mouse', controls = { 'wheel' }, modifiers = { 'lunette' }, surfaces = PANEL } },
@@ -55,9 +61,11 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'rotate',
+    title = 'Rotate',
     description = "Rotates the panel under the cursor: horizontal motion turns it about the workspace frame's up, and "
       .. 'vertical motion pitches it.',
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Super+secondary drag over a panel',
       inputs = {
@@ -73,8 +81,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'scale',
+    title = 'Scale',
     description = 'Scales the panel under the cursor.',
     context = 'always',
+    subject = 'panel',
     keyboardMouse = {
       label = 'Super+Shift+wheel over a panel',
       inputs = {
@@ -84,8 +94,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'depth-axis',
+    title = 'Nearer or farther',
     description = 'Moves the held panel nearer or farther along the ray, faster when it is farther away.',
     context = 'grab',
+    subject = 'panel',
     keyboardMouse = { label = 'Wheel', inputs = { { kind = 'mouse', controls = { 'wheel' } } } },
     controllers = {
       label = 'Thumbstick up and down',
@@ -96,8 +108,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'rigid-follow',
+    title = 'Turn freely with the hand',
     description = "Makes the held panel follow the controller's full pose while held.",
     context = 'grab',
+    subject = 'panel',
     controllers = {
       label = 'Hold the trigger during a grip grab',
       inputs = { { kind = 'controller', controls = { 'trigger' }, gestures = { 'hold' } } },
@@ -105,9 +119,11 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'two-handed-scale',
+    title = 'Scale',
     description = 'Scales the held panel by the change in distance between two interactors; with two hands, also turns '
       .. "it about the workspace frame's up by the rotation of the line between them.",
     context = 'grab',
+    subject = 'panel',
     controllers = {
       label = 'Grip the same panel with the other controller',
       inputs = { { kind = 'controller', controls = { 'grip' }, gestures = { 'hold' }, surfaces = PANEL } },
@@ -121,8 +137,10 @@ local specs: { bindings.Spec } = {
   -- specific session context would shadow it in the grab context.
   {
     name = 'cancel',
+    title = 'Cancel',
     description = 'Cancels a grab and returns the panel to where it was.',
     context = 'session',
+    subject = 'panel',
     controllers = {
       label = 'Double-tap the upper face button of a hand that holds the panel',
       inputs = { { kind = 'controller', controls = { 'upper-face' }, gestures = { 'double-tap' } } },
@@ -130,8 +148,10 @@ local specs: { bindings.Spec } = {
   },
   {
     name = 'yaw-axis',
+    title = 'Turn',
     description = "Turns the held panel about the workspace frame's up.",
     context = 'grab',
+    subject = 'panel',
     controllers = {
       label = 'Thumbstick left and right',
       inputs = {

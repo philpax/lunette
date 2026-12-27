@@ -14,6 +14,7 @@ function specs.list(runs: Runs): { bindings.Spec }
   return {
     {
       name = 'press',
+      title = 'Click',
       description = 'Presses the left, right, or middle button on the content under the cursor.',
       context = 'always',
       keyboardMouse = {
@@ -30,6 +31,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'scroll',
+      title = 'Scroll',
       description = 'Scrolls the content under the cursor.',
       context = 'always',
       keyboardMouse = {
@@ -39,6 +41,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'recenter',
+      title = 'Bring the cursor back',
       description = 'Moves the cursor to the direction the head faces.',
       context = 'always',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'home' }, modifiers = { 'lunette' } } } },
@@ -46,6 +49,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'relative-mode',
+      title = 'Lock mouse to a mirror',
       description = 'Starts relative mouse mode over the monitor mirror under the cursor: hides the cursor and sends '
         .. 'relative mouse motion, the buttons, the wheel, and every key to the host desktop until the leader ends it.',
       context = 'always',
@@ -59,6 +63,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     -- and the plugin reads it from the frame's key state.
     {
       name = 'precision',
+      title = 'Slow down',
       description = "Reduces the cursor's gain during any manipulation that the mouse drives, while held.",
       context = 'session',
       keyboardMouse = {
@@ -69,6 +74,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     -- The plugin that carries a drag payload holds the payload context, and the wheel then moves the cursor.
     {
       name = 'depth',
+      title = 'Nearer or farther',
       description = 'Moves the cursor, and the drag payload it carries, nearer or farther.',
       context = 'payload',
       keyboardMouse = { inputs = { { kind = 'mouse', controls = { 'wheel' } } } },

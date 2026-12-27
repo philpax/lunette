@@ -14,6 +14,7 @@ export type Entry = 'native/capture' | 'native/safe-mode'
 export type Binding = {
   read entry: Entry,
   read name: string,
+  read title: string,
   read description: string,
   read availability: contract.Availability?,
   read keyboardMouse: contract.Inputs?,
@@ -121,6 +122,7 @@ local function convert(given: lunette.NativeBinding): Binding
   local binding: Binding = {
     entry = entry,
     name = string.sub(id, #prefix + 1),
+    title = given.title,
     description = given.description,
     availability = if safeMode then 'safe-mode' else nil,
     keyboardMouse = if #given.keys > 0 then keyboardMouse(given.keys) else nil,

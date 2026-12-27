@@ -115,6 +115,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   local contexts = registrations.connect(context, 'interaction/bindings', {
     {
       name = 'cancel',
+      title = 'Cancel',
       description = 'Cancels the manipulation that the mouse or the keyboard drives and returns the panel to where it '
         .. 'started.',
       context = 'key-routing',

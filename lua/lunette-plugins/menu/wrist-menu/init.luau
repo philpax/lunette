@@ -202,6 +202,7 @@ return plugin.consumer<<Config, Settings>> {
     registrations.connect(context, 'desktop/menu/bindings', {
       {
         name = 'open-list',
+        title = 'Open the menu',
         description = "Opens the wrist menu's action list in front of the user, with keyboard focus on its first action.",
         context = 'always',
         keyboardMouse = { inputs = { { kind = 'key', controls = { 'm' }, modifiers = { 'lunette' } } } },
