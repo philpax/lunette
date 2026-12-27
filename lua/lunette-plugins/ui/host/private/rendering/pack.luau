@@ -30,8 +30,8 @@ export type ImageRun = {
   z: number,
   tint: uiHost.Color,
   clip: { number },
-  -- What the renderer sends for the image on every frame, once it has drawn it.
-  sent: { read class: number, read rect: { number }, read elevation: { number } }?,
+  -- The size class of the texture, once the renderer has drawn the image.
+  class: number?,
 }
 
 -- A volume to call this frame, placed in panel coordinates with its base at z.
@@ -81,12 +81,20 @@ export type Packed = {
   pool: { Span },
   -- The transform of the panel's centre, which every draw writes again.
   centre: Mat4,
-  -- The uniforms of the panel's size, and of its bend for boxes and for the rest, which every draw fills in again.
-  size: { number },
-  boxBend: { number },
-  contentBend: { number },
+  -- The panel's settings as uploaded, and what they were made from.
+  settings: Settings?,
   -- The instance data as uploaded, kept while the packed drawing lasts.
-  uploaded: { boxes: Buffer?, glyphs: { [number]: Buffer } },
+  uploaded: { boxes: Buffer?, images: Buffer?, glyphs: { [number]: Buffer } },
+}
+
+export type Settings = {
+  read buffer: Buffer,
+  read width: number,
+  read height: number,
+  read curve: number,
+  read axis: number,
+  read blocked: boolean,
+  read colors: uiHost.Colors,
 }
 
 -- `epoch` is the glyph atlas's, whose advance moves glyphs. `passing` says that the drawing holds only for this frame,
@@ -147,10 +155,8 @@ function pack.new(): Packed
     own = 0,
     basis = nil,
     centre = lovr.math.newMat4(),
-    size = { 0, 0, 0, 0 },
-    boxBend = { 0, 0, 0, 0 },
-    contentBend = { 0, 0, 0, 0 },
-    uploaded = { boxes = nil, glyphs = {} },
+    settings = nil,
+    uploaded = { boxes = nil, images = nil, glyphs = {} },
   }
 end
 

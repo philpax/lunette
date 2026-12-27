@@ -12,9 +12,25 @@ shader.BATCH = 128
 -- the viewer's side and a negative one behind. Its axis is turned from the panel's vertical by an angle whose cosine
 -- and sine arrive in panelCurve.zw. Across the axis, panel coordinates are arc length from the panel's centre line,
 -- and elevation is along the surface normal towards the viewer.
-local BEND = [[
-  uniform vec4 panelCurve;
+--
+-- A panel's settings lie in one block that every toolkit shader declares alike, so a pass that switches between them
+-- keeps the block that it was sent. `renderer.settings` writes it.
+local PANEL = [[
+  uniform Panel {
+    // The width and the height.
+    vec4 panelSize;
+    // The curve, whether boxes are drawn on the grid that bends, and the axis's cosine and sine.
+    vec4 panelCurve;
+    // A scrim over a panel that a dialog blocks: an sRGB colour and how far every colour moves towards it.
+    vec4 panelScrim;
+    vec4 edgeLight;
+    vec4 edgeDark;
+  };
+]]
+shader.PANEL_SLOTS = 5
 
+local BEND = PANEL
+  .. [[
   vec3 bend(float x, float y, float z) {
     float curve = panelCurve.x;
     if (curve == 0.) {
@@ -33,12 +49,6 @@ local BEND = [[
 
 local COMMON = BEND
   .. [[
-  uniform vec4 panelSize;
-  uniform vec4 edgeLight;
-  uniform vec4 edgeDark;
-  // A scrim over a panel that a dialog blocks: an sRGB colour and how far every colour moves towards it.
-  uniform vec4 panelScrim;
-
   uniform Boxes {
     vec4 boxes[BOX_VECTORS];
   };
@@ -137,36 +147,45 @@ shader.boxFragment = substitute [[
   }
 ]]
 
--- Image quads carry panel coordinates directly; the draw transform applies the panel pose and enclosing transforms.
+-- Four vec4 slots per image, which is one draw, because each image has a texture of its own.
+shader.IMAGE_SLOTS = 4
+
+local IMAGE = [[
+  uniform Image {
+    vec4 imageRect;
+    vec4 imageClip;
+    // Linear, unlike the colours of boxes and glyphs, because it multiplies a texture that sampling makes linear.
+    vec4 imageTint;
+    vec4 imageElevation;
+  };
+]]
+
+-- Template vertices span 0 to 1 in UV, or -1 to 1 on the grid that bends. The draw transform applies the panel pose and
+-- enclosing transforms.
 shader.imageVertex = BEND
+  .. IMAGE
   .. [[
-  uniform vec4 panelSize;
-  uniform vec4 imageRect;
-  uniform vec4 imageElevation;
   out vec2 imagePanel;
+  out vec2 imageUV;
 
   vec4 lovrmain() {
-    imagePanel = imageRect.xy + VertexUV * imageRect.zw;
+    imageUV = panelCurve.y > .5 ? VertexUV * .5 + .5 : VertexUV;
+    imagePanel = imageRect.xy + imageUV * imageRect.zw;
     vec3 local = bend(imagePanel.x - panelSize.x * .5, panelSize.y * .5 - imagePanel.y, imageElevation.x);
     return ClipFromLocal * vec4(local, 1.);
   }
 ]]
 
 -- Five vec4 slots per glyph: the quad's panel rectangle, its atlas rectangle, its colour, its clip, and its
--- elevation. 200 glyphs fill 16000 bytes, inside the 16384-byte uniform range that Vulkan guarantees.
+-- elevation. They lie in a storage buffer, which has no small limit, so the glyphs of a page are one draw. Only the vertex
+-- stage reads them. Boxes stay in uniform buffers, because every fragment of a box reads its slots.
 shader.GLYPH_SLOTS = 5
-shader.GLYPH_BATCH = 200
 
 -- Instanced glyph quads from the native glyph atlas. Template vertices span 0 to 1 in x and y, y down.
 shader.glyphVertex = BEND
-  .. (
-    string.gsub(
-      [[
-  uniform mat4 panelPose;
-  uniform vec4 panelSize;
-
-  uniform Glyphs {
-    vec4 glyphs[GLYPH_VECTORS];
+  .. [[
+  readonly buffer Glyphs {
+    vec4 glyphs[];
   };
 
   out vec2 glyphPanel;
@@ -186,20 +205,12 @@ shader.glyphVertex = BEND
     glyphPanel = panel;
     glyphUV = mix(uv.xy, uv.zw, corner);
     vec3 bent = bend(panel.x - panelSize.x * .5, panelSize.y * .5 - panel.y, z);
-    // The transform of the draw is the pass's own, which places the workspace frame that panels are posed in.
-    return ClipFromLocal * (panelPose * vec4(bent, 1.));
+    return ClipFromLocal * vec4(bent, 1.);
   }
-]],
-      'GLYPH_VECTORS',
-      tostring(shader.GLYPH_SLOTS * shader.GLYPH_BATCH)
-    )
-  )
+]]
 
--- The field's range in texture coordinates sets the edge width from screen-space derivatives on each axis, so
--- edges stay antialiased at any distance and at grazing angles.
-shader.glyphFragment = [[
-  uniform vec4 glyphRange;
-  uniform vec4 panelScrim;
+local GLYPH_FRAGMENT = PANEL
+  .. [[
   in vec2 glyphPanel;
   in vec2 glyphUV;
   in vec4 glyphColor;
@@ -216,7 +227,7 @@ shader.glyphFragment = [[
     vec3 msdf = getPixel(ColorTexture, glyphUV).rgb;
     float sdf = median(msdf.r, msdf.g, msdf.b);
     vec2 screenTexSize = vec2(1.) / fwidth(glyphUV);
-    float range = max(.5 * dot(glyphRange.xy, screenTexSize), 1.);
+    float range = max(.5 * dot(vec2(GLYPH_RANGE), screenTexSize), 1.);
     float alpha = clamp(range * (sdf - .5) + .5, 0., 1.);
     if (alpha <= 0.) {
       discard;
@@ -227,21 +238,28 @@ shader.glyphFragment = [[
   }
 ]]
 
--- Images sample their texture, multiplied by the draw colour, and clip in panel coordinates.
-shader.imageFragment = [[
-  uniform vec4 imageClip;
-  uniform vec4 panelScrim;
+-- The field's range in texture coordinates, the same across and down a page, sets the edge width from screen-space
+-- derivatives on each axis, so edges stay antialiased at any distance and at grazing angles.
+function shader.glyphFragment(range: number): string
+  return (string.gsub(GLYPH_FRAGMENT, 'GLYPH_RANGE', string.format('%.9f', range)))
+end
+
+-- Images sample their texture, multiplied by the tint, and clip in panel coordinates.
+shader.imageFragment = PANEL
+  .. IMAGE
+  .. [[
   in vec2 imagePanel;
+  in vec2 imageUV;
 
   vec4 lovrmain() {
     if (imagePanel.x < imageClip.x || imagePanel.y < imageClip.y || imagePanel.x > imageClip.z || imagePanel.y > imageClip.w) {
       discard;
     }
-    vec4 color = Color * getPixel(ColorTexture, UV);
+    vec4 color = imageTint * getPixel(ColorTexture, imageUV);
     if (color.a <= 0.) {
       discard;
     }
-    // The draw colour and texture are linear here, so the scrim's sRGB colour is converted first.
+    // The tint and texture are linear here, so the scrim's sRGB colour is converted first.
     color.rgb = mix(color.rgb, gammaToLinear(panelScrim.rgb), panelScrim.a);
     return color;
   }

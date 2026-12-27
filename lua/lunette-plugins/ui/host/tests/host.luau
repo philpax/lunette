@@ -322,9 +322,9 @@ local function scrims(state: fixture.State): { number }
   state.fixture:draw()
   local amounts: { number } = {}
   for _, call in state.fixture.native.events.draw do
-    if call[1] == 'send' and call[2] == 'panelScrim' then
-      local value = call[3] :: any
-      table.insert(amounts, value[4])
+    -- A panel sends its settings once, and their third slot is the scrim.
+    if call[1] == 'send' and call[2] == 'Panel' then
+      table.insert(amounts, (call[3] :: any)[1][12])
     end
   end
   table.sort(amounts)

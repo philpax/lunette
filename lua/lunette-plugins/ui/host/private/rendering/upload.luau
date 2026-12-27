@@ -1,4 +1,4 @@
--- Uploads immutable instance data and records draws with aligned uniform-buffer ranges.
+-- Uploads immutable data, and records instanced draws with aligned uniform-buffer ranges.
 
 local upload = {}
 
@@ -14,6 +14,20 @@ function upload.layout(name: string, slots: number, batch: number): Layout
   local bytes = slots * batch * 16
   local align = math.max(16, lovr.graphics.getLimits().uniformBufferAlign)
   return { name = name, slots = slots, batch = batch, bytes = bytes, stride = math.ceil(bytes / align) * align }
+end
+
+-- Makes a buffer that holds the first `slots` vec4 slots of the data, for a storage buffer or for one uniform block. The
+-- rules of `upload.buffer` apply to it.
+function upload.whole(data: { number }, slots: number): Buffer
+  local buffer = lovr.graphics.newBuffer('vec4', slots)
+  local ok, failure = pcall(function(): ()
+    buffer:setData(data, 1, 1, slots)
+  end)
+  if not ok then
+    buffer:release()
+    error(failure, 0)
+  end
+  return buffer
 end
 
 -- Makes a buffer that holds the instance data. The caller releases it. Pass:send retains it until the pass is submitted,

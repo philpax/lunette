@@ -366,7 +366,7 @@ test('images retain panel placement, UV, tint, and clipping through poses and en
         clip = clip,
         tint = tint,
         source = { kind = 'texture', texture = texture },
-        sent = nil,
+        class = nil,
       }
       renderer.draw(
         resources,

@@ -1,5 +1,7 @@
--- Draws packed panels: one instanced draw per batch of boxes through the toolkit shader, then images, then one
--- instanced draw per batch of glyphs on each page of the native glyph atlas.
+-- Draws packed panels: one instanced draw per batch of boxes through the toolkit shader, then one draw per image, then
+-- one instanced draw for the glyphs on each page of the native glyph atlas. Every panel is recorded again in every frame,
+-- and each call into the pass costs about as much as any other, so what a panel sends stays in buffers that it keeps
+-- until its content or its settings change.
 
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
@@ -29,13 +31,9 @@ export type Resources = {
   -- A unit quad from 0 to 1, y down, that each glyph instance scales.
   quad: Mesh,
   boxes: upload.Layout,
-  glyphData: upload.Layout,
+  imageData: upload.Layout,
   images: images.Cache,
   atlas: lunette.GlyphAtlas,
-  -- The distance that a glyph's field covers, across and down an atlas page.
-  glyphRange: { number },
-  -- Glyph instances carry panel coordinates, so their draws have no transform of their own.
-  identity: Mat4,
   -- A texture per atlas page and the page revision it holds.
   pages: { [number]: { texture: Texture, revision: number } },
   -- Placements by face and glyph id; false marks a glyph that draws nothing.
@@ -205,7 +203,6 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       return grid
     end
     local atlas = lunette.glyphAtlas()
-    local range = atlas.range / atlas.pageSize
     local resources: Resources
     resources = {
       mesh = mesh,
@@ -213,15 +210,19 @@ function renderer.acquire(report: (string) -> ()): (Resources, () -> ())
       rows = gridMesh(1, GRID_DIVISIONS),
       cells = gridMesh(CELL_DIVISIONS, CELL_DIVISIONS),
       boxShader = keep(lovr.graphics.newShader(shader.boxVertex, shader.boxFragment, { label = 'ui/boxes' })),
-      glyphShader = keep(lovr.graphics.newShader(shader.glyphVertex, shader.glyphFragment, { label = 'ui/glyphs' })),
+      glyphShader = keep(
+        lovr.graphics.newShader(
+          shader.glyphVertex,
+          shader.glyphFragment(atlas.range / atlas.pageSize),
+          { label = 'ui/glyphs' }
+        )
+      ),
       imageShader = keep(lovr.graphics.newShader(shader.imageVertex, shader.imageFragment, { label = 'ui/images' })),
       quad = quad(keep),
       images = cache,
       boxes = upload.layout('Boxes', shader.SLOTS, shader.BATCH),
-      glyphData = upload.layout('Glyphs', shader.GLYPH_SLOTS, shader.GLYPH_BATCH),
+      imageData = upload.layout('Image', shader.IMAGE_SLOTS, 1),
       atlas = atlas,
-      glyphRange = { range, range, 0, 0 },
-      identity = lovr.math.newMat4(),
       pages = pages,
       placements = {},
       report = report,
@@ -283,36 +284,91 @@ local function page(resources: Resources, index: number): Texture?
   return texture
 end
 
--- Fills in the panel's size and bend. The shaders read the bend as the drawn curve, whether boxes use the bendable grid,
--- and the axis's cosine and sine.
-local function measure(packed: pack.Packed, panel: records.Panel, curve: number): ()
-  local size, boxBend, contentBend = packed.size, packed.boxBend, packed.contentBend
-  size[1], size[2] = panel.width, panel.height
-  local across, along = math.cos(panel.curveAxis), math.sin(panel.curveAxis)
-  boxBend[1], boxBend[2], boxBend[3], boxBend[4] = curve, if curve ~= 0 then 1 else 0, across, along
-  contentBend[1], contentBend[2], contentBend[3], contentBend[4] = curve, 0, across, along
+-- How far a panel that a dialog blocks moves towards black, so it is plain that it takes no presses.
+local BLOCKED_SCRIM = 0.45
+
+-- The panel's settings block, made again when the panel's size, its bend, the theme, or whether a dialog blocks the panel
+-- changes. A buffer that a draw used is never written again, so a change makes a new one.
+local function settings(
+  packed: pack.Packed,
+  panel: records.Panel,
+  curve: number,
+  colors: uiHost.Colors,
+  blocked: boolean
+): Buffer
+  local held = packed.settings
+  if
+    held
+    and held.width == panel.width
+    and held.height == panel.height
+    and held.curve == curve
+    and held.axis == panel.curveAxis
+    and held.blocked == blocked
+    and held.colors == colors
+  then
+    return held.buffer
+  end
+  local light, dark = colors.edgeLight, colors.edgeDark
+  local buffer = upload.whole({
+    panel.width,
+    panel.height,
+    0,
+    0,
+    curve,
+    if curve ~= 0 then 1 else 0,
+    math.cos(panel.curveAxis),
+    math.sin(panel.curveAxis),
+    0,
+    0,
+    0,
+    if blocked then BLOCKED_SCRIM else 0,
+    light[1],
+    light[2],
+    light[3],
+    light[4] or 1,
+    dark[1],
+    dark[2],
+    dark[3],
+    dark[4] or 1,
+  }, shader.PANEL_SLOTS)
+  packed.settings = {
+    buffer = buffer,
+    width = panel.width,
+    height = panel.height,
+    curve = curve,
+    axis = panel.curveAxis,
+    blocked = blocked,
+    colors = colors,
+  }
+  if held then
+    held.buffer:release()
+  end
+  return buffer
+end
+
+-- Starts a layer of a panel. Only its first layer sends the settings: a pass keeps a block that the next shader declares
+-- alike, and the state that surrounds a volume's draw restores it.
+local function layer(pass: Pass, using: Shader, panelSettings: Buffer, first: boolean): ()
+  pass:setShader(using)
+  if first then
+    pass:send('Panel', panelSettings)
+  end
 end
 
 local function drawBoxes(
   resources: Resources,
   pass: Pass,
   packed: pack.Packed,
-  scrim: { number },
+  panelSettings: Buffer,
   centre: Mat4,
   curve: number,
-  axis: number,
-  theme: uiHost.Theme
+  axis: number
 ): ()
   if packed.count == 0 then
     return
   end
-  pass:setShader(resources.boxShader)
-  pass:send('panelScrim', scrim)
-  pass:send('panelSize', packed.size)
-  pass:send('panelCurve', packed.boxBend)
+  layer(pass, resources.boxShader, panelSettings, true)
   local mesh = if curve ~= 0 then gridFor(resources, axis) else resources.mesh
-  pass:send('edgeLight', theme.colors.edgeLight)
-  pass:send('edgeDark', theme.colors.edgeDark)
   if packed.count > packed.own then
     -- The markers are this frame's, so the data with them is too.
     upload.once(resources.boxes, pass, mesh, centre, packed.boxes, packed.count)
@@ -324,42 +380,64 @@ local function drawBoxes(
   upload.draw(resources.boxes, pass, mesh, centre, buffer, packed.count)
 end
 
+-- The instance data of the images, each with its texture's size class.
+local function imageBuffer(resources: Resources, runs: { pack.ImageRun }): Buffer
+  local data: { number } = {}
+  for _, run in runs do
+    run.class = images.class(run.width, run.height)
+    local tint, clip = run.tint, run.clip
+    local red, green, blue = lovr.math.gammaToLinear(tint[1], tint[2], tint[3])
+    for _, value in
+      {
+        run.x,
+        run.y,
+        run.width,
+        run.height,
+        clip[1],
+        clip[2],
+        clip[3],
+        clip[4],
+        red,
+        green,
+        blue,
+        tint[4] or 1,
+        run.z,
+        0,
+        0,
+        0,
+      }
+    do
+      data[#data + 1] = value
+    end
+  end
+  return upload.buffer(resources.imageData, data, #runs)
+end
+
 local function drawImages(
   resources: Resources,
   pass: Pass,
   packed: pack.Packed,
-  scrim: { number },
+  panelSettings: Buffer,
   centre: Mat4,
   curve: number
 ): ()
-  if #packed.images == 0 then
+  local runs = packed.images
+  if #runs == 0 then
     return
   end
-  pass:setShader(resources.imageShader)
-  pass:send('panelScrim', scrim)
+  local uploaded, layout = packed.uploaded, resources.imageData
+  local buffer = uploaded.images or imageBuffer(resources, runs)
+  uploaded.images = buffer
+  -- An image on a curved panel is divided, so that the vertex stage bends it with the surface beneath; a single quad
+  -- would cut a chord through the curve and sink into the face it sits on.
+  local mesh = if curve ~= 0 then resources.cells else resources.quad
+  layer(pass, resources.imageShader, panelSettings, packed.count == 0)
   pass:setDepthWrite(false)
-  pass:send('panelCurve', packed.contentBend)
-  pass:send('panelSize', packed.size)
-  -- On a curved panel the quad is subdivided so that the vertex stage bends it with the surface beneath; a single
-  -- quad would cut a chord through the curve and sink into the face it sits on.
-  local segments = if curve ~= 0 then CELL_DIVISIONS else 1
-  for _, run in packed.images do
-    local sent = run.sent
-      or {
-        class = images.class(run.width, run.height),
-        rect = { run.x, run.y, run.width, run.height },
-        elevation = { run.z, 0, 0, 0 },
-      }
-    run.sent = sent
-    local tint = run.tint
-    pass:setMaterial(images.texture(resources.images, run.source, sent.class))
-    pass:setColor(tint[1], tint[2], tint[3], tint[4] or 1)
-    pass:send('imageClip', run.clip)
-    pass:send('imageRect', sent.rect)
-    pass:send('imageElevation', sent.elevation)
-    pass:plane(centre, 'fill', segments, segments)
+  for index, run in runs do
+    pass:setMaterial(images.texture(resources.images, run.source, run.class :: number))
+    pass:send(layout.name, buffer, (index - 1) * layout.stride, layout.bytes)
+    pass:draw(mesh, centre)
   end
-  pass:setMaterial(nil)
 end
 
 -- Calls each volume's draw with the pass at the centre of its base. A curved panel's base sits on the cylinder at
@@ -368,7 +446,7 @@ local function drawVolumes(
   pass: Pass,
   panel: records.Panel,
   packed: pack.Packed,
-  scrim: { number },
+  scrim: number,
   protect: (string, () -> ()) -> boolean
 ): ()
   for _, run in packed.volumes do
@@ -380,7 +458,7 @@ local function drawVolumes(
         height = run.height,
         depth = primitive.depth,
         opacity = run.opacity,
-        scrim = scrim[4],
+        scrim = scrim,
         pose = transform,
       }
       pass:push 'state'
@@ -399,31 +477,32 @@ local function drawVolumes(
   end
 end
 
-local function drawGlyphs(resources: Resources, pass: Pass, packed: pack.Packed, scrim: { number }, centre: Mat4): ()
+local function drawGlyphs(
+  resources: Resources,
+  pass: Pass,
+  packed: pack.Packed,
+  panelSettings: Buffer,
+  centre: Mat4
+): ()
   if next(packed.glyphCounts) == nil then
     return
   end
-  pass:setShader(resources.glyphShader)
-  pass:send('panelScrim', scrim)
+  layer(pass, resources.glyphShader, panelSettings, packed.count == 0 and #packed.images == 0)
   pass:setDepthWrite(false)
-  pass:send('panelPose', centre)
-  pass:send('panelCurve', packed.contentBend)
-  pass:send('panelSize', packed.size)
   local atlas = resources.atlas
-  pass:send('glyphRange', resources.glyphRange)
   for index, total in packed.glyphCounts do
     atlas:touch(index)
     local texture = page(resources, index)
     local data = packed.glyphs[index]
     if texture and data and total > 0 then
-      pass:setMaterial(texture)
       local uploaded = packed.uploaded.glyphs
-      local buffer = uploaded[index] or upload.buffer(resources.glyphData, data, total)
+      local buffer = uploaded[index] or upload.whole(data, total * shader.GLYPH_SLOTS)
       uploaded[index] = buffer
-      upload.draw(resources.glyphData, pass, resources.quad, resources.identity, buffer, total)
+      pass:setMaterial(texture)
+      pass:send('Glyphs', buffer)
+      pass:draw(resources.quad, centre, total)
     end
   end
-  pass:setMaterial(nil)
 end
 
 -- Ends a frame's drawing, releasing image textures that have gone unused.
@@ -431,12 +510,16 @@ function renderer.endFrame(resources: Resources): ()
   images.collect(resources.images)
 end
 
--- Releases what a packed drawing uploaded, before the panel is packed again or once it is gone.
+-- Releases the instance data that a packed drawing uploaded, before the panel is packed again.
 function renderer.forget(packed: pack.Packed): ()
   local uploaded = packed.uploaded
   if uploaded.boxes then
     uploaded.boxes:release()
     uploaded.boxes = nil
+  end
+  if uploaded.images then
+    uploaded.images:release()
+    uploaded.images = nil
   end
   for index, buffer in uploaded.glyphs do
     buffer:release()
@@ -444,10 +527,15 @@ function renderer.forget(packed: pack.Packed): ()
   end
 end
 
--- How far a panel that a dialog blocks moves towards black, so it is plain that it takes no presses.
-local BLOCKED_SCRIM = 0.45
-local CLEAR = table.freeze { 0, 0, 0, 0 }
-local BLOCKED = table.freeze { 0, 0, 0, BLOCKED_SCRIM }
+-- Releases everything that a packed drawing uploaded, once the panel is gone.
+function renderer.release(packed: pack.Packed): ()
+  renderer.forget(packed)
+  local held = packed.settings
+  if held then
+    held.buffer:release()
+    packed.settings = nil
+  end
+end
 
 local function drawPacked(
   resources: Resources,
@@ -455,18 +543,17 @@ local function drawPacked(
   panel: records.Panel,
   packed: pack.Packed,
   theme: uiHost.Theme,
-  scrim: { number },
+  blocked: boolean,
   protect: (string, () -> ()) -> boolean
 ): ()
   local curve, centre = shape.curvature(panel), shape.basis(panel, packed.centre)
-  measure(packed, panel, curve)
+  local panelSettings = settings(packed, panel, curve, theme.colors, blocked)
   pass:setCullMode 'none'
   pass:setBlendMode('alpha', 'alphamultiply')
-  pass:setColor(1, 1, 1, 1)
-  drawBoxes(resources, pass, packed, scrim, centre, curve, panel.curveAxis, theme)
-  drawVolumes(pass, panel, packed, scrim, protect)
-  drawImages(resources, pass, packed, scrim, centre, curve)
-  drawGlyphs(resources, pass, packed, scrim, centre)
+  drawBoxes(resources, pass, packed, panelSettings, centre, curve, panel.curveAxis)
+  drawVolumes(pass, panel, packed, if blocked then BLOCKED_SCRIM else 0, protect)
+  drawImages(resources, pass, packed, panelSettings, centre, curve)
+  drawGlyphs(resources, pass, packed, panelSettings, centre)
 end
 
 -- Draws a packed panel. A blocked panel is drawn under a scrim.
@@ -480,8 +567,7 @@ function renderer.draw(
   protect: (string, () -> ()) -> boolean
 ): ()
   pass:push 'state'
-  local scrim = if blocked then BLOCKED else CLEAR
-  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, scrim, protect)
+  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, blocked == true, protect)
   pass:pop 'state'
   if not ok then
     error(failure, 0)

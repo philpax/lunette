@@ -102,6 +102,22 @@ local function atlasTextures(
   return textures
 end
 
+-- Draws glyphs from buffers of its own, a few at a time, where the renderer draws a page at once.
+local function glyphBatches(pass: Pass, data: { number }, total: number, mesh: Mesh, transform: Mat4): ()
+  for first = 0, total - 1, 200 do
+    local count = math.min(200, total - first)
+    local vectors = {}
+    for index = 1, count * 5 do
+      local at = (first * 5 + index - 1) * 4
+      vectors[index] = { data[at + 1], data[at + 2], data[at + 3], data[at + 4] }
+    end
+    local buffer = lovr.graphics.newBuffer('vec4', vectors)
+    pass:send('Glyphs', buffer)
+    pass:draw(mesh, transform, count)
+    buffer:release()
+  end
+end
+
 -- Fixed strides and capacities keep the table-upload oracle independent of the renderer's upload implementation.
 local function tableBatches(
   pass: Pass,
@@ -132,35 +148,32 @@ local function oracle(
   packed: pack.Packed,
   blocked: boolean
 ): ()
-  local scrim = { 0, 0, 0, if blocked then 0.45 else 0 }
+  local settings = {
+    panelSize = { panel.width, panel.height, 0, 0 },
+    -- The panel bends about its vertical axis, so the axis's cosine and sine are 1 and 0.
+    panelCurve = { panel.curve, if panel.curve > 0 then 1 else 0, 1, 0 },
+    panelScrim = { 0, 0, 0, if blocked then 0.45 else 0 },
+    edgeLight = THEME.colors.edgeLight,
+    edgeDark = THEME.colors.edgeDark,
+  }
   pass:push 'state'
   pass:setCullMode 'none'
   pass:setBlendMode('alpha', 'alphamultiply')
   pass:setColor(1, 1, 1, 1)
   if packed.count > 0 then
     pass:setShader(resources.boxShader)
-    pass:send('panelScrim', scrim)
-    pass:send('panelSize', { panel.width, panel.height, 0, 0 })
-    -- The panel bends about its vertical axis, so the axis's cosine and sine are 1 and 0.
-    pass:send('panelCurve', { panel.curve, if panel.curve > 0 then 1 else 0, 1, 0 })
-    pass:send('edgeLight', THEME.colors.edgeLight)
-    pass:send('edgeDark', THEME.colors.edgeDark)
+    pass:send('Panel', settings)
     local mesh = if panel.curve > 0 then resources.columns else resources.mesh
     tableBatches(pass, 'Boxes', packed.boxes, packed.count, 28, 128, mesh, lovr.math.mat4(panel.pose))
   end
   if next(packed.glyphCounts) then
     pass:setShader(resources.glyphShader)
     pass:setDepthWrite(false)
-    pass:send('panelScrim', scrim)
-    pass:send('panelPose', lovr.math.mat4(panel.pose))
-    pass:send('panelCurve', { panel.curve, 0, 1, 0 })
-    pass:send('panelSize', { panel.width, panel.height, 0, 0 })
-    local range = resources.atlas.range / resources.atlas.pageSize
-    pass:send('glyphRange', { range, range, 0, 0 })
+    pass:send('Panel', settings)
     for page, count in packed.glyphCounts do
       if count > 0 then
         pass:setMaterial(assert(textures[page]))
-        tableBatches(pass, 'Glyphs', packed.glyphs[page], count, 20, 200, resources.quad, lovr.math.mat4())
+        glyphBatches(pass, packed.glyphs[page], count, resources.quad, lovr.math.mat4(panel.pose))
       end
     end
     pass:setMaterial(nil)
@@ -388,9 +401,7 @@ test('forced upload padding matches table sends across batches, shrinking tails,
     local resources = acquire(defer)
     local alignment = math.max(16, lovr.graphics.getLimits().uniformBufferAlign)
     resources.boxes.stride = math.ceil(resources.boxes.bytes / alignment) * alignment + alignment
-    resources.glyphData.stride = math.ceil(resources.glyphData.bytes / alignment) * alignment + alignment
     testing.expect.equal(resources.boxes.stride % alignment, 0, 'box stride respects uniform-buffer alignment')
-    testing.expect.equal(resources.glyphData.stride % alignment, 0, 'glyph stride respects uniform-buffer alignment')
     local placements = glyphPlacements(resources)
     local textures = atlasTextures(resources, placements, keep)
     local packed = pack.new()

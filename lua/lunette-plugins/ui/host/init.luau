@@ -341,7 +341,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
-          renderer.forget(entry.packed)
+          renderer.release(entry.packed)
           table.remove(live, index)
           break
         end
