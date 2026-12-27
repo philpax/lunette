@@ -34,7 +34,7 @@ use ::windows::{
     },
     core::{Error, HRESULT, Interface, Ref, Result as WindowsResult, implement},
 };
-use lunette_compositor::protocol::ProcessId;
+use lunette_protocol::ProcessId;
 use parking_lot::Mutex;
 
 use crate::windows::WindowsProcess;

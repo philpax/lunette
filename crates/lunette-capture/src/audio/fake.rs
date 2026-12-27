@@ -2,9 +2,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use lunette_compositor::protocol::{
-    AudioAttributionReply, AudioAttributionRequest, ProcessObservation,
-};
+use lunette_protocol::{AudioAttributionReply, AudioAttributionRequest, ProcessObservation};
 use parking_lot::Mutex;
 
 use crate::audio::{
@@ -18,7 +16,7 @@ pub enum RecordedAudioCommand {
     Observation(AudioProcessCandidate, ProcessObservation),
     Reply(AudioAttributionReply),
     ProcessStatus(
-        lunette_compositor::protocol::ProcessId,
+        lunette_protocol::ProcessId,
         crate::audio::ProcessCaptureStatus,
     ),
     Shutdown,
@@ -112,7 +110,7 @@ impl AudioBackend for RecordingAudioBackend {
     }
     fn set_process_status(
         &mut self,
-        process: lunette_compositor::protocol::ProcessId,
+        process: lunette_protocol::ProcessId,
         status: crate::audio::ProcessCaptureStatus,
     ) -> Result<(), AudioError> {
         self.control

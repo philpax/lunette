@@ -46,12 +46,9 @@ use lunette_capture::{
     hid::{PanelPoint, WheelDelta},
     monitor::MonitorKey,
 };
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{
-        Command, InputDomain, Keycode, ModifierState, PixelPoint, PointerButton,
-        SURFACE_UNITS_PER_DETENT, ScrollAxis, ScrollDelta, SeatId, SinkId,
-    },
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, InputDomain, Keycode, ModifierState, PixelPoint, PointerButton,
+    SURFACE_UNITS_PER_DETENT, ScrollAxis, ScrollDelta, SeatId, SinkId,
 };
 use mlua::UserDataRef;
 

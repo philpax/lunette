@@ -11,11 +11,8 @@
 //! and compositor conditions are polled with `DEADLINE` bounds; fixed sleeps are
 //! not used.
 
-use lunette_compositor::{
-    protocol::{PixelSize, WindowSnapshot},
-    test_client::TestClient,
-    testing::TestCompositor,
-};
+use lunette_compositor::{test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{PixelSize, WindowSnapshot};
 
 /// Interface names advertised by the default compositor, in the sorted order
 /// returned by `TestClient::globals`.

@@ -18,14 +18,15 @@ mod harness;
 
 use harness::WINDOW_SIZE;
 use lunette_compositor::{
-    config::{CompositorConfig, DEFAULT_SEAT},
+    config::CompositorConfig,
     keymap::Keymap,
-    protocol::{
-        Command, KeyModifier, KeyboardConfig, Keycode, KeymapConfig, KeymapDefaults, ModifierState,
-        PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatId, WindowSnapshot,
-    },
     test_client::{Driver, PointerEvent, TestClient},
     testing::{CursorImage, TestCompositor},
+};
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, KeyModifier, KeyboardConfig, Keycode, KeymapConfig, KeymapDefaults,
+    ModifierState, PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatId,
+    WindowSnapshot,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_pointer::WlPointer;

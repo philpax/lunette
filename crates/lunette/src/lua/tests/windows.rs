@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     Command, ContentType, FramePacing, OutputId, OutputMode, OutputScale, OutputSnapshot,
     PixelSize, RefreshRate, Snapshot, SourceCrop, ToplevelState, ToplevelStates, WindowSnapshot,
 };

@@ -19,10 +19,8 @@
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
-use lunette_compositor::{
-    keymap::Keymap,
-    protocol::{KeymapText, SeatId},
-};
+use lunette_compositor::keymap::Keymap;
+use lunette_protocol::{KeymapText, SeatId};
 use tracing::warn;
 
 /// One compiled keymap per seat, rebuilt when the seat's layout changes.

@@ -11,10 +11,7 @@ use lunette_capture::{
     stream::{CaptureFormat, CapturedFrame, DrmFourcc},
     tokens,
 };
-use lunette_compositor::{
-    protocol::{ImportedBuffer, PixelSize},
-    surface::{PixelBuffer, ShmFormat},
-};
+use lunette_protocol::{ImportedBuffer, PixelBuffer, PixelFormat as ShmFormat, PixelSize};
 use tracing::{debug, info, warn};
 
 use crate::{

@@ -25,11 +25,13 @@ use std::io::Write;
 
 use harness::WINDOW_SIZE;
 use lunette_compositor::{
-    config::{CompositorConfig, DEFAULT_SEAT},
-    protocol::{Command, KeyboardConfig, KeymapConfig, SeatId},
-    selection::{FakeHost, HostCall, HostEvent, MimeType, OfferCounter, SelectionKind},
+    config::CompositorConfig,
     test_client::{SelectionDevices, TestClient, read_to_end},
     testing::TestCompositor,
+};
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, KeyboardConfig, KeymapConfig, SeatId,
+    selection::{FakeHost, HostCall, HostEvent, MimeType, OfferCounter, SelectionKind},
 };
 use pretty_assertions::assert_eq;
 

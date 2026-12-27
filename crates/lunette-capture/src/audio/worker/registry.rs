@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use lunette_compositor::protocol::{AudioNodeSerial, Pid, PipeWireGeneration};
+use lunette_protocol::{AudioNodeSerial, Pid, PipeWireGeneration};
 use pipewire::{self as pw, properties::properties, spa::utils::dict::DictRef};
 
 use crate::audio::{

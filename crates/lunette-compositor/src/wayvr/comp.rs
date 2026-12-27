@@ -91,7 +91,7 @@ use crate::{
     },
     satellite::Satellite,
     seat::{self, SeatRegistry},
-    selection::{HostOffer, SelectionBridge, SelectionKind},
+    selection::{HostOffer, SelectionBridge, selection_kind},
     spawn::{AdoptedIds, DisplayEnvironment, ProcessInspector, ProcessSpawner},
     surface::{
         BufferImporter, BufferTransform, ImportedExtent, ShmFormat, ShmLayout, SurfaceRegistry,
@@ -568,7 +568,7 @@ impl SelectionHandler for Application {
         source: Option<selection::SelectionSource>,
         seat: Seat<Self>,
     ) {
-        self.client_selection(SelectionKind::from_target(ty), source.as_ref(), &seat);
+        self.client_selection(selection_kind(ty), source.as_ref(), &seat);
     }
 }
 

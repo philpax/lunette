@@ -5,8 +5,8 @@
 //! [`HostSelectionSource`] connects the compositor to the host's clipboard, so
 //! selections cross the boundary in both directions. The production source is
 //! a data-control client of the host compositor, `DataControlSource` in
-//! `lunette-capture`, beside the other host desktop integration; this crate
-//! defines only the seam and the vocabulary that crosses it.
+//! `lunette-capture`, beside the other host desktop integration, and
+//! `lunette-protocol` defines the seam and the vocabulary that crosses it.
 //!
 //! Selections belong to individual seats in lunette. The host exposes one
 //! clipboard and one primary selection, so [`SelectionBridge`] maps one
@@ -44,186 +44,25 @@
 //! requests match byte for byte; a request for an unadvertised type is refused
 //! with [`Refusal::Unrepresentable`]. The bridge substitutes no encoding.
 
-mod host;
 mod seat;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    error::Error,
-    fmt,
-    num::NonZeroU64,
-    os::fd::OwnedFd,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{error::Error, fmt};
 
-use lunette_luau::closed_set;
+pub(crate) use lunette_protocol::selection::{
+    HostEvent, HostEvents, HostOffer, HostRead, HostSelection, MimeType, OfferId, SelectionKind,
+};
 use smithay::wayland::selection::SelectionTarget;
 
 use crate::protocol::SeatId;
-#[cfg(any(test, feature = "test-fakes"))]
-pub use crate::selection::host::{FakeHost, FakeHostSource, HostCall};
-pub use crate::selection::host::{
-    HostEvent, HostEvents, HostSelection, HostSelectionSource, HostStartError, RejectReason,
-    Rejected,
-};
 
-closed_set! {
-    /// Identifies a seat's clipboard or primary selection.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    pub enum SelectionKind {
-        /// What an explicit copy puts on the clipboard.
-        Clipboard = "clipboard",
-        /// What selecting text puts on the middle-click selection.
-        Primary = "primary",
+/// The selection a Wayland selection target names.
+pub(crate) const fn selection_kind(target: SelectionTarget) -> SelectionKind {
+    match target {
+        SelectionTarget::Clipboard => SelectionKind::Clipboard,
+        SelectionTarget::Primary => SelectionKind::Primary,
     }
-}
-
-impl SelectionKind {
-    pub(crate) const fn from_target(target: SelectionTarget) -> Self {
-        match target {
-            SelectionTarget::Clipboard => Self::Clipboard,
-            SelectionTarget::Primary => Self::Primary,
-        }
-    }
-
-    /// The kind's position in a two-element array indexed by kind, such as a
-    /// bridge's per-kind offers.
-    #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Clipboard => 0,
-            Self::Primary => 1,
-        }
-    }
-}
-
-/// A MIME type advertised by a selection source.
-///
-/// The selection protocols require MIME types to compare byte for byte.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MimeType(String);
-
-impl MimeType {
-    /// Rejects an empty MIME type or one with surrounding whitespace.
-    ///
-    /// Later requests compare the stored value byte for byte with the advertised
-    /// value.
-    #[must_use]
-    pub fn new(name: impl Into<String>) -> Option<Self> {
-        let name = name.into();
-        (!name.is_empty() && name.trim().len() == name.len()).then_some(Self(name))
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    #[must_use]
-    pub fn into_string(self) -> String {
-        self.0
-    }
-}
-
-impl fmt::Display for MimeType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// Identifies the host offer used for a transfer.
-///
-/// The bridge compares this identifier with the current offer before sending a
-/// descriptor, so a client-held offer cannot read a replacement selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OfferId(NonZeroU64);
-
-impl OfferId {
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0.get()
-    }
-}
-
-impl fmt::Display for OfferId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "offer {}", self.0)
-    }
-}
-
-/// Mints [`OfferId`] values from a monotonic counter.
-#[derive(Debug)]
-pub struct OfferCounter(AtomicU64);
-
-impl OfferCounter {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self(AtomicU64::new(1))
-    }
-
-    /// Returns the next identifier, saturating at the maximum value.
-    ///
-    /// Wrapping would allow an old offer to compare equal to a later offer.
-    pub fn next(&self) -> OfferId {
-        let raw = self.0.fetch_add(1, Ordering::Relaxed);
-        match NonZeroU64::new(raw) {
-            Some(raw) => OfferId(raw),
-            None => {
-                self.0.store(u64::MAX, Ordering::Relaxed);
-                OfferId(NonZeroU64::MAX)
-            }
-        }
-    }
-}
-
-impl Default for OfferCounter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// A host offer re-advertised to lunette clients.
-///
-/// Smithay stores this value as selection user data. A later receive request
-/// supplies the same value, allowing the bridge to reject a replaced offer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostOffer {
-    pub kind: SelectionKind,
-    pub offer: OfferId,
-    /// The host-advertised MIME list, preserving its order and spelling.
-    pub mimes: Arc<[MimeType]>,
-}
-
-impl HostOffer {
-    pub(crate) fn mime_strings(&self) -> Vec<String> {
-        self.mimes
-            .iter()
-            .map(|mime| mime.as_str().to_owned())
-            .collect()
-    }
-
-    /// Whether this offer carries a type, by exact match.
-    #[must_use]
-    pub fn carries(&self, mime: &str) -> bool {
-        self.mimes.iter().any(|carried| carried.as_str() == mime)
-    }
-}
-
-/// A host-selection read request with its destination descriptor.
-///
-/// `pipe` remains owned by this request until [`HostSelection::read`] accepts it.
-/// A rejected request returns the complete value in [`Rejected`], so the caller
-/// closes the descriptor by dropping the request.
-#[derive(Debug)]
-pub struct HostRead {
-    pub kind: SelectionKind,
-    pub offer: OfferId,
-    pub mime: MimeType,
-    pub pipe: OwnedFd,
 }
 
 /// Why a host-selection read is refused.
@@ -231,7 +70,7 @@ pub struct HostRead {
 /// The caller drops the client's destination descriptor without sending it to
 /// the host for every variant, so the client observes end-of-file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     /// The host has no selection of this kind.
     NoSelection,
     /// The offer does not carry the requested MIME type.
@@ -242,7 +81,7 @@ pub enum Refusal {
 
 impl Refusal {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::NoSelection => "the host has no selection of that kind",
             Self::Unrepresentable => "the host's selection does not offer that mime type",

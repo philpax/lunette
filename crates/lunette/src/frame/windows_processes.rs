@@ -16,7 +16,7 @@ use lunette_capture::{
     audio::WindowsAudioTargets,
     windows::{WindowId, WindowsProcess, configure_child, read_child_pipe},
 };
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     ADOPTED_PROCESS_ID_MIN, Event, Pid, ProcessId, ProcessObservation, ProcessObservationFailure,
     ProcessOutcome, ProcessSnapshot, SpawnRequest, Stream,
 };

@@ -26,11 +26,9 @@
 )]
 mod harness;
 
-use lunette_compositor::{
-    config::DEFAULT_OUTPUT,
-    protocol::{Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate},
-    test_client::TestClient,
-    testing::TestCompositor,
+use lunette_compositor::{test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{
+    Command, DEFAULT_OUTPUT, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate,
 };
 use pretty_assertions::assert_eq;
 

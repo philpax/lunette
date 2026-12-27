@@ -41,7 +41,7 @@ use ::windows::{
     },
     core::{Error, Interface, Result, factory},
 };
-use lunette_compositor::protocol::{PixelBuffer, PixelFormat, PixelSize};
+use lunette_protocol::{PixelBuffer, PixelFormat, PixelSize};
 use tracing::debug;
 
 use crate::windows::desktop::{MonitorId, WindowId};

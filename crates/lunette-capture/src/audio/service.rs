@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, error::Error, fmt, sync::Arc};
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioAttributionReply, AudioAttributionRequest, AudioNodeSerial, Pid, PipeWireGeneration,
     ProcessObservation,
 };
@@ -91,7 +91,7 @@ pub trait AudioBackend: Send {
     fn attribution_reply(&mut self, reply: AudioAttributionReply) -> Result<(), AudioError>;
     fn set_process_status(
         &mut self,
-        process: lunette_compositor::protocol::ProcessId,
+        process: lunette_protocol::ProcessId,
         status: ProcessCaptureStatus,
     ) -> Result<(), AudioError>;
     fn shutdown(&mut self);
@@ -281,7 +281,7 @@ impl AudioService {
 
     pub fn set_process_status(
         &mut self,
-        process: lunette_compositor::protocol::ProcessId,
+        process: lunette_protocol::ProcessId,
         status: ProcessCaptureStatus,
     ) -> Result<(), AudioError> {
         self.backend.set_process_status(process, status.clone())?;

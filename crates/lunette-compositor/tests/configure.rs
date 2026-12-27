@@ -11,7 +11,7 @@
 mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
-use lunette_compositor::protocol::{Command, PixelSize, ToplevelStates, WindowId};
+use lunette_protocol::{Command, PixelSize, ToplevelStates, WindowId};
 use pretty_assertions::assert_eq;
 
 const REQUESTED: PixelSize = PixelSize::new(800, 600);

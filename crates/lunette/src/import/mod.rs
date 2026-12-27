@@ -14,10 +14,7 @@ pub mod shm;
 
 use std::sync::Arc;
 
-use lunette_compositor::{
-    protocol::ImportedImage,
-    surface::{BufferImporter, ImportFailed, PixelBuffer, ShmLayout},
-};
+use lunette_protocol::{BufferImporter, ImportFailed, ImportedImage, PixelBuffer, ShmLayout};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 
 use crate::import::dmabuf::DmabufImporter;

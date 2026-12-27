@@ -23,13 +23,12 @@ use std::{io::Write, time::Instant};
 
 use harness::WINDOW_SIZE;
 use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{
-        Command, DragIcon, DragSnapshot, KeyboardConfig, PixelPoint, PixelSize, PointerButton,
-        SeatId, SeatSnapshot, SinkId, SourceCrop, SurfaceOffset,
-    },
     test_client::{DragEvent, DragSource, SelectionDevices, SourceEvent, TestClient, read_to_end},
     testing::{DEADLINE, TestCompositor},
+};
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, DragIcon, DragSnapshot, KeyboardConfig, PixelPoint, PixelSize,
+    PointerButton, SeatId, SeatSnapshot, SinkId, SourceCrop, SurfaceOffset,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_pointer::WlPointer;

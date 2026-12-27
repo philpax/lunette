@@ -2,12 +2,8 @@
 
 use std::collections::HashMap;
 
-use lunette_capture::{
-    hid::PanelPoint,
-    monitor::MonitorKey,
-    windows::{self, MonitorId},
-};
-use lunette_compositor::protocol::{PointerButton, SeatId};
+use lunette_capture::{hid::PanelPoint, monitor::MonitorKey, windows, windows::MonitorId};
+use lunette_protocol::{PointerButton, SeatId};
 
 use super::{
     DesktopInput, PointerInput, ScanCode, ScrollAxis, WindowId, native_button, release, report,

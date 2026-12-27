@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use lunette_compositor::protocol::ProcessId;
+use lunette_protocol::ProcessId;
 
 use crate::{
     control::wire::HandleKind,

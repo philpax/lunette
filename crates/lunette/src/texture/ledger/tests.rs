@@ -16,8 +16,8 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
-use lunette_compositor::protocol::ImportedImage;
-use lunette_compositor::protocol::PixelFormat as ShmFormat;
+use lunette_protocol::ImportedImage;
+use lunette_protocol::PixelFormat as ShmFormat;
 use pretty_assertions::assert_eq;
 
 use super::*;

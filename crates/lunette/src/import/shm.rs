@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use lunette_compositor::surface::{PixelBuffer, ShmFormat, ShmLayout};
+use lunette_protocol::{PixelBuffer, PixelFormat as ShmFormat, ShmLayout};
 
 /// Copies a client's buffer into a tightly packed one.
 ///
@@ -136,18 +136,10 @@ const ALPHA_BYTE: usize = BYTES_PER_PIXEL - 1;
 /// Why a shared-memory buffer could not be repacked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShmError {
-    Empty {
-        size: lunette_compositor::protocol::PixelSize,
-    },
+    Empty { size: lunette_protocol::PixelSize },
     Unrepresentable,
-    StrideNarrowerThanRow {
-        stride: usize,
-        needed: usize,
-    },
-    Truncated {
-        available: usize,
-        required: usize,
-    },
+    StrideNarrowerThanRow { stride: usize, needed: usize },
+    Truncated { available: usize, required: usize },
     PackedSizeMismatch,
 }
 
@@ -187,7 +179,7 @@ impl std::error::Error for ShmError {}
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
-    use lunette_compositor::protocol::PixelSize;
+    use lunette_protocol::PixelSize;
     use pretty_assertions::assert_eq;
 
     use super::*;

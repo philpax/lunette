@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioNodeSerial, Pid, PipeWireGeneration, ProcessId, ProcessInstance, ProcessObservation,
 };
 
@@ -122,7 +122,7 @@ pub(super) fn attribute(snapshot: &mut RegistrySnapshot, global: u32) {
         unreachable!()
     };
     assert!(snapshot.attribution_reply(
-        lunette_compositor::protocol::AudioAttributionReply {
+        lunette_protocol::AudioAttributionReply {
             request,
             process: Some(process())
         },

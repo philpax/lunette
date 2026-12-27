@@ -9,8 +9,8 @@ use ash::{
     ext, khr,
     vk::{self, Handle as _},
 };
-use lunette_compositor::config::{DmabufSupport, RenderNode};
 use lunette_lovr::raw::{GraphicsFeatures, lovrGraphicsGetFeatures, lovrGraphicsIsInitialized};
+use lunette_protocol::{DmabufSupport, RenderNode};
 use smithay::backend::allocator::Format;
 use tracing::{debug, warn};
 

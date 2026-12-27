@@ -494,9 +494,7 @@ pub(crate) fn build(ingredients: Ingredients) -> Result<(CompositorLoop, LoopDat
         snapshots,
         signal: event_loop.get_signal(),
         loop_handle: handle,
-        host_selection: HostEvents {
-            queue: host_selection,
-        },
+        host_selection: HostEvents::new(host_selection),
     });
 
     // Publish before acknowledging startup so readers never observe the

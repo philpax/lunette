@@ -4,9 +4,7 @@
 //! records the request the compositor would receive, and a handle reads its
 //! values back from the frame's snapshot.
 
-use lunette_compositor::protocol::{
-    OutputId, OutputMode, OutputScale, OutputSnapshot, RefreshRate,
-};
+use lunette_protocol::{OutputId, OutputMode, OutputScale, OutputSnapshot, RefreshRate};
 use pretty_assertions::assert_eq;
 
 use super::*;

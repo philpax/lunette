@@ -18,11 +18,9 @@ mod harness;
 
 use std::time::Duration;
 
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{Command, FramePacing, FrameRate, PixelPoint, PointerButton, SurfaceId},
-    test_client::TestClient,
-    testing::TestCompositor,
+use lunette_compositor::{test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, FramePacing, FrameRate, PixelPoint, PointerButton, SurfaceId,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::Proxy;

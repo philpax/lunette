@@ -55,7 +55,10 @@ mod windows_picker {
         io, mem,
     };
 
-    use lunette_capture::windows::{self, Window, WindowId};
+    use lunette_capture::{
+        windows,
+        windows::{Window, WindowId},
+    };
 
     use super::CaptureWindow;
 

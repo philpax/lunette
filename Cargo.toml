@@ -6,6 +6,7 @@ members = [
     "crates/lunette-lovr",
     "crates/lunette-luau",
     "crates/lunette-generate-definitions",
+    "crates/lunette-protocol",
     "crates/lunette-ui",
 ]
 resolver = "3"
@@ -62,6 +63,7 @@ cosmic-text = { version = "=0.19.0", default-features = false, features = ["std"
 resvg = { version = "=0.48.1", default-features = false, features = ["svgz"] }
 clap = { version = "=4.6.6", features = ["derive"] }
 lunette-luau = { path = "crates/lunette-luau" }
+lunette-protocol = { path = "crates/lunette-protocol" }
 # LÖVR builds Luau with four-component vectors, including the C push ABI.
 mlua = { version = "=0.12.3", features = ["luau-vector4"] }
 mlua-sys = "=0.14.0"

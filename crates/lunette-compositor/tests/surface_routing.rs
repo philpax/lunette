@@ -15,11 +15,10 @@ mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
 use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{Command, PixelPoint, PixelSize, SinkId},
     test_client::{Driver, PointerEvent, TestClient},
     testing::TestCompositor,
 };
+use lunette_protocol::{Command, DEFAULT_SEAT, PixelPoint, PixelSize, SinkId};
 use pretty_assertions::assert_eq;
 use wayland_client::{Proxy, backend::ObjectId, protocol::wl_pointer::WlPointer};
 

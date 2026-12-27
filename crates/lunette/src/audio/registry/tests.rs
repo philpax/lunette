@@ -10,7 +10,7 @@ use lunette_capture::audio::{
     PcmPacket, PidAssertion, RecordedAudioCommand, RecordingAudioBackend, RecordingAudioControl,
     SourceLimits, audio_transport,
 };
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioAttributionReply, AudioAttributionRequestId, AudioNodeSerial, Pid, PipeWireGeneration,
     ProcessOutcome,
 };

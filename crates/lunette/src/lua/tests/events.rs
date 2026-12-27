@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     Command, Event as CompositorEvent, PixelSize, ProcessId, ProcessOutcome, SignalNumber, Stream,
 };
 use mlua::{Table, Value};

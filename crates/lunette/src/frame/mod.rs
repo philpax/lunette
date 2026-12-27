@@ -18,11 +18,13 @@ use lunette_capture::{
 use lunette_compositor::{
     config::CompositorConfig,
     listener::{WaylandEnv, WaylandSocket},
-    protocol::{Command, Event, ImportedBuffer, KeymapDefaults, Snapshot, SurfaceId, WindowId},
     satellite::XwaylandSatellite,
     thread::{self, CompositorHandle, PanicPolicy, StartError, TrySendError},
 };
 use lunette_lovr::raw::lovrGraphicsIsInitialized;
+use lunette_protocol::{
+    Command, Event, ImportedBuffer, KeymapDefaults, Snapshot, SurfaceId, WindowId,
+};
 use tracing::{debug, error, info, warn};
 
 use crate::{

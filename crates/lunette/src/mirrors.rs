@@ -17,10 +17,8 @@ pub use windows::WindowsMirrors;
 #[cfg(target_os = "linux")]
 use {
     lunette_capture::{
-        mirror::{MirrorSet, MonitorStreams, Progress, RosterChange},
-        monitor::{Monitor, Roster},
-        portal::ScreenCastPortal,
-        stream::CapturedFrame,
+        mirror::MirrorSet, mirror::MonitorStreams, mirror::Progress, mirror::RosterChange,
+        monitor::Monitor, monitor::Roster, portal::ScreenCastPortal, stream::CapturedFrame,
         tokens::TokenStore,
     },
     std::{cell::RefCell, mem},

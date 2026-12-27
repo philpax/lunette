@@ -22,7 +22,8 @@
 )]
 mod harness;
 
-use lunette_compositor::{protocol::ContentType, test_client::TestClient};
+use lunette_compositor::test_client::TestClient;
+use lunette_protocol::ContentType;
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_surface::WlSurface;
 

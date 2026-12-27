@@ -27,6 +27,7 @@ use std::{
     time::Duration,
 };
 
+pub use lunette_protocol::selection::{FakeHost, FakeHostSource, HostCall};
 use slotmap::DenseSlotMap;
 use smithay::{
     backend::allocator::{Buffer, Fourcc, Modifier, dmabuf::Dmabuf},
@@ -34,7 +35,6 @@ use smithay::{
     reexports::{calloop, wayland_server::Client},
 };
 
-pub use crate::selection::{FakeHost, FakeHostSource, HostCall};
 use crate::{
     config::CompositorConfig,
     protocol::{

@@ -15,11 +15,11 @@
 )]
 
 use lunette_compositor::{
-    config::{CompositorConfig, DmabufSupport},
-    protocol::{Command, Event, PixelSize},
+    config::CompositorConfig,
     test_client::TestClient,
     testing::{ImportLog, TestCompositor, recording_importer},
 };
+use lunette_protocol::{Command, DmabufSupport, Event, PixelSize};
 use pretty_assertions::assert_eq;
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 

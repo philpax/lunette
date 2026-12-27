@@ -36,14 +36,11 @@ use lunette_capture::{
     tokens::{self, Loaded, TokenFile},
 };
 use lunette_compositor::{
-    keymap::Keymap,
-    listener::listen,
-    protocol::{KeymapConfig, KeymapDefaults},
-    satellite::XwaylandSatellite,
-    spawn::ProcFilesystem,
+    keymap::Keymap, listener::listen, satellite::XwaylandSatellite, spawn::ProcFilesystem,
 };
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
 use lunette_lovr::raw;
+use lunette_protocol::{KeymapConfig, KeymapDefaults};
 use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 

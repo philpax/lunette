@@ -18,9 +18,7 @@ mod tests;
 use std::sync::Arc;
 use std::{collections::HashMap, fmt, ops::Deref};
 
-use lunette_compositor::protocol::{
-    ImageHandle, ImportedBuffer, PixelBuffer, PixelSize, SurfaceId,
-};
+use lunette_protocol::{ImageHandle, ImportedBuffer, PixelBuffer, PixelSize, SurfaceId};
 use tracing::warn;
 
 #[cfg(target_os = "linux")]

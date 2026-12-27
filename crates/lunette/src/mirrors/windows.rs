@@ -10,9 +10,10 @@ use std::{
 use lunette_capture::{
     mirror::{MirrorOutcome, SelectionOutcome, SelectionState},
     monitor::{LogicalGeometry, LogicalPosition, LogicalSize, MonitorKey, PixelExtent},
-    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Monitor, MonitorId},
+    windows,
+    windows::{CaptureStream, CaptureTarget, CaptureUpdate, Monitor, MonitorId},
 };
-use lunette_compositor::protocol::PixelBuffer;
+use lunette_protocol::PixelBuffer;
 use tracing::warn;
 
 use super::{MirrorRegistry, MonitorState};

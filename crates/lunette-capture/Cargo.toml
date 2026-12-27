@@ -5,8 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# Provides the owned pixels passed across the frame boundary.
-lunette-compositor = { path = "../lunette-compositor" }
+# Provides the process, pixel, and selection types shared with the compositor.
+lunette-protocol.workspace = true
 parking_lot.workspace = true
 lunette-luau.workspace = true
 rtrb.workspace = true
@@ -18,6 +18,8 @@ tracing.workspace = true
 calloop.workspace = true
 # `src/hid/evdev.rs` defines the input ABI and states why `input-linux` is not used.
 libc.workspace = true
+# Provides the `/proc` process inspector the audio worker uses.
+lunette-compositor = { path = "../lunette-compositor" }
 pipewire.workspace = true
 # A frame has at most four planes, so the usual case fits in the inline buffer.
 smallvec.workspace = true

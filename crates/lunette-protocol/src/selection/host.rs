@@ -7,7 +7,7 @@
 
 use std::{error::Error, fmt, os::fd::OwnedFd, time::Duration};
 
-use smithay::reexports::calloop;
+use calloop::channel::SyncSender;
 use tracing::debug;
 
 use crate::selection::{HostRead, MimeType, OfferId, SelectionKind};
@@ -110,14 +110,20 @@ pub enum HostEvent {
 /// The bounded event queue from the host worker to the compositor thread.
 ///
 /// Accepted events remain in send order. A full queue drops the new event.
-/// [`crate::thread::build`] creates and registers the receiving end before it
-/// passes this sender to a host provider.
+/// The compositor creates and registers the receiving end before it passes this
+/// sender to a host provider.
 #[derive(Clone, Debug)]
 pub struct HostEvents {
-    pub(crate) queue: calloop::channel::SyncSender<HostEvent>,
+    queue: SyncSender<HostEvent>,
 }
 
 impl HostEvents {
+    /// Wraps the sending end of the queue the compositor thread reads.
+    #[must_use]
+    pub const fn new(queue: SyncSender<HostEvent>) -> Self {
+        Self { queue }
+    }
+
     /// Tries to report an event without waiting for the compositor thread.
     ///
     /// The worker also services the host Wayland connection, so waiting here would

@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, io};
 
-use lunette_compositor::protocol::{Pid, ProcessObservation, ProcessObservationFailure};
+use lunette_protocol::{Pid, ProcessObservation, ProcessObservationFailure};
 use parking_lot::Mutex;
 
 use super::*;
@@ -302,7 +302,7 @@ fn backend_poll_and_deferred_stops_remain_bounded_without_a_server() {
         events
             .try_send(WorkerEvent::Backend(AudioBackendEvent::State {
                 capture: CaptureId(1),
-                generation: lunette_compositor::protocol::PipeWireGeneration(1),
+                generation: lunette_protocol::PipeWireGeneration(1),
                 state: crate::audio::CaptureState::Idle,
             }))
             .unwrap_or_else(|_| unreachable!());

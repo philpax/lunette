@@ -5,9 +5,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use lunette_compositor::{
-    config::DEFAULT_OUTPUT,
-    protocol::{Command, OutputId, OutputMode, OutputScale, OutputSnapshot, RefreshRate},
+use lunette_protocol::{
+    Command, DEFAULT_OUTPUT, OutputId, OutputMode, OutputScale, OutputSnapshot, RefreshRate,
 };
 use mlua::{Lua, Table};
 

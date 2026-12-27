@@ -13,10 +13,8 @@
 mod harness;
 
 use harness::{only_window, with_one_window};
-use lunette_compositor::{
-    protocol::{ChildKind, ChildSurface, PixelSize, SourceCrop, Stacking, SurfaceOffset},
-    testing::TestCompositor,
-};
+use lunette_compositor::testing::TestCompositor;
+use lunette_protocol::{ChildKind, ChildSurface, PixelSize, SourceCrop, Stacking, SurfaceOffset};
 use pretty_assertions::assert_eq;
 
 const POPUP_ORIGIN: (i32, i32) = (100, 80);

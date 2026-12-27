@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use lunette_compositor::protocol::PipeWireGeneration;
+use lunette_protocol::PipeWireGeneration;
 
 use crate::audio::{
     AdditiveLink, AudioBackendEvent, CaptureId, GraphFailure, GraphObjectId, GraphObjectState,

@@ -18,12 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lunette_compositor::{
-    protocol::{
-        AudioAttributionReply, AudioAttributionRequest, AudioNodeSerial, ProcessId,
-        ProcessInstance, ProcessObservation,
-    },
-    spawn::{ProcFilesystem, ProcessInspector},
+use lunette_compositor::spawn::ProcFilesystem;
+use lunette_protocol::{
+    AudioAttributionReply, AudioAttributionRequest, AudioNodeSerial, ProcessId, ProcessInspector,
+    ProcessInstance, ProcessObservation,
 };
 
 use crate::audio::{
