@@ -6,7 +6,10 @@ default-run = "lunette"
 autobenches = false
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
+# This crate's own source is MIT. On Linux it links lunette-compositor and
+# lunette-host-backends, so that build is GPL-3.0-only as a whole. A licence
+# expression cannot depend on the platform; LICENSE states the split.
+license = "MIT AND GPL-3.0-only"
 
 [dependencies]
 # The Vulkan surface lunette uses on the device LOVR created.
