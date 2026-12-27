@@ -49,6 +49,7 @@ local simulator = require '@lunette-plugins/input/simulator'
 local input = require '@lunette-plugins/input/physical-routing'
 local keyboardFocus = require '@lunette-plugins/input/keyboard-focus'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
+local bindingsPanel = require '@lunette-plugins/input/bindings-panel'
 local hostCapture = require '@lunette-plugins/input/host-capture'
 local wristMenu = require '@lunette-plugins/menu/wrist-menu'
 local actions = require '@lunette-plugins/session/menu-actions'
@@ -123,6 +124,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/menu', definition = wristMenu.definition },
   { id = 'desktop/actions', definition = actions.definition },
   { id = 'desktop/capture', definition = hostCapture.definition },
+  { id = 'desktop/bindings', definition = bindingsPanel.definition },
   { id = 'desktop/errors', definition = errors.definition },
   { id = 'diagnostics/recovery', definition = recovery.definition },
   { id = 'desktop/workspaces', definition = workspaces.definition },

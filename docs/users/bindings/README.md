@@ -23,6 +23,7 @@ The contexts are listed from most to least specific, matching the [context order
 
 - [`bindings`](bindings.md)
 - [`desktop/actions`](desktop/actions.md)
+- [`desktop/bindings`](desktop/bindings.md)
 - [`desktop/chords`](desktop/chords.md)
 - [`desktop/decorations`](desktop/decorations.md)
 - [`desktop/grab`](desktop/grab.md)

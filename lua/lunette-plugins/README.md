@@ -8,7 +8,7 @@ The shipped tree contains independent plugin leaves in responsibility categories
 - [Diagnostics](diagnostics/README.md): Error reporting, retention, and presentation.
 - [Environment](environment/README.md): Background rendering.
 - [Graphics](graphics/README.md): Caller-owned drawing mechanisms.
-- [Input](input/README.md): Key bindings and routing, virtual keyboards, controller attachment and gain, the mouse cursor, and the [host capture](input/host-capture/README.md) presentation, entry `desktop/capture`.
+- [Input](input/README.md): Key bindings and routing, virtual keyboards, controller attachment and gain, the mouse cursor, the [host capture](input/host-capture/README.md) presentation, entry `desktop/capture`, and the [bindings panel](input/bindings-panel/README.md), entry `desktop/bindings`.
 - [Interaction](interaction/README.md): Surface offers, pointer gestures, manipulation sessions, and drops.
 - [Layout](layout/README.md): Layout registration, arrangement, and persistence.
 - [Lifecycle](lifecycle/README.md): Failure-complete cleanup operations.

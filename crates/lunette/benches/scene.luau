@@ -198,6 +198,7 @@ function scene.prepareEpoch(stable: any): any
   local expected = {
     ['notifications'] = true,
     ['desktop/menu'] = true,
+    ['desktop/bindings'] = true,
     ['Accessibility'] = true,
     ['desktop/manager'] = true,
     ['desktop/backdrop/controls'] = true,

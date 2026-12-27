@@ -187,12 +187,19 @@ These keys follow Super, or the leader:
 | Home | Bring the cursor to where the head faces |
 | M | Open the menu, where the arrow keys and Return work at once |
 | P | Start relative mouse mode over the monitor mirror under the cursor |
+| / | Show or hide the [list of bindings](#list-of-bindings) |
 
 The leader, Super+Space, is lunette's everywhere, also over a mirror's picture. The next key or mouse gesture then counts as if Super were held, so the leader then R rotates the mirror. The line `Super+...` shows while lunette waits. Escape or an unbound key ends the wait, a nudge extends it by a second, and holding the leader keeps it open. The leader pressed twice sends Super+Space itself.
 
 During a manipulation, every key goes to the manipulation, and Escape cancels it. A chord or gesture that cannot act, such as one on a panel under the transform lock, says why in a notification, and no application receives any part of it.
 
 With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of `follow`, only a click moves the keys. Titlebars, frames, and handles stay lunette's. The `bindings` entry's settings choose the leader and the modifier, and the [bindings reference](bindings/README.md) lists every default. In the desktop simulator without capture, the host desktop receives keys first and can take chords with Super for itself.
+
+### List of bindings
+
+A panel low in front of the user lists what the mouse and keyboard do. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
+
+The panel is open at the first start. Super+/, the Mouse and keyboard action in the wrist menu, and the panel's close button open and close it. A closed panel stays closed at the next start, and a moved one returns to where it was left. The `desktop/bindings` entry's `distance` and `drop` settings set where it first opens.
 
 ### Mouse gestures
 

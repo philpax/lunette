@@ -11,6 +11,7 @@ local LABELS: { [string]: { string } } = {
   ['bindings.modifier'] = { 'Super', 'None', 'None' },
   ['bindings.leader'] = { 'Super+Space', 'None', 'None' },
   ['desktop/actions.hide-panels'] = { 'None', "Double-tap the left hand's upper face button", 'None' },
+  ['desktop/bindings.toggle'] = { 'Super+/', 'None', 'None' },
   ['desktop/chords.axis'] = { 'X, Y, or Z', 'None', 'None' },
   ['desktop/chords.cancel'] = { 'Secondary button', 'None', 'None' },
   ['desktop/chords.commit'] = { 'Enter or primary button', 'None', 'None' },
