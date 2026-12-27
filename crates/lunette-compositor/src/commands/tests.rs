@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! These tests cover state paths that require `pub(crate)` access or commands
 //! clients cannot send directly. Client-visible protocol behavior is covered by
 //! the integration suite.

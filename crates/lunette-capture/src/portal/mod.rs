@@ -3,9 +3,8 @@
 //! The portal is an unmanaged dependency: another project's D-Bus interface,
 //! reached through another project's client. It sits behind the
 //! [`ScreenCastPortal`] seam, and the tests substitute [`fake::FakePortal`];
-//! they do not mock D-Bus. [`wlx::WlxPortal`] is the production
-//! implementation, and it is the only thing in this crate that touches
-//! `wlx-capture`'s portal client.
+//! they do not mock D-Bus. The production implementation is `WlxPortal` in
+//! `lunette-host-backends`, over `wlx-capture`'s portal client.
 //!
 //! The seam exchanges plain data. A request states what lunette asks the
 //! portal for, and a response states what the user granted. The correlation
@@ -28,14 +27,10 @@
 pub mod correlation;
 #[cfg(test)]
 pub mod fake;
-#[cfg(target_os = "linux")]
-pub mod wlx;
 
 use std::{error::Error, fmt, num::NonZeroU32};
 
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "linux")]
-pub use wlx::WlxPortal;
 
 use crate::monitor::geometry::LogicalPosition;
 pub use crate::portal::correlation::{Correlation, StreamMatch, Unmatched, correlate};
@@ -242,7 +237,7 @@ pub enum GrantedPersistMode {
     /// The response's `persist_mode` was not observed.
     ///
     /// `wlx-capture`'s `parse_start_response` reads `streams` and
-    /// `restore_token` and discards the rest, so [`wlx::WlxPortal`] cannot see
+    /// `restore_token` and discards the rest, so its adapter cannot see
     /// it. Recorded as its own case, not defaulted to the requested mode: an
     /// unobserved grant and a confirmed one are different facts, and only the
     /// second is worth writing down as one.
@@ -266,9 +261,9 @@ impl fmt::Display for GrantedPersistMode {
 pub struct RequestId(u64);
 
 impl RequestId {
+    /// Names a request by the number its portal minted for it.
     #[must_use]
-    #[cfg(any(test, target_os = "linux"))]
-    pub(crate) const fn from_raw(raw: u64) -> Self {
+    pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
 }

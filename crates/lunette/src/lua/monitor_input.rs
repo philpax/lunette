@@ -4,7 +4,7 @@ use lunette_capture::{
     hid::{PanelPoint, WheelDelta},
     monitor::MonitorKey,
 };
-use lunette_compositor::protocol::{Command, Keycode, ModifierState, PointerButton, SeatId};
+use lunette_protocol::{Command, Keycode, ModifierState, PointerButton, SeatId};
 
 #[derive(Debug)]
 pub(crate) enum WindowsCommand {

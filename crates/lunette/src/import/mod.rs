@@ -2,22 +2,17 @@
 //! can draw.
 //!
 //! The compositor's [`BufferImporter`] seam is implemented here because the
-//! compositor crate must
-//! not gain a graphics dependency.
+//! compositor crate must not gain a graphics dependency.
 
 pub mod capture;
 pub mod device;
 pub mod dmabuf;
-pub(crate) mod export;
 pub mod formats;
-pub mod shm;
 
 use std::sync::Arc;
 
-use lunette_compositor::{
-    protocol::ImportedImage,
-    surface::{BufferImporter, ImportFailed, PixelBuffer, ShmLayout},
-};
+use lunette_compositor::shm;
+use lunette_protocol::{BufferImporter, ImportFailed, ImportedImage, PixelBuffer, ShmLayout};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 
 use crate::import::dmabuf::DmabufImporter;

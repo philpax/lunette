@@ -12,18 +12,15 @@
 
 use std::sync::Arc;
 
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{Command, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatSnapshot},
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, ModifierState, RepeatDelay, RepeatPolicy, RepeatRate, SeatSnapshot,
 };
 use pretty_assertions::assert_eq;
 #[cfg(target_os = "linux")]
 use {
     crate::lua::tests::monitors::HostEvent,
-    lunette_compositor::{
-        keymap::Keymap,
-        protocol::{KeymapConfig, KeymapDefaults},
-    },
+    lunette_compositor::keymap::Keymap,
+    lunette_protocol::{KeymapConfig, KeymapDefaults},
 };
 
 use super::*;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Coordinates replacement of the graphics importer while the compositor thread remains alive.
 //!
 //! The frame thread owns the graphics-device lifetime. It sends

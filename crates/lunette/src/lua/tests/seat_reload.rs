@@ -5,7 +5,7 @@
 //! handed over with its identifier, global, and clients, and one it leaves unclaimed is destroyed
 //! once the replacement has loaded.
 
-use lunette_compositor::protocol::{KeyboardConfig, KeymapConfig};
+use lunette_protocol::{KeyboardConfig, KeymapConfig};
 use mlua::Function;
 use pretty_assertions::assert_eq;
 

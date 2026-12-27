@@ -45,7 +45,7 @@ fn authoritative_info_properties_clear_mutable_pid_owner_and_channel_assertions(
 // non-sink node, and the system source stayed unavailable until a reconnect.
 #[test]
 fn state_and_parameter_info_events_keep_the_default_sink_and_its_properties() {
-    let mut snapshot = RegistrySnapshot::new(lunette_compositor::protocol::PipeWireGeneration(1));
+    let mut snapshot = RegistrySnapshot::new(lunette_protocol::PipeWireGeneration(1));
     snapshot.default_sink = crate::audio::DefaultSink::Name("speakers".into());
     let sink = properties! { "object.serial" => "1010", "media.class" => "Audio/Sink", "node.name" => "speakers" };
     node_info(

@@ -8,7 +8,7 @@ use std::{
 };
 
 use ::windows::core::{Error, Result};
-use lunette_compositor::protocol::PixelBuffer;
+use lunette_protocol::PixelBuffer;
 use parking_lot::Mutex;
 
 use crate::windows::{Capture, CaptureTarget};

@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Adapted from WayVR's `subsystem/hid/provider/dummy.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
 //! A provider that accepts every call without reaching the host desktop.
 //!
 //! The selection logic installs this type when the chain is exhausted. The
@@ -10,12 +16,12 @@
 //! [`crate::hid::selection::NoHostInput`]. This type does not report the
 //! reason on every call.
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
-    selection::{ProviderError, ProviderKind},
+use lunette_capture::hid::{
+    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+    VirtualKey, WheelDelta, XkbKeymap,
 };
+
+use crate::hid::HidProvider;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DummyProvider;

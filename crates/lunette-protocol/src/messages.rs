@@ -11,10 +11,6 @@
 //! boundary. Selection transfers pass the file descriptor between the processes
 //! that own the bytes.
 
-mod input;
-mod keymap;
-mod process;
-
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::{fmt, num::NonZeroU64};
@@ -24,27 +20,13 @@ use smallvec::SmallVec;
 #[cfg(target_os = "linux")]
 use smithay::backend::allocator::{Fourcc, Modifier};
 
-#[cfg(target_os = "linux")]
-use crate::surface::BufferImporter;
-pub use crate::{
-    pixels::{PixelBuffer, PixelFormat},
-    protocol::{
-        input::{
-            InputDomain, KeyModifier, Keycode, Keysym, PointerButton, SURFACE_UNITS_PER_DETENT,
-            ScrollAxis, ScrollDelta,
-        },
-        keymap::{
-            KeyboardConfig, KeymapConfig, KeymapDefaults, KeymapText, LayoutName, RepeatDelay,
-            RepeatPolicy, RepeatRate,
-        },
-        process::{
-            Argv, AudioAttributionReply, AudioAttributionRequest, AudioAttributionRequestId,
-            AudioNodeSerial, Pid, PipeWireGeneration, ProcessInspector, ProcessInstance,
-            ProcessObservation, ProcessObservationFailure, ProcessOutcome, ProcessSignal,
-            SignalNumber, SpawnRequest, Stream,
-        },
-    },
+use crate::{
+    AudioAttributionReply, AudioAttributionRequest, KeyModifier, KeyboardConfig, Keycode,
+    KeymapConfig, Pid, PixelBuffer, PointerButton, ProcessInstance, ProcessObservation,
+    ProcessOutcome, ProcessSignal, RepeatPolicy, ScrollAxis, ScrollDelta, SpawnRequest, Stream,
 };
+#[cfg(target_os = "linux")]
+use crate::{BufferImporter, KeymapText};
 
 /// An asynchronous request from the main thread to the compositor thread.
 ///
@@ -859,6 +841,23 @@ identifier! {
     /// One drag-and-drop operation, from its start to its drop or cancellation.
     DragId;
 }
+
+/// The seat used when a command does not name a specific seat.
+///
+/// Further seats use identifiers supplied through [`Command::CreateSeat`].
+pub const DEFAULT_SEAT: SeatId = match SeatId::new(1) {
+    Some(seat) => seat,
+    None => unreachable!(),
+};
+
+/// The output used when a client has no output assignment.
+///
+/// Further outputs use identifiers supplied through
+/// [`Command::CreateOutput`].
+pub const DEFAULT_OUTPUT: OutputId = match OutputId::new(1) {
+    Some(output) => output,
+    None => unreachable!(),
+};
 
 #[cfg(test)]
 mod tests {

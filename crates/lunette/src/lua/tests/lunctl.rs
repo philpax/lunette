@@ -3,7 +3,7 @@
 //! These tests use real handles, so a handle type registered without its tag,
 //! or with the wrong one, fails here.
 
-use lunette_compositor::protocol::PixelSize;
+use lunette_protocol::PixelSize;
 use pretty_assertions::assert_eq;
 
 use super::{lua, session, window};

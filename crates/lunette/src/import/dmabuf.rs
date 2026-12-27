@@ -32,7 +32,7 @@ use std::{
 };
 
 use ash::vk::{self, Handle as _};
-use lunette_compositor::protocol::{ImageHandle, ImportedImage, PixelSize};
+use lunette_protocol::{ImageHandle, ImportedImage, PixelSize};
 use parking_lot::Mutex;
 use smithay::backend::allocator::{
     Buffer as _, Fourcc,
@@ -90,7 +90,7 @@ impl DmabufImporter {
     /// whose clients have all disconnected performs no imports.
     /// [`BufferImporter::sweep`] also calls this method.
     ///
-    /// [`BufferImporter::sweep`]: lunette_compositor::surface::BufferImporter::sweep
+    /// [`BufferImporter::sweep`]: lunette_protocol::BufferImporter::sweep
     pub(crate) fn evict_gone_buffers(&mut self) {
         self.cache.retain(|buffer, image| {
             if buffer.is_gone() {

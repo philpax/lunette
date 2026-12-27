@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use lunette_compositor::protocol::PipeWireGeneration;
+use lunette_protocol::PipeWireGeneration;
 use pipewire::{self as pw, properties::properties, proxy::ProxyT};
 
 use crate::audio::{

@@ -9,10 +9,10 @@ use std::cell::RefCell;
 use std::{collections::VecDeque, ffi::c_char, fmt, mem, ptr, rc::Rc};
 
 use lunette_capture::monitor::MonitorKey;
-use lunette_compositor::protocol::{
+use lunette_lovr::raw::{CustomEvent, Event as LovrEvent, EventType_EVENT_CUSTOM, lovrEventPush};
+use lunette_protocol::{
     Event as CompositorEvent, ProcessId, ProcessOutcome, SignalNumber, Stream, WindowId,
 };
-use lunette_lovr::raw::{CustomEvent, Event as LovrEvent, EventType_EVENT_CUSTOM, lovrEventPush};
 use mlua::{Lua, Table};
 use tracing::info;
 

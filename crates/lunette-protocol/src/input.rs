@@ -54,7 +54,7 @@ pub enum ScrollDelta {
 /// Host input divides a continuous distance by this value to obtain wheel
 /// detents, as WayVR's virtual pointer does. The compositor reports a discrete
 /// delta to its own clients at WayVR's `AXIS_VALUE_PER_DETENT`, 15 units per
-/// detent, in `src/wayvr/client.rs`.
+/// detent, in `lunette-compositor`.
 pub const SURFACE_UNITS_PER_DETENT: f64 = 10.0;
 
 /// A Linux evdev keycode used by lunette's input protocol.

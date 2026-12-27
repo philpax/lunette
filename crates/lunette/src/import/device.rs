@@ -9,9 +9,10 @@ use ash::{
     ext, khr,
     vk::{self, Handle as _},
 };
-use lunette_compositor::config::{DmabufSupport, RenderNode};
+use lunette_host_backends::capture::ExportDevice;
 use lunette_lovr::raw::{GraphicsFeatures, lovrGraphicsGetFeatures, lovrGraphicsIsInitialized};
-use smithay::backend::allocator::Format;
+use lunette_protocol::{DmabufSupport, RenderNode};
+use smithay::backend::allocator::{Format, Fourcc};
 use tracing::{debug, warn};
 
 use crate::import::formats::{self, SUPPORTED};
@@ -126,11 +127,6 @@ impl GraphicsDevice {
         }
     }
 
-    /// Single-plane explicit layouts supporting both import and DMA buffer export.
-    pub(crate) fn export_formats(&self) -> &[Format] {
-        &self.export_formats
-    }
-
     #[must_use]
     pub(crate) fn raw(&self) -> &ash::Device {
         &self.device
@@ -139,6 +135,28 @@ impl GraphicsDevice {
     #[must_use]
     pub(crate) fn external_memory_fd(&self) -> &khr::external_memory_fd::Device {
         &self.external_memory_fd
+    }
+}
+
+impl ExportDevice for GraphicsDevice {
+    fn raw(&self) -> &ash::Device {
+        &self.device
+    }
+
+    fn external_memory_fd(&self) -> &khr::external_memory_fd::Device {
+        &self.external_memory_fd
+    }
+
+    fn export_formats(&self) -> &[Format] {
+        &self.export_formats
+    }
+
+    fn vulkan_format(&self, fourcc: Fourcc) -> Option<vk::Format> {
+        formats::mapping_for(fourcc).map(|mapping| mapping.vulkan)
+    }
+
+    fn live(&self) -> &parking_lot::Mutex<bool> {
+        &self.capture_live
     }
 }
 

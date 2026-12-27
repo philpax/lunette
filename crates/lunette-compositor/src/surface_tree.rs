@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The popups and subsurfaces of each window, as its snapshot reports them.
 //!
 //! A child is found by the walks the hit test makes: the window's own surface

@@ -40,14 +40,11 @@ use std::{
     sync::Arc,
 };
 
-use lunette_compositor::{
-    config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
-    protocol::{
-        ADOPTED_PROCESS_ID_MIN, Argv, Command, OutputId, PixelSize, ProcessId, RepeatPolicy,
-        SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
-    },
-};
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Texture};
+use lunette_protocol::{
+    ADOPTED_PROCESS_ID_MIN, Argv, Command, DEFAULT_OUTPUT, DEFAULT_SEAT, OutputId, PixelSize,
+    ProcessId, RepeatPolicy, SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
+};
 use mlua::{ErrorContext, Function, Lua, Table, Value};
 
 pub use crate::lua::{

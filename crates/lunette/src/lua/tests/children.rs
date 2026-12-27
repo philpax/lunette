@@ -1,7 +1,7 @@
 //! A window's popups and subsurfaces, as `window:getChildSurfaces()` lists
 //! them: the snapshot's placement with each child's texture from the ledger.
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     ChildKind, ChildSurface, PixelSize, SourceCrop, Stacking, SurfaceOffset, WindowSnapshot,
 };
 use pretty_assertions::assert_eq;

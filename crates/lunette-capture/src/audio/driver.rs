@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use lunette_compositor::protocol::{PipeWireGeneration, ProcessId};
+use lunette_protocol::{PipeWireGeneration, ProcessId};
 
 use crate::audio::{
     AdditiveLink, AudioBackendEvent, CaptureId, CaptureState, MonitorTarget, NodeIdentity,

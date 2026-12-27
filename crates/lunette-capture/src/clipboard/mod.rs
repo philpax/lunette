@@ -14,7 +14,7 @@
 //! The worker forwards selection descriptors without reading or writing their
 //! content. A read passes the lunette client's descriptor to the host, and a
 //! write passes the host's descriptor to the compositor thread. See
-//! [`lunette_compositor::selection`] for the transfer contract.
+//! [`lunette_protocol::selection`] for the transfer contract.
 //!
 //! A host can re-announce a selection that lunette publishes. While lunette owns
 //! a selection, the worker discards that announcement and does not proxy its
@@ -42,7 +42,7 @@ use calloop::{
     channel::{self, Channel},
     generic::Generic,
 };
-use lunette_compositor::selection::{
+use lunette_protocol::selection::{
     HostEvent, HostEvents, HostRead, HostSelection, HostSelectionSource, HostStartError, MimeType,
     OfferCounter, OfferId, RejectReason, Rejected, SelectionKind,
 };

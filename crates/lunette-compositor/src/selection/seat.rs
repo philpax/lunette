@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Bridges clipboard and primary-selection offers between the host and one seat.
 //!
 //! Client-owned selections reach the host only from the bridge seat. Host-owned

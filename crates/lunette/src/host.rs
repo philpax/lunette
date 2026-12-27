@@ -1,6 +1,6 @@
 //! Where a host sink's input goes.
 //!
-//! A host sink reaches the user's desktop through `lunette-capture`'s `HidProvider`, not a
+//! A host sink reaches the user's desktop through `lunette-host-backends`'s `HidProvider`, not a
 //! hosted client. Every host sink shares one cursor and one keyboard focus, because the host
 //! desktop has one of each.
 
@@ -12,13 +12,14 @@ use lunette_capture::{
     },
     monitor::MonitorKey,
 };
-use lunette_compositor::protocol::{KeyModifier, Keycode, ModifierState, PointerButton};
+use lunette_protocol::{KeyModifier, Keycode, ModifierState, PointerButton};
 #[cfg(target_os = "linux")]
 use {
     lunette_capture::{
-        hid::{DesktopLayout, HostInput, MonitorMapping, ProviderError},
+        hid::{DesktopLayout, MonitorMapping, ProviderError},
         monitor::Roster,
     },
+    lunette_host_backends::hid::HostInput,
     std::cell::RefCell,
     tracing::{debug, warn},
 };

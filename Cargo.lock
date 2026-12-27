@@ -915,8 +915,10 @@ dependencies = [
  "libtest-mimic",
  "lunette-capture",
  "lunette-compositor",
+ "lunette-host-backends",
  "lunette-lovr",
  "lunette-luau",
+ "lunette-protocol",
  "lunette-ui",
  "mlua",
  "mlua-sys",
@@ -939,9 +941,10 @@ name = "lunette-capture"
 version = "0.1.0"
 dependencies = [
  "calloop",
+ "drm-fourcc",
  "libc",
- "lunette-compositor",
  "lunette-luau",
+ "lunette-protocol",
  "parking_lot",
  "pipewire",
  "pretty_assertions",
@@ -953,11 +956,9 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-protocols",
- "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "windows",
  "windows-core",
- "wlx-capture",
  "xkbcommon",
 ]
 
@@ -970,10 +971,9 @@ dependencies = [
  "glam",
  "libc",
  "lunette-compositor",
- "lunette-luau",
+ "lunette-protocol",
  "pretty_assertions",
  "slotmap",
- "smallvec",
  "smithay",
  "subtle",
  "tracing",
@@ -995,6 +995,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lunette-host-backends"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "libc",
+ "lunette-capture",
+ "parking_lot",
+ "pretty_assertions",
+ "smallvec",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+ "wlx-capture",
+]
+
+[[package]]
 name = "lunette-lovr"
 version = "0.1.0"
 dependencies = [
@@ -1009,6 +1026,19 @@ name = "lunette-luau"
 version = "0.1.0"
 dependencies = [
  "mlua",
+]
+
+[[package]]
+name = "lunette-protocol"
+version = "0.1.0"
+dependencies = [
+ "calloop",
+ "libc",
+ "lunette-luau",
+ "pretty_assertions",
+ "smallvec",
+ "smithay",
+ "tracing",
 ]
 
 [[package]]

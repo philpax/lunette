@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Covers the decoration mode a toplevel negotiates through `xdg-decoration`,
 //! and the window snapshot's record of it.
 

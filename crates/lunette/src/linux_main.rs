@@ -7,6 +7,7 @@ use std::{
     path::{self, Path, PathBuf},
     process::ExitCode,
     rc::Rc,
+    sync::Arc,
 };
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -18,6 +19,7 @@ use lunette::{
     events::LovrEventSink,
     frame::{HostDesktop, Startup},
     host::{HostPointer, HostSinks, NoHostSinks},
+    import::GraphicsDevice,
     layers::{LayerPool, LovrLayers},
     lua::{PoolRegistry, Session},
     mirrors::{HostMirrors, MirrorFrames, MirrorRegistry, NoMonitors},
@@ -26,24 +28,25 @@ use lunette::{
 use lunette_capture::{
     audio::{AudioService, PipeWireAudioBackend, PipeWireAudioConfig, SourceLimits},
     clipboard::DataControlSource,
-    hid::{self, HidConfig, XkbKeymap},
-    mirror::{MirrorSet, NoNodeWatch, NodeWatch, PipewireNodeWatch, screencopy::WlxClient},
+    hid::XkbKeymap,
+    mirror::{MirrorSet, MonitorStreams, NoNodeWatch, NodeWatch, PipewireNodeWatch},
     monitor::OutputWatcher,
     portal::{
         CursorPolicy, PortalError, RequestId, RequestProgress, ScreenCastPortal, SessionRequest,
-        WlxPortal,
     },
+    stream::DrmFormat,
     tokens::{self, Loaded, TokenFile},
 };
 use lunette_compositor::{
-    keymap::Keymap,
-    listener::listen,
-    protocol::{KeymapConfig, KeymapDefaults},
-    satellite::XwaylandSatellite,
-    spawn::ProcFilesystem,
+    keymap::Keymap, listener::listen, satellite::XwaylandSatellite, spawn::ProcFilesystem,
+};
+use lunette_host_backends::{
+    capture::{PreferredStreams, WlxClient, WlxPortal},
+    hid::{self, HidConfig},
 };
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
 use lunette_lovr::raw;
+use lunette_protocol::{KeymapConfig, KeymapDefaults};
 use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
@@ -200,7 +203,7 @@ pub(super) fn run() -> ExitCode {
             Rc::clone(&host.pointer) as _,
             Some(HostDesktop {
                 outputs: host.outputs,
-                capture_client: upstream_capture_client,
+                open_streams: open_capture_streams,
                 mirrors: host.mirrors as Rc<dyn MirrorFrames>,
                 pointer: host.pointer,
                 tokens: host.tokens,
@@ -384,12 +387,13 @@ fn configure_runtime_recenter(config: &LoaderConfig) {
 
 /// Starts audio independently of LÖVR modules and the compositor's graphics device.
 fn open_audio(config: PipeWireAudioConfig) -> Rc<dyn AudioRegistry> {
-    let registry = PipeWireAudioBackend::new(config).and_then(|backend| {
-        NativeAudioRegistry::new(
-            AudioService::new(Box::new(backend), SourceLimits::default()),
-            Box::new(ProcFilesystem),
-        )
-    });
+    let registry =
+        PipeWireAudioBackend::new(config, Box::new(ProcFilesystem)).and_then(|backend| {
+            NativeAudioRegistry::new(
+                AudioService::new(Box::new(backend), SourceLimits::default()),
+                Box::new(ProcFilesystem),
+            )
+        });
     match registry {
         Ok(registry) => Rc::new(registry),
         Err(error) => {
@@ -564,6 +568,18 @@ unsafe fn prepare_host_display() -> Option<PathBuf> {
     unsafe { env::remove_var("WAYLAND_SOCKET") };
 
     socket
+}
+
+/// Opens direct capture with the portal's PipeWire streams as its fallback.
+fn open_capture_streams(
+    device: Arc<GraphicsDevice>,
+    formats: Vec<DrmFormat>,
+) -> Box<dyn MonitorStreams> {
+    Box::new(PreferredStreams::new(
+        upstream_capture_client,
+        device,
+        formats,
+    ))
 }
 
 /// Constructs the pinned environment-based client at the application boundary.

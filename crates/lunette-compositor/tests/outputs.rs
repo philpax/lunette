@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Tests the `wl_output` state visible to a Wayland client.
 //!
 //! The tests use `wayland-client` over an in-process socket pair because output
@@ -16,14 +18,10 @@ mod harness;
 
 use std::ffi::OsString;
 
-use lunette_compositor::{
-    config::DEFAULT_OUTPUT,
-    protocol::{
-        Argv, Command, OutputId, OutputMode, OutputScale, PixelSize, ProcessId, RefreshRate,
-        SpawnRequest,
-    },
-    test_client::TestClient,
-    testing::TestCompositor,
+use lunette_compositor::{test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{
+    Argv, Command, DEFAULT_OUTPUT, OutputId, OutputMode, OutputScale, PixelSize, ProcessId,
+    RefreshRate, SpawnRequest,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::Proxy;

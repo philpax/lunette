@@ -8,9 +8,6 @@ mod tests;
 
 use std::{ffi::c_void, fmt, ptr::NonNull};
 
-#[cfg(target_os = "linux")]
-use lunette_compositor::protocol::ImportedImage;
-use lunette_compositor::protocol::{ImageHandle, PixelBuffer, PixelFormat as ShmFormat, PixelSize};
 use lunette_lovr::raw::{
     TEXTURE_FEATURE_BLIT, TEXTURE_SAMPLE, TEXTURE_TRANSFER, Texture, TextureFormat,
     TextureFormat_FORMAT_BGRA8, TextureInfo, TextureType_TEXTURE_2D, lovrGraphicsGetFormatSupport,
@@ -18,6 +15,9 @@ use lunette_lovr::raw::{
     lovrTextureCopy, lovrTextureCreate, lovrTextureDestroy, lovrTextureGetInfo,
     lovrTextureImportAcquire, lovrTextureImportRelease, lovrTextureSetPixels,
 };
+#[cfg(target_os = "linux")]
+use lunette_protocol::ImportedImage;
+use lunette_protocol::{ImageHandle, PixelBuffer, PixelFormat as ShmFormat, PixelSize};
 
 #[cfg(target_os = "linux")]
 use crate::import::formats::mapping_for;

@@ -11,7 +11,7 @@
 //! A sink names either a window this compositor hosts or one of the user's own
 //! monitors. The two delivery paths differ entirely: a window's events go
 //! through the compositor's seat, and a monitor's go through
-//! `lunette-capture`'s `HidProvider` to the host desktop. A caller holds the
+//! `lunette-host-backends`'s `HidProvider` to the host desktop. A caller holds the
 //! same kind of handle either way and reads `sink.domain` to learn which.
 //!
 //! The dispatch is an exhaustive match on [`SinkTarget`]; a flag approach
@@ -46,12 +46,9 @@ use lunette_capture::{
     hid::{PanelPoint, WheelDelta},
     monitor::MonitorKey,
 };
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{
-        Command, InputDomain, Keycode, ModifierState, PixelPoint, PointerButton,
-        SURFACE_UNITS_PER_DETENT, ScrollAxis, ScrollDelta, SeatId, SinkId,
-    },
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, InputDomain, Keycode, ModifierState, PixelPoint, PointerButton,
+    SURFACE_UNITS_PER_DETENT, ScrollAxis, ScrollDelta, SeatId, SinkId,
 };
 use mlua::UserDataRef;
 

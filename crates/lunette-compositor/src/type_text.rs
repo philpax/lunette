@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Plans typing text that the active layout may not express.
 //!
 //! A synthetic keymap binds otherwise untypable keysyms to spare keycodes. The

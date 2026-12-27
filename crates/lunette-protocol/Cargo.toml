@@ -1,0 +1,32 @@
+[package]
+name = "lunette-protocol"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Provides `closed_set!` without linking a Lua binding.
+lunette-luau.workspace = true
+smallvec.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The bounded queue that carries host selection events to the compositor's event
+# loop.
+calloop.workspace = true
+# Provides `dev_t` and `makedev` for DRM device numbers. The C type preserves the
+# platform-specific width accepted by `DmabufFeedbackBuilder::new`.
+libc.workspace = true
+# Provides the `Dmabuf`, `Format`, `Fourcc`, and `Modifier` types alone, so no
+# feature is enabled.
+smithay.workspace = true
+tracing.workspace = true
+
+[features]
+# Enables the fake host clipboard for other crates' tests.
+test-fakes = []
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+
+[lints]
+workspace = true

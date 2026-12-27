@@ -14,17 +14,15 @@ use std::{
 use lunette_capture::{
     FrameTransform,
     audio::WindowsAudioTargets,
-    windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, Window},
-};
-use lunette_compositor::{
-    config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
-    protocol::{
-        Command, ContentType, ModifierState, OutputMode, OutputScale, OutputSnapshot, PixelBuffer,
-        PixelSize, RefreshRate, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop, SurfaceId,
-        ToplevelStates, WindowId, WindowSnapshot,
-    },
+    windows,
+    windows::{CaptureStream, CaptureTarget, CaptureUpdate, Window},
 };
 use lunette_lovr::raw::{lovrGraphicsIsInitialized, lovrGraphicsWait};
+use lunette_protocol::{
+    Command, ContentType, DEFAULT_OUTPUT, DEFAULT_SEAT, ModifierState, OutputMode, OutputScale,
+    OutputSnapshot, PixelBuffer, PixelSize, RefreshRate, SeatId, SeatSnapshot, SinkId, Snapshot,
+    SourceCrop, SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
+};
 use tracing::{info, warn};
 
 use crate::{

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests exercise host-selection validation without a host connection or
 //! a Wayland client.
 //!
@@ -11,6 +13,7 @@
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 
+use lunette_protocol::selection::OfferCounter;
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -29,39 +32,6 @@ fn offer(kind: SelectionKind, id: OfferId, mimes: &[&str]) -> HostOffer {
         kind,
         offer: id,
         mimes: mimes.iter().copied().map(mime).collect(),
-    }
-}
-
-#[test]
-fn a_mime_type_rejects_what_no_source_could_be_asked_for() {
-    assert_eq!(MimeType::new(""), None);
-    assert_eq!(MimeType::new("   "), None);
-    assert_eq!(
-        MimeType::new("text/plain").map(MimeType::into_string),
-        Some("text/plain".to_owned())
-    );
-}
-
-#[test]
-fn a_mime_type_is_matched_byte_for_byte() {
-    let held = offer(SelectionKind::Clipboard, first_offer(), &["UTF8_STRING"]);
-
-    assert!(held.carries("UTF8_STRING"));
-    assert!(!held.carries("utf8_string"));
-}
-
-#[test]
-fn offer_identifiers_never_repeat() {
-    let counter = OfferCounter::new();
-    let issued: Vec<OfferId> = (0..8).map(|_| counter.next()).collect();
-
-    for pair in issued.windows(2) {
-        assert!(
-            pair[1] > pair[0],
-            "{:?} did not advance past {:?}",
-            pair[1],
-            pair[0]
-        );
     }
 }
 

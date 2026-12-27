@@ -20,7 +20,7 @@ use ::windows::{
     },
     core::w,
 };
-use lunette_compositor::protocol::{PixelBuffer, PixelSize};
+use lunette_protocol::{PixelBuffer, PixelSize};
 
 use crate::windows::{
     CaptureStream, CaptureTarget, CaptureUpdate, WindowId, close, desktop::DpiContext, monitors,

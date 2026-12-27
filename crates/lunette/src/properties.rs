@@ -10,8 +10,8 @@ use std::{
     fmt,
 };
 
-use lunette_compositor::protocol::WindowId;
 use lunette_luau::Type;
+use lunette_protocol::WindowId;
 
 /// Stores properties by window and removes empty window entries.
 #[derive(Debug, Default)]

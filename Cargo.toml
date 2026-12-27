@@ -6,6 +6,8 @@ members = [
     "crates/lunette-lovr",
     "crates/lunette-luau",
     "crates/lunette-generate-definitions",
+    "crates/lunette-host-backends",
+    "crates/lunette-protocol",
     "crates/lunette-ui",
 ]
 resolver = "3"
@@ -18,7 +20,10 @@ default-members = ["crates/lunette"]
 
 [workspace.package]
 edition = "2024"
-license = "GPL-3.0-only"
+# lunette-compositor and lunette-host-backends carry WayVR's GPL-3.0-only code.
+# Only lunette depends on them, and only for Linux. Those crates, lunette, and
+# lunette-generate-definitions, which links lunette, state their own licences.
+license = "MIT"
 
 # The restriction lints the CONTRIBUTING checks rely on. Each crate opts in
 # with `[lints] workspace = true`; lunette-compositor does not, so the
@@ -43,6 +48,9 @@ bindgen = "=0.72.1"
 calloop = "=0.14.4"
 cc = "=1.4.0"
 cmake = "=0.1.58"
+# The version smithay and `wlx-capture` resolve, so the DRM format types are one
+# type throughout the tree.
+drm-fourcc = "=2.2.0"
 getrandom = "=0.3.4"
 # The vendored compositor keeps WayVR's hit test, which works in glam vectors.
 # The version matches WayVR's lockfile.
@@ -62,6 +70,7 @@ cosmic-text = { version = "=0.19.0", default-features = false, features = ["std"
 resvg = { version = "=0.48.1", default-features = false, features = ["svgz"] }
 clap = { version = "=4.6.6", features = ["derive"] }
 lunette-luau = { path = "crates/lunette-luau" }
+lunette-protocol = { path = "crates/lunette-protocol" }
 # LÖVR builds Luau with four-component vectors, including the C push ABI.
 mlua = { version = "=0.12.3", features = ["luau-vector4"] }
 mlua-sys = "=0.14.0"

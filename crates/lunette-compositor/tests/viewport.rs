@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! `wp_viewport` cropping and scaling, observed through the snapshot and the
 //! client's pointer events.
 //!
@@ -19,11 +21,10 @@ mod harness;
 
 use harness::only_window;
 use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{Command, PixelPoint, PixelSize, SourceCrop},
     test_client::{OutputTransform, PointerEvent, TestClient},
     testing::TestCompositor,
 };
+use lunette_protocol::{Command, DEFAULT_SEAT, PixelPoint, PixelSize, SourceCrop};
 use pretty_assertions::assert_eq;
 
 /// The buffer every case commits, larger than any surface it is shown at.

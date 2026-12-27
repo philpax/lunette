@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Runs the process commands and the timer that polls process output and
 //! exits.
 //!

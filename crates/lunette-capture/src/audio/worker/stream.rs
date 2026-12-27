@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use lunette_compositor::protocol::PipeWireGeneration;
+use lunette_protocol::PipeWireGeneration;
 use pipewire::{self as pw, properties::properties, spa};
 use spa::{
     param::audio::AudioInfoRaw,

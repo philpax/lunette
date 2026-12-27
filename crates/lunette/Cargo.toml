@@ -6,7 +6,10 @@ default-run = "lunette"
 autobenches = false
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
+# This crate's own source is MIT. On Linux it links lunette-compositor and
+# lunette-host-backends, so that build is GPL-3.0-only as a whole. A licence
+# expression cannot depend on the platform; LICENSE states the split.
+license = "MIT AND GPL-3.0-only"
 
 [dependencies]
 # The Vulkan surface lunette uses on the device LOVR created.
@@ -16,7 +19,6 @@ license.workspace = true
 # `linked` is off. It would require a Vulkan SDK at build time, and the build needs no device.
 ash.workspace = true
 lunette-capture = { path = "../lunette-capture" }
-lunette-compositor = { path = "../lunette-compositor" }
 lunette-lovr = { path = "../lunette-lovr" }
 parking_lot.workspace = true
 serde_json.workspace = true
@@ -25,6 +27,7 @@ clap = { workspace = true }
 # The Luau type language and the `closed_set!` macro.
 # The `mlua` feature adds the impls for mlua's own types. This crate is their sole consumer.
 lunette-luau = { workspace = true, features = ["mlua"] }
+lunette-protocol = { workspace = true }
 lunette-ui = { path = "../lunette-ui" }
 # The binding builds taffy styles from Lua tables.
 taffy = { workspace = true }
@@ -47,6 +50,10 @@ unicode-segmentation.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Unix control socket and the active-runtime manifest lookup use libc.
 libc.workspace = true
+# The two crates that carry WayVR's GPL-3.0-only code. Only Linux builds link them, so a build for
+# another platform contains no GPL code.
+lunette-compositor = { path = "../lunette-compositor" }
+lunette-host-backends = { path = "../lunette-host-backends" }
 # Provides the `Dmabuf`, `Fourcc`, and `Modifier` types the Linux import path uses.
 smithay.workspace = true
 
@@ -65,9 +72,6 @@ windows = { version = "=0.62.2", features = [
 # because nothing in production builds one.
 # The dev-dependency enables the feature so the capture import path gets a frame to import.
 lunette-capture = { path = "../lunette-capture", features = ["test-fakes"] }
-# `TestCompositor`, for the integration test that runs the host-output enumeration
-# against a real Wayland compositor with no graphics device.
-lunette-compositor = { path = "../lunette-compositor", features = ["test-fakes"] }
 # The standard kinds' bundled faces, so layout and glyph tests measure the same everywhere.
 lunette-ui = { path = "../lunette-ui", features = ["test-fonts"] }
 libtest-mimic.workspace = true
@@ -75,6 +79,11 @@ pretty_assertions.workspace = true
 proptest.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# `TestCompositor`, for the integration test that runs the host-output enumeration
+# against a real Wayland compositor with no graphics device.
+lunette-compositor = { path = "../lunette-compositor", features = ["test-fakes"] }
 
 # The Lua test runner discovers its tests at run time, one per test file under
 # `lua/`, which the built-in harness cannot express.

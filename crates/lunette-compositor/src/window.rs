@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! lunette's methods over WayVR's windows: what Lua's window snapshot
 //! reports, the lookups by lunette's identifiers, and the size limits.
 //!

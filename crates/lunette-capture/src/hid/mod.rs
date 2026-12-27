@@ -1,42 +1,23 @@
-//! Host input types and Linux providers. On Linux, reaches the host's keyboard and pointer through `/dev/uinput` or
-//! the wlroots virtual-input protocols.
+//! The vocabulary of host input: keys, buttons, desktop coordinates, the mapping
+//! from a mirrored panel to its monitor, and the choice between input providers.
 //!
-//! Input sent here reaches whatever the host compositor focuses. [`HidProvider`] is not `Send`,
-//! because the virtual-input provider keeps its event queue on one thread.
+//! Nothing here reaches the host. The Linux providers that do are in
+//! `lunette-host-backends`, and the Windows backend is in the `windows` module.
 
-#[cfg(target_os = "linux")]
-pub mod dummy;
 #[cfg(target_os = "linux")]
 pub mod evdev;
 pub mod key;
 pub mod mapping;
 pub mod pointer;
-#[cfg(all(test, target_os = "linux"))]
-pub mod recording;
 #[cfg(target_os = "linux")]
 pub mod selection;
-#[cfg(target_os = "linux")]
-pub mod uinput;
-#[cfg(target_os = "linux")]
-pub mod wl_virtual;
 
+#[cfg(target_os = "linux")]
+pub use crate::hid::selection::{
+    NoHostInput, PROVIDER_ORDER, ProviderError, ProviderFailure, ProviderKind, Selected, select,
+};
 pub use crate::hid::{
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, WheelDelta},
-};
-
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::*;
-
-#[cfg(target_os = "linux")]
-pub use crate::hid::{
-    dummy::DummyProvider,
-    selection::{
-        NoHostInput, PROVIDER_ORDER, ProviderError, ProviderFailure, ProviderKind, Selected, select,
-    },
-    uinput::UinputProvider,
-    wl_virtual::{WlVirtualConfig, WlVirtualProvider},
+    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
 };

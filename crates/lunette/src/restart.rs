@@ -79,10 +79,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lunette_compositor::{
-    protocol::{Command, Event},
-    thread::{CompositorHandle, TrySendError, WaitError},
-};
+use lunette_compositor::thread::{CompositorHandle, TrySendError, WaitError};
+use lunette_protocol::{Command, Event};
 use tracing::debug;
 
 /// How long the frame thread waits for the compositor to release the device.
