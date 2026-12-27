@@ -41,7 +41,7 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
       local components: uiComponents.Service = childContext:require(uiComponents.capability)
       local menus: menu.Service = childContext:require(menu.capability)
       local published = stores.new(choice, renderer)
-      local history: { scene.Row } = {}
+      local history = scene.newHistory()
       local sampled = 0
       local views = kinds.register(host, childContext, {
         observed = view.observed,
@@ -189,9 +189,9 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
           published.refresh()
           -- The skyline samples its history at a fixed rate, so its depth spans the same time at any frame rate.
           sampled += if dt == dt and dt > 0 and dt < math.huge then dt else 0
-          if sampled >= scene.ROW_INTERVAL or #history == 0 then
+          if sampled >= scene.ROW_INTERVAL or history.rows == 0 then
             sampled = math.clamp(sampled - scene.ROW_INTERVAL, 0, scene.ROW_INTERVAL)
-            scene.push(history, scene.row(view.observed.frame))
+            scene.push(history, view.observed.frame)
           end
           local next = scene.summary(view.observed)
           if not scene.sameSummary(summary:get(), next) then

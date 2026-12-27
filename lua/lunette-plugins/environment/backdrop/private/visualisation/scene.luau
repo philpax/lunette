@@ -1,8 +1,7 @@
--- Turns what the backdrop responds to into the geometry of its two control-panel views. The band skyline shows the
+-- Turns what the backdrop responds to into the numbers its two control-panel views draw from. The band skyline shows the
 -- level and stereo balance that drive each curtain band, with a few seconds of history, and the sky model marks the
--- facing, the onset anchor and its hold, and each live onset around the head. Everything here is pure: it takes
--- samples and sizes in metres and returns shapes and colours in a volume's coordinates, with x right, y up, and z out
--- of the panel.
+-- facing, the onset anchor and its hold, and each live onset around the head. Everything here is pure: it takes samples
+-- and fills flat arrays that a draw sends as uniforms, which `shader` lays out.
 local model = require '../rendering/model'
 
 local scene = {}
@@ -18,10 +17,8 @@ export type Observed = {
   anchor: number?,
 }
 
--- One sampled row of the skyline's history.
-export type Row = { read spectrum: { read [number]: number }, read stereo: { read [number]: number } }
-
-export type Color = { number }
+-- The levels of the skyline's columns: `scene.COLUMNS` for each row, newest row first, and zero past the rows sampled.
+export type History = { read levels: { number }, rows: number }
 
 -- The backdrop's linear-light band colours.
 export type Palette = {
@@ -30,38 +27,10 @@ export type Palette = {
   read treble: { read [number]: number },
 }
 
--- A box by its centre and size.
-export type Bar = {
-  read x: number,
-  read y: number,
-  read z: number,
-  read width: number,
-  read height: number,
-  read depth: number,
-  read color: Color,
-}
-
-export type Skyline = { read bars: { Bar }, read caps: { Bar } }
-
--- A rod between two points, or a ball at one, in a model whose origin is the head and whose radius is one.
-export type Rod = { read from: vector, read to: vector, read radius: number, read color: Color }
-export type Ball = { read at: vector, read radius: number, read color: Color }
-
-export type Markers = { read rods: { Rod }, read balls: { Ball } }
-
-type StoredBar = { x: number, y: number, z: number, width: number, height: number, depth: number, color: Color }
-type StoredRod = { from: vector, to: vector, radius: number, color: Color }
-type StoredBall = { at: vector, radius: number, color: Color }
-
-export type SkylineBuffer = { read shape: Skyline, read bars: { StoredBar }, read caps: { StoredBar } }
-export type MarkerBuffer = {
-  read shape: Markers,
-  read rods: { StoredRod },
-  read balls: { StoredBall },
-  read ink: Color,
-  read accent: Color,
-  read bound: Color,
-}
+-- The marks on a unit model of the sky, whose origin is the head. Each is `scene.MARK_NUMBERS` numbers: one end and the
+-- radius, the other end and a zero, and a linear-light colour. A mark whose ends meet is a ball. The marks past `count`
+-- are left over from an earlier update.
+export type Markers = { read data: { number }, count: number, read sectors: number }
 
 export type Pool = { read band: model.Band, read used: number, read size: number }
 
@@ -70,181 +39,92 @@ export type Summary = { read pools: { Pool }, read discarded: number, read silen
 -- History rows the skyline keeps, and how often it samples one, in seconds.
 scene.ROWS = 24
 scene.ROW_INTERVAL = 1 / 20
+-- A column for the left channel and one for the right in each band.
+scene.COLUMNS = model.SPECTRUM_BANDS * 2
+scene.MARK_NUMBERS = 12
 
--- The fraction of each band's slot between its columns and the next band's.
-local GAP = 0.25
 -- Where each band's onsets sit on the ground of the model, inner to outer like the curtain layers.
 local BAND_RING = table.freeze { bass = 0.5, mid = 0.7, treble = 0.9 } :: { read [model.Band]: number }
 local BANDS: { model.Band } = table.freeze({ 'bass', 'mid', 'treble' } :: { model.Band })
-local COARSE: { model.Band } =
-  table.freeze({ 'bass', 'bass', 'bass', 'mid', 'mid', 'mid', 'treble', 'treble' } :: { model.Band })
-local WHITE = table.freeze { 1, 1, 1, 1 }
-
 local unit: (number?) -> number
-local display: (Color, { read [number]: number }, number, number) -> ()
-local direction: (number, number) -> vector
 local bandColor: (Palette, model.Band) -> { read [number]: number }
-local storedBar: ({ StoredBar }, number) -> StoredBar
-local storedRod: (MarkerBuffer, number, vector, vector, number, Color) -> ()
-local storedBall: (MarkerBuffer, number, vector, number) -> StoredBall
-local copyColor: (Color, Color) -> ()
+local direction: (number, number) -> vector
+local place: (Markers, vector, vector, number, number, number, number, number) -> ()
 
--- Buffers belong to one view. Their shapes remain valid until that buffer is updated again.
-function scene.newSkyline(): SkylineBuffer
-  return { shape = { bars = {}, caps = {} }, bars = {}, caps = {} }
+function scene.newHistory(): History
+  return { levels = table.create(scene.ROWS * scene.COLUMNS, 0), rows = 0 }
 end
 
-function scene.newMarkers(): MarkerBuffer
-  return {
-    shape = { rods = {}, balls = {} },
-    rods = {},
-    balls = {},
-    ink = table.clone(WHITE :: { number }),
-    accent = {},
-    bound = {},
-  }
-end
-
--- Adds a row to the front of the history, keeping at most `scene.ROWS`.
-function scene.push(history: { Row }, row: Row): ()
-  table.insert(history, 1, row)
-  for index = #history, scene.ROWS + 1, -1 do
-    history[index] = nil
-  end
-end
-
--- A row from the frame the backdrop drew, copied so the history does not alias the model's tables.
-function scene.row(frame: model.Frame): Row
-  return { spectrum = table.clone(frame.spectrum :: { number }), stereo = table.clone(frame.stereo :: { number }) }
-end
-
--- Each band is a pair of columns, left channel then right, rising up the panel by level. A side quieter than the
--- other is shorter in proportion, so a centred band stands as two equal columns. The newest row is at the front of
--- the volume and older rows recede toward the panel, fading. A cap marks the analysed level the newest row is
--- moving toward.
-function scene.skyline(
-  history: { Row },
-  raw: { read [number]: number },
-  palette: Palette,
-  width: number,
-  height: number,
-  depth: number,
-  reuse: SkylineBuffer?
-): Skyline
-  local buffer = reuse or scene.newSkyline()
-  local bars, caps = buffer.shape.bars, buffer.shape.caps
-  local barCount, capCount = 0, 0
-  local slot = width / model.SPECTRUM_BANDS
-  local half = slot * (1 - GAP) / 2
-  local spacing = depth / scene.ROWS
-  local floor = -height / 2
-  for age, row in history do
-    local z = depth - (age - 0.5) * spacing
-    local fade = 1 - 0.85 * (age - 1) / scene.ROWS
-    for band = 1, model.SPECTRUM_BANDS do
-      local level = unit(row.spectrum[band])
-      local balance = if level > 0 then math.clamp((row.stereo[band] or 0) / level, -1, 1) else 0
-      local centre = -width / 2 + (band - 0.5) * slot
-      for side = 1, 2 do
-        local levelAtSide = if side == 1 then level * (1 - math.max(balance, 0)) else level * (1 + math.min(balance, 0))
-        local tall = math.max(height * levelAtSide, height * 0.01)
-        barCount += 1
-        local bar = storedBar(buffer.bars, barCount)
-        bar.x = centre + (side - 1.5) * half
-        bar.y, bar.z = floor + tall / 2, z
-        bar.width, bar.height, bar.depth = half * 0.9, tall, spacing * 0.6
-        display(bar.color, bandColor(palette, COARSE[band]), 0.35 + 0.65 * levelAtSide, fade)
-        bars[barCount] = bar
-      end
-    end
-  end
+-- Adds a row from the frame the backdrop drew to the front of the history, which forgets rows past `scene.ROWS`. A side
+-- quieter than the other is lower in proportion, so a centred band has two equal columns.
+function scene.push(history: History, frame: model.Frame): ()
+  local levels = history.levels
+  table.move(levels, 1, (scene.ROWS - 1) * scene.COLUMNS, scene.COLUMNS + 1)
   for band = 1, model.SPECTRUM_BANDS do
-    local level = unit(raw[band])
-    if level > 0 then
-      local thickness = height * 0.012
-      capCount += 1
-      local cap = storedBar(buffer.caps, capCount)
-      cap.x = -width / 2 + (band - 0.5) * slot
-      cap.y, cap.z = floor + height * level + thickness / 2, depth - spacing / 2
-      cap.width, cap.height, cap.depth = half * 2, thickness, spacing * 0.8
-      copyColor(cap.color, WHITE :: { number })
-      caps[capCount] = cap
-    end
+    local level = unit(frame.spectrum[band])
+    local stereo = frame.stereo[band] or 0
+    local balance = if level > 0 and stereo == stereo then math.clamp(stereo / level, -1, 1) else 0
+    levels[band * 2 - 1] = level * (1 - math.max(balance, 0))
+    levels[band * 2] = level * (1 + math.min(balance, 0))
   end
-  for index = #bars, barCount + 1, -1 do
-    bars[index] = nil
-  end
-  for index = #caps, capCount + 1, -1 do
-    caps[index] = nil
-  end
-  return buffer.shape
+  history.rows = math.min(history.rows + 1, scene.ROWS)
 end
 
--- Marks on the ground of a unit model of the sky: the facing as a needle from the head, the anchor as a rod to the
--- rim with two shorter rods at the bounds of its hold, a tick at each sector's edge, and a ball for each live onset
--- on its band's ring, growing and fading with its age.
-function scene.markers(
-  observed: Observed,
-  palette: Palette,
-  sectors: number,
-  hold: number,
-  accent: Color,
-  reuse: MarkerBuffer?
-): Markers
-  local buffer = reuse or scene.newMarkers()
-  local rods, balls = buffer.shape.rods, buffer.shape.balls
-  local rodCount, ballCount = 0, 1
-  local ink, bound = buffer.ink, buffer.bound
-  copyColor(buffer.accent, accent)
-  copyColor(bound, accent)
-  bound[4] = (bound[4] or 1) * 0.5
+-- Fills in the analysed level of each band, which its cap marks.
+function scene.caps(raw: { read [number]: number }, into: { number }): { number }
+  for band = 1, model.SPECTRUM_BANDS do
+    into[band] = unit(raw[band])
+  end
+  return into
+end
+
+-- The most marks a model of this many sectors holds: their ticks, the anchor and its two bounds, the facing, the head,
+-- and every onset the pools have room for.
+function scene.capacity(sectors: number): number
+  return sectors + 5 + model.MAX_WAVES
+end
+
+-- Marks with a tick at each sector's edge, which `scene.mark` keeps.
+function scene.newMarkers(sectors: number): Markers
+  local markers: Markers = { data = {}, count = 0, sectors = sectors }
   for sector = 0, sectors - 1 do
     local turn = (sector + 0.5) / sectors
-    rodCount += 1
-    storedRod(buffer, rodCount, direction(turn, 0.94), direction(turn, 1.08), 0.02, ink)
+    place(markers, direction(turn, 0.94), direction(turn, 1.08), 0.02, 1, 1, 1, 1)
   end
+  return markers
+end
+
+-- Marks the ground of the model: the facing as a needle from the head, the anchor as a rod to the rim with two shorter
+-- rods at the bounds of its hold, and a ball for each live onset on its band's ring, growing and fading with its age.
+-- The accent is a theme colour, which is sRGB.
+function scene.mark(
+  markers: Markers,
+  observed: Observed,
+  palette: Palette,
+  hold: number,
+  accent: { read [number]: number }
+): ()
+  markers.count = markers.sectors
   local anchor = observed.anchor
   if anchor then
-    rodCount += 1
-    storedRod(buffer, rodCount, vector.zero, direction(anchor, 1.08), 0.03, buffer.accent)
-    rodCount += 1
-    storedRod(
-      buffer,
-      rodCount,
-      direction(anchor - hold / sectors, 0.3),
-      direction(anchor - hold / sectors, 1),
-      0.015,
-      bound
-    )
-    rodCount += 1
-    storedRod(
-      buffer,
-      rodCount,
-      direction(anchor + hold / sectors, 0.3),
-      direction(anchor + hold / sectors, 1),
-      0.015,
-      bound
-    )
+    local red, green, blue = lovr.math.gammaToLinear(accent[1], accent[2], accent[3])
+    local alpha = accent[4] or 1
+    place(markers, vector.zero, direction(anchor, 1.08), 0.03, red, green, blue, alpha)
+    for side = -1, 1, 2 do
+      local turn = anchor + side * hold / markers.sectors
+      place(markers, direction(turn, 0.3), direction(turn, 1), 0.015, red, green, blue, alpha * 0.5)
+    end
   end
   if observed.facing then
-    rodCount += 1
-    storedRod(buffer, rodCount, vector.zero, direction(observed.facing, 0.6), 0.04, ink)
+    place(markers, vector.zero, direction(observed.facing, 0.6), 0.04, 1, 1, 1, 1)
   end
-  local head = storedBall(buffer, 1, vector.zero, 0.08)
-  copyColor(head.color, ink)
+  place(markers, vector.zero, vector.zero, 0.08, 1, 1, 1, 1)
   for _, wave in observed.frame.waves do
     local progress = if wave.lifetime > 0 then math.clamp(wave.age / wave.lifetime, 0, 1) else 1
-    ballCount += 1
-    local ball = storedBall(buffer, ballCount, direction(wave.position, BAND_RING[wave.band]), 0.06 + 0.1 * progress)
-    display(ball.color, bandColor(palette, wave.band), 1, unit(wave.strength) * (1 - progress))
+    local at, color = direction(wave.position, BAND_RING[wave.band]), bandColor(palette, wave.band)
+    local alpha = unit(wave.strength) * (1 - progress)
+    place(markers, at, at, 0.06 + 0.1 * progress, color[1], color[2], color[3], alpha)
   end
-  for index = #rods, rodCount + 1, -1 do
-    rods[index] = nil
-  end
-  for index = #balls, ballCount + 1, -1 do
-    balls[index] = nil
-  end
-  return buffer.shape
 end
 
 -- How full each band's onset pool is, how many onsets a full pool skipped, and whether anything is sounding.
@@ -294,15 +174,6 @@ unit = function(value: number?): number
   return if value and value == value then math.clamp(value, 0, 1) else 0
 end
 
--- The palette is linear light and a pass colour is sRGB, so each channel is encoded after scaling.
-display = function(color: Color, linear: { read [number]: number }, scale: number, alpha: number): ()
-  for channel = 1, 3 do
-    local value = unit((linear[channel] or 0) * scale)
-    color[channel] = if value <= 0.0031308 then value * 12.92 else 1.055 * value ^ (1 / 2.4) - 0.055
-  end
-  color[4] = unit(alpha)
-end
-
 bandColor = function(palette: Palette, band: model.Band): { read [number]: number }
   return if band == 'bass' then palette.bass elseif band == 'mid' then palette.mid else palette.treble
 end
@@ -313,45 +184,22 @@ direction = function(turn: number, distance: number): vector
   return vector.create(math.sin(angle) * distance, 0, math.cos(angle) * distance)
 end
 
-storedBar = function(pool: { StoredBar }, index: number): StoredBar
-  local bar = pool[index]
-  if not bar then
-    bar = { x = 0, y = 0, z = 0, width = 0, height = 0, depth = 0, color = {} }
-    pool[index] = bar
-  end
-  return bar
-end
-
-storedRod = function(buffer: MarkerBuffer, index: number, from: vector, to: vector, radius: number, color: Color): ()
-  local rod = buffer.rods[index]
-  if not rod then
-    rod = { from = from, to = to, radius = radius, color = color }
-    buffer.rods[index] = rod
-  else
-    rod.from, rod.to, rod.radius, rod.color = from, to, radius, color
-  end
-  buffer.shape.rods[index] = rod
-end
-
-storedBall = function(buffer: MarkerBuffer, index: number, at: vector, radius: number): StoredBall
-  local ball = buffer.balls[index]
-  if not ball then
-    ball = { at = at, radius = radius, color = {} }
-    buffer.balls[index] = ball
-  else
-    ball.at, ball.radius = at, radius
-  end
-  buffer.shape.balls[index] = ball
-  return ball
-end
-
-copyColor = function(target: Color, source: Color): ()
-  for index = 1, #source do
-    target[index] = source[index]
-  end
-  for index = #target, #source + 1, -1 do
-    target[index] = nil
-  end
+-- Writes the next mark.
+place = function(
+  markers: Markers,
+  from: vector,
+  to: vector,
+  radius: number,
+  red: number,
+  green: number,
+  blue: number,
+  alpha: number
+): ()
+  local data, base = markers.data, markers.count * scene.MARK_NUMBERS
+  data[base + 1], data[base + 2], data[base + 3], data[base + 4] = from.x, from.y, from.z, radius
+  data[base + 5], data[base + 6], data[base + 7], data[base + 8] = to.x, to.y, to.z, 0
+  data[base + 9], data[base + 10], data[base + 11], data[base + 12] = red, green, blue, alpha
+  markers.count += 1
 end
 
 return scene

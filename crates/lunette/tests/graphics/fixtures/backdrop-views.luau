@@ -50,9 +50,9 @@ test('the sky model and the skyline draw out of the panel in their own shaders',
       return 'none'
     end)
     local seen = observed()
-    local history: { scene.Row } = {}
+    local history = scene.newHistory()
     for _ = 1, scene.ROWS do
-      scene.push(history, scene.row(seen.frame))
+      scene.push(history, seen.frame)
     end
     local views = kinds.register(service, context, {
       observed = seen,
