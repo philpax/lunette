@@ -6,6 +6,7 @@ members = [
     "crates/lunette-lovr",
     "crates/lunette-luau",
     "crates/lunette-generate-definitions",
+    "crates/lunette-host-backends",
     "crates/lunette-protocol",
     "crates/lunette-ui",
 ]
@@ -44,6 +45,9 @@ bindgen = "=0.72.1"
 calloop = "=0.14.4"
 cc = "=1.4.0"
 cmake = "=0.1.58"
+# The version smithay and `wlx-capture` resolve, so the DRM format types are one
+# type throughout the tree.
+drm-fourcc = "=2.2.0"
 getrandom = "=0.3.4"
 # The vendored compositor keeps WayVR's hit test, which works in glam vectors.
 # The version matches WayVR's lockfile.

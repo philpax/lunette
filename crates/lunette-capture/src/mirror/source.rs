@@ -1,17 +1,14 @@
-//! Linux-only: opens PipeWire streams for nodes granted by the portal.
+//! Linux-only: the seam between the mirror lifecycle and the backends that capture a monitor.
 //!
-//! The source sits behind a trait so lifecycle tests run without PipeWire, a portal, or a display.
+//! The source sits behind a trait so lifecycle tests run without PipeWire, a portal, or a display. The production sources are in `lunette-host-backends`.
 
 use tracing::debug;
 
-use crate::{
-    portal::NodeId,
-    stream::{CaptureStream, CapturedFrame, DrmFormat},
-};
+use crate::{portal::NodeId, stream::CapturedFrame};
 
 /// A monitor's captured frames and lifecycle controls.
 ///
-/// Direct screencopy delegates these operations to the pinned backend, whose pause is a no-op and whose drop does not join an in-flight request worker.
+/// A backend can treat a pause as a no-op, and dropping a stream need not join its worker.
 pub trait MonitorStream {
     /// Returns the newest frame since the previous call and discards older frames.
     fn latest(&mut self) -> Option<CapturedFrame>;
@@ -21,20 +18,6 @@ pub trait MonitorStream {
 
     /// Resumes production after [`Self::pause`].
     fn resume(&mut self);
-}
-
-impl MonitorStream for CaptureStream {
-    fn latest(&mut self) -> Option<CapturedFrame> {
-        Self::latest(self)
-    }
-
-    fn pause(&mut self) {
-        Self::pause(self);
-    }
-
-    fn resume(&mut self) {
-        Self::resume(self);
-    }
 }
 
 /// Opens monitor streams for nodes granted by the portal.
@@ -65,7 +48,7 @@ pub enum DirectOpen {
 
 /// A source that is not ready to open streams.
 ///
-/// Monitors requested before [`MirrorSet::set_streams`] installs a [`PipewireStreams`] remain wanted and open on a later poll.
+/// Monitors requested before [`MirrorSet::set_streams`] installs a source remain wanted and open on a later poll.
 ///
 /// [`MirrorSet::set_streams`]: crate::mirror::MirrorSet::set_streams
 #[derive(Clone, Copy, Debug, Default)]
@@ -83,26 +66,5 @@ impl MonitorStreams for NoStreams {
             "a capture stream was wanted before anything could open one",
         );
         None
-    }
-}
-
-/// The production source, with one PipeWire stream per granted node.
-///
-/// Stores the importer's DRM formats, which the entry point supplies because this crate does not depend on a graphics API.
-#[derive(Clone, Debug)]
-pub struct PipewireStreams {
-    formats: Vec<DrmFormat>,
-}
-
-impl PipewireStreams {
-    #[must_use]
-    pub fn new(formats: Vec<DrmFormat>) -> Self {
-        Self { formats }
-    }
-}
-
-impl MonitorStreams for PipewireStreams {
-    fn open(&mut self, name: &str, node: NodeId) -> Option<Box<dyn MonitorStream>> {
-        Some(Box::new(CaptureStream::start(name, node, &self.formats)))
     }
 }

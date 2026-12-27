@@ -1,42 +1,33 @@
-//! Linux-only: adapts the pinned WayVR screencopy backend without replacing its protocol.
+//! Adapts the pinned WayVR screencopy backend without replacing its protocol.
 //!
 //! Upstream owns the request workers, including their pause, drop, and failure limitations.
 
 use std::{convert::Infallible, sync::Arc};
 
-use tracing::{info, warn};
-use wlx_capture::{WlxCapture, frame::DmaExporter, wlr_screencopy::WlrScreencopyCapture};
-pub use wlx_capture::{
-    frame::{FramePlane, WlxFrame},
-    wayland::WlxClient,
-};
-
-use crate::{
-    mirror::{DirectOpen, MonitorStream, MonitorStreams, PipewireStreams},
+use lunette_capture::{
+    mirror::{DirectOpen, MonitorStream, MonitorStreams},
     monitor::{Monitor, MonitorKey},
     portal::NodeId,
     stream::{CapturedFrame, DrmFormat, DrmFourcc, DrmModifier, FrameQueue, Refusal},
 };
+use tracing::{info, warn};
+use wlx_capture::{
+    WlxCapture,
+    frame::{DmaExporter, FramePlane, WlxFrame},
+    wayland::WlxClient,
+    wlr_screencopy::WlrScreencopyCapture,
+};
 
-/// The graphics-dependent half of WayVR's capture-buffer exporter.
-pub trait CaptureExporter: Send {
-    fn next_frame(
-        &mut self,
-        width: u32,
-        height: u32,
-        fourcc: DrmFourcc,
-    ) -> Option<(FramePlane, DrmModifier)>;
-    /// Converts upstream's implicit completion into the buffer supplied to it.
-    fn completed(&self, frame: &WlxFrame) -> Option<CapturedFrame>;
-}
-
-/// Creates one exporter per direct stream after graphics initialization.
-pub type ExporterFactory = Box<dyn Fn() -> Box<dyn CaptureExporter>>;
+use crate::capture::{
+    export::{ExportDevice, Exporter},
+    frame::{captured_frame, frame_transform},
+    stream::{PipewireStreams, QUEUE_DEPTH},
+};
 
 /// Preferred screencopy with the existing PipeWire source as its fallback.
 pub struct PreferredStreams {
     client: fn() -> Option<WlxClient>,
-    exporters: ExporterFactory,
+    device: Arc<dyn ExportDevice>,
     formats: Vec<DrmFormat>,
     pipewire: PipewireStreams,
     unavailable: Vec<MonitorKey>,
@@ -46,12 +37,12 @@ impl PreferredStreams {
     #[must_use]
     pub fn new(
         client: fn() -> Option<WlxClient>,
-        exporters: ExporterFactory,
+        device: Arc<dyn ExportDevice>,
         formats: Vec<DrmFormat>,
     ) -> Self {
         Self {
             client,
-            exporters,
+            device,
             pipewire: PipewireStreams::new(formats.clone()),
             formats,
             unavailable: Vec::new(),
@@ -91,14 +82,12 @@ impl MonitorStreams for PreferredStreams {
         if matches.next().is_some() {
             return self.unavailable(monitor, "output geometry is ambiguous");
         }
-        let frames = Arc::new(FrameQueue::new(
-            std::num::NonZeroUsize::MIN.saturating_add(1),
-        ));
+        let frames = Arc::new(FrameQueue::new(QUEUE_DEPTH));
         let mut capture = WlrScreencopyCapture::new(client, id);
         capture.init(
             &self.formats,
             Delivery {
-                exporter: (self.exporters)(),
+                exporter: Exporter::new(Arc::clone(&self.device), self.formats.clone()),
                 frames: Arc::clone(&frames),
             },
             deliver,
@@ -123,7 +112,7 @@ impl PreferredStreams {
 }
 
 struct Delivery {
-    exporter: Box<dyn CaptureExporter>,
+    exporter: Exporter,
     frames: Arc<FrameQueue<CapturedFrame>>,
 }
 
@@ -140,8 +129,8 @@ impl DmaExporter for Delivery {
 
 fn deliver(delivery: &Delivery, frame: WlxFrame) -> Option<Infallible> {
     let captured = match &frame {
-        WlxFrame::Implicit(_) => delivery.exporter.completed(&frame),
-        _ => match CapturedFrame::from_wlx(&frame) {
+        WlxFrame::Implicit(transform) => delivery.exporter.completed(frame_transform(*transform)),
+        _ => match captured_frame(&frame) {
             Ok(frame) => Some(frame),
             Err(error) => {
                 if delivery.frames.record_refusal() == Refusal::First {

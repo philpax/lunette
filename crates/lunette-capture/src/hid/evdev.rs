@@ -14,7 +14,7 @@
 //! which is the condition the house rules put on handrolling something.
 //!
 //! Nothing in this file is `unsafe`; it is constants and one arithmetic helper.
-//! The calls that use them are in [`crate::hid::uinput`].
+//! The calls that use them are in the uinput provider of `lunette-host-backends`.
 
 use std::{ffi::c_ulong, marker::PhantomData};
 
@@ -67,7 +67,7 @@ pub const WHEEL_HI_RES_PER_DETENT: f64 = 120.0;
 ///
 /// The request number encodes `size_of::<T>()`, so the request and the type of
 /// its argument are one fact, not two that have to be kept agreeing.
-/// Carrying the type in the request is what lets [`crate::hid::uinput`]'s
+/// Carrying the type in the request is what lets the uinput provider's
 /// generic `ioctl` say something true about the bytes the kernel reads: a call
 /// site cannot pair `UI_DEV_SETUP` with a `uinput_abs_setup`, because the types
 /// do not match.

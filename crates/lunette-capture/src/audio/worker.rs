@@ -18,7 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lunette_compositor::spawn::ProcFilesystem;
 use lunette_protocol::{
     AudioAttributionReply, AudioAttributionRequest, AudioNodeSerial, ProcessId, ProcessInspector,
     ProcessInstance, ProcessObservation,
@@ -66,12 +65,9 @@ pub struct PipeWireAudioBackend {
     join: Option<JoinHandle<()>>,
 }
 impl PipeWireAudioBackend {
-    pub fn new(config: PipeWireAudioConfig) -> Result<Self, AudioError> {
-        Self::with_inspector(config, Box::new(ProcFilesystem))
-    }
     /// Both candidate observation and reply revalidation run on the worker, never
     /// in the frame callback. The same project inspector can be scripted in tests.
-    pub fn with_inspector(
+    pub fn new(
         mut config: PipeWireAudioConfig,
         inspector: Box<dyn ProcessInspector>,
     ) -> Result<Self, AudioError> {

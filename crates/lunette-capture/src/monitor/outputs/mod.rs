@@ -16,7 +16,7 @@
 //!
 //! So the enumeration is written directly against `wayland-client`, which is
 //! already in the tree and already used the same way by
-//! [`crate::hid::wl_virtual`]: the socket arrives as a path, and the entry point
+//! the `wl_virtual` input provider: the socket arrives as a path, and the entry point
 //! is the only thing that resolves it. It also costs nothing extra:
 //! `WlxClient` carries a dmabuf and screencopy client this has no use for.
 //!

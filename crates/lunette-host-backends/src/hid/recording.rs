@@ -7,12 +7,12 @@
 
 use std::{cell::RefCell, io, rc::Rc};
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
-    selection::{ProviderError, ProviderKind},
+use lunette_capture::hid::{
+    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+    VirtualKey, WheelDelta, XkbKeymap,
 };
+
+use crate::hid::HidProvider;
 
 /// One call a provider received.
 ///

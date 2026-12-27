@@ -1,7 +1,7 @@
-//! Linux-only: `wlx-capture`'s D-Bus ScreenCast client behind lunette's seam.
+//! `wlx-capture`'s D-Bus ScreenCast client behind lunette's seam.
 //!
 //! The only place in this crate that names a `wlx-capture` portal type.
-//! Everything above it is written in [`crate::portal`]'s own vocabulary, so
+//! Everything above it is written in [`lunette_capture::portal`]'s own vocabulary, so
 //! the decision logic is testable without a session bus.
 //!
 //! # Thread affinity
@@ -23,18 +23,17 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use tracing::debug;
-use wlx_capture::pipewire::{
-    PipewireStream, ScreenCastError, ScreenCastManager, ScreenCastParams, ScreenCastRequestId,
-    ScreenCastResponse, ScreenCastResult,
-};
-
-use crate::{
-    monitor::geometry::LogicalPosition,
+use lunette_capture::{
+    monitor::LogicalPosition,
     portal::{
         CursorPolicy, GrantedPersistMode, NodeId, PortalError, PortalStream, RequestId,
         RequestProgress, RestoreToken, ScreenCastPortal, SessionRequest, SessionResponse,
     },
+};
+use tracing::debug;
+use wlx_capture::pipewire::{
+    PipewireStream, ScreenCastError, ScreenCastManager, ScreenCastParams, ScreenCastRequestId,
+    ScreenCastResponse, ScreenCastResult,
 };
 
 /// The production portal: `wlx-capture`'s ScreenCast client.

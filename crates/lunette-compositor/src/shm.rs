@@ -33,7 +33,7 @@ use lunette_protocol::{PixelBuffer, PixelFormat as ShmFormat, ShmLayout};
 /// narrower than a row, and a buffer with no pixels in it. None of these is
 /// recoverable: importing anyway would read past the client's pool or produce
 /// a texture no graphics API will accept.
-pub(crate) fn repack(pixels: &[u8], layout: ShmLayout) -> Result<PixelBuffer, ShmError> {
+pub fn repack(pixels: &[u8], layout: ShmLayout) -> Result<PixelBuffer, ShmError> {
     let row = RowGeometry::of(layout)?;
 
     let required = row.bytes_read();
@@ -135,7 +135,7 @@ const ALPHA_BYTE: usize = BYTES_PER_PIXEL - 1;
 
 /// Why a shared-memory buffer could not be repacked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ShmError {
+pub enum ShmError {
     Empty { size: lunette_protocol::PixelSize },
     Unrepresentable,
     StrideNarrowerThanRow { stride: usize, needed: usize },

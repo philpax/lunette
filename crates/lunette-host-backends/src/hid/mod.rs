@@ -1,13 +1,41 @@
+//! Adapted from WayVR's `subsystem/hid/provider/mod.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
+//! Reaches the host's keyboard and pointer through `/dev/uinput` or the wlroots
+//! virtual-input protocols.
+//!
+//! Input sent here reaches whatever the host compositor focuses. [`HidProvider`]
+//! is not `Send`, because the virtual-input provider keeps its event queue on one
+//! thread.
+
+mod dummy;
+mod pending;
+#[cfg(test)]
+mod recording;
+mod uinput;
+mod wl_virtual;
+
 use std::path::PathBuf;
 
+use lunette_capture::hid::{
+    DesktopExtent, DesktopLayout, DesktopPoint, KeyModifiers, NoHostInput, PROVIDER_ORDER,
+    PointerButton, ProviderError, ProviderFailure, ProviderKind, VirtualKey, WheelDelta, XkbKeymap,
+    select,
+};
 use tracing::{info, warn};
 
-use super::*;
+pub use crate::hid::{
+    dummy::DummyProvider,
+    pending::{PendingPointer, PointerBatch},
+    uinput::UinputProvider,
+    wl_virtual::{WlVirtualConfig, WlVirtualProvider},
+};
 
 /// The interface to the host's keyboard and pointer.
 ///
 /// Pointer and button calls accumulate, and [`Self::commit`] flushes once per
-/// frame. Implementors accumulate in [`pointer::PendingPointer`] so every
+/// frame. Implementors accumulate in [`PendingPointer`] so every
 /// provider batches the same way.
 pub trait HidProvider {
     /// Which mechanism this is.
@@ -286,13 +314,14 @@ fn open_one(kind: ProviderKind, config: &HidConfig) -> Result<Box<dyn HidProvide
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
+    use lunette_capture::{
+        hid::MonitorMapping,
+        monitor::{LogicalGeometry, LogicalPosition, LogicalSize},
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::{
-        hid::recording::{FailingCall, Failure, HidEvent, Recording},
-        monitor::{LogicalGeometry, LogicalPosition, LogicalSize},
-    };
+    use crate::hid::recording::{FailingCall, Failure, HidEvent, Recording};
 
     fn layout(name: &str) -> XkbKeymap {
         XkbKeymap::new(format!("xkb_keymap {{ /* {name} */ }};")).expect("a non-empty keymap")

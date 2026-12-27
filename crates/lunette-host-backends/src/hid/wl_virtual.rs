@@ -1,3 +1,7 @@
+//! Adapted from WayVR's `subsystem/hid/provider/wl_virtual.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
 //! Linux-only: implements the `zwlr_virtual_pointer_v1` and
 //! `zwp_virtual_keyboard_v1` protocols against the host compositor over a
 //! Wayland socket.
@@ -33,6 +37,10 @@ use std::{
     path::PathBuf,
 };
 
+use lunette_capture::hid::{
+    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+    VirtualKey, WheelDelta, XkbKeymap,
+};
 use tracing::debug;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
@@ -52,12 +60,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
-    selection::{ProviderError, ProviderKind},
-};
+use crate::hid::{HidProvider, pending::PendingPointer};
 
 /// The host compositor's Wayland socket and keyboard layout.
 ///

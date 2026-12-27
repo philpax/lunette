@@ -1,4 +1,5 @@
-//! Linux-only: carries captured frames from backend callbacks to the main thread.
+//! Linux-only: the captured frame and the queue that carries it from a backend's callback to the main
+//! thread.
 //!
 //! The main thread performs every Vulkan import, so this crate does not depend on a graphics API.
 
@@ -8,84 +9,17 @@ use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
     os::fd::{AsFd, BorrowedFd, OwnedFd},
-    sync::Arc,
 };
 
+// Re-exported so callers can provide importer formats without naming the crate.
+pub use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use parking_lot::Mutex;
 use smallvec::SmallVec;
-use tracing::{debug, info, warn};
-// Re-exported so callers can provide importer formats without naming `wlx-capture`.
-pub use wlx_capture::{DrmFormat, DrmFourcc, DrmModifier};
-use wlx_capture::{
-    WlxCapture,
-    frame::{DmabufFrame, FrameFormat, FramePlane, Transform, WlxFrame},
-    pipewire::capture::PipewireCapture,
-};
 
 pub use crate::FrameTransform;
-use crate::portal::NodeId;
 
-/// The maximum number of planes accepted from `wlx-capture`.
+/// The maximum number of planes a dmabuf has.
 pub const MAX_PLANES: usize = 4;
-
-/// One captured monitor, from the portal's node to the main thread's queue.
-///
-/// Owns the PipeWire thread: dropping this stops it and joins it.
-pub struct CaptureStream {
-    name: Arc<str>,
-    capture: PipewireCapture<Never>,
-    frames: Arc<FrameQueue<CapturedFrame>>,
-}
-
-impl CaptureStream {
-    /// Connects to a PipeWire node and starts delivering frames.
-    ///
-    /// `formats` contains the DRM formats and modifiers the caller's importer accepts.
-    #[must_use]
-    pub fn start(name: impl Into<Arc<str>>, node: NodeId, formats: &[DrmFormat]) -> Self {
-        let name = name.into();
-        let frames = Arc::new(FrameQueue::new(QUEUE_DEPTH));
-
-        let mut capture = PipewireCapture::new(name.clone(), node.get());
-        control(&mut capture).init(formats, Delivery(Arc::clone(&frames)), deliver);
-
-        info!(stream = %name, %node, "started a capture stream");
-        Self {
-            name,
-            capture,
-            frames,
-        }
-    }
-
-    /// Returns the newest frame produced since the last call and discards older
-    /// queued frames. Returns `None` when no converted frame is queued.
-    #[must_use]
-    pub fn latest(&self) -> Option<CapturedFrame> {
-        self.frames.take_latest()
-    }
-
-    /// Stops the stream producing without releasing the portal session.
-    ///
-    /// Pausing hides the panel temporarily, while dropping the stream dismisses the monitor.
-    pub fn pause(&mut self) {
-        control(&mut self.capture).pause();
-        debug!(stream = %self.name, "paused a capture stream");
-    }
-
-    /// Resumes production after [`Self::pause`] without requesting a new portal session.
-    pub fn resume(&mut self) {
-        control(&mut self.capture).resume();
-        debug!(stream = %self.name, "resumed a capture stream");
-    }
-}
-
-impl fmt::Debug for CaptureStream {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CaptureStream")
-            .field("name", &self.name)
-            .finish_non_exhaustive()
-    }
-}
 
 /// A captured frame ready for import or upload.
 ///
@@ -107,22 +41,6 @@ pub enum CapturedFrame {
 }
 
 impl CapturedFrame {
-    /// Converts a `wlx-capture` frame and duplicates its descriptors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the frame type or dmabuf layout is not representable by the importer.
-    pub fn from_wlx(frame: &WlxFrame) -> Result<Self, FrameError> {
-        match frame {
-            WlxFrame::Dmabuf(dmabuf) => Self::from_dmabuf(dmabuf),
-            WlxFrame::Implicit(_) => Err(FrameError::Implicit),
-            WlxFrame::MemFd(frame) => Self::from_memfd(frame),
-            WlxFrame::MemPtr(_) => Err(FrameError::SharedMemory {
-                kind: "a mapped pointer",
-            }),
-        }
-    }
-
     #[must_use]
     pub const fn format(&self) -> CaptureFormat {
         match self {
@@ -165,35 +83,27 @@ impl CapturedFrame {
         })
     }
 
-    /// Copies shared-memory pixels out during the callback, converting them to
+    /// Copies shared-memory pixels out of a backend's buffer, converting them to
     /// the layout [`Self::Pixels`] states in the same pass.
-    fn from_memfd(frame: &wlx_capture::frame::MemFdFrame) -> Result<Self, FrameError> {
-        let stride = u32::try_from(frame.plane.stride).map_err(|_| FrameError::NegativeStride {
-            plane: 0,
-            stride: frame.plane.stride,
-        })?;
-        let mut format = CaptureFormat::from_wlx(&frame.format)?;
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the format or layout is not a packed 32-bit one, or
+    /// when the descriptor holds fewer pixels than the layout describes.
+    pub fn from_shared_memory(
+        mut format: CaptureFormat,
+        plane: ReportedPlane<'_>,
+    ) -> Result<Self, FrameError> {
+        let stride = plane.unsigned_stride(0)?;
         let packing = Packing::of(format.fourcc).ok_or(UNSUPPORTED_SHARED_MEMORY)?;
-        let length = pixel_length(&frame.format, stride)?;
-        let raw = frame
-            .plane
-            .fd
-            .ok_or(FrameError::MissingDescriptor { plane: 0 })?;
-        // SAFETY: upstream holds the descriptor throughout its callback.
-        let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
-        let descriptor = borrowed
-            .try_clone_to_owned()
-            .map_err(|cause| FrameError::DuplicateDescriptor { plane: 0, cause })?;
+        let length = pixel_length(format.size, stride)?;
+        let descriptor = plane.duplicate(0)?;
         let file = std::fs::File::from(descriptor);
         let mut source = vec![0; length];
-        std::os::unix::fs::FileExt::read_exact_at(
-            &file,
-            &mut source,
-            u64::from(frame.plane.offset),
-        )
-        .map_err(FrameError::ReadPixels)?;
-        let row = frame.format.width as usize * 4;
-        let mut pixels = Vec::with_capacity(row * frame.format.height as usize);
+        std::os::unix::fs::FileExt::read_exact_at(&file, &mut source, u64::from(plane.offset))
+            .map_err(FrameError::ReadPixels)?;
+        let row = format.size.width() as usize * 4;
+        let mut pixels = Vec::with_capacity(row * format.size.height() as usize);
         for line in source.chunks_exact(stride as usize) {
             for &[blue, green, red, alpha] in line[..row].as_chunks::<4>().0 {
                 let (blue, red) = if packing.swap {
@@ -229,25 +139,69 @@ impl CapturedFrame {
         }
     }
 
-    fn from_dmabuf(frame: &DmabufFrame) -> Result<Self, FrameError> {
-        let format = CaptureFormat::from_wlx(&frame.format)?;
-
-        if frame.num_planes == 0 {
+    /// Takes ownership of a dmabuf's planes by duplicating their descriptors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the plane count or a plane's layout is not
+    /// representable by the importer.
+    pub fn from_dmabuf(
+        format: CaptureFormat,
+        planes: &[ReportedPlane<'_>],
+    ) -> Result<Self, FrameError> {
+        if planes.is_empty() {
             return Err(FrameError::NoPlanes);
         }
-        if frame.num_planes > MAX_PLANES {
+        if planes.len() > MAX_PLANES {
             return Err(FrameError::TooManyPlanes {
-                planes: frame.num_planes,
+                planes: planes.len(),
             });
         }
 
-        let planes = frame.planes[..frame.num_planes]
+        let planes = planes
             .iter()
             .enumerate()
-            .map(|(index, plane)| CapturedPlane::from_wlx(index, plane))
+            .map(|(index, plane)| {
+                Ok(CapturedPlane {
+                    stride: plane.unsigned_stride(index)?,
+                    descriptor: plane.duplicate(index)?,
+                    offset: plane.offset,
+                })
+            })
             .collect::<Result<_, _>>()?;
 
         Ok(Self::Dmabuf { format, planes })
+    }
+}
+
+/// One plane as a capture backend reports it, before validation.
+///
+/// The backend owns the descriptor, which stays valid only for its callback.
+#[derive(Clone, Copy, Debug)]
+pub struct ReportedPlane<'fd> {
+    pub descriptor: Option<BorrowedFd<'fd>>,
+    pub offset: u32,
+    pub stride: i32,
+}
+
+impl ReportedPlane<'_> {
+    /// Vulkan's row pitch is unsigned, so a negative stride cannot describe the
+    /// bottom-up layout without misrepresenting the buffer.
+    fn unsigned_stride(&self, index: usize) -> Result<u32, FrameError> {
+        u32::try_from(self.stride).map_err(|_| FrameError::NegativeStride {
+            plane: index,
+            stride: self.stride,
+        })
+    }
+
+    fn duplicate(&self, index: usize) -> Result<OwnedFd, FrameError> {
+        self.descriptor
+            .ok_or(FrameError::MissingDescriptor { plane: index })?
+            .try_clone_to_owned()
+            .map_err(|cause| FrameError::DuplicateDescriptor {
+                plane: index,
+                cause,
+            })
     }
 }
 
@@ -282,9 +236,9 @@ impl Packing {
 }
 
 /// The bytes a shared-memory frame occupies from its offset.
-fn pixel_length(format: &FrameFormat, stride: u32) -> Result<usize, FrameError> {
-    let row = format
-        .width
+fn pixel_length(size: FrameSize, stride: u32) -> Result<usize, FrameError> {
+    let row = size
+        .width()
         .checked_mul(4)
         .ok_or(UNSUPPORTED_SHARED_MEMORY)?;
     if stride < row {
@@ -292,7 +246,7 @@ fn pixel_length(format: &FrameFormat, stride: u32) -> Result<usize, FrameError> 
     }
     let length = usize::try_from(stride)
         .ok()
-        .and_then(|stride| stride.checked_mul(format.height as usize))
+        .and_then(|stride| stride.checked_mul(size.height() as usize))
         .ok_or(UNSUPPORTED_SHARED_MEMORY)?;
     if length > isize::MAX as usize {
         return Err(UNSUPPORTED_SHARED_MEMORY);
@@ -323,35 +277,6 @@ impl CapturedPlane {
     pub const fn stride(&self) -> u32 {
         self.stride
     }
-
-    fn from_wlx(index: usize, plane: &FramePlane) -> Result<Self, FrameError> {
-        let raw = plane
-            .fd
-            .ok_or(FrameError::MissingDescriptor { plane: index })?;
-
-        // Vulkan's row pitch is unsigned, so a negative stride cannot describe
-        // the bottom-up layout without misrepresenting the buffer.
-        let stride = u32::try_from(plane.stride).map_err(|_| FrameError::NegativeStride {
-            plane: index,
-            stride: plane.stride,
-        })?;
-
-        // SAFETY: PipeWire keeps the descriptor valid for this callback, and the duplicate owns the descriptor the queued frame uses.
-        let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
-        let descriptor =
-            borrowed
-                .try_clone_to_owned()
-                .map_err(|cause| FrameError::DuplicateDescriptor {
-                    plane: index,
-                    cause,
-                })?;
-
-        Ok(Self {
-            descriptor,
-            offset: plane.offset,
-            stride,
-        })
-    }
 }
 
 /// The format and transform required to import a captured frame.
@@ -361,20 +286,6 @@ pub struct CaptureFormat {
     pub fourcc: DrmFourcc,
     pub modifier: DrmModifier,
     pub transform: FrameTransform,
-}
-
-impl CaptureFormat {
-    fn from_wlx(format: &FrameFormat) -> Result<Self, FrameError> {
-        Ok(Self {
-            size: FrameSize::new(format.width, format.height).ok_or(FrameError::EmptyFrame {
-                width: format.width,
-                height: format.height,
-            })?,
-            fourcc: format.drm_format.code,
-            modifier: format.drm_format.modifier,
-            transform: FrameTransform::from_wlx(format.transform),
-        })
-    }
 }
 
 /// A frame's non-empty dimensions.
@@ -409,22 +320,6 @@ impl FrameSize {
 impl fmt::Display for FrameSize {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}x{}", self.width, self.height)
-    }
-}
-
-impl FrameTransform {
-    pub fn from_wlx(transform: Transform) -> Self {
-        match transform {
-            Transform::Undefined => Self::Undefined,
-            Transform::Normal => Self::Normal,
-            Transform::Rotated90 => Self::Rotated90,
-            Transform::Rotated180 => Self::Rotated180,
-            Transform::Rotated270 => Self::Rotated270,
-            Transform::Flipped => Self::Flipped,
-            Transform::Flipped90 => Self::Flipped90,
-            Transform::Flipped180 => Self::Flipped180,
-            Transform::Flipped270 => Self::Flipped270,
-        }
     }
 }
 
@@ -578,48 +473,6 @@ impl Error for FrameError {
     }
 }
 
-/// The number of frames held before the oldest is discarded.
-///
-/// Two entries cover one frame being drawn and one arriving, and a deeper queue adds only latency.
-const QUEUE_DEPTH: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
-
-/// Data passed to the PipeWire callback through its user-data parameter, because the callback has a bare `fn` type.
-struct Delivery(Arc<FrameQueue<CapturedFrame>>);
-
-/// The callback's channel payload type.
-///
-/// Frames go to [`FrameQueue`] instead, because `WlxCapture`'s channel discards the newest frames when full.
-type Never = std::convert::Infallible;
-
-/// Selects the `WlxCapture` implementation used by a call.
-///
-/// `PipewireCapture<R>` implements `WlxCapture<U, R>` for every `U`, so fixing `U` avoids ambiguous method calls.
-fn control(capture: &mut PipewireCapture<Never>) -> &mut impl WlxCapture<Delivery, Never> {
-    capture
-}
-
-/// Converts one frame on PipeWire's callback thread.
-fn deliver(delivery: &Delivery, frame: WlxFrame) -> Option<Never> {
-    let queue = &delivery.0;
-
-    match CapturedFrame::from_wlx(&frame) {
-        Ok(frame) => {
-            if queue.push(frame) == Pushed::DroppedOldest {
-                debug!("the frame queue was full, so an undrawn frame was discarded");
-            }
-        }
-        Err(error) => match queue.record_refusal() {
-            // Warn once per stream, because a persistent refusal would warn every frame.
-            Refusal::First => {
-                warn!(%error, "a captured frame could not be carried to the importer")
-            }
-            Refusal::Again => debug!(%error, "a captured frame could not be carried again"),
-        },
-    }
-
-    None
-}
-
 #[derive(Debug)]
 struct QueueInner<T> {
     entries: VecDeque<T>,
@@ -632,13 +485,9 @@ struct QueueInner<T> {
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
-    use std::{
-        io::Write,
-        os::fd::{AsRawFd, FromRawFd, IntoRawFd},
-    };
+    use std::{io::Write, os::fd::FromRawFd};
 
     use pretty_assertions::assert_eq;
-    use wlx_capture::frame::MemPtrFrame;
 
     use super::*;
 
@@ -652,144 +501,133 @@ mod tests {
         (OwnedFd::from(read), OwnedFd::from(write))
     }
 
-    fn format() -> FrameFormat {
-        FrameFormat {
-            width: 1920,
-            height: 1080,
-            drm_format: DrmFormat {
-                code: DrmFourcc::Argb8888,
-                modifier: DrmModifier::Linear,
-            },
-            transform: Transform::Undefined,
+    fn format(width: u32, height: u32, fourcc: DrmFourcc) -> CaptureFormat {
+        CaptureFormat {
+            size: FrameSize::new(width, height).expect("non-zero"),
+            fourcc,
+            modifier: DrmModifier::Linear,
+            transform: FrameTransform::Undefined,
         }
     }
 
-    /// Creates a dmabuf frame whose raw descriptors remain valid during conversion.
-    fn dmabuf_frame(planes: usize) -> (DmabufFrame, Vec<OwnedFd>) {
-        let mut owned = Vec::new();
-        let mut frame = DmabufFrame {
-            format: format(),
-            num_planes: planes,
-            planes: Default::default(),
-            mouse: None,
-        };
+    fn screen() -> CaptureFormat {
+        format(1920, 1080, DrmFourcc::Argb8888)
+    }
 
-        for (index, plane) in frame.planes.iter_mut().enumerate().take(planes) {
-            let (read, write) = pipe();
-            *plane = FramePlane {
-                fd: Some(read.as_raw_fd()),
-                offset: u32::try_from(index).expect("a small plane index") * 4096,
-                stride: 7680,
-            };
-            owned.push(read);
-            owned.push(write);
+    fn plane(descriptor: &OwnedFd, offset: u32, stride: i32) -> ReportedPlane<'_> {
+        ReportedPlane {
+            descriptor: Some(descriptor.as_fd()),
+            offset,
+            stride,
         }
+    }
 
-        (frame, owned)
+    fn memfd() -> std::fs::File {
+        // SAFETY: the literal is NUL-terminated and the descriptor is owned on success.
+        let raw = unsafe { libc::memfd_create(c"capture-test".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(raw >= 0, "memfd_create succeeds");
+        // SAFETY: memfd_create returned a new owned descriptor.
+        unsafe { std::fs::File::from_raw_fd(raw) }
     }
 
     #[test]
-    fn a_dmabuf_frame_converts_with_every_plane_intact() {
-        let (frame, _owners) = dmabuf_frame(3);
+    fn a_dmabuf_keeps_every_plane_in_order() {
+        let (read, _write) = pipe();
+        let captured = CapturedFrame::from_dmabuf(
+            screen(),
+            &[
+                plane(&read, 0, 7680),
+                plane(&read, 4096, 7680),
+                plane(&read, 8192, 3840),
+            ],
+        )
+        .expect("a well-formed dmabuf");
 
-        let captured =
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)).expect("a well-formed dmabuf frame");
-
-        let planes = captured.planes().expect("a dmabuf frame has planes");
+        assert_eq!(captured.format(), screen());
         assert_eq!(
-            planes
+            captured
+                .planes()
+                .expect("a dmabuf frame has planes")
                 .iter()
                 .map(|plane| (plane.offset(), plane.stride()))
                 .collect::<Vec<_>>(),
-            vec![(0, 7680), (4096, 7680), (8192, 7680)],
+            vec![(0, 7680), (4096, 7680), (8192, 3840)],
         );
-        assert_eq!(
-            captured.format().size,
-            FrameSize::new(1920, 1080).expect("non-zero")
-        );
-        assert_eq!(captured.format().fourcc, DrmFourcc::Argb8888);
-        assert_eq!(captured.format().modifier, DrmModifier::Linear);
     }
 
     #[test]
-    fn a_converted_frame_holds_its_own_descriptors() {
-        let (frame, owners) = dmabuf_frame(1);
-        let borrowed = frame.planes[0].fd.expect("the plane has a descriptor");
+    fn a_dmabuf_without_a_representable_plane_count_is_rejected() {
+        let (read, _write) = pipe();
 
-        let captured =
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)).expect("a well-formed dmabuf frame");
-
-        assert_ne!(
-            captured.planes().expect("a dmabuf frame has planes")[0]
-                .descriptor()
-                .as_raw_fd(),
-            borrowed,
-            "the frame kept the callback's own descriptor number, which PipeWire may close",
-        );
-        drop(owners);
+        assert!(matches!(
+            CapturedFrame::from_dmabuf(screen(), &[]),
+            Err(FrameError::NoPlanes),
+        ));
+        assert!(matches!(
+            CapturedFrame::from_dmabuf(screen(), &[plane(&read, 0, 7680); MAX_PLANES + 1]),
+            Err(FrameError::TooManyPlanes { planes: 5 }),
+        ));
     }
 
     #[test]
-    fn a_stream_that_reports_no_transform_leaves_the_frame_undefined() {
-        let (frame, _owners) = dmabuf_frame(1);
+    fn a_plane_with_no_descriptor_is_rejected_rather_than_skipped() {
+        let (read, _write) = pipe();
+        let missing = ReportedPlane {
+            descriptor: None,
+            ..plane(&read, 0, 7680)
+        };
 
-        let captured =
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)).expect("a well-formed dmabuf frame");
-
-        assert_eq!(captured.format().transform, FrameTransform::Undefined);
+        assert!(matches!(
+            CapturedFrame::from_dmabuf(screen(), &[plane(&read, 0, 7680), missing]),
+            Err(FrameError::MissingDescriptor { plane: 1 }),
+        ));
     }
 
     #[test]
-    fn every_transform_the_stream_can_report_is_carried_across() {
-        for (reported, expected) in [
-            (Transform::Rotated90, FrameTransform::Rotated90),
-            (Transform::Rotated180, FrameTransform::Rotated180),
-            (Transform::Rotated270, FrameTransform::Rotated270),
-            (Transform::Flipped, FrameTransform::Flipped),
-            (Transform::Flipped90, FrameTransform::Flipped90),
-            (Transform::Flipped180, FrameTransform::Flipped180),
-            (Transform::Flipped270, FrameTransform::Flipped270),
-        ] {
-            let (mut frame, _owners) = dmabuf_frame(1);
-            frame.format.transform = reported;
+    fn a_bottom_up_plane_is_rejected_rather_than_widened() {
+        let (read, _write) = pipe();
 
-            let captured = CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame))
-                .expect("a well-formed dmabuf frame");
-
-            assert_eq!(captured.format().transform, expected, "{reported:?}");
-        }
+        assert!(matches!(
+            CapturedFrame::from_dmabuf(screen(), &[plane(&read, 0, -7680)]),
+            Err(FrameError::NegativeStride {
+                plane: 0,
+                stride: -7680,
+            }),
+        ));
     }
 
     #[test]
-    fn an_implicit_frame_is_rejected_rather_than_ignored() {
-        let error = CapturedFrame::from_wlx(&WlxFrame::Implicit(Transform::Normal))
-            .expect_err("generic conversion cannot identify the exporter's buffer");
+    fn a_rejected_frame_leaks_no_descriptor() {
+        let (read, write) = pipe();
+        let missing = ReportedPlane {
+            descriptor: None,
+            ..plane(&read, 0, 7680)
+        };
+        assert!(CapturedFrame::from_dmabuf(screen(), &[plane(&read, 0, 7680), missing]).is_err());
 
-        assert!(matches!(error, FrameError::Implicit), "{error}");
+        drop(read);
+        // A leaked duplicate would keep the read end open, and the write would succeed.
+        let error = std::fs::File::from(write)
+            .write_all(&[0])
+            .expect_err("the read end is closed, so the write has no reader");
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     }
 
     #[test]
-    fn shared_memory_pixels_are_copied_packed_and_converted_before_the_callback_returns() {
-        let file = smithay_free_memfd();
+    fn shared_memory_pixels_are_packed_and_converted() {
+        let file = memfd();
         let bytes = [
             99, 99, 1, 2, 3, 4, 80, 80, 80, 80, 5, 6, 7, 8, 90, 90, 90, 90,
         ];
         std::os::unix::fs::FileExt::write_all_at(&file, &bytes, 0).expect("pixels can be written");
-        let mut format = format();
-        format.width = 1;
-        format.height = 2;
-        format.drm_format.code = DrmFourcc::Xbgr8888;
-        let frame = CapturedFrame::from_wlx(&WlxFrame::MemFd(wlx_capture::frame::MemFdFrame {
-            format,
-            plane: FramePlane {
-                fd: Some(file.as_raw_fd()),
-                offset: 2,
-                stride: 8,
-            },
-            mouse: None,
-        }))
+        let descriptor = OwnedFd::from(file);
+
+        let frame = CapturedFrame::from_shared_memory(
+            format(1, 2, DrmFourcc::Xbgr8888),
+            plane(&descriptor, 2, 8),
+        )
         .expect("padded shared memory is supported");
-        drop(file);
+        drop(descriptor);
 
         let CapturedFrame::Pixels { format, pixels } = frame else {
             panic!("a shared-memory frame carries pixels");
@@ -800,126 +638,13 @@ mod tests {
 
     #[test]
     fn a_truncated_shared_memory_frame_reports_a_pixel_read_failure() {
-        let file = smithay_free_memfd();
-        let mut format = format();
-        format.width = 1;
-        format.height = 1;
-        let error = CapturedFrame::from_wlx(&WlxFrame::MemFd(wlx_capture::frame::MemFdFrame {
-            format,
-            plane: FramePlane {
-                fd: Some(file.as_raw_fd()),
-                offset: 0,
-                stride: 4,
-            },
-            mouse: None,
-        }))
+        let descriptor = OwnedFd::from(memfd());
+        let error = CapturedFrame::from_shared_memory(
+            format(1, 1, DrmFourcc::Argb8888),
+            plane(&descriptor, 0, 4),
+        )
         .expect_err("the descriptor contains no pixels");
         assert!(matches!(error, FrameError::ReadPixels(_)));
-    }
-
-    fn smithay_free_memfd() -> std::fs::File {
-        // SAFETY: the literal is NUL-terminated and the descriptor is owned on success.
-        let raw = unsafe { libc::memfd_create(c"capture-test".as_ptr(), libc::MFD_CLOEXEC) };
-        assert!(raw >= 0, "memfd_create succeeds");
-        // SAFETY: memfd_create returned a new owned descriptor.
-        unsafe { std::fs::File::from_raw_fd(raw) }
-    }
-
-    #[test]
-    fn a_shared_memory_frame_is_rejected_by_name() {
-        let error = CapturedFrame::from_wlx(&WlxFrame::MemPtr(MemPtrFrame {
-            format: format(),
-            ptr: 0,
-            size: 0,
-            mouse: None,
-        }))
-        .expect_err("safe conversion does not dereference arbitrary mapped pointers");
-
-        assert!(
-            matches!(error, FrameError::SharedMemory { kind } if kind.contains("mapped pointer")),
-            "the diagnosis has to name which shared-memory path arrived: {error}",
-        );
-    }
-
-    #[test]
-    fn a_frame_with_no_planes_is_rejected() {
-        let (frame, _owners) = dmabuf_frame(0);
-
-        assert!(matches!(
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)),
-            Err(FrameError::NoPlanes),
-        ));
-    }
-
-    #[test]
-    fn a_plane_with_no_descriptor_is_rejected_rather_than_skipped() {
-        let (mut frame, _owners) = dmabuf_frame(2);
-        frame.planes[1].fd = None;
-
-        assert!(matches!(
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)),
-            Err(FrameError::MissingDescriptor { plane: 1 }),
-        ));
-    }
-
-    #[test]
-    fn a_bottom_up_plane_is_rejected_rather_than_widened() {
-        let (mut frame, _owners) = dmabuf_frame(1);
-        frame.planes[0].stride = -7680;
-
-        assert!(matches!(
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)),
-            Err(FrameError::NegativeStride {
-                plane: 0,
-                stride: -7680,
-            }),
-        ));
-    }
-
-    #[test]
-    fn a_frame_with_no_pixels_in_it_is_rejected() {
-        let (mut frame, _owners) = dmabuf_frame(1);
-        frame.format.height = 0;
-
-        assert!(matches!(
-            CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)),
-            Err(FrameError::EmptyFrame {
-                width: 1920,
-                height: 0,
-            }),
-        ));
-    }
-
-    #[test]
-    fn a_rejected_frame_leaks_no_descriptor() {
-        let (read, write) = pipe();
-        let raw = read.into_raw_fd();
-        let mut frame = DmabufFrame {
-            format: format(),
-            num_planes: 2,
-            planes: Default::default(),
-            mouse: None,
-        };
-        frame.planes[0] = FramePlane {
-            fd: Some(raw),
-            offset: 0,
-            stride: 7680,
-        };
-        frame.planes[1] = FramePlane {
-            fd: None,
-            offset: 0,
-            stride: 7680,
-        };
-
-        assert!(CapturedFrame::from_wlx(&WlxFrame::Dmabuf(frame)).is_err());
-
-        // SAFETY: conversion duplicated the descriptor, and this test still owns the original.
-        drop(unsafe { OwnedFd::from_raw_fd(raw) });
-        // A leaked duplicate would keep the read end open, and the write would succeed.
-        let error = std::fs::File::from(write)
-            .write_all(&[0])
-            .expect_err("the read end is closed, so the write has no reader");
-        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     }
 
     #[test]

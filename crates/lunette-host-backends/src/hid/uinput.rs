@@ -1,3 +1,7 @@
+//! Adapted from WayVR's `subsystem/hid/provider/uinput.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
 //! Linux-only: creates virtual devices through `/dev/uinput`.
 //!
 //! The default provider order tries uinput first because it injects below the
@@ -25,20 +29,19 @@ use std::{
     slice,
 };
 
-use tracing::{debug, warn};
-
-use crate::hid::{
-    HidProvider,
+use lunette_capture::hid::{
+    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+    VirtualKey, WheelDelta, XkbKeymap,
     evdev::{
         ABS_X, ABS_Y, BitRequest, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_HWHEEL_HI_RES,
         REL_WHEEL_HI_RES, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY,
         UI_DEV_SETUP, UI_SET_ABSBIT, UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT,
         WHEEL_HI_RES_PER_DETENT,
     },
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, PendingPointer, WheelDelta},
-    selection::{ProviderError, ProviderKind},
 };
+use tracing::{debug, warn};
+
+use crate::hid::{HidProvider, pending::PendingPointer};
 
 /// The device node uinput lives at.
 const DEVICE: &str = "/dev/uinput";

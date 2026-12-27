@@ -1,4 +1,8 @@
-//! Linux-only: supplies the DMA buffers WayVR's screencopy backend captures into.
+//! Adapted from WayVR's `overlays/screen/capture.rs` and `graphics/dmabuf.rs` at
+//! commit 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
+//! Supplies the DMA buffers the screencopy backend captures into.
 //!
 //! The buffers rotate through three, not two. The backend requests the next frame as soon as
 //! lunette takes the last one, and with two buffers that request reuses the image lunette
@@ -12,41 +16,61 @@ use std::{
     sync::Arc,
 };
 
-use ash::vk;
+use ash::{khr, vk};
 use lunette_capture::{
-    mirror::screencopy::{CaptureExporter, ExporterFactory, FramePlane, WlxFrame},
-    stream::{
-        CaptureFormat, CapturedFrame, DrmFormat, DrmFourcc, DrmModifier, FrameSize, FrameTransform,
-    },
+    FrameTransform,
+    stream::{CaptureFormat, CapturedFrame, DrmFormat, DrmFourcc, DrmModifier, FrameSize},
 };
+use parking_lot::Mutex;
 use tracing::warn;
+use wlx_capture::frame::FramePlane;
 
-use crate::import::{device::GraphicsDevice, formats::mapping_for};
+/// The graphics device direct capture allocates its buffers on.
+///
+/// The exporter shares ownership of it, so its function pointers stay loaded while a detached
+/// upstream worker can still reach them.
+pub trait ExportDevice: Send + Sync {
+    fn raw(&self) -> &ash::Device;
 
-/// Creates an exporter over `device` for each direct stream.
-pub(crate) fn exporters(device: Arc<GraphicsDevice>, formats: Vec<DrmFormat>) -> ExporterFactory {
-    Box::new(move || {
-        Box::new(Exporter {
-            device: Arc::clone(&device),
-            formats: formats.clone(),
-            images: Vec::new(),
-            current: 0,
-        })
-    })
+    fn external_memory_fd(&self) -> &khr::external_memory_fd::Device;
+
+    /// The single-plane explicit layouts the device can both import and export.
+    fn export_formats(&self) -> &[DrmFormat];
+
+    /// The Vulkan format of a fourcc, or `None` when the importer does not accept it.
+    fn vulkan_format(&self, fourcc: DrmFourcc) -> Option<vk::Format>;
+
+    /// Whether the device may still be called.
+    ///
+    /// The owner clears it before destroying the device. Upstream does not join a dropped worker,
+    /// so the exporter holds the lock across every call it makes.
+    fn live(&self) -> &Mutex<bool>;
 }
 
 /// The number of images a stream rotates through.
 const BUFFERS: usize = 3;
 
-struct Exporter {
-    device: Arc<GraphicsDevice>,
+/// Rotates one direct stream through the buffers it is captured into.
+pub(crate) struct Exporter {
+    device: Arc<dyn ExportDevice>,
     formats: Vec<DrmFormat>,
     images: Vec<ExportedImage>,
     current: usize,
 }
 
-impl CaptureExporter for Exporter {
-    fn next_frame(
+impl Exporter {
+    pub(crate) fn new(device: Arc<dyn ExportDevice>, formats: Vec<DrmFormat>) -> Self {
+        Self {
+            device,
+            formats,
+            images: Vec::new(),
+            current: 0,
+        }
+    }
+
+    /// The buffer the next frame is written into, or `None` when none can be exported, which
+    /// leaves upstream to use shared memory.
+    pub(crate) fn next_frame(
         &mut self,
         width: u32,
         height: u32,
@@ -92,13 +116,11 @@ impl CaptureExporter for Exporter {
         ))
     }
 
-    fn completed(&self, frame: &WlxFrame) -> Option<CapturedFrame> {
-        let WlxFrame::Implicit(transform) = frame else {
-            return None;
-        };
+    /// The frame in the buffer supplied last, once upstream has completed it.
+    pub(crate) fn completed(&self, transform: FrameTransform) -> Option<CapturedFrame> {
         let image = self.images.get(self.current)?;
         let mut format = image.format;
-        format.transform = FrameTransform::from_wlx(*transform);
+        format.transform = transform;
         CapturedFrame::from_exported(format, image.fd.as_fd(), image.offset, image.stride)
             .inspect_err(
                 |error| warn!(%error, "direct capture: exported frame cannot be delivered"),
@@ -108,7 +130,7 @@ impl CaptureExporter for Exporter {
 }
 
 struct ExportedImage {
-    device: Arc<GraphicsDevice>,
+    device: Arc<dyn ExportDevice>,
     image: vk::Image,
     memory: vk::DeviceMemory,
     fd: OwnedFd,
@@ -119,16 +141,18 @@ struct ExportedImage {
 
 impl ExportedImage {
     fn create(
-        device: Arc<GraphicsDevice>,
+        device: Arc<dyn ExportDevice>,
         size: FrameSize,
         fourcc: DrmFourcc,
         modifier: DrmModifier,
     ) -> Result<Self, ExportError> {
-        let live = device.capture_live.lock();
+        let live = device.live().lock();
         if !*live {
             return Err(ExportError::Unavailable);
         }
-        let mapping = mapping_for(fourcc).ok_or(ExportError::Unavailable)?;
+        let vulkan = device
+            .vulkan_format(fourcc)
+            .ok_or(ExportError::Unavailable)?;
         let modifiers = [u64::from(modifier)];
         let mut list =
             vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&modifiers);
@@ -136,7 +160,7 @@ impl ExportedImage {
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
-            .format(mapping.vulkan)
+            .format(vulkan)
             .extent(vk::Extent3D {
                 width: size.width(),
                 height: size.height(),
@@ -158,7 +182,7 @@ impl ExportedImage {
         // SAFETY: the guard keeps the borrowed device live; creation uses enabled extensions.
         let image =
             unsafe { device.raw().create_image(&info, None) }.map_err(ExportError::Vulkan)?;
-        let (memory, fd, offset, stride) = allocate(&device, image)?;
+        let (memory, fd, offset, stride) = allocate(device.as_ref(), image)?;
         drop(live);
         Ok(Self {
             device,
@@ -179,7 +203,7 @@ impl ExportedImage {
 
 /// Takes responsibility for the new image, including cleanup if allocation fails.
 fn allocate(
-    device: &GraphicsDevice,
+    device: &dyn ExportDevice,
     image: vk::Image,
 ) -> Result<(vk::DeviceMemory, OwnedFd, u32, u32), ExportError> {
     // SAFETY: the caller owns the image and holds the device lifetime guard.
@@ -244,7 +268,7 @@ fn allocate(
 
 impl Drop for ExportedImage {
     fn drop(&mut self) {
-        let live = self.device.capture_live.lock();
+        let live = self.device.live().lock();
         if *live {
             // SAFETY: capture uses exported descriptors, never this Vulkan image;
             // the main-thread importer owns its separate image and allocation.
