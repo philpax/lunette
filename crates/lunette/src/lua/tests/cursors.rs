@@ -2,7 +2,7 @@
 //! request, and the image's texture, which comes from the ledger as a window's
 //! does.
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     CursorImage, PixelSize, SeatCursor, SeatSnapshot, SourceCrop, SurfaceOffset,
 };
 use pretty_assertions::assert_eq;

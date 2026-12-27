@@ -1,6 +1,6 @@
 //! Public source identity, negotiated format, and capture-state vocabulary.
 
-use lunette_compositor::protocol::ProcessId;
+use lunette_protocol::ProcessId;
 
 /// A source in this session. A PID or application label is never a source identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -8,8 +8,11 @@ use std::{
     mem,
 };
 
-use lunette_capture::windows::{self, Button, PointerInput, ScanCode, WindowId};
-use lunette_compositor::protocol::{
+use lunette_capture::{
+    windows,
+    windows::{Button, PointerInput, ScanCode, WindowId},
+};
+use lunette_protocol::{
     Command, KeyModifier, Keycode, ModifierState, PixelPoint, PixelSize, PointerButton,
     SURFACE_UNITS_PER_DETENT, ScrollAxis, ScrollDelta, SeatId, SinkId,
 };

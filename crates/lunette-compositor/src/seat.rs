@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! A `wl_seat` exposes one pointer and one keyboard. Each simultaneous cursor
 //! needs its own seat, and [`SeatRegistry`] keys per-seat state by [`SeatId`].
 //!

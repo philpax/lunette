@@ -11,9 +11,8 @@
 )]
 
 use lunette_capture::monitor::{ConnectorKind, ConnectorName, MonitorKey};
-use lunette_compositor::{
-    protocol::{Event, ImportedBuffer, PixelSize, SurfaceId, WindowId},
-    surface::{PixelBuffer, ShmFormat},
+use lunette_protocol::{
+    Event, ImportedBuffer, PixelBuffer, PixelFormat as ShmFormat, PixelSize, SurfaceId, WindowId,
 };
 use pretty_assertions::assert_eq;
 

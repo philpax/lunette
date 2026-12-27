@@ -7,8 +7,6 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub mod nodes;
 #[cfg(target_os = "linux")]
-pub mod screencopy;
-#[cfg(target_os = "linux")]
 pub mod source;
 #[cfg(target_os = "linux")]
 pub use linux::*;

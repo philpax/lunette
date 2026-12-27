@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Adapted from WayVR's `subsystem/hid/provider/uinput.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
 //! Linux-only: creates virtual devices through `/dev/uinput`.
 //!
 //! The default provider order tries uinput first because it injects below the
@@ -28,12 +34,11 @@ use std::{
     slice,
 };
 
-use tracing::{debug, warn};
-
-use crate::{
+use lunette_capture::{
     crash::{CrashClosedFile, Returns},
     hid::{
-        HidProvider,
+        DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+        RelativeMotion, RelativeSupport, VirtualKey, WheelDelta, XkbKeymap,
         evdev::{
             ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, EVIOCGRAB, IntRequest, REL_HWHEEL_HI_RES,
             REL_WHEEL_HI_RES, REL_X, REL_Y, SYN_REPORT, StructRequest, UI_ABS_SETUP, UI_DEV_CREATE,
@@ -41,14 +46,11 @@ use crate::{
             UI_SET_RELBIT, WHEEL_HI_RES_PER_DETENT, ui_get_sysname,
         },
         identity::{BUS_VIRTUAL, InjectionGrab, Product, VENDOR},
-        key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-        pointer::{
-            DesktopExtent, DesktopPoint, PendingPointer, RelativeMotion, RelativeSupport,
-            WheelDelta,
-        },
-        selection::{ProviderError, ProviderKind},
     },
 };
+use tracing::{debug, warn};
+
+use crate::hid::{HidProvider, pending::PendingPointer};
 
 /// The device node uinput lives at.
 const DEVICE: &str = "/dev/uinput";

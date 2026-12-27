@@ -1,18 +1,18 @@
 # Credits
 
-lunette is GPL-3.0-only because it incorporates WayVR's GPL-3.0-only code. Fork patches and bundled assets retain their upstream licences.
+lunette is MIT, except for the two crates that incorporate WayVR's GPL-3.0-only code. [LICENSE](LICENSE) states the split. Fork patches and bundled assets retain their upstream licences.
 
 ## WayVR
 
 <https://github.com/wayvr-org/wayvr>, GPL-3.0-only, by galister and oo8dev. Previously WlxOverlay-S.
 
-The Wayland compositor is ported from WayVR's `backend/wayvr`. Host capture and input integration also build on WayVR's work. [PROVENANCE.md](crates/lunette-compositor/PROVENANCE.md) records the compositor's source revision and relocated fragments.
+The Wayland compositor in `crates/lunette-compositor` is ported from WayVR's `backend/wayvr`. [PROVENANCE.md](crates/lunette-compositor/PROVENANCE.md) records its source revision and relocated fragments. In `crates/lunette-host-backends`, the host input providers are ported from WayVR's `subsystem/hid`, and the direct capture exporter is adapted from its `overlays/screen/capture.rs`; each file names its source and revision.
 
 ## wlx-capture
 
 <https://github.com/galister/wlx-capture>, GPL-3.0-only, by galister.
 
-Host monitor capture uses `wlx-capture` as a git-pinned dependency. Its maintained source and lunette's pin are in the WayVR monorepo, not the standalone repository.
+Host monitor capture on Linux uses `wlx-capture` as a git-pinned dependency of `crates/lunette-host-backends`, the only crate that links it. Its maintained source and lunette's pin are in the WayVR monorepo, not the standalone repository.
 
 ## LÖVR
 

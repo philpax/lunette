@@ -10,7 +10,7 @@ use std::{
 };
 
 use lunette_capture::audio::{AudioError, AudioProcessCandidate};
-use lunette_compositor::protocol::{AudioAttributionReply, ProcessInspector, ProcessObservation};
+use lunette_protocol::{AudioAttributionReply, ProcessInspector, ProcessObservation};
 
 #[derive(Clone, Copy)]
 pub(super) enum ObservationJob {

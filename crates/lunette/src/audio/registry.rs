@@ -6,7 +6,7 @@ use lunette_capture::audio::{
     AudioBlock, AudioError, AudioPublication, AudioReaderId, AudioService, CaptureState,
     ProcessCaptureStatus, Source, UnavailableReason,
 };
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioAttributionRequest, Event, ProcessId, ProcessInspector, ProcessInstance,
     ProcessObservation, ProcessObservationFailure, ProcessSnapshot, Snapshot,
 };

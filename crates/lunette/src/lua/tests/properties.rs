@@ -2,7 +2,7 @@
 //! allowed to store, what error a disallowed value raises, and what is still there after the Lua
 //! state has been discarded and rebuilt.
 
-use lunette_compositor::protocol::PixelSize;
+use lunette_protocol::PixelSize;
 use pretty_assertions::assert_eq;
 
 use crate::lua::tests::{error, lua, run, session, snapshot, window};

@@ -1,12 +1,9 @@
-//! Host input types and Linux providers. On Linux, reaches the host's keyboard and pointer through `/dev/uinput` or
-//! the wlroots virtual-input protocols.
+//! The vocabulary of host input: keys, buttons, desktop coordinates, the mapping
+//! from a mirrored panel to its monitor, and the choice between input providers.
 //!
-//! Input sent here reaches whatever the host compositor focuses. The frame thread drives a
-//! [`HidProvider`], and the capture worker releases what it holds as capture ends, so the two share
-//! it behind a lock.
+//! Nothing here reaches the host. The Linux providers that do are in
+//! `lunette-host-backends`, and the Windows backend is in the `windows` module.
 
-#[cfg(target_os = "linux")]
-pub mod dummy;
 #[cfg(target_os = "linux")]
 pub mod evdev;
 pub mod gate;
@@ -14,8 +11,6 @@ pub mod identity;
 pub mod key;
 pub mod mapping;
 pub mod pointer;
-#[cfg(all(any(test, feature = "test-fakes"), target_os = "linux"))]
-pub mod recording;
 // Only Windows injection and capture read scan codes; elsewhere the module is
 // compiled for its tests.
 #[cfg_attr(
@@ -25,32 +20,14 @@ pub mod recording;
 pub(crate) mod scancode;
 #[cfg(target_os = "linux")]
 pub mod selection;
-#[cfg(target_os = "linux")]
-pub mod uinput;
-#[cfg(target_os = "linux")]
-pub mod wl_virtual;
 
+#[cfg(target_os = "linux")]
+pub use crate::hid::selection::{
+    NoHostInput, PROVIDER_ORDER, ProviderError, ProviderFailure, ProviderKind, Selected, select,
+};
 pub use crate::hid::{
     gate::InjectionGate,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
-    pointer::{
-        ButtonChange, DesktopExtent, DesktopPoint, PendingPointer, PointerBatch, RelativeMotion,
-        RelativeSupport, WheelDelta,
-    },
-};
-
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::*;
-
-#[cfg(target_os = "linux")]
-pub use crate::hid::{
-    dummy::DummyProvider,
-    selection::{
-        NoHostInput, PROVIDER_ORDER, ProviderError, ProviderFailure, ProviderKind, Selected, select,
-    },
-    uinput::UinputProvider,
-    wl_virtual::{WlVirtualConfig, WlVirtualProvider},
+    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
 };

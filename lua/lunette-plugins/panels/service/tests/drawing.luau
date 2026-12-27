@@ -300,7 +300,7 @@ test('a layer-rendered window with children gives up its layer while they show',
   session:close()
 end)
 
--- UVs for top-left, top-right, bottom-left, and bottom-right from pinned WayVR transform_uv.
+-- UVs for top-left, top-right, bottom-left, and bottom-right of each `wl_output.transform`.
 local TRANSFORMS = {
   { 'normal', { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } } },
   { 'rot90', { { 0, 1 }, { 0, 0 }, { 1, 1 }, { 1, 0 } } },
@@ -312,7 +312,7 @@ local TRANSFORMS = {
   { 'flipped270', { { 1, 1 }, { 1, 0 }, { 0, 1 }, { 0, 0 } } },
 }
 
-test('a capture draws the WayVR UVs of its transform, and a changed transform replaces the mesh', function()
+test('a capture draws the UVs of its transform, and a changed transform replaces the mesh', function()
   local function shader(): Shader
     return lovr.graphics.newShader('unlit', 'unlit')
   end

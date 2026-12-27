@@ -5,7 +5,7 @@ use lunette_capture::audio::{
     ClientObservation, NodeIdentity, NodeKind, NodeObservation, PortIdentity, PortObservation,
     RegistrySnapshot, plan_graph,
 };
-use lunette_compositor::protocol::{AudioAttributionReply, AudioNodeSerial, PipeWireGeneration};
+use lunette_protocol::{AudioAttributionReply, AudioNodeSerial, PipeWireGeneration};
 use parking_lot::Mutex;
 
 use super::*;

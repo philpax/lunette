@@ -10,7 +10,7 @@ use std::{collections::HashSet, error::Error, fmt, rc::Rc, sync::Arc};
 
 use lunette_capture::{
     clipboard::DataControlSource,
-    mirror::screencopy::WlxClient,
+    mirror::MonitorStreams,
     monitor::{MonitorKey, OutputWatcher},
     stream::DrmFormat,
     tokens::TokenFile,
@@ -18,11 +18,13 @@ use lunette_capture::{
 use lunette_compositor::{
     config::CompositorConfig,
     listener::{WaylandEnv, WaylandSocket},
-    protocol::{Command, Event, ImportedBuffer, KeymapDefaults, Snapshot, SurfaceId, WindowId},
     satellite::XwaylandSatellite,
     thread::{self, CompositorHandle, PanicPolicy, StartError, TrySendError},
 };
 use lunette_lovr::raw::lovrGraphicsIsInitialized;
+use lunette_protocol::{
+    Command, Event, ImportedBuffer, KeymapDefaults, Snapshot, SurfaceId, WindowId,
+};
 use tracing::{debug, error, info, warn};
 
 use crate::{
@@ -56,8 +58,10 @@ pub struct Startup {
 
 /// The host desktop the entry point opened, for the frame loop to drive.
 pub struct HostDesktop {
-    /// Environment-dependent upstream construction stays at the application boundary.
-    pub capture_client: fn() -> Option<WlxClient>,
+    /// Opens the capture backend over a graphics device and the formats it imports.
+    ///
+    /// The entry point supplies it, because the backend's client reads the environment.
+    pub open_streams: fn(Arc<GraphicsDevice>, Vec<DrmFormat>) -> Box<dyn MonitorStreams>,
     /// The host's `wl_output`s, kept up to date as they change.
     pub outputs: OutputWatcher,
     /// The mirror lifecycle's frame-loop half, the same object the Lua session reaches through `MirrorRegistry`.

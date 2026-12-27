@@ -5,8 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# Provides the owned pixels passed across the frame boundary.
-lunette-compositor = { path = "../lunette-compositor" }
+# Provides the process, pixel, and selection types shared with the compositor.
+lunette-protocol.workspace = true
 parking_lot.workspace = true
 lunette-luau.workspace = true
 rtrb.workspace = true
@@ -20,6 +20,8 @@ calloop.workspace = true
 # watches logind and the screen savers, and inhibits the host's idle handling,
 # over D-Bus.
 dbus.workspace = true
+# Names the pixel formats and modifiers of a captured dmabuf.
+drm-fourcc.workspace = true
 # `src/hid/evdev.rs` defines the input ABI and states why `input-linux` is not used.
 libc.workspace = true
 pipewire.workspace = true
@@ -38,13 +40,9 @@ wayland-protocols = { workspace = true, features = [
     "staging",
     "unstable",
 ] }
-# `zwp_virtual_keyboard_v1` is generated in the misc protocol set, although
-# wlroots implements it.
-wayland-protocols-misc = { workspace = true, features = ["client"] }
-# `zwlr_virtual_pointer_v1` for host input, and `zwlr_data_control_v1` as the
-# clipboard fallback when the host lacks `ext_data_control_v1`.
+# `zwlr_data_control_v1` is the clipboard fallback when the host lacks
+# `ext_data_control_v1`.
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
-wlx-capture.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "=0.62.2"

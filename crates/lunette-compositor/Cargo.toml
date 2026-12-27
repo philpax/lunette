@@ -2,12 +2,8 @@
 name = "lunette-compositor"
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
-
-[dependencies]
-# Provides `closed_set!` without linking a Lua binding.
-lunette-luau.workspace = true
-smallvec.workspace = true
+# Derives from WayVR, which is GPL-3.0-only. Each file states its own licence.
+license = "MIT AND GPL-3.0-only"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arc-swap.workspace = true
@@ -20,6 +16,9 @@ glam.workspace = true
 # Provides `dev_t` and `makedev` for DRM device numbers. The C type preserves the
 # platform-specific width accepted by `DmabufFeedbackBuilder::new`.
 libc.workspace = true
+# The commands, events, snapshots, and seams the compositor exchanges with the
+# rest of lunette.
+lunette-protocol.workspace = true
 # WayVR's `WindowManager` keys windows by slotmap handles; `src/wayvr/window.rs`
 # keeps that storage so the file diffs cleanly against upstream.
 slotmap.workspace = true
@@ -48,7 +47,7 @@ wayland-protocols = { workspace = true, features = ["client", "staging", "unstab
 # Enables the in-process compositor, test client, fake graphics importer, and
 # fake host clipboard. Disabled by default; integration tests enable it through
 # the self dev-dependency, while unit tests use `cfg(test)`.
-test-fakes = []
+test-fakes = ["lunette-protocol/test-fakes"]
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # This self-dependency enables `test-fakes` for integration tests. Without it,

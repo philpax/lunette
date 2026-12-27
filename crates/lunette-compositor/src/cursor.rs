@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The cursor each seat's pointer shows.
 //!
 //! smithay reports a client's `wl_pointer.set_cursor` through

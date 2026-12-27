@@ -1,4 +1,4 @@
-use lunette_compositor::protocol::ProcessObservationFailure;
+use lunette_protocol::ProcessObservationFailure;
 
 use super::*;
 use crate::audio::tests_support::*;

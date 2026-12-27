@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Toplevel configures requested through `Command::ConfigureWindow`.
 //!
 //! A configure stays pending until the client commits with its serial
@@ -17,7 +19,7 @@
 mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
-use lunette_compositor::protocol::{Command, PixelSize, ResizeRequest, ToplevelStates, WindowId};
+use lunette_protocol::{Command, PixelSize, ResizeRequest, ToplevelStates, WindowId};
 use pretty_assertions::assert_eq;
 
 const REQUESTED: PixelSize = PixelSize::new(800, 600);

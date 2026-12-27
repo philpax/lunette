@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The compositor owns the Wayland display and smithay state on a dedicated thread.
 //!
 //! `calloop::EventLoop` is not `Send`, so the compositor constructs all of its
@@ -494,9 +496,7 @@ pub(crate) fn build(ingredients: Ingredients) -> Result<(CompositorLoop, LoopDat
         snapshots,
         signal: event_loop.get_signal(),
         loop_handle: handle,
-        host_selection: HostEvents {
-            queue: host_selection,
-        },
+        host_selection: HostEvents::new(host_selection),
     });
 
     // Publish before acknowledging startup so readers never observe the

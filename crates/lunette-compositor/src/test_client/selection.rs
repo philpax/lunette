@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Linux-only: the test seam uses nonblocking Unix socket pairs for selection transfers.
 //!
 //! Test-client protocol adapters for the clipboard and primary-selection protocols.

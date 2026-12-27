@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Compiles XKB keymaps and provides forward and reverse key queries.
 //!
 //! [`Keymap`] owns libxkbcommon state. The handle is neither `Send` nor `Sync`

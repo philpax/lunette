@@ -8,10 +8,10 @@
 //! Each type is followed by the conversion that carries it across and the Luau type it is seen as.
 //! What a wrapper carries and what it is declared to be are read together.
 
-use lunette_compositor::protocol::{
+use lunette_luau::Type;
+use lunette_protocol::{
     ChildKind, ContentType, InputDomain, PointerButton, ProcessOutcome, Stream,
 };
-use lunette_luau::Type;
 use mlua::{FromLua, Function, IntoLua, Lua, Value};
 
 use crate::{

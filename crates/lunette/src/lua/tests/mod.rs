@@ -32,12 +32,10 @@ mod windows;
 
 use std::{rc::Rc, sync::Arc};
 
-use lunette_compositor::{
-    config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
-    protocol::{
-        Command, ContentType, PixelSize, PointerButton, ProcessSnapshot, ScrollAxis, ScrollDelta,
-        SeatId, SinkId, Snapshot, SourceCrop, SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
-    },
+use lunette_protocol::{
+    Command, ContentType, DEFAULT_OUTPUT, DEFAULT_SEAT, PixelSize, PointerButton, ProcessSnapshot,
+    ScrollAxis, ScrollDelta, SeatId, SinkId, Snapshot, SourceCrop, SurfaceId, ToplevelStates,
+    WindowId, WindowSnapshot,
 };
 use mlua::{Lua, Table, Value};
 use pretty_assertions::assert_eq;

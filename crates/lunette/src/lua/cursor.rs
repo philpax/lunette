@@ -5,7 +5,7 @@
 //! buffers, so a consumer reads the cursor again each frame rather than keeping
 //! the texture.
 
-use lunette_compositor::protocol::{CursorImage, SeatCursor};
+use lunette_protocol::{CursorImage, SeatCursor};
 use mlua::{IntoLua, Lua, Value};
 
 use crate::{

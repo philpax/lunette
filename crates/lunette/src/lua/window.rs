@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     ChildSurface as SnapshotChild, Command, ContentType, FramePacing, FrameRate, OutputId,
     PixelSize, ProcessId, ResizeRequest, SinkId, SourceCrop, Stacking, SurfaceId, ToplevelStates,
     WindowId, WindowSnapshot,

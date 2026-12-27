@@ -10,7 +10,7 @@
 
 use std::os::fd::BorrowedFd;
 
-use lunette_compositor::selection::{HostStartError, SelectionKind};
+use lunette_protocol::selection::{HostStartError, SelectionKind};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     backend::ObjectId,

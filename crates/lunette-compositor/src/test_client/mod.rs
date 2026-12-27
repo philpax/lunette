@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Linux-only: a real Wayland client on the calling thread, connected over an in-process
 //! `UnixStream` pair.
 //!

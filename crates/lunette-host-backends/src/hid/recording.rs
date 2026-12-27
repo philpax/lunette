@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! A provider that records what it was asked to do.
 //!
 //! Tests substitute this fake for the [`crate::hid::HidProvider`] trait. The
@@ -7,14 +9,13 @@
 
 use std::{io, sync::Arc};
 
+use lunette_capture::hid::{
+    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+    RelativeMotion, RelativeSupport, VirtualKey, WheelDelta, XkbKeymap,
+};
 use parking_lot::Mutex;
 
-use crate::hid::{
-    HidProvider,
-    key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
-    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
-    selection::{ProviderError, ProviderKind},
-};
+use crate::hid::HidProvider;
 
 /// One call a provider received.
 ///

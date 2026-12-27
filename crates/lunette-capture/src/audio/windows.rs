@@ -41,7 +41,7 @@ use ::windows::{
     core::{Error, Result as WindowsResult},
 };
 pub use application::WindowsAudioTargets;
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioAttributionReply, AudioAttributionRequest, PipeWireGeneration, ProcessId,
     ProcessObservation,
 };

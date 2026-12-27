@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: runs xwayland-satellite in its own process group.
 //!
 //! The optional X11 bridge. WayVR spawns xwayland-satellite in

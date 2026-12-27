@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Linux-only: creates process groups with `setsid`, sets parent-death
 //! signalling with `prctl`, and configures non-blocking output pipes with
 //! `fcntl`.

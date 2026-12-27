@@ -7,11 +7,9 @@ use lunette_capture::audio::{
     CaptureId, CaptureState, PacketResult, PcmPacket, RecordedAudioCommand, RecordingAudioBackend,
     RecordingAudioControl, Source, SourceLimits, UnavailableReason, audio_transport,
 };
-use lunette_compositor::{
-    protocol::{
-        AudioAttributionRequest, Event, PipeWireGeneration, ProcessId, ProcessOutcome, Snapshot,
-    },
-    testing::FakeInspector,
+use lunette_compositor::testing::FakeInspector;
+use lunette_protocol::{
+    AudioAttributionRequest, Event, PipeWireGeneration, ProcessId, ProcessOutcome, Snapshot,
 };
 use mlua::MultiValue;
 use pretty_assertions::assert_eq;

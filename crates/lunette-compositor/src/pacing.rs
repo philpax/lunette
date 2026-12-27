@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Tracks when the compositor may answer each surface's `wl_surface.frame`
 //! callback. A client uses that callback to schedule its next frame.
 //!

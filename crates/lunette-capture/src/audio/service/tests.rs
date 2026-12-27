@@ -1,4 +1,4 @@
-use lunette_compositor::protocol::ProcessId;
+use lunette_protocol::ProcessId;
 
 use super::*;
 use crate::audio::{

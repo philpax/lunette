@@ -35,7 +35,7 @@ pub(crate) fn scancode(key: KeyCode) -> u32 {
 #[cfg(windows)]
 pub(crate) fn scancode(key: KeyCode) -> u32 {
     use lunette_capture::windows::ScanCode;
-    use lunette_compositor::protocol::Keycode;
+    use lunette_protocol::Keycode;
 
     ScanCode::from_evdev(Keycode::from_evdev(u32::from(key.get())))
         .map_or(0, ScanCode::glfw_scancode)

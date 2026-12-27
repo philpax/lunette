@@ -16,7 +16,7 @@ use lunette_capture::{
         PixelExtent,
     },
 };
-use lunette_compositor::protocol::{PixelPoint, SURFACE_UNITS_PER_DETENT};
+use lunette_protocol::{PixelPoint, SURFACE_UNITS_PER_DETENT};
 use pretty_assertions::assert_eq;
 
 use super::*;

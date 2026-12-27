@@ -1,6 +1,6 @@
 # Host desktop
 
-`lunette-capture` owns host monitor enumeration, monitor capture, input injection, host input capture, and clipboard integration. `wlx-capture` is a pinned external dependency from the WayVR monorepo; fixes belong upstream rather than in a second implementation.
+`lunette-capture` owns host monitor enumeration, the mirror lifecycle, host input capture, and clipboard integration. On Linux, `lunette-host-backends` supplies its monitor capture backends and owns input injection; it is separate because it carries WayVR's [GPL-3.0-only code](../architecture.md#ownership-rules). `wlx-capture` is a pinned external dependency from the WayVR monorepo; fixes belong upstream rather than in a second implementation.
 
 ## Capture
 
@@ -148,7 +148,7 @@ Capture does not close [the input domain leak](#the-input-domain-leak). Captured
 
 ## Clipboard
 
-The host data-control client implements the compositor's selection seam. It belongs in capture because it serves host integration, not lunette's Wayland clients. [Input](input.md#clipboard) specifies the single bridge seat and descriptor-based transfers. Drag-and-drop across the host/compositor boundary has no protocol.
+The host data-control client implements the selection seam that `lunette-protocol` declares. It belongs in capture because it serves host integration, not lunette's Wayland clients. [Input](input.md#clipboard) specifies the single bridge seat and descriptor-based transfers. Drag-and-drop across the host/compositor boundary has no protocol.
 
 ## Known gaps
 

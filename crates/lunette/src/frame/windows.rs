@@ -17,15 +17,13 @@ use lunette_capture::{
     input_capture::InjectionHold,
     windows::{self, CaptureStream, CaptureTarget, CaptureUpdate, DesktopInjection, Window},
 };
-use lunette_compositor::{
-    config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
-    protocol::{
-        Command, ContentType, ModifierState, OutputMode, OutputScale, OutputSnapshot, PixelBuffer,
-        PixelSize, RefreshRate, ResizeRequest, SeatCursor, SeatId, SeatSnapshot, SinkId, Snapshot,
-        SourceCrop, SurfaceId, ToplevelStates, WindowId, WindowSnapshot,
-    },
-};
 use lunette_lovr::raw::{lovrGraphicsIsInitialized, lovrGraphicsWait};
+use lunette_protocol::{
+    Command, ContentType, DEFAULT_OUTPUT, DEFAULT_SEAT, ModifierState, OutputMode, OutputScale,
+    OutputSnapshot, PixelBuffer, PixelSize, RefreshRate, ResizeRequest, SeatCursor, SeatId,
+    SeatSnapshot, SinkId, Snapshot, SourceCrop, SurfaceId, ToplevelStates, WindowId,
+    WindowSnapshot,
+};
 use tracing::{info, warn};
 
 use crate::{

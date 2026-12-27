@@ -2,7 +2,9 @@
 name = "lunette-generate-definitions"
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
+# This crate's own source is MIT, and it links lunette. The comment on lunette's
+# licence gives the reason for the expression.
+license = "MIT AND GPL-3.0-only"
 publish = false
 description = "Generates the LÖVR Luau definitions from lovr-docs metadata"
 build = "build.rs"

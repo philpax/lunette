@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     AudioAttributionReply, AudioAttributionRequest, AudioAttributionRequestId, AudioNodeSerial,
     Pid, PipeWireGeneration, ProcessId, ProcessInstance, ProcessObservation,
 };

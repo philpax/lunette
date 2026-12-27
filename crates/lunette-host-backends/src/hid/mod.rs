@@ -1,14 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Adapted from WayVR's `subsystem/hid/provider/mod.rs` at commit
+//! 98f800c644719d3f23a20e50bd3237c29a8082cb.
+//! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
+//!
+//! Reaches the host's keyboard and pointer through `/dev/uinput` or the wlroots
+//! virtual-input protocols.
+//!
+//! Input sent here reaches whatever the host compositor focuses. The frame thread
+//! drives a [`HidProvider`], and the capture worker releases what it holds as
+//! capture ends, so the two share it behind a lock.
+
+mod dummy;
+mod pending;
+#[cfg(any(test, feature = "test-fakes"))]
+pub mod recording;
+mod uinput;
+mod wl_virtual;
+
 use std::path::PathBuf;
 
+use lunette_capture::hid::{
+    DesktopExtent, DesktopLayout, DesktopPoint, KeyModifiers, NoHostInput, PROVIDER_ORDER,
+    PointerButton, ProviderError, ProviderFailure, ProviderKind, RelativeMotion, RelativeSupport,
+    VirtualKey, WheelDelta, XkbKeymap, identity::InjectionGrab, select,
+};
 use tracing::{info, warn};
 
-use super::*;
-use crate::hid::identity::InjectionGrab;
+pub use crate::hid::{
+    dummy::DummyProvider,
+    pending::{ButtonChange, PendingPointer, PointerBatch},
+    uinput::UinputProvider,
+    wl_virtual::{WlVirtualConfig, WlVirtualProvider},
+};
 
 /// The interface to the host's keyboard and pointer.
 ///
 /// Pointer and button calls accumulate, and [`Self::commit`] flushes once per
-/// frame. Implementors accumulate in [`pointer::PendingPointer`] so every
+/// frame. Implementors accumulate in [`PendingPointer`] so every
 /// provider batches the same way.
 ///
 /// `Send`, because the capture worker releases what a provider holds when the
@@ -337,13 +366,14 @@ fn open_one(kind: ProviderKind, config: &HidConfig) -> Result<Box<dyn HidProvide
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
+    use lunette_capture::{
+        hid::MonitorMapping,
+        monitor::{LogicalGeometry, LogicalPosition, LogicalSize},
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::{
-        hid::recording::{FailingCall, Failure, HidEvent, Recording},
-        monitor::{LogicalGeometry, LogicalPosition, LogicalSize},
-    };
+    use crate::hid::recording::{FailingCall, Failure, HidEvent, Recording};
 
     fn layout(name: &str) -> XkbKeymap {
         XkbKeymap::new(format!("xkb_keymap {{ /* {name} */ }};")).expect("a non-empty keymap")

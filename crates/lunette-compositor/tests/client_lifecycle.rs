@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests use a real `wayland-client` over an in-process socket pair instead
 //! of calling handlers directly. The fake buffer importer keeps the protocol
 //! tests independent of a graphics device.
@@ -10,11 +12,11 @@ mod harness;
 
 use harness::{EXPECTED_GLOBALS, WINDOW_SIZE, only_window, with_one_window};
 use lunette_compositor::{
-    config::DEFAULT_OUTPUT,
-    protocol::{Event, PixelSize, WindowId},
-    surface::{ShmFormat, ShmLayout},
     test_client::{OutputTransform, TestClient},
     testing::TestCompositor,
+};
+use lunette_protocol::{
+    DEFAULT_OUTPUT, Event, PixelFormat as ShmFormat, PixelSize, ShmLayout, WindowId,
 };
 use pretty_assertions::assert_eq;
 

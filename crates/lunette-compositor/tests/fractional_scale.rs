@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Exercises the client-visible output-scale protocols over a real
 //! `wayland-client` connection.
 //!
@@ -27,14 +29,10 @@
 )]
 mod harness;
 
-use lunette_compositor::{
-    config::DEFAULT_OUTPUT,
-    protocol::{
-        Command, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate, ResizeRequest,
-        ToplevelStates,
-    },
-    test_client::TestClient,
-    testing::TestCompositor,
+use lunette_compositor::{test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{
+    Command, DEFAULT_OUTPUT, OutputId, OutputMode, OutputScale, PixelSize, RefreshRate,
+    ResizeRequest, ToplevelStates,
 };
 use pretty_assertions::assert_eq;
 

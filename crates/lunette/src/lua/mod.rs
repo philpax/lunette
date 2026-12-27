@@ -42,14 +42,12 @@ use std::{
     sync::Arc,
 };
 
-use lunette_compositor::{
-    config::{DEFAULT_OUTPUT, DEFAULT_SEAT},
-    protocol::{
-        ADOPTED_PROCESS_ID_MIN, Argv, Command, OutputId, PixelSize, ProcessId, RepeatPolicy,
-        SURFACE_UNITS_PER_DETENT, SeatId, Snapshot, SpawnRequest, WindowId, WindowSnapshot,
-    },
-};
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Texture};
+use lunette_protocol::{
+    ADOPTED_PROCESS_ID_MIN, Argv, Command, DEFAULT_OUTPUT, DEFAULT_SEAT, OutputId, PixelSize,
+    ProcessId, RepeatPolicy, SURFACE_UNITS_PER_DETENT, SeatId, Snapshot, SpawnRequest, WindowId,
+    WindowSnapshot,
+};
 use mlua::{ErrorContext, Function, Lua, Table, Value};
 
 pub use crate::lua::{
@@ -381,7 +379,7 @@ impl<T> Session<T> {
     fn capture_text(
         &self,
         key: lunette_capture::input_capture::KeyCode,
-        modifiers: &lunette_compositor::protocol::ModifierState,
+        modifiers: &lunette_protocol::ModifierState,
     ) -> Option<String> {
         let snapshot = self.snapshot();
         let seat = snapshot
@@ -390,7 +388,7 @@ impl<T> Session<T> {
             .find(|seat| seat.seat == DEFAULT_SEAT)?;
         let keymap = self.with_keymaps(|cache| cache.compiled(DEFAULT_SEAT, &seat.keymap))?;
         keymap.character(
-            lunette_compositor::protocol::Keycode::from_evdev(u32::from(key.get())),
+            lunette_protocol::Keycode::from_evdev(u32::from(key.get())),
             modifiers,
         )
     }
@@ -400,10 +398,10 @@ impl<T> Session<T> {
     fn capture_text(
         &self,
         key: lunette_capture::input_capture::KeyCode,
-        modifiers: &lunette_compositor::protocol::ModifierState,
+        modifiers: &lunette_protocol::ModifierState,
     ) -> Option<String> {
         lunette_capture::windows::character(
-            lunette_compositor::protocol::Keycode::from_evdev(u32::from(key.get())),
+            lunette_protocol::Keycode::from_evdev(u32::from(key.get())),
             modifiers,
         )
     }

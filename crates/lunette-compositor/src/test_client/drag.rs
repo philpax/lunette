@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Linux-only: drag-and-drop requests and the events a test reads back.
 //!
 //! A drag starts from a button press: [`TestClient::start_drag`] quotes the

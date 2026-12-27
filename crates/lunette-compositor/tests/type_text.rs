@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! Integration tests for `Sink:typeText` with a real Wayland client over an in-process socket pair.
 //!
 //! They verify `wl_keyboard` event ordering, restoration of the client's original keymap after
@@ -16,13 +18,8 @@
 mod harness;
 
 use harness::WINDOW_SIZE;
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    keymap::Keymap,
-    protocol::{Command, ModifierState, SinkId},
-    test_client::TestClient,
-    testing::TestCompositor,
-};
+use lunette_compositor::{keymap::Keymap, test_client::TestClient, testing::TestCompositor};
+use lunette_protocol::{Command, DEFAULT_SEAT, ModifierState, SinkId};
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 
@@ -63,7 +60,7 @@ fn typed(client: &TestClient, keyboard: &WlKeyboard) -> String {
     for event in client.driver().keyboard_events(keyboard) {
         match event {
             KeyboardEvent::Keymap { text: layout } => {
-                let layout = lunette_compositor::protocol::KeymapText::new(layout)
+                let layout = lunette_protocol::KeymapText::new(layout)
                     .expect("a keymap the compositor sent is not empty");
                 keymap = Some(Keymap::from_text(&layout).expect("it compiles"));
             }
@@ -73,15 +70,14 @@ fn typed(client: &TestClient, keyboard: &WlKeyboard) -> String {
                 } else {
                     // The test inputs use only Shift. Any nonzero depressed mask is interpreted as
                     // Shift.
-                    ModifierState::from_iter([lunette_compositor::protocol::KeyModifier::Shift])
+                    ModifierState::from_iter([lunette_protocol::KeyModifier::Shift])
                 };
             }
             KeyboardEvent::Key { key, pressed: true } => {
                 let keymap = keymap.as_ref().expect("a keymap arrives before any key");
-                if let Some(character) = keymap.character(
-                    lunette_compositor::protocol::Keycode::from_evdev(key),
-                    &held,
-                ) {
+                if let Some(character) =
+                    keymap.character(lunette_protocol::Keycode::from_evdev(key), &held)
+                {
                     text.push_str(&character);
                 }
             }
@@ -257,12 +253,12 @@ fn a_client_can_still_type_normally_after_text_was_entered_for_it() {
     // It types `a`, not the synthetic layout's snowman.
     compositor.send(Command::Key {
         seat: DEFAULT_SEAT,
-        key: lunette_compositor::protocol::Keycode::from_evdev(30),
+        key: lunette_protocol::Keycode::from_evdev(30),
         pressed: true,
     });
     compositor.send(Command::Key {
         seat: DEFAULT_SEAT,
-        key: lunette_compositor::protocol::Keycode::from_evdev(30),
+        key: lunette_protocol::Keycode::from_evdev(30),
         pressed: false,
     });
     client.settle(&mut compositor, |driver| driver.keys(&keyboard).len() >= 4);
@@ -313,7 +309,7 @@ fn typing_on_a_seat_that_does_not_exist_changes_nothing() {
     let before = keymaps(&client, &keyboard);
 
     compositor.send(Command::TypeText {
-        seat: lunette_compositor::protocol::SeatId::new(99).expect("non-zero"),
+        seat: lunette_protocol::SeatId::new(99).expect("non-zero"),
         text: "\u{2603}".to_owned(),
     });
     client.settle_quiet(&mut compositor);

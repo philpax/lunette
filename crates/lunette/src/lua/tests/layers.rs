@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use lunette_compositor::protocol::PixelSize;
+use lunette_protocol::PixelSize;
 use mlua::{Lua, Value};
 use pretty_assertions::assert_eq;
 

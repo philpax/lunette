@@ -20,14 +20,18 @@ use lunette_capture::{
 #[cfg(target_os = "linux")]
 use lunette_capture::{
     hid::{
-        HostInput, PointerButton as HostButton, ProviderKind, VirtualKey,
+        PointerButton as HostButton, ProviderKind, VirtualKey,
         identity::{InjectionGrab, Product},
-        recording::{HidEvent, Recording},
     },
     input_capture::{
         STALL_TIMEOUT,
         fake::{FakeClock, FakeSourceLog},
     },
+};
+#[cfg(target_os = "linux")]
+use lunette_host_backends::hid::{
+    HostInput,
+    recording::{HidEvent, Recording},
 };
 use mlua::Table;
 #[cfg(target_os = "linux")]

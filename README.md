@@ -58,7 +58,12 @@ lunette owes a great deal to WayVR, who blazed the trail for Wayland compositing
 
 ## Licence
 
-lunette is licensed under [GPL-3.0-only](LICENSE). Its LÖVR fork is MIT, matching upstream.
+lunette is [MIT](LICENSE-MIT), except for the two crates that carry WayVR's code, which are [GPL-3.0-only](LICENSE-GPL):
+
+- [`lunette-compositor`](crates/lunette-compositor), the Wayland compositor. Some of its files are MIT, and say so on their first line.
+- [`lunette-host-backends`](crates/lunette-host-backends), monitor capture and host input on Linux.
+
+The other library crates and all of the Luau can be used without them. A Linux build of `lunette` links both, so the binary as a whole is GPL-3.0-only; a Windows build links neither. [LICENSE](LICENSE) states the split, and [CREDITS.md](CREDITS.md) covers the forks and bundled assets.
 
 ## See also
 

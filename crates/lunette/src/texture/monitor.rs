@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use lunette_capture::{FrameTransform, monitor::MonitorKey};
-use lunette_compositor::protocol::ImageHandle;
+use lunette_protocol::ImageHandle;
 
 use crate::texture::TextureDescription;
 
@@ -153,7 +153,7 @@ struct Entry<T> {
 )]
 mod tests {
     use lunette_capture::monitor::{ConnectorKind, ConnectorName};
-    use lunette_compositor::protocol::PixelSize;
+    use lunette_protocol::PixelSize;
     use pretty_assertions::assert_eq;
 
     use super::*;

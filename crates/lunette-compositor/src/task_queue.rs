@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The queue WayVR's handlers fill with tasks for the drain after dispatch.
 //!
 //! Upstream's `SyncEventQueue` is shared with the overlay thread. lunette's

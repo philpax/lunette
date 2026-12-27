@@ -6,20 +6,16 @@
 use std::sync::Arc;
 
 use lunette_capture::{
-    mirror::screencopy::PreferredStreams,
     monitor::MonitorKey,
     stream::{CaptureFormat, CapturedFrame, DrmFourcc},
     tokens,
 };
-use lunette_compositor::{
-    protocol::{ImportedBuffer, PixelSize},
-    surface::{PixelBuffer, ShmFormat},
-};
+use lunette_protocol::{ImportedBuffer, PixelBuffer, PixelFormat as ShmFormat, PixelSize};
 use tracing::{debug, info, warn};
 
 use crate::{
     frame::{Compositor, FrameDriver, capture_formats, stopped_monitors},
-    import::{CaptureImporter, device::GraphicsDevice, export::exporters},
+    import::{CaptureImporter, device::GraphicsDevice},
     lua::Session,
     texture::{LovrTexture, describe, describe_pixels},
 };
@@ -222,11 +218,8 @@ impl FrameDriver {
             formats = formats.len(),
             "monitor capture can now negotiate a dmabuf"
         );
-        host.mirrors.set_streams(Box::new(PreferredStreams::new(
-            host.capture_client,
-            exporters(Arc::clone(device), formats.clone()),
-            formats,
-        )));
+        host.mirrors
+            .set_streams((host.open_streams)(Arc::clone(device), formats));
     }
 }
 

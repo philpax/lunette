@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests verify that each `wl_seat` keeps independent pointer and keyboard state.
 //!
 //! Seat names let clients distinguish protocol objects. Pointer position and hover, cursor images,
@@ -20,15 +22,15 @@ use std::time::Instant;
 
 use harness::WINDOW_SIZE;
 use lunette_compositor::{
-    config::{CompositorConfig, DEFAULT_SEAT},
+    config::CompositorConfig,
     keymap::Keymap,
-    protocol::{
-        Command, KeyModifier, KeyboardConfig, Keycode, KeymapConfig, KeymapDefaults, ModifierState,
-        PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatCursor, SeatId,
-        WindowSnapshot,
-    },
     test_client::{Driver, PointerEvent, TestClient},
     testing::{DEADLINE, TestCompositor},
+};
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, KeyModifier, KeyboardConfig, Keycode, KeymapConfig, KeymapDefaults,
+    ModifierState, PixelPoint, PointerButton, RepeatDelay, RepeatPolicy, RepeatRate, SeatCursor,
+    SeatId, WindowSnapshot,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::wl_pointer::WlPointer;

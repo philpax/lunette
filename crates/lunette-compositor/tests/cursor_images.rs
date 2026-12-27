@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 //! These tests verify the cursor that a seat's snapshot reports: the default
 //! shape until a client sets a cursor, a client's cursor surface with its
 //! size, crop, and hotspot, a hidden cursor, and the return to the default when
@@ -19,13 +21,12 @@ use std::time::Instant;
 
 use harness::with_one_window;
 use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{
-        Command, CursorImage, Event, PixelPoint, PixelSize, SeatCursor, SourceCrop, SurfaceId,
-        SurfaceOffset,
-    },
     test_client::TestClient,
     testing::{DEADLINE, TestCompositor},
+};
+use lunette_protocol::{
+    Command, CursorImage, DEFAULT_SEAT, Event, PixelPoint, PixelSize, SeatCursor, SourceCrop,
+    SurfaceId, SurfaceOffset,
 };
 use pretty_assertions::assert_eq;
 use wayland_client::protocol::{wl_pointer::WlPointer, wl_surface::WlSurface};

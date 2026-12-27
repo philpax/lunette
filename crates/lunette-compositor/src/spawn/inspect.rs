@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: reads `/proc/<pid>/stat` and `/proc/<pid>/environ`.
 //!
 //! The process-observation seam behind attribution and adopted-process liveness.

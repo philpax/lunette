@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The virtual monitors lunette advertises as `wl_output` globals.
 //!
 //! Each client sees only outputs assigned to it. The custom global data carries

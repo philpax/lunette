@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The command line and environment of a spawned child, and the token that
 //! attributes its clients.
 //!

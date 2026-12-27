@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: adopted-process liveness depends on the production inspector
 //! reading `/proc`.
 //!

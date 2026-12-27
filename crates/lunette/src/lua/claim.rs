@@ -36,8 +36,8 @@
 
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, fmt, rc::Rc};
 
-use lunette_compositor::protocol::{PixelSize, WindowId};
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Layer};
+use lunette_protocol::{PixelSize, WindowId};
 use mlua::{Lua, Value};
 
 use crate::{

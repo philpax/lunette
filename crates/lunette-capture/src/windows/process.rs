@@ -19,7 +19,7 @@ use ::windows::Win32::{
         },
     },
 };
-use lunette_compositor::protocol::{Pid, ProcessInstance};
+use lunette_protocol::{Pid, ProcessInstance};
 
 /// A process instance backed by a handle to the original kernel object.
 #[derive(Debug)]

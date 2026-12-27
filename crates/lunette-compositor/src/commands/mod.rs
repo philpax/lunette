@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Applies the commands from the main thread and drains the tasks the
 //! protocol handlers queue.
 //!

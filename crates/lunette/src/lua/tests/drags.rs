@@ -1,7 +1,7 @@
 //! Drag handles: what `seat.drag` reports while a client drags, and the icon's
 //! texture, which comes from the ledger as a window's does.
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     DragIcon, DragId, DragSnapshot, PixelSize, SeatSnapshot, SourceCrop, SurfaceOffset,
 };
 use pretty_assertions::assert_eq;

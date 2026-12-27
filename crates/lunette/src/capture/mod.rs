@@ -227,7 +227,7 @@ impl CaptureSession {
         event: lunette_capture::input_capture::CapturedEvent,
         text: &dyn Fn(
             lunette_capture::input_capture::KeyCode,
-            &lunette_compositor::protocol::ModifierState,
+            &lunette_protocol::ModifierState,
         ) -> Option<String>,
     ) -> usize {
         let mut view = self.view.borrow_mut();

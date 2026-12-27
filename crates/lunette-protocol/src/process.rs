@@ -7,7 +7,7 @@ use std::{
 
 use lunette_luau::closed_set;
 
-use crate::protocol::{OutputId, ProcessId};
+use crate::{OutputId, ProcessId};
 
 /// An operating-system process instance, not just a reusable PID.
 ///
@@ -158,7 +158,7 @@ pub enum ProcessOutcome {
         signal: SignalNumber,
     },
     /// The program could not be started. The message identifies the failure, and
-    /// this outcome is reported through [`crate::protocol::Event::ProcessExited`].
+    /// this outcome is reported through [`crate::Event::ProcessExited`].
     SpawnFailed {
         message: String,
     },

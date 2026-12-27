@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use lunette_capture::input_capture::{ButtonCode, CapturedEvent, KeyAction, KeyCode, Locks};
-use lunette_compositor::protocol::{KeyModifier, ModifierState};
+use lunette_protocol::{KeyModifier, ModifierState};
 
 use crate::capture::keys::{lovr_name, scancode};
 

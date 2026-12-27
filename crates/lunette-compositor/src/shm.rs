@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Repacking a client's `wl_shm` buffer into pixels the frame thread can
 //! upload.
 //!
@@ -17,7 +19,7 @@
 
 use std::fmt;
 
-use lunette_compositor::surface::{PixelBuffer, ShmFormat, ShmLayout};
+use lunette_protocol::{PixelBuffer, PixelFormat as ShmFormat, ShmLayout};
 
 /// Copies a client's buffer into a tightly packed one.
 ///
@@ -33,7 +35,7 @@ use lunette_compositor::surface::{PixelBuffer, ShmFormat, ShmLayout};
 /// narrower than a row, and a buffer with no pixels in it. None of these is
 /// recoverable: importing anyway would read past the client's pool or produce
 /// a texture no graphics API will accept.
-pub(crate) fn repack(pixels: &[u8], layout: ShmLayout) -> Result<PixelBuffer, ShmError> {
+pub fn repack(pixels: &[u8], layout: ShmLayout) -> Result<PixelBuffer, ShmError> {
     let row = RowGeometry::of(layout)?;
 
     let required = row.bytes_read();
@@ -135,19 +137,11 @@ const ALPHA_BYTE: usize = BYTES_PER_PIXEL - 1;
 
 /// Why a shared-memory buffer could not be repacked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ShmError {
-    Empty {
-        size: lunette_compositor::protocol::PixelSize,
-    },
+pub enum ShmError {
+    Empty { size: lunette_protocol::PixelSize },
     Unrepresentable,
-    StrideNarrowerThanRow {
-        stride: usize,
-        needed: usize,
-    },
-    Truncated {
-        available: usize,
-        required: usize,
-    },
+    StrideNarrowerThanRow { stride: usize, needed: usize },
+    Truncated { available: usize, required: usize },
     PackedSizeMismatch,
 }
 
@@ -187,7 +181,7 @@ impl std::error::Error for ShmError {}
     reason = "a failed expectation is how a test reports a failure; the ban is on production code"
 )]
 mod tests {
-    use lunette_compositor::protocol::PixelSize;
+    use lunette_protocol::PixelSize;
     use pretty_assertions::assert_eq;
 
     use super::*;

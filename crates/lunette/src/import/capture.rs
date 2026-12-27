@@ -19,7 +19,7 @@ use lunette_capture::{
     monitor::MonitorKey,
     stream::{CaptureFormat, CapturedFrame, MAX_PLANES},
 };
-use lunette_compositor::protocol::{ImageHandle, ImportedImage};
+use lunette_protocol::{ImageHandle, ImportedImage};
 use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufFlags};
 use tracing::{debug, warn};
 
@@ -375,7 +375,7 @@ mod tests {
         monitor::{ConnectorKind, ConnectorName},
         stream::{FrameSize, FrameTransform},
     };
-    use lunette_compositor::protocol::PixelSize;
+    use lunette_protocol::PixelSize;
     use pretty_assertions::assert_eq;
     use smithay::backend::allocator::{Buffer as _, Fourcc, Modifier};
 

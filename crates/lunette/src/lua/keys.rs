@@ -3,8 +3,8 @@
 //! Named keys use [`VirtualKey`] for host sinks and window seats. Seats also accept raw keycodes.
 
 use lunette_capture::hid::VirtualKey;
-use lunette_compositor::protocol::KeyModifier;
 use lunette_luau::Type;
+use lunette_protocol::KeyModifier;
 use mlua::{FromLua, IntoLua, Lua, Value};
 
 use crate::lua::declarations::{AliasSpec, Aliased, Typed};

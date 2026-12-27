@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Applies the seat and input commands.
 //!
 //! Each command resolves its [`SeatId`] before delivery. An unknown seat is

@@ -1,6 +1,6 @@
 //! Turns a hit on a mirrored panel into a position on a physical monitor.
 //!
-//! A [`HidProvider`](crate::hid::HidProvider) knows only the desktop's bounding box, so
+//! A host input provider knows only the desktop's bounding box, so
 //! per-monitor targeting happens here, in the compositor's logical coordinates. Panels apply the
 //! capture transform before presentation, so the mapping applies none.
 
@@ -104,7 +104,7 @@ impl fmt::Display for MonitorMapping {
 
 /// The host desktop's bounding box over every mappable monitor.
 ///
-/// A [`HidProvider`](crate::hid::HidProvider) receives it through
+/// An input provider receives it through
 /// `set_desktop_origin` and `set_desktop_extent`. It is rebuilt on every output
 /// change, because an incremental update is easier to get wrong.
 #[derive(Clone, Debug, PartialEq)]

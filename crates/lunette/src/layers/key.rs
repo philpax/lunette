@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use lunette_compositor::protocol::PixelSize;
+use lunette_protocol::PixelSize;
 
 use crate::scale::quantize_dimension;
 

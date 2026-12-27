@@ -1,6 +1,6 @@
 //! Owned desktop pixels transferred to the frame thread.
 
-use crate::protocol::PixelSize;
+use crate::PixelSize;
 
 /// Owned pixels packed as `width * height * 4` bytes for texture upload.
 ///
@@ -56,4 +56,24 @@ pub enum PixelFormat {
 
 impl PixelFormat {
     pub const BYTES_PER_PIXEL: u32 = 4;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pixel_buffer_accepts_only_its_own_declared_length() {
+        let size = PixelSize::new(3, 2);
+        assert!(PixelBuffer::new(size, PixelFormat::Argb8888, vec![0; 24]).is_some());
+        assert!(PixelBuffer::new(size, PixelFormat::Argb8888, vec![0; 23]).is_none());
+        assert!(PixelBuffer::new(size, PixelFormat::Argb8888, vec![0; 25]).is_none());
+    }
+
+    #[test]
+    fn a_pixel_buffer_of_no_pixels_is_representable_but_only_when_empty() {
+        let size = PixelSize::new(0, 0);
+        assert!(PixelBuffer::new(size, PixelFormat::Argb8888, Vec::new()).is_some());
+        assert!(PixelBuffer::new(size, PixelFormat::Argb8888, vec![0; 4]).is_none());
+    }
 }

@@ -21,7 +21,7 @@ use tracing::{debug, info, warn};
 use super::{HostCursor, MirrorOutcome, SelectionOutcome, SelectionState};
 pub use crate::mirror::{
     nodes::{NoNodeWatch, NodeWatch, NodeWatchError, PipewireNodeWatch},
-    source::{DirectOpen, MonitorStream, MonitorStreams, NoStreams, PipewireStreams},
+    source::{DirectOpen, MonitorStream, MonitorStreams, NoStreams},
 };
 use crate::{
     monitor::{name::MonitorKey, roster::Roster},

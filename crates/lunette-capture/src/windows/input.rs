@@ -25,7 +25,7 @@ use ::windows::{
     },
     core::{Error, Result},
 };
-use lunette_compositor::protocol::{KeyModifier, Keycode, ModifierState, ScrollAxis};
+use lunette_protocol::{KeyModifier, Keycode, ModifierState, ScrollAxis};
 use tracing::debug;
 
 use crate::{

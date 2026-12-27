@@ -8,20 +8,15 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use lunette_compositor::{
-    config::DEFAULT_SEAT,
-    protocol::{
-        Command, KeyboardConfig, KeymapConfig, ModifierState, RepeatDelay, RepeatPolicy,
-        RepeatRate, SeatId, SeatSnapshot,
-    },
+use lunette_protocol::{
+    Command, DEFAULT_SEAT, KeyboardConfig, KeymapConfig, ModifierState, RepeatDelay, RepeatPolicy,
+    RepeatRate, SeatId, SeatSnapshot,
 };
 use mlua::{Lua, Table, UserDataRef};
 #[cfg(target_os = "linux")]
 use {
-    lunette_compositor::{
-        keymap::Keymap,
-        protocol::{Keycode, KeymapDefaults, Keysym},
-    },
+    lunette_compositor::keymap::Keymap,
+    lunette_protocol::{Keycode, KeymapDefaults, Keysym},
     mlua::Value,
 };
 
@@ -593,7 +588,7 @@ fn symbol_for<T>(
         chars
             .next()
             .is_none()
-            .then_some(lunette_compositor::protocol::Keysym::from_char(character).raw())
+            .then_some(lunette_protocol::Keysym::from_char(character).raw())
     }))
 }
 
@@ -619,7 +614,7 @@ fn character_for<T>(
         .refresh()
         .then(|| {
             lunette_capture::windows::character(
-                lunette_compositor::protocol::Keycode::from_evdev(key),
+                lunette_protocol::Keycode::from_evdev(key),
                 &read_modifiers(names),
             )
         })

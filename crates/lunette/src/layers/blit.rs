@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use lunette_compositor::protocol::SurfaceId;
+use lunette_protocol::SurfaceId;
 use tracing::warn;
 
 use crate::{
@@ -234,7 +234,7 @@ mod tests {
         rc::Rc,
     };
 
-    use lunette_compositor::protocol::PixelSize;
+    use lunette_protocol::PixelSize;
     use pretty_assertions::assert_eq;
 
     use super::*;

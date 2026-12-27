@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Linux-only: creates child process groups with `setsid`, sets parent-death
 //! signalling through `prctl`, and reads `/proc/<pid>`.
 //!

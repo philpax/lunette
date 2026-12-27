@@ -1,6 +1,6 @@
 # Contributing to lunette
 
-lunette is a Rust host with a Luau scripting layer and a Wayland compositor. Contributions are accepted under GPL-3.0-only; patches to MIT-licensed forks retain their upstream licence. [Credits](CREDITS.md) records attribution and redistribution requirements.
+lunette is a Rust host with a Luau scripting layer and a Wayland compositor. A contribution is accepted under the licence of the file it changes: MIT, except in the GPL-3.0-only parts that [LICENSE](LICENSE) names. Patches to forks retain their upstream licence. [Credits](CREDITS.md) records attribution and redistribution requirements.
 
 <!-- contributing-templates: files=general.md,rust.md @ 57e7c55206a089254c37b212bb3ad43574cde20c -->
 
@@ -27,6 +27,8 @@ A behaviour change updates the relevant workflow or guarantee in the same change
 ## Vendored code and forks
 
 `crates/lunette-compositor/src/wayvr/` preserves upstream names, identifiers, formatting, and attribution so fixes remain comparable with WayVR. It is exempt from house style. Files outside that directory follow the conventions below. [PROVENANCE.md](crates/lunette-compositor/PROVENANCE.md) records the source revision and relocated fragments. `wlx-capture` is an external dependency from the WayVR monorepo; fixes go upstream, and the standalone repository is not the maintained source.
+
+WayVR and `wlx-capture` are GPL-3.0-only, and `lunette-compositor` and `lunette-host-backends` are the only crates that contain or link their code. No other crate depends on those two, except `lunette` on Linux. Code ported from WayVR goes in one of them, and a type that both sides need goes in `lunette-protocol` or `lunette-capture`. Every Rust file in the two crates starts with an `SPDX-License-Identifier` line. In `lunette-compositor`, a file is MIT only when it contains no ported fragment and uses no item of `src/wayvr/`.
 
 Clone submodules recursively. [LÖVR integration](docs/development/native/lovr-integration.md) records the fork constraints. Keep patches narrow and additive, except for the documented internal OpenVR backend. Merge upstream into the LÖVR and Luau forks rather than rebasing them.
 

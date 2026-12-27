@@ -63,22 +63,29 @@ type CaptureTransform =
   | 'flipped180'
   | 'flipped270'
 
--- These are the UV permutations used by WayVR's ScreenPipeline.
-local function transformUv(u: number, v: number, transform: CaptureTransform): (number, number)
-  if transform == 'rot90' then
-    return v, 1 - u
-  elseif transform == 'rot180' then
-    return 1 - u, 1 - v
-  elseif transform == 'rot270' then
-    return 1 - v, u
-  elseif transform == 'flipped' then
-    return 1 - u, v
-  elseif transform == 'flipped90' then
-    return v, u
-  elseif transform == 'flipped180' then
-    return u, 1 - v
-  elseif transform == 'flipped270' then
-    return 1 - v, 1 - u
+-- `wl_output.transform` describes an orientation as an optional flip around the vertical axis followed by
+-- counter-clockwise quarter turns.
+type Orientation = { read flipped: boolean, read turns: number }
+
+local ORIENTATIONS: { [CaptureTransform]: Orientation } = {
+  undefined = { flipped = false, turns = 0 },
+  normal = { flipped = false, turns = 0 },
+  rot90 = { flipped = false, turns = 1 },
+  rot180 = { flipped = false, turns = 2 },
+  rot270 = { flipped = false, turns = 3 },
+  flipped = { flipped = true, turns = 0 },
+  flipped90 = { flipped = true, turns = 1 },
+  flipped180 = { flipped = true, turns = 2 },
+  flipped270 = { flipped = true, turns = 3 },
+}
+
+-- Where a point of the upright picture lies in a frame captured with an orientation.
+local function orientUv(u: number, v: number, orientation: Orientation): (number, number)
+  if orientation.flipped then
+    u = 1 - u
+  end
+  for _ = 1, orientation.turns do
+    u, v = v, 1 - u
   end
   return u, v
 end
@@ -143,8 +150,9 @@ local function contentMesh(target: Drawable, transform: CaptureTransform, crop: 
     }
     indices = { 1, 2, 3, 3, 2, 4 }
   end
+  local orientation = ORIENTATIONS[transform]
   for _, vertex in vertices do
-    local u, v = transformUv(vertex[7], vertex[8], transform)
+    local u, v = orientUv(vertex[7], vertex[8], orientation)
     vertex[7], vertex[8] = crop.x + u * crop.width, crop.y + v * crop.height
   end
   local made = buildMesh(vertices, indices)

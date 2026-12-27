@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Adapted from WayVR's `backend/wayvr/comp.rs` at commit
 //! 42e9deb54cc5c36037b49237867afa3dc4593f4a.
 //! Copyright (c) the WayVR authors (galister, oo8dev). Licensed GPL-3.0-only.
@@ -91,7 +93,7 @@ use crate::{
     },
     satellite::Satellite,
     seat::SeatRegistry,
-    selection::{HostOffer, SelectionBridge, SelectionKind},
+    selection::{HostOffer, SelectionBridge, selection_kind},
     spawn::{AdoptedIds, DisplayEnvironment, ProcessInspector, ProcessSpawner},
     surface::{
         BufferImporter, BufferTransform, ImportedExtent, ShmFormat, ShmLayout, SurfaceRegistry,
@@ -568,7 +570,7 @@ impl SelectionHandler for Application {
         source: Option<selection::SelectionSource>,
         seat: Seat<Self>,
     ) {
-        self.client_selection(SelectionKind::from_target(ty), source.as_ref(), &seat);
+        self.client_selection(selection_kind(ty), source.as_ref(), &seat);
     }
 }
 

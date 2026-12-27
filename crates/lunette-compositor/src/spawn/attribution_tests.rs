@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic process identity, attribution, and ownership regressions.
 
 use std::{ffi::OsString, io};

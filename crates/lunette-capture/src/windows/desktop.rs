@@ -35,7 +35,7 @@ use ::windows::{
     },
     core::{BOOL, Error, PCWSTR, PWSTR, Result},
 };
-use lunette_compositor::protocol::PixelSize;
+use lunette_protocol::PixelSize;
 
 /// A rectangle in the virtual desktop's physical pixel coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

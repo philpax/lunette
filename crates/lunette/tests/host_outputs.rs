@@ -16,11 +16,8 @@ use std::{
 };
 
 use lunette_capture::monitor::{OutputWatcher, PixelExtent, Roster};
-use lunette_compositor::{
-    config::CompositorConfig,
-    protocol::{OutputMode, OutputScale, PixelSize, RefreshRate},
-    testing::TestCompositor,
-};
+use lunette_compositor::{config::CompositorConfig, testing::TestCompositor};
+use lunette_protocol::{OutputMode, OutputScale, PixelSize, RefreshRate};
 use pretty_assertions::assert_eq;
 
 /// How long the compositor is stepped before the exchange is called stuck.

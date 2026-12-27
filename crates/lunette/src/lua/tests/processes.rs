@@ -7,7 +7,7 @@
 
 use std::ffi::OsStr;
 
-use lunette_compositor::protocol::{
+use lunette_protocol::{
     Command, ProcessId, ProcessObservation, ProcessObservationFailure, ProcessSnapshot,
 };
 use mlua::Value;
@@ -23,13 +23,12 @@ use {
         lua::{PoolRegistry, Session, tests::layers::FakeLayers},
         mirrors::NoMonitors,
     },
-    lunette_capture::audio::{
-        AudioService, RecordedAudioCommand, RecordingAudioBackend, Source, SourceLimits,
+    lunette_capture::{
+        audio::AudioService, audio::RecordedAudioCommand, audio::RecordingAudioBackend,
+        audio::Source, audio::SourceLimits,
     },
-    lunette_compositor::{
-        protocol::Pid,
-        testing::{FakeInspector, adopted_process_snapshots},
-    },
+    lunette_compositor::testing::{FakeInspector, adopted_process_snapshots},
+    lunette_protocol::Pid,
     std::rc::Rc,
 };
 
@@ -115,7 +114,7 @@ fn window_process_handle_association() {
         vec![associated, unattributed],
         vec![ProcessSnapshot {
             process: id,
-            pid: lunette_compositor::protocol::Pid::new(4242),
+            pid: lunette_protocol::Pid::new(4242),
             instance: None,
             observation: ProcessObservation::Unavailable(ProcessObservationFailure::AccessDenied),
             external: true,
@@ -292,7 +291,7 @@ fn a_process_handle_reports_what_the_snapshot_says() {
         Vec::new(),
         vec![ProcessSnapshot {
             process: id,
-            pid: lunette_compositor::protocol::Pid::new(4242),
+            pid: lunette_protocol::Pid::new(4242),
             instance: None,
             observation: ProcessObservation::Unavailable(ProcessObservationFailure::AccessDenied),
             external: false,

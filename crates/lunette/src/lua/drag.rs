@@ -9,7 +9,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use lunette_compositor::protocol::{DragIcon, DragId, DragSnapshot, SeatId};
+use lunette_protocol::{DragIcon, DragId, DragSnapshot, SeatId};
 use mlua::Value;
 
 use crate::{

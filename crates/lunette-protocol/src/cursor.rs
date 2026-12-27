@@ -1,4 +1,4 @@
-use crate::protocol::{PixelSize, SourceCrop, SurfaceId, SurfaceOffset};
+use crate::{PixelSize, SourceCrop, SurfaceId, SurfaceOffset};
 
 /// The cursor that a seat's pointer shows, as the client under it requested.
 ///
@@ -25,7 +25,7 @@ pub enum SeatCursor {
 pub struct CursorImage {
     pub surface: SurfaceId,
     /// The size of the image's content in surface coordinates, as
-    /// [`crate::protocol::WindowSnapshot::size`] is a window's.
+    /// [`crate::WindowSnapshot::size`] is a window's.
     pub size: PixelSize,
     /// The part of the buffer the image shows.
     pub source_crop: SourceCrop,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The drag each seat's pointer carries.
 //!
 //! smithay runs a drag as a pointer grab and reports its start and its drop
