@@ -81,6 +81,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
+  local seat = mouseSeat.seat(context)
   local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
   -- Whether the pointer is withdrawn, as while the head is untracked, and whether the cursor is only hidden, with its
@@ -191,7 +192,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function ensureMouse(): ()
     if not mouse then
-      mouse = mouseSeat.new(context, settings, resting)
+      mouse = mouseSeat.new(context, seat, settings, resting)
       aimForward()
     end
   end

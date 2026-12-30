@@ -1,4 +1,4 @@
--- Covers the pointer on a toolkit panel: no seat or cursor before the mouse moves, a click and the wheel on the node
+-- Covers the pointer on a toolkit panel: no cursor before the mouse moves, a click and the wheel on the node
 -- under the cursor, which input drives a headset session, the idle timeout, and the presses that capture's end
 -- cancels.
 local testing = require '@testing'
@@ -10,39 +10,42 @@ local test = testing.suite()
 
 local frame = toolkit.frame
 
-test('until the mouse moves, the pointer has no seat, hovers nothing, and draws no cursor', function()
-  local scene = toolkit.boot()
-  lovr.mousepressed(0, 0, 1)
-  frame(scene)
-  lovr.mousereleased(0, 0, 1)
-  lovr.wheelmoved(0, 1)
-  frame(scene)
-  expect.equal(toolkit.mouseSeats(scene), 0, 'no mouse seat')
-  expect.equal(#toolkit.spheres(scene), 0, 'no cursor')
-  expect.equal(#scene.log, 0, 'the button sees no event')
-  expect.equal(scene.activations, 0, 'no activation')
+test(
+  'before the mouse moves its seat exists, for clients that start then, and it hovers nothing and draws no cursor',
+  function()
+    local scene = toolkit.boot()
+    lovr.mousepressed(0, 0, 1)
+    frame(scene)
+    lovr.mousereleased(0, 0, 1)
+    lovr.wheelmoved(0, 1)
+    frame(scene)
+    expect.equal(toolkit.mouseSeats(scene), 1, 'the mouse seat')
+    expect.equal(#toolkit.spheres(scene), 0, 'no cursor')
+    expect.equal(#scene.log, 0, 'the button sees no event')
+    expect.equal(scene.activations, 0, 'no activation')
 
-  -- A click made before the pointer exists never reaches it, even at the first movement.
-  local observed = assert(scene.state.fixture.session):observe(interaction.capability)
-  local presses = 0
-  assert(observed.service):onPress(assert(observed.context), {
-    run = function(_surface: any)
-      presses += 1
-    end,
-  })
-  lovr.mousepressed(0, 0, 1)
-  lovr.mousereleased(0, 0, 1)
-  toolkit.moveTo(scene, 'go')
-  frame(scene)
-  expect.equal(presses, 0, 'the pointer presses nothing')
-  expect.equal(scene.activations, 0, 'the earlier click activates nothing')
-  scene.state.fixture:close()
-end)
+    -- A click made before the pointer exists never reaches it, even at the first movement.
+    local observed = assert(scene.state.fixture.session):observe(interaction.capability)
+    local presses = 0
+    assert(observed.service):onPress(assert(observed.context), {
+      run = function(_surface: any)
+        presses += 1
+      end,
+    })
+    lovr.mousepressed(0, 0, 1)
+    lovr.mousereleased(0, 0, 1)
+    toolkit.moveTo(scene, 'go')
+    frame(scene)
+    expect.equal(presses, 0, 'the pointer presses nothing')
+    expect.equal(scene.activations, 0, 'the earlier click activates nothing')
+    scene.state.fixture:close()
+  end
+)
 
 test('a mouse move, press, and release activate the button under the cursor', function()
   local scene = toolkit.boot()
   toolkit.moveTo(scene, 'go')
-  expect.equal(toolkit.mouseSeats(scene), 1, 'the first movement makes the seat')
+  expect.equal(toolkit.mouseSeats(scene), 1, 'the first movement makes no other seat')
   local cursor = assert(toolkit.cursorPoint(scene), 'the cursor draws')
   local node = assert(scene.state.panel:find 'go')
   local nx, ny, nz = node:pose():getPosition()
@@ -87,7 +90,7 @@ test('by default a headset session takes no input from the desktop window, but t
   lovr.mousereleased(400, 300, 1)
   frame(scene)
   frame(scene)
-  expect.equal(toolkit.mouseSeats(scene), 0, 'no mouse seat')
+  expect.equal(toolkit.mouseSeats(scene), 1, 'the mouse seat')
   expect.equal(#toolkit.spheres(scene), 0, 'no cursor')
   expect.equal(scene.activations, 0, 'the click reaches nothing')
 
