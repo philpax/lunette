@@ -100,6 +100,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/workspace-menu.switch-wheel'] = { 'Super+wheel over empty space', 'None', 'None' },
   ['history.redo'] = { 'Super+Shift+Z', 'None', 'None' },
   ['history.undo'] = { 'Super+Z', 'None', 'None' },
+  ['selection.adjust'] = { 'Super+E', 'None', 'None' },
   ['selection.all'] = { 'Super+A', 'None', 'None' },
   ['selection.mode-press'] = { 'Primary click', 'Trigger on a panel', 'Pinch on a panel' },
   ['selection.none'] = { 'Super+Shift+A', 'None', 'None' },

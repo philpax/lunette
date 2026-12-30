@@ -64,6 +64,12 @@ local function build(context: plugin.Context): uiComponents.Service
     end
     return openers:open(surface)
   end
+  published.closeSettings = function(_self: uiComponents.Service, surface: vocabulary.Surface): boolean
+    if type(surface) ~= 'table' then
+      error('ui standard: closeSettings takes a surface, not a ' .. type(surface), 2)
+    end
+    return openers:close(surface)
+  end
   return table.freeze(published) :: any
 end
 

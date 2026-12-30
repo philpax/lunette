@@ -99,7 +99,7 @@ An outline marks each selected panel. Selection does not open Settings or take k
 
 ### Adjust precisely
 
-The Adjust action in a panel's context menu selects only that panel and opens its Settings popup.
+The Adjust action in a panel's context menu selects only that panel and opens its Settings popup. With the keyboard, the adjust binding does the same for the panel under the cursor, or for the selected panel when the cursor is over empty space. Pressing it again closes the popup and clears the selection.
 
 A group moves and rotates as one target. It scales uniformly if every member supports scale. Rotation and scale pivot about the group centre. Content size, density, and bend stay unchanged. Frame handles and the inspector still act on their individual panels.
 
@@ -198,6 +198,7 @@ These keys follow Super, or the leader:
 | Key | Action |
 | --- | --- |
 | G, R, S | Move, rotate, or scale the selection. With no selection, act on the panel under the cursor, or on all eligible visible panels when the cursor is over empty space. |
+| E | Adjust the panel under the cursor, or the selected panel over empty space, or stop adjusting it |
 | A | Select all eligible visible panels |
 | Shift+A | Clear the selection |
 | Z, Shift+Z | Undo and redo |

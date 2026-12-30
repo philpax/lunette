@@ -18,13 +18,12 @@ type Target = contract.Target
 type Surface = interaction.Surface
 
 -- The child activation that contributes the adjust action while a menu provider runs.
-local function panelActions(selection: contract.Service): plugin.Definition<{}>
+local function panelActions(selection: contract.Service, adjust: (Target, Surface) -> ()): plugin.Definition<{}>
   return plugin.consumer<<{}, {}>>({
     name = 'selection/menu',
     requires = { menu.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local menus: menu.Service = child:require(menu.capability)
-      local components = plugin.connectOptional(child, 'selection/menu/settings', uiComponents.capability)
       menus:registerPanelAction(child, {
         id = 'selection/adjust',
         label = 'Adjust',
@@ -34,11 +33,8 @@ local function panelActions(selection: contract.Service): plugin.Definition<{}>
         end,
         run = function(surface: Surface): ()
           local target = selection:forSurface(surface)
-          if target and child:active() and selection:select(target) then
-            local settings = components()
-            if settings then
-              settings.service:openSettings(target.surface or surface)
-            end
+          if target and child:active() then
+            adjust(target, surface)
           end
         end,
       })
@@ -87,6 +83,7 @@ local function build(context: plugin.Context): contract.Service
   local nativePanels = plugin.connectOptional(context, 'selection/panels', panels.capability)
   local focused = plugin.connectOptional(context, 'selection/focus', focus.capability)
   local spaces = plugin.connectOptional(context, 'selection/workspaces', workspaces.capability)
+  local components = plugin.connectOptional(context, 'selection/settings', uiComponents.capability)
   local members: { Target } = {}
   table.freeze(members)
   local tool: Target? = nil
@@ -169,6 +166,55 @@ local function build(context: plugin.Context): contract.Service
       return nil
     end
     return service:targetFor(panel)
+  end
+
+  -- Selects only the panel, which shows the gizmo, and opens its Settings popup.
+  local function adjust(target: Target, surface: Surface?): ()
+    local connection = components()
+    local at = target.surface or surface
+    if select(target) and connection and at then
+      connection.service:openSettings(at)
+    end
+  end
+
+  -- What the adjust binding acts on: the panel under the mouse cursor, which a popup of the panel stands for as well, or
+  -- the one selected panel over empty space.
+  local function adjustable(): Target?
+    local under = service:under 'mouse'
+    if not under then
+      return if #members == 1 then members[1] else nil
+    end
+    local at: Surface? = under.surface
+    while at do
+      local target = forSurface(at)
+      if target then
+        return target
+      end
+      at = at.above
+    end
+    return forSurface(under.panel)
+  end
+
+  -- Adjusts the panel, or stops when its popup is open already.
+  local function toggleAdjust(): ()
+    if not context:active() then
+      return
+    end
+    local target = adjustable()
+    if not target then
+      service:refused(context, { action = 'adjust' })
+      return
+    end
+    local connection = components()
+    local surface = target.surface
+    local adjusting = if connection and surface
+      then connection.service:closeSettings(surface)
+      else #members == 1 and selected(target)
+    if not adjusting then
+      adjust(target, surface)
+    elseif #members == 1 and selected(target) then
+      clear()
+    end
   end
 
   -- This is the enumeration policy shared by Select all and transient, empty-space transforms. With workspaces, it is
@@ -355,6 +401,21 @@ local function build(context: plugin.Context): contract.Service
           },
         },
       },
+    },
+    {
+      name = 'adjust',
+      title = 'Adjust precisely',
+      description = 'Selects the panel under the cursor, or takes the selected panel over empty space, and opens its '
+        .. 'Settings popup. Pressing it again closes the popup and clears the selection.',
+      context = 'always',
+      subject = 'panel',
+      offered = function(): boolean
+        return adjustable() ~= nil
+      end,
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'e' }, modifiers = { 'lunette' } } } },
+      run = function(_press: bindings.Press): ()
+        toggleAdjust()
+      end,
     },
     {
       name = 'all',
@@ -548,7 +609,7 @@ local function build(context: plugin.Context): contract.Service
       return changed:add(owner, listener.run)
     end,
   }
-  context:child(panelActions(published))
+  context:child(panelActions(published, adjust))
   return published
 end
 
