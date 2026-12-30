@@ -2,27 +2,11 @@
 -- it. A case fails when its tool's entry leaves the desktop.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
-local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
 
 local f = physical.boot()
-
--- Moves the cursor to the right from the window's centre until it rests on something that `accepts`.
-local function seek(what: string, accepts: (any, any) -> boolean): ()
-  physical.point(f, 'window')
-  local pointer: any = f.interaction:pointerOf 'mouse'
-  physical.move(f, 500 - pointer.hitX, 250 - pointer.hitY)
-  for _ = 1, 80 do
-    physical.move(f, 8, 0)
-    local hovered = physical.hovered(f)
-    if hovered and accepts(hovered, f.interaction:pointerOf 'mouse') then
-      return
-    end
-  end
-  error('the cursor never reached ' .. what, 2)
-end
 
 local function drag(dx: number, dy: number): ()
   physical.button(f, 1, true)
@@ -37,9 +21,7 @@ test(
   'handles: a drag of the right edge of the frame resizes the window, and the client is asked for the size',
   function()
     physical.focus(f, 'window')
-    seek('the right edge of the frame', function(surface: any): boolean
-      return surface.kind == nil and surface.grabbable == false and surface.pose == nil
-    end)
+    physical.frameEdge(f)
     physical.settle(f)
     local width = f.panels.window.width
     drag(60, 0)
@@ -61,10 +43,7 @@ test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis
   physical.chord(f, 'lgui', 'a')
   physical.step()
   physical.settle(f)
-  seek('the arrow to the right', function(surface: any, pointer: any): boolean
-    local handle = if surface.grabTarget then gizmo.HANDLES[pointer.hitX] else nil
-    return handle ~= nil and handle.kind == 'move' and handle.axis == 1
-  end)
+  physical.gizmo(f, 'move', 1)
   local before = physical.position(f, 'window')
   drag(80, 60)
   local moved = physical.position(f, 'window') - before

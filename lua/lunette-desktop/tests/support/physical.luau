@@ -13,6 +13,7 @@ local notifications = require '@lunette-contracts/notifications'
 local theme = require '@lunette-contracts/theme'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local uiHost = require '@lunette-contracts/ui-host'
+local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local uiPanels = require '@testing/ui-panels'
 local vrUi = require '@testing/vr-ui'
 local wristMenu = require '@testing/wrist-menu'
@@ -321,6 +322,37 @@ function physical.over(f: Fixture, node: uiHost.Node): ()
   if not approach(f, vector.create(x, y, z), 0.002, there) then
     error('the cursor never reached the node', 2)
   end
+end
+
+-- Moves the cursor to the right from the window's centre until it rests on something that `accepts`.
+local function seek(f: Fixture, what: string, accepts: (any, any) -> boolean): ()
+  -- A handle can cover the centre, so the cursor goes there whatever it then rests on.
+  approach(f, physical.position(f, 'window'), 0.002, function(): boolean
+    return true
+  end)
+  for _ = 1, 120 do
+    physical.move(f, 5, 0)
+    local hovered = physical.hovered(f)
+    if hovered and accepts(hovered, f.interaction:pointerOf 'mouse') then
+      return
+    end
+  end
+  error('the cursor never reached ' .. what, 3)
+end
+
+-- Moves the cursor onto the right edge of the window's frame.
+function physical.frameEdge(f: Fixture): ()
+  seek(f, 'the right edge of the frame', function(surface: any): boolean
+    return surface.kind == nil and surface.grabbable == false and surface.pose == nil
+  end)
+end
+
+-- Moves the cursor onto a handle of the gizmo on the selected window: its kind, and the axis it acts on.
+function physical.gizmo(f: Fixture, kind: string, axis: number): ()
+  seek(f, `the {kind} handle of axis {axis}`, function(surface: any, pointer: any): boolean
+    local handle: any = if surface.grabTarget then gizmo.HANDLES[pointer.hitX] else nil
+    return handle ~= nil and handle.kind == kind and handle.axis == axis
+  end)
 end
 
 -- Moves the cursor up in steps until it rests on nothing. A small step also stops on the frame around a panel.

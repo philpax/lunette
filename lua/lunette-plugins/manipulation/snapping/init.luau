@@ -133,6 +133,20 @@ local function init(context: plugin.Context, settings: Settings): ()
     return facing.position(frame:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
   end
 
+  -- The head as each session that the mouse drives first saw it. The mouse alone moves such a target, so the head's
+  -- movement does not change what the target snaps to.
+  local starts: { [Session]: vector } = setmetatable({}, { __mode = 'k' }) :: any
+  local function eyesOf(session: Session): vector?
+    if session.kind ~= 'mouse' then
+      return head()
+    end
+    local start = starts[session] or head()
+    if start then
+      starts[session] = start
+    end
+    return start
+  end
+
   local function sceneOf(session: Session, own: Surface): alignment.Scene
     local scene = scenes[session]
     if scene == nil then
@@ -159,7 +173,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if state.pose or not size or not edges or not surface or not pose or not units then
       return nil
     end
-    local eyes = head()
+    local eyes = eyesOf(session)
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
     local resized = alignment.resize({
       pose = pose,
@@ -186,7 +200,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       return nil
     end
     local scale = state.scale or width
-    local eyes = head()
+    local eyes = eyesOf(session)
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
     local snapped = alignment.snapIn({
       pose = pose,

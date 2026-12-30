@@ -99,6 +99,33 @@ test('a panel that comes between the head and the cursor takes the cursor, its h
   scene.close(state)
 end)
 
+test(
+  'a head that moves during a drag moves neither the panel nor the cursor, and the end leaves the cursor there',
+  function()
+    local state = scene.boot()
+    local panel = scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2), width = 3 })
+    start(state)
+    local native = state.native
+    native.captureKey('lgui', 'press', { super = true })
+    native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
+    scene.frame(state)
+    scene.move(state, 100, 0, 'capture')
+    scene.frame(state)
+    local cursor, place = assert(scene.cursor(state)), vector.pack(panel.pose:getPosition())
+    expect.truthy(place.x > 0.1, 'the drag moves the panel')
+    scene.head(state, lovr.math.newMat4():translate(0.2, -0.1, -0.3):rotate(0.4, 0, 1, 0))
+    scene.frame(state, 1 / 60)
+    near(scene.cursor(state), cursor, 1e-5, 'the cursor stays')
+    near(vector.pack(panel.pose:getPosition()), place, 1e-5, 'and so does the panel')
+    native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }
+    native.captureKey('lgui', 'release')
+    scene.frame(state)
+    scene.frame(state)
+    near(scene.cursor(state), cursor, 1e-4, 'the end of the drag leaves the cursor where it was')
+    scene.close(state)
+  end
+)
+
 test('a panel that another interactor moves carries the cursor with it', function()
   local state = scene.boot()
   local panel = scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2) })

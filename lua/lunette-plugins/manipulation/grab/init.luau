@@ -129,8 +129,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     local x, y, z, angle, ax, ay, az = headset.getPose 'head'
     return facing.position(frame:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az)))
   end
-  local function view(): hold.View
-    return { head = head(), up = UP }
+  -- What a target that an interactor holds at `pose` faces. The mouse's ray starts at the head, and stays there through a
+  -- manipulation, so the head's own movement neither moves nor turns what the mouse holds.
+  local function view(pointer: Pointer, pose: Mat4): hold.View
+    return { head = if pointer.kind == 'mouse' then facing.position(pose) else head(), up = UP }
   end
   -- The bindings service counts the lunette modifier as held while the leader has armed it. Without the service, the
   -- frame's key state answers, which covers the desktop window and host input capture.
@@ -158,15 +160,15 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   -- Rebases a hand on the target's current pose, as held by the interactor at `at`, so a change of how it holds the
   -- target does not move the target.
-  local function rebase(grab: Grab, hand: Hand, mode: hold.Mode, at: Mat4): ()
+  local function rebase(grab: Grab, pointer: Pointer, hand: Hand, mode: hold.Mode, at: Mat4): ()
     local pose = grab.pose
     local current = hand.hold
     if not pose then
       hand.hold = nil
     elseif current then
-      hand.hold = hold.rebase(current, at, pose, view(), mode)
+      hand.hold = hold.rebase(current, at, pose, view(pointer, at), mode)
     else
-      hand.hold = hold.start(at, pose, view(), mode, true)
+      hand.hold = hold.start(at, pose, view(pointer, at), mode, true)
     end
   end
 
@@ -189,7 +191,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not partner or not partnerHand or not attached(session, partner) then
       -- The partner let go, so this hand continues as an ordinary grab from where the target is.
       hand.pair, hand.partner = nil, nil
-      rebase(grab, hand, 'facing', hand.pose)
+      rebase(grab, pointer, hand, 'facing', hand.pose)
       return
     end
     local first, second = facing.position(partnerHand.pose), facing.position(hand.pose)
@@ -197,7 +199,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if pointer.kind == 'hand' and partnerHold then
       local turned, angle = pair.turn(start, first, second, UP)
       hand.pair = turned
-      partnerHand.hold = hold.turn(partnerHold, partnerHand.pose, view(), angle)
+      partnerHand.hold = hold.turn(partnerHold, partnerHand.pose, view(partner, partnerHand.pose), angle)
     end
     local width = pair.scale(start, first, second, pointer.tuning)
     if width then
@@ -226,14 +228,14 @@ local function init(context: plugin.Context, settings: Settings): ()
       and applies('rigid-follow', pointer)
     local before = hand.hold
     if before and rigid ~= (before.mode == 'rigid') then
-      rebase(grab, hand, if rigid then 'rigid' else 'facing', previous)
+      rebase(grab, pointer, hand, if rigid then 'rigid' else 'facing', previous)
     end
     local kept = hand.hold
     if not kept then
       return
     end
     local current: hold.Hold = kept
-    local seen = view()
+    local seen = view(pointer, hand.pose)
     local dt = input.dt or 0
     local depth, yaw = controls.axes(hand.controls, lasers(), pointer, input)
     if yaw ~= 0 and applies('yaw-axis', pointer) then
@@ -309,7 +311,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if started then
       hand.pair, hand.partner = started, partner
     else
-      rebase(grab, hand, 'facing', pose)
+      rebase(grab, pointer, hand, 'facing', pose)
     end
   end
 
@@ -352,7 +354,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       or (if startPose then vector.magnitude(facing.position(startPose) - position) else math.huge)
     local reach: Reach = if distance <= settings.reachThreshold then 'within' else 'beyond'
     local pose = if reach == 'within' then given.direct else given.effective
-    local seen = view()
+    local seen = view(pointer, pose)
     local homer: number? = nil
     local eyes = seen.head
     -- The hold places a pinched target from the pose it follows, so the ratio is taken from that pose, not from the

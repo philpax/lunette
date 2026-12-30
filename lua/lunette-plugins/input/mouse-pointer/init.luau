@@ -32,12 +32,13 @@ local window = require '@self/private/window'
 export type Config = config.Config
 export type Settings = config.Settings
 
--- The ray of the latest pointing update, which the cursor is drawn along, the cursor's point on it, and the scene
+-- The ray of the latest pointing update, the cursor's point on it, the head that the cursor is drawn for, and the scene
 -- that update read, whose panels the cursor draws over.
 type Ray = {
   read origin: vector,
   read direction: vector,
   read point: vector,
+  read head: vector,
   read scene: model.Scene,
 }
 
@@ -96,6 +97,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   local offset: window.Aim? = nil
   local relative = false
   local diverged = false
+  -- The manipulation that the mouse drives, and where in the workspace frame the cursor's ray starts until it ends.
+  local steadied: { read session: interaction.Session, read start: vector }? = nil
   -- The cursor where relative mouse mode started, where it shows again when the mode ends.
   local saved: model.Cursor? = nil
   -- A scene computes each surface's panel geometry once, so the steps of one update share it.
@@ -123,6 +126,28 @@ local function init(context: plugin.Context, settings: Settings): ()
     return current ~= nil and not current.pointer.dead and current.pointer.session ~= nil
   end
 
+  -- Where the cursor's ray starts, in runtime space: at the head, or where the head was as the manipulation that the mouse
+  -- drives began. The target follows the ray, and a head moves by centimetres as the user breathes or looks aside, which
+  -- the user does not mean for the target. The cursor's point stays where it is when the manipulation ends.
+  local function rayStart(head: Mat4): vector
+    local here = vector.pack(head:getPosition())
+    local current = mouse
+    local session = if current and not current.pointer.dead then current.pointer.session else nil
+    local before = steadied
+    if before and before.session == session then
+      return frames:pointToRuntime(before.start)
+    end
+    local start = here
+    if before then
+      model.reseat(cursor, scene(frames:pointToRuntime(before.start)), scene(here))
+    elseif ray then
+      -- The update that began the manipulation gave it this ray.
+      start = ray.origin
+    end
+    steadied = if session then { session = session, start = frames:pointToFrame(start) } else nil
+    return if session then start else here
+  end
+
   local relativeMouse: relativeMode.RelativeMode
   local swallowedHint = hint.new()
 
@@ -135,7 +160,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not head then
       return nil, nil, nil
     end
-    local origin = vector.pack(head:getPosition())
+    local origin = rayStart(head)
     local outward = model.point(cursor, scene(origin)) - origin
     if vector.magnitude(outward) < 1e-9 then
       return nil, nil, nil
@@ -147,7 +172,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function aimForward(): ()
     local head = headPose()
     if head then
-      model.aim(cursor, scene(vector.pack(head:getPosition())), forwardOf(head))
+      model.aim(cursor, scene(rayStart(head)), forwardOf(head))
     end
   end
 
@@ -279,7 +304,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     moved = moved or event.dx ~= 0 or event.dy ~= 0
     local through = window.aimAt(event.x, event.y, width, height, view)
-    local origin = vector.pack(head:getPosition())
+    local origin = rayStart(head)
     local current = scene(origin)
     -- The offset is relative to the head, so after the head moves without the mouse, as the simulator's own controls
     -- move it, the cursor keeps its place in the world and takes a new offset.
@@ -437,7 +462,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     hidden = false
-    local origin = vector.pack(head:getPosition())
+    local origin = rayStart(head)
     local here = scene(origin)
     -- A manipulation moves its target with the cursor, and a carried payload sits at the cursor's depth, so the
     -- cursor is held as a direction for both.
@@ -470,7 +495,13 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       point = model.point(cursor, here)
     end
-    ray = { origin = origin, direction = direction, point = point, scene = here }
+    ray = {
+      origin = origin,
+      direction = direction,
+      point = point,
+      head = vector.pack(head:getPosition()),
+      scene = here,
+    }
     -- A frame without elapsed time cannot carry a rate, so its wheel distance waits for the next frame.
     local scrollX, scrollY = 0, 0
     if dt > 0 then
@@ -548,16 +579,16 @@ local function init(context: plugin.Context, settings: Settings): ()
           local ux, uy, uz = panel.pose:mul(0, 1, 0, 0)
           up = vector.pack(ux, uy, uz)
         end
-        image.draw(picture, pass, shown.image, line.point, line.origin, scale, up, shaders)
+        image.draw(picture, pass, shown.image, line.point, line.head, scale, up, shaders)
         return
       end
-      local distance = vector.magnitude(line.point - line.origin)
+      local distance = vector.magnitude(line.point - line.head)
       -- The cursor takes the colours the controller beams take: muted ink, and the accent over a surface.
       local colors = themes:current().colors
       local color = if hovered then settings.hoverColor or colors.accent else settings.color or colors.muted
       appearance.draw(
         pass,
-        line.origin + line.direction * distance,
+        line.point,
         distance * settings.cursorAngle,
         color,
         distance * settings.outlineAngle,

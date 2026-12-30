@@ -158,6 +158,11 @@ function model.reanchor(cursor: Cursor, scene: Scene, direction: vector, hit: Su
   end
 end
 
+-- Moves where the cursor's ray starts from one scene's head to another's, and keeps the cursor's point where it is.
+function model.reseat(cursor: Cursor, from: Scene, to: Scene): ()
+  holdAt(cursor, to, model.point(cursor, from))
+end
+
 -- The live surface that the cursor is held on, or nil off panels.
 function model.surface(cursor: Cursor): Surface?
   local anchor = cursor.anchor
