@@ -22,7 +22,7 @@ The shipped desktop opens no applications. Development-only launch behavior belo
 
 ## Placement
 
-Rules, persistence, adoption, and layout application remain independently replaceable. Every saved pose, in the arrangement, the UI host's placed panels, and placement memory, is relative to the [workspace frame](../../lua/lunette-contracts/docs/manipulation.md#workspace-frame), so recentering carries a restored arrangement with the frame. Rule sources apply in ascending [precedence](../../lua/lunette-contracts/vocabulary.luau): configured rules, saved arrangements, then `lunette.pose`. A source must register before `desktop/adoption` resolves the first window.
+Rules, persistence, adoption, and layout application remain independently replaceable. Every saved pose, in the arrangement, the UI host's placed panels, and placement memory, is relative to the [workspace frame](../../lua/lunette-contracts/docs/manipulation.md#workspace-frame), so recentering carries a restored arrangement with the frame. Rule sources apply in ascending [precedence](../../lua/lunette-contracts/vocabulary.luau): configured rules, saved arrangements, the [origin of an application's later window](../../lua/lunette-plugins/window/adoption-controller/README.md), then `lunette.pose`. A source must register before `desktop/adoption` resolves the first window.
 
 The adoption consumer owns both recording dropped poses and registering the source that reads them. Splitting these across a consumer and replaceable provider would lose hand-placed poses when the provider changes. Persistence owns disk storage; arrangement owns layout application.
 
