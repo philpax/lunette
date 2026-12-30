@@ -77,6 +77,7 @@ use smithay::{
 };
 use std::collections::{HashMap, HashSet};
 use std::os::fd::OwnedFd;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing as log;
@@ -88,11 +89,12 @@ use crate::{
     config::CompositorConfig,
     output::OutputRegistry,
     pacing::FramePacer,
+    popup_grabs::PopupGrabs,
     protocol::{
         ContentType, Event, ImportedBuffer, OutputId, PixelSize, ProcessId, SurfaceId,
     },
     satellite::Satellite,
-    seat::{self, SeatRegistry},
+    seat::SeatRegistry,
     selection::{HostOffer, SelectionBridge, selection_kind},
     spawn::{AdoptedIds, DisplayEnvironment, ProcessInspector, ProcessSpawner},
     surface::{
@@ -135,6 +137,8 @@ pub struct Application {
     pub relative_pointer_state: RelativePointerManagerState,
     pub wayvr_tasks: TaskQueue<WayVRTask>,
     pub popup_manager: PopupManager,
+    /// The popups that hold a grab, and the seat that each grabbed.
+    pub popup_grabs: PopupGrabs,
     #[allow(dead_code)]
     pub viewporter: ViewporterState,
     pub display_handle: DisplayHandle,
@@ -508,7 +512,7 @@ impl SeatHandler for Application {
     }
 
     fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
-        seat::set_cursor_image(seat, image);
+        self.set_cursor_image(seat, image);
     }
 }
 
@@ -582,6 +586,8 @@ pub struct ClientState {
     /// which receives client data without compositor state. `None` means the
     /// default output. lunette's accessors are in `crate::output`.
     pub output: Mutex<Option<OutputId>>,
+    /// Set for the X11 bridge. lunette's accessors are in `crate::output`.
+    pub unscaled: AtomicBool,
 }
 
 impl ClientData for ClientState {
@@ -666,11 +672,12 @@ impl XdgShellHandler for Application {
 
         let Ok(mut grab) = self
             .popup_manager
-            .grab_popup::<Application>(root_focus, popup, &seat, serial)
+            .grab_popup::<Application>(root_focus.clone(), popup.clone(), &seat, serial)
         else {
             log::debug!("xdg_popup.grab denied");
             return;
         };
+        self.popup_grabs.remember(popup, root_focus, seat.clone());
 
         if let Some(keyboard) = seat.get_keyboard() {
             if keyboard.is_grabbed()

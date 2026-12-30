@@ -6,6 +6,7 @@ local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local keyboard = require '@lunette-contracts/keyboard'
 local listeners = require '@lunette-plugins/registration/listeners'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '../config'
 local place = require './placement'
 
@@ -16,6 +17,7 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
   local keys: keyboard.Service = context:require(keyboard.capability)
   local routes: focus.Service = context:require(focus.capability)
   local clock: frame.Service = context:require(frame.capability)
+  local workspace = workspaceFrame.follow(context, 'desktop/keyboard/workspace-frame')
   local board: keyboard.Keyboard? = nil
   local stopped, visible, manual = false, false, false
   -- The local target whose focus requested automatic visibility.
@@ -45,9 +47,9 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
       return revision == own
     end)
   end
-  -- Blurs the local target only while it still holds focus, so a newer focus is never blurred.
+  -- Blurs the local target only while it still holds focus or waits for it, so a newer focus is never blurred.
   local function blur(target: focus.TargetHandle?): ()
-    if target and not target.dead and routes:focused() == target and not target:blur() then
+    if target and not target.dead and (target.suspended or routes:focused() == target) and not target:blur() then
       error('keyboard-display: current local target refused blur', 0)
     end
   end
@@ -83,7 +85,7 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     end
     if show then
       local target, fresh = ensure()
-      place(target.panel, settings.placement)
+      place(target.panel, settings.placement, workspace:current())
       if fresh or opening then
         opening = if restoring then nil else lovr.math.newMat4(target.panel:pose())
       end
@@ -104,8 +106,10 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
     if not live() then
       return false
     end
+    local shownFor = auto
     manual, auto = false, nil
     blur(currentTarget)
+    blur(shownFor)
     return setVisible(false, reason) and not visible
   end
 
@@ -123,8 +127,10 @@ return function(context: plugin.Context, settings: config.Settings): contract.Se
       end
       local target = if change.kind == 'local' then change.target else nil
       currentTarget = target
-      if target and change.wantsKeyboard and not target.dead then
-        auto = target
+      -- The keyboard stays for a field that the mouse only moved away from.
+      local typed = if target and change.wantsKeyboard then target else change.suspended
+      if typed and not typed.dead then
+        auto = typed
         setVisible(true, 'show')
       elseif auto then
         auto = nil

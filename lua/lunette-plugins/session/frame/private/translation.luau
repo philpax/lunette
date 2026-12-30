@@ -122,6 +122,12 @@ local fromLovr: { [string]: number } = {
 }
 translation.FROM_LOVR = table.freeze(fromLovr)
 
+-- The evdev code of a key, or nil for a LÖVR key with no evdev name. Capture names a key that LÖVR has no name for by its
+-- code, as `evdev:99`.
+function translation.codeOf(key: string): number?
+  return fromLovr[key] or tonumber((string.match(key, '^evdev:(%d+)$')))
+end
+
 type PolledModifier = {
   read keys: { KeyCode },
   read modifier: lunette.ModifierName,
@@ -136,6 +142,15 @@ local polled: { PolledModifier } = {
   { keys = { 'lshift', 'rshift' }, modifier = 'shift' },
 }
 table.freeze(polled)
+
+-- The keys that change the modifier state, which commit no text of their own.
+local modifierKeys: { [string]: boolean } = {}
+for _, entry in ipairs(polled) do
+  for _, name in ipairs(entry.keys) do
+    modifierKeys[name] = true
+  end
+end
+translation.MODIFIER_KEYS = table.freeze(modifierKeys)
 
 -- The modifiers held now, for a backend whose host events carry no modifier snapshot.
 function translation.held(isDown: (KeyCode) -> boolean): { lunette.ModifierName }

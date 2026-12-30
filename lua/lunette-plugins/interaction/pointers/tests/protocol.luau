@@ -73,6 +73,22 @@ test('a dead surface cancels its capture and a held trigger cannot press a repla
   f:close()
 end)
 
+test('a surface that is no longer offered cancels its capture', function()
+  local f = fixture()
+  local pointer, target, other = f:pointer(), f:surface 'plate', f:surface 'other'
+  f:update(pointer, { other, target }, { buttons = { left = true } })
+  local pressed = f:matching('press', pointer, other, 'left')
+  local held = if #pressed > 0 then other else target
+  local left = if held == other then target else other
+  f:update(pointer, { target, other }, { buttons = { left = true } })
+  expect.equal(#f:matching('cancel', pointer, held), 0, 'the order of the surfaces does not matter')
+  f:update(pointer, { left }, { buttons = { left = true } })
+  local cancelled = f:matching('cancel', pointer, held, 'left')
+  expect.equal(#cancelled, 1, 'the capture cancels once')
+  expect.equal(cancelled[1].reason, 'surface-withdrawn', 'the surface left the offer')
+  f:close()
+end)
+
 test('explicit cancellation affects one pointer and requires a fresh press', function()
   local f = fixture()
   local first, second, target = f:pointer(), f:pointer(), f:surface 'plate'
@@ -151,48 +167,6 @@ test('nonfinite input is rejected without disturbing a held gesture', function()
   expect.equal(#f.events, count, 'invalid input delivers no callback')
   f:update(pointer, { target })
   expect.equal(#f:matching('release', pointer, target), 1, 'the gesture releases normally')
-  f:close()
-end)
-
-test('trigger grab queries receive the current finite hit and cannot continue after teardown', function()
-  for _, destroyPointer in { false, true } do
-    local f = fixture()
-    local pointer = f:pointer()
-    local target = f:surface 'query'
-    target.pose = lovr.math.newMat4()
-    target.setPose = function() end
-    local queries = 0
-    target.triggerGrabs = function(_self: any, x: number, y: number): boolean
-      queries += 1
-      expect.near(x, 0.7, 1e-6, 'the current hit x reaches the query')
-      expect.near(y, 0.5, 1e-6, 'the current hit y reaches the query')
-      if destroyPointer then
-        pointer:destroy()
-      else
-        target.dead = true
-      end
-      return true
-    end
-    f:update(pointer, { target }, { x = 0.2, buttons = { left = true } })
-    expect.equal(queries, 1, 'one query on the primary edge')
-    expect.equal(pointer.grabbed, nil, 'a dead query participant cannot acquire a grab')
-    expect.equal(#f:matching 'press', 0, 'teardown cannot fall through to press delivery')
-    f:close()
-  end
-end)
-
-test('trigger grab query results are validated', function()
-  local f = fixture()
-  local pointer = f:pointer()
-  local target = f:surface 'invalid-query'
-  target.triggerGrabs = function(): any
-    return 'yes'
-  end
-  local ok, failure = pcall(function()
-    f:update(pointer, { target }, { buttons = { left = true } })
-  end)
-  expect.falsy(ok, 'a non-boolean query result is rejected')
-  expect.truthy(tostring(failure):find('triggerGrabs answers a boolean', 1, true), 'the error identifies the query')
   f:close()
 end)
 

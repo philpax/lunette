@@ -504,6 +504,9 @@ fn generate_bindings(
         // swapchains do not, and `lovrHeadsetIsActive` misses a stop and start
         // inside one callback.
         .allowlist_function("lovrHeadsetGetSessionGeneration")
+        // Host input capture releases when the session stops being visible,
+        // which focus alone does not report.
+        .allowlist_function("lovrHeadsetIsVisible")
         .allowlist_function("lovrHeadsetWillExit")
         .allowlist_function("lovrHeadsetSetRuntimePaths")
         .allowlist_function("lovrHeadsetSetRuntimeManifestSnapshot")

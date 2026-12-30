@@ -8,6 +8,8 @@ local frame = require '@lunette-contracts/frame'
 local uiHost = require '@lunette-contracts/ui-host'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local schema = require '@lunette-plugin/schema'
+local laser = require '@lunette-contracts/laser'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 
 local config = require '@self/config'
 local doubleTap = require '@self/private/double-tap'
@@ -40,7 +42,8 @@ local keyboard = plugin.consumer<<Empty, Empty>>({
     local toggle = menuService:register(context, {
       id = 'desktop/keyboard/toggle',
       label = 'Keyboard',
-      group = 'Session',
+      group = menu.TOP,
+      order = 3,
       icon = KEYBOARD_ICON,
       selected = displayService:isVisible(),
       run = function(): ()
@@ -120,7 +123,8 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
     toggle = menuService:register(context, {
       id = 'desktop/panels/hide',
       label = 'Hide panels',
-      group = 'Session',
+      group = menu.TOP,
+      order = 4,
       icon = SHOWN_ICON,
       selected = false,
       run = choose,
@@ -128,11 +132,33 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
     if settings.hidden then
       setHidden(true)
     end
+    -- The laser maps the face-button roles to the controller's buttons.
+    local laserService = plugin.connectOptional(context, 'desktop/actions/panels/laser', laser.capability)
+    local bound = registrations.connect(context, 'desktop/actions/panels/bindings', {
+      {
+        name = 'hide-panels',
+        title = 'Hide or show every panel',
+        description = 'Hides every panel, or shows them again.',
+        context = 'always',
+        controllers = {
+          label = "Double-tap the left hand's upper face button",
+          inputs = {
+            { kind = 'controller', controls = { 'upper-face' }, hands = { 'left' }, gestures = { 'double-tap' } },
+          },
+        },
+      },
+    })
     local taps = doubleTap.new()
     frameService:onUpdate(context, {
       phase = 'input',
       run = function(dt: number): ()
-        if doubleTap.step(taps, doubleTap.read(), dt) then
+        local connection = laserService()
+        local down = connection ~= nil and connection.service:faceButton('left', 'upper')
+        -- While a more specific binding shadows the double-tap, such as the increment hold during a controller grab,
+        -- its taps do not count, so a tap during the grab never pairs with one after it.
+        if not bound:applies('hide-panels', 'controllers') then
+          doubleTap.reset(taps, down)
+        elseif doubleTap.step(taps, down, dt) then
           choose()
         end
       end,
@@ -156,7 +182,7 @@ return plugin.consumer<<Config, Settings>> {
     menuService:register(context, {
       id = 'desktop/reload',
       label = 'Reload configuration',
-      group = 'Session',
+      group = 'System',
       run = function(): ()
         if not context:active() then
           return

@@ -1,34 +1,18 @@
--- A source snapshots one route per operation and owns native inverses, a virtual source's held key, and physical
--- text-batch eligibility.
+-- A virtual source: it snapshots one route per operation, and owns its native inverses and the key it holds.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/focus'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local native = require './source-native'
-local physical = require './physical'
+local routing = require './routing'
 local validation = require './validation'
 local keys = require '@lunette-contracts/keys'
 
 local sources = {}
 
-export type Snapshot = {
-  read handle: contract.TargetHandle?,
-  read target: contract.Target?,
-  read revision: number,
-  read owner: contract.Owner?,
-}
--- Seconds before a held key repeats, and repeats per second after.
-export type Repeat = { read delay: number, read rate: number }
-export type Routing = {
-  read snapshot: () -> Snapshot,
-  read keymapSeat: () -> lunette.Seat?,
-  read dispose: () -> (),
-  read blocked: () -> contract.Result?,
-  read cleanup: ((boolean) -> ())?,
-  read repeating: Repeat,
-}
+type Snapshot = routing.Snapshot
+type Routing = routing.Routing
 
-type Batch = { id: number, revision: number, poisoned: boolean }
 -- A key a virtual source holds on a local receiver, which the source repeats.
 type Held = {
   read code: number,
@@ -43,9 +27,8 @@ type MutableSource = {
   key: (contract.Source, contract.Activation) -> contract.Result,
   press: (contract.Source, contract.Activation) -> contract.Result,
   release: (contract.Source, number) -> contract.Result,
-  text: (contract.Source, string, number?) -> contract.Result,
+  text: (contract.Source, string) -> contract.Result,
   keymapSeat: (contract.Source) -> lunette.Seat?,
-  beginBatch: (contract.Source, number) -> (),
   reset: (contract.Source) -> boolean,
   destroy: (contract.Source) -> boolean,
 }
@@ -73,16 +56,13 @@ end
 function sources.new(
   context: plugin.Context,
   owner: contract.Owner,
-  options: contract.SourceOptions?,
-  routing: Routing
+  given: Routing
 ): (contract.Source, (number) -> (), () -> ())
-  local mode: 'virtual' | 'physical' = validation.options(options).mode or 'virtual'
-  local currentRouting: Routing? = routing
+  local currentRouting: Routing? = given
   local sourceLabel = 'focus: source owner ' .. plugin.ownerLabel(owner)
-  local driver = native.new(sourceLabel, routing.cleanup)
+  local driver = native.new(sourceLabel, given.cleanup)
   local dead, busy = false, false
   local generation = 0
-  local batch: Batch? = nil
   local held: Held? = nil
   local source: MutableSource
 
@@ -111,9 +91,6 @@ function sources.new(
   local function reset(): boolean
     held = nil
     generation += 1
-    if batch then
-      batch.poisoned = true
-    end
     return driver.reset()
   end
 
@@ -169,14 +146,6 @@ function sources.new(
     end
     local modifiers: { read [number]: lunette.ModifierName } = activation.modifiers or {}
     if target.kind == 'native' then
-      if mode == 'physical' then
-        local policy = physical.nativePolicy(activation.code, modifiers, activation.physicalModifiers)
-        if policy == 'unavailable' then
-          return refused 'the physical keypad modifier snapshot is unavailable'
-        elseif policy == 'text' then
-          return UNHANDLED
-        end
-      end
       local selected = nativeTarget(snapshot, false)
       if selected == nil then
         return refused 'the native target is unavailable'
@@ -189,7 +158,7 @@ function sources.new(
     local event: contract.KeyEvent = table.freeze {
       code = activation.code,
       modifiers = modifiers,
-      source = mode,
+      source = 'virtual' :: contract.SourceKind,
       isRepeat = activation.isRepeat == true,
     }
     if
@@ -205,7 +174,7 @@ function sources.new(
     if not valid(snapshot, token) then
       return refused 'the key route changed during receiver delivery'
     end
-    if mode == 'physical' or keys.commandChord(modifiers) then
+    if keys.commandChord(modifiers) then
       return UNHANDLED
     end
     local route = currentRouting
@@ -249,11 +218,6 @@ function sources.new(
     return driver.text(selected, value, characters, function(): boolean
       return valid(snapshot, token)
     end)
-  end
-
-  local function batchMatches(id: number?, snapshot: Snapshot): boolean
-    local current = batch
-    return current ~= nil and id == current.id and not current.poisoned and current.revision == snapshot.revision
   end
 
   local function deliver(operation: (Snapshot, number) -> contract.Result): contract.Result
@@ -336,7 +300,7 @@ function sources.new(
       return
     end
     current.elapsed += dt
-    local repeating = routing.repeating
+    local repeating = given.repeating
     if repeating.rate <= 0 or current.elapsed < repeating.delay then
       return
     end
@@ -367,7 +331,7 @@ function sources.new(
     local release = if notifyProvider and currentRouting then currentRouting.dispose else nil
     dead, source.dead = true, true
     generation += 1
-    batch, currentRouting = nil, nil
+    currentRouting = nil
     local cleaned = driver.reset()
     if release then
       if not protected.call(sourceLabel .. ': release provider registration', release) then
@@ -387,36 +351,17 @@ function sources.new(
       local operation: contract.Activation = table.freeze {
         code = activation.code,
         modifiers = if activation.modifiers then table.freeze(table.clone(activation.modifiers)) else nil,
-        physicalModifiers = if activation.physicalModifiers
-          then physical.snapshot(activation.physicalModifiers)
-          else nil,
         isRepeat = activation.isRepeat,
-        batch = activation.batch,
       }
       held = nil
       return deliver(function(snapshot: Snapshot, token: number): contract.Result
-        if mode == 'physical' and operation.batch ~= nil then
-          local current = batch
-          if current == nil or operation.batch ~= current.id or snapshot.revision ~= current.revision then
-            return refused 'the physical key batch is stale'
-          end
-        end
-        local current = batch
-        local result = key(snapshot, operation, token)
-        local target = snapshot.target
-        if mode == 'physical' and current and target and target.kind == 'local' and result.kind ~= 'unhandled' then
-          current.poisoned = true
-        end
-        return result
+        return key(snapshot, operation, token)
       end)
     end,
     press = function(_self: contract.Source, activation: contract.Activation): contract.Result
       local invalid = validation.activation(activation)
       if invalid then
         return refused(invalid)
-      end
-      if mode ~= 'virtual' then
-        return refused 'only a virtual source holds keys'
       end
       local operation: contract.Activation = table.freeze {
         code = activation.code,
@@ -440,16 +385,13 @@ function sources.new(
       end
       return UNHANDLED
     end,
-    text = function(_self: contract.Source, value: string, id: number?): contract.Result
+    text = function(_self: contract.Source, value: string): contract.Result
       local characters = scalars(value)
       if characters == nil then
         return refused 'text is not valid UTF-8'
       end
       held = nil
       return deliver(function(snapshot: Snapshot, token: number): contract.Result
-        if mode == 'physical' and not batchMatches(id, snapshot) then
-          return refused 'the physical text batch is stale or poisoned'
-        end
         return text(snapshot, value, characters, token)
       end)
     end,
@@ -460,17 +402,6 @@ function sources.new(
       local route = currentRouting
       local seat = if route then route.keymapSeat() else nil
       return if seat and not seat.dead then seat else nil
-    end,
-    beginBatch = function(_self: contract.Source, id: number): ()
-      validation.batch(id)
-      if mode ~= 'physical' or not alive() or (batch ~= nil and batch.id == id) then
-        return
-      end
-      local route = currentRouting
-      if route then
-        local snapshot = route.snapshot()
-        batch = { id = id, revision = snapshot.revision, poisoned = false }
-      end
     end,
     reset = function(_self: contract.Source): boolean
       return reset()

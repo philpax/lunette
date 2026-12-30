@@ -15,6 +15,7 @@ use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use clap::Parser;
 use lunette::{
     audio::{AudioRegistry, NativeAudioRegistry, NoAudioRegistry},
+    capture::{self, CaptureConfig},
     control::{self, ControlSwitch},
     events::LovrEventSink,
     frame::{HostDesktop, Startup},
@@ -29,6 +30,7 @@ use lunette_capture::{
     audio::{AudioService, PipeWireAudioBackend, PipeWireAudioConfig, SourceLimits},
     clipboard::DataControlSource,
     hid::XkbKeymap,
+    input_capture::{InjectionHold, NoInjection},
     mirror::{MirrorSet, MonitorStreams, NoNodeWatch, NodeWatch, PipewireNodeWatch},
     monitor::OutputWatcher,
     portal::{
@@ -211,6 +213,10 @@ pub(super) fn run() -> ExitCode {
         ),
         None => (Rc::new(NoMonitors) as _, Rc::new(NoHostSinks) as _, None),
     };
+    let injection: Arc<dyn InjectionHold> = match &desktop {
+        Some(desktop) => desktop.pointer.hold(),
+        None => Arc::new(NoInjection),
+    };
 
     let startup = Startup {
         socket,
@@ -247,12 +253,27 @@ pub(super) fn run() -> ExitCode {
             .filter(|name| !name.is_empty()),
         ..PipeWireAudioConfig::default()
     });
+    let input_capture = match capture::start(
+        CaptureConfig {
+            session_id: env::var(XDG_SESSION_ID)
+                .ok()
+                .filter(|session| !session.is_empty()),
+        },
+        injection,
+    ) {
+        Ok(input_capture) => input_capture,
+        Err(error) => {
+            error!("host input capture: could not start its threads: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let session = Session::new_with_audio(
         Box::new(LovrEventSink),
         Rc::clone(&layers) as _,
         mirrors,
         sinks,
         audio,
+        Rc::new(input_capture),
     );
     boot::run(
         SessionPaths {
@@ -657,6 +678,9 @@ const PIPEWIRE_REMOTE: &str = "PIPEWIRE_REMOTE";
 const APPDIR: &str = "APPDIR";
 
 const XDG_RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
+
+/// logind's identifier for the session, which host input capture watches.
+const XDG_SESSION_ID: &str = "XDG_SESSION_ID";
 
 /// Disables the control socket when set to `off`. The socket evaluates Lua with session access.
 const LUNETTE_CONTROL: &str = "LUNETTE_CONTROL";

@@ -1,11 +1,13 @@
 -- The default-appearance chord: both thumbstick clicks held together for a moment toggle default appearance once
 -- per hold.
 
+local bindings = require '@lunette-contracts/bindings'
+
 local chord = {}
 
--- Seconds both clicks are held before the chord fires. It is long enough that pressing both sticks by accident
--- while traversing does not toggle the interface.
-chord.HOLD = 1.5
+-- Seconds both clicks are held before the chord fires, which the bindings contract reserves with the input. It is
+-- long enough that pressing both sticks by accident while traversing does not toggle the interface.
+chord.HOLD = bindings.DEFAULT_APPEARANCE_HOLD
 
 export type Chord = { held: number, fired: boolean }
 

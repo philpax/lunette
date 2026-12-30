@@ -45,20 +45,30 @@ local function finiteMatrix(pose: Mat4): boolean
     and isFinite(m16)
 end
 
+-- Matrices that every hit test writes again, because each matrix is an object that the collector follows. They are made
+-- by the first test, once LÖVR has loaded its modules.
+local inverted: Mat4? = nil
+local product: Mat4? = nil
+
+-- The inverse lasts until the next call.
 local function inversePose(pose: Mat4): Mat4?
   if not finiteMatrix(pose) then
     return nil
   end
 
   -- Inversion writes in place, so copy the pose before transforming the ray.
-  local inverse = lovr.math.mat4(pose):invert()
+  local inverse: Mat4 = inverted or lovr.math.newMat4()
+  inverted = inverse
+  inverse:set(pose):invert()
   if not finiteMatrix(inverse) then
     return nil
   end
 
+  local check: Mat4 = product or lovr.math.newMat4()
+  product = check
   -- LÖVR leaves singular matrices unchanged and can overflow or underflow during inversion.
   local m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16 =
-    lovr.math.mat4(inverse):mul(pose):unpack(true)
+    check:set(inverse):mul(pose):unpack(true)
   if
     not isFinite(m1)
     or math.abs(m1 - 1) > 1e-4

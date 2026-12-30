@@ -92,6 +92,7 @@ function vrUi.boot(entries: { session.Entry }?, options: session.Options?): Fixt
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'laser',
     'desktop/pointing',
   }, { native = fake, save = options and options.save })

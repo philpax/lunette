@@ -6,6 +6,7 @@
 //! library. A crate that implements or consumes one of these seams depends on
 //! this crate rather than on the crate at the other side of it.
 
+mod cursor;
 #[cfg(target_os = "linux")]
 mod import;
 mod input;
@@ -16,12 +17,8 @@ mod process;
 #[cfg(target_os = "linux")]
 pub mod selection;
 
-#[cfg(target_os = "linux")]
 pub use crate::{
-    import::{BufferImporter, DmabufSupport, ImportFailed, RenderNode, ShmLayout},
-    messages::ImportedImage,
-};
-pub use crate::{
+    cursor::{CursorImage, SeatCursor},
     input::{
         InputDomain, KeyModifier, Keycode, Keysym, PointerButton, SURFACE_UNITS_PER_DETENT,
         ScrollAxis, ScrollDelta,
@@ -35,8 +32,8 @@ pub use crate::{
         DEFAULT_SEAT, DragIcon, DragId, DragSnapshot, EnumSet, Event, FramePacing, FrameRate,
         Generation, ImageHandle, ImportedBuffer, ModifierState, OutputId, OutputMode, OutputScale,
         OutputSnapshot, PROCESS_ID_MAX, PixelPoint, PixelSize, ProcessId, ProcessSnapshot,
-        RefreshRate, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop, Stacking, SurfaceId,
-        SurfaceOffset, ToplevelState, ToplevelStates, WindowId, WindowSnapshot,
+        RefreshRate, ResizeRequest, SeatId, SeatSnapshot, SinkId, Snapshot, SourceCrop, Stacking,
+        SurfaceId, SurfaceOffset, ToplevelState, ToplevelStates, WindowId, WindowSnapshot,
     },
     pixels::{PixelBuffer, PixelFormat},
     process::{
@@ -45,4 +42,9 @@ pub use crate::{
         ProcessObservation, ProcessObservationFailure, ProcessOutcome, ProcessSignal, SignalNumber,
         SpawnRequest, Stream,
     },
+};
+#[cfg(target_os = "linux")]
+pub use crate::{
+    import::{BufferImporter, DmabufSupport, ImportFailed, RenderNode, ShmLayout},
+    messages::ImportedImage,
 };

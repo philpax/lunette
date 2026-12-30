@@ -13,6 +13,8 @@ export type Listeners<T> = {
   inspect: (self: Listeners<T>, source: string) -> { inspection.Registration },
   -- Reports callback errors under `label` and continues to the remaining listeners.
   each: (self: Listeners<T>, label: string, call: (T) -> (), wanted: ((T) -> boolean)?) -> (),
+  -- Whether `each` would deliver to any listener now, so a caller can skip building what it would deliver.
+  any: (self: Listeners<T>) -> boolean,
   -- Forgets every listener, as at the end of the provider's activation.
   clear: (self: Listeners<T>) -> (),
 }
@@ -65,6 +67,14 @@ function listeners.new<T>(context: plugin.Context): Listeners<T>
           end)
         end
       end
+    end,
+    any = function(_self: Listeners<T>): boolean
+      for _, entry in entries do
+        if entry.listener ~= nil and entry.active and context:owns(entry.owner) then
+          return true
+        end
+      end
+      return false
     end,
     clear = function(_self: Listeners<T>): ()
       for _, entry in ipairs(entries) do

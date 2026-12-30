@@ -84,6 +84,8 @@ tempfile.workspace = true
 # `TestCompositor`, for the integration test that runs the host-output enumeration
 # against a real Wayland compositor with no graphics device.
 lunette-compositor = { path = "../lunette-compositor", features = ["test-fakes"] }
+# A host input provider that records its calls, for the tests of host injection.
+lunette-host-backends = { path = "../lunette-host-backends", features = ["test-fakes"] }
 
 # The Lua test runner discovers its tests at run time, one per test file under
 # `lua/`, which the built-in harness cannot express.

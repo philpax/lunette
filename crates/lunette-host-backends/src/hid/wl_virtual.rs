@@ -10,16 +10,18 @@
 //!
 //! This provider needs no device permission or kernel module. Its absolute pointer
 //! requests include the desktop extent, so a monitor-layout change does not
-//! require recreating the device.
+//! require recreating the device. The virtual pointer also takes relative
+//! motion, which relative mouse mode sends.
 //!
 //! Both protocols are wlroots extensions. KWin and mutter do not implement them,
 //! so uinput remains the portable provider.
 //!
-//! # Thread affinity
+//! # Threads
 //!
 //! [`WlVirtualProvider`] owns a `wayland_client::EventQueue`, and `commit`
-//! performs a roundtrip on it. The provider must stay on one thread: dispatching
-//! its queue from another thread could interleave event handling.
+//! performs a roundtrip on it. Every call takes the provider mutably, so the
+//! frame thread and the capture worker, which share it behind a lock, never
+//! dispatch the queue at once.
 //!
 //! # Disconnection
 //!
@@ -33,15 +35,18 @@ use std::{
     io::{self, Write},
     ops::RangeInclusive,
     os::{
-        fd::{AsFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
 };
 
-use lunette_capture::hid::{
-    DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
-    VirtualKey, WheelDelta, XkbKeymap,
+use lunette_capture::{
+    crash::{CloseOnCrash, Returns},
+    hid::{
+        DesktopExtent, DesktopPoint, KeyModifiers, PointerButton, ProviderError, ProviderKind,
+        RelativeMotion, RelativeSupport, VirtualKey, WheelDelta, XkbKeymap,
+    },
 };
 use tracing::debug;
 use wayland_client::{
@@ -79,6 +84,9 @@ pub struct WlVirtualConfig {
 }
 
 pub struct WlVirtualProvider {
+    /// Has a crash end the connection, which removes the virtual devices.
+    /// Dropped before the connection closes its socket.
+    _crash: CloseOnCrash,
     connection: Connection,
     queue: EventQueue<Registry>,
     registry: Registry,
@@ -117,6 +125,7 @@ impl WlVirtualProvider {
             path: Some(config.socket.clone()),
             source,
         })?;
+        let crash = CloseOnCrash::new(stream.as_raw_fd(), Returns::Injection);
         let connection =
             Connection::from_socket(stream).map_err(|error| ProviderError::Disconnected {
                 detail: error.to_string(),
@@ -141,6 +150,7 @@ impl WlVirtualProvider {
         let keyboard = keyboard_manager.create_virtual_keyboard(&seat, &handle, ());
 
         let mut provider = Self {
+            _crash: crash,
             connection,
             queue,
             registry: Registry,
@@ -190,6 +200,24 @@ impl WlVirtualProvider {
             })
     }
 
+    /// Moves the cursor to `position`, if there is one and the desktop's
+    /// extent is known.
+    fn place(&mut self, position: Option<DesktopPoint>) {
+        let (Some(position), Some(extent)) = (position, self.desktop_extent) else {
+            return;
+        };
+        let position = position.clamped(self.desktop_origin, extent);
+        let time = self.now();
+        self.pointer.motion_absolute(
+            time,
+            offset(position.x, self.desktop_origin.x),
+            offset(position.y, self.desktop_origin.y),
+            extent.width().round() as u32,
+            extent.height().round() as u32,
+        );
+        self.pointer.frame();
+    }
+
     fn send_modifier_state(&mut self) {
         self.keyboard
             .modifiers(self.modifiers.depressed(), 0, self.modifiers.locked(), 0);
@@ -201,12 +229,24 @@ impl HidProvider for WlVirtualProvider {
         ProviderKind::WlVirtual
     }
 
+    fn move_by(&mut self, delta: RelativeMotion) {
+        self.pending.move_by(delta);
+    }
+
+    fn relative_support(&self) -> RelativeSupport {
+        RelativeSupport::Available
+    }
+
     fn mouse_move(&mut self, position: DesktopPoint) {
         self.pending.move_to(position);
     }
 
     fn send_button(&mut self, button: PointerButton, down: bool) {
         self.pending.press(button, down);
+    }
+
+    fn release_buttons(&mut self) {
+        self.pending.release();
     }
 
     fn wheel(&mut self, delta: WheelDelta) {
@@ -257,27 +297,19 @@ impl HidProvider for WlVirtualProvider {
     fn commit(&mut self) -> Result<(), ProviderError> {
         let batch = self.pending.take();
 
-        if let Some(position) = batch.position
-            && let Some(extent) = self.desktop_extent
-        {
-            let position = position.clamped(self.desktop_origin, extent);
+        if let Some(delta) = batch.relative {
             let time = self.now();
-            self.pointer.motion_absolute(
-                time,
-                offset(position.x, self.desktop_origin.x),
-                offset(position.y, self.desktop_origin.y),
-                extent.width().round() as u32,
-                extent.height().round() as u32,
-            );
+            self.pointer.motion(time, delta.dx, delta.dy);
             self.pointer.frame();
         }
 
-        if let Some((button, down)) = batch.button {
+        for change in batch.buttons {
+            self.place(change.position);
             let time = self.now();
             self.pointer.button(
                 time,
-                u32::from(button.evdev_code()),
-                if down {
+                u32::from(change.button.evdev_code()),
+                if change.down {
                     ButtonState::Pressed
                 } else {
                     ButtonState::Released
@@ -285,6 +317,7 @@ impl HidProvider for WlVirtualProvider {
             );
             self.pointer.frame();
         }
+        self.place(batch.position);
 
         if let Some(delta) = batch.wheel {
             self.pointer.axis_source(AxisSource::Wheel);

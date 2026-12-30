@@ -177,6 +177,43 @@ fn direct_capture_bypasses_the_portal_and_is_dropped_on_dismissal_and_unplug() {
     assert!(mirrors.portal.requests.is_empty());
 }
 
+#[test]
+fn direct_capture_embeds_the_host_cursor_whatever_the_policy() {
+    let log = StreamLog::new();
+    let first = key(&roster(), 0);
+    let mut mirrors = mirrors(&log);
+    assert_eq!(
+        mirrors.host_cursor(&first),
+        HostCursor::Absent,
+        "a portal stream under the hidden policy would leave the cursor out",
+    );
+    mirrors.set_streams(Box::new(DirectSource {
+        log,
+        direct: Some(first.clone()),
+    }));
+    assert_eq!(mirrors.mirror(&first), MirrorOutcome::Mirroring);
+    assert_eq!(mirrors.host_cursor(&first), HostCursor::Embedded);
+}
+
+#[test]
+fn a_portal_stream_shows_the_host_cursor_as_its_policy_asks() {
+    let log = StreamLog::new();
+    let first = key(&roster(), 0);
+    let mut hidden = mirrors(&log);
+    let _ = hidden.mirror(&first);
+    assert_eq!(pump(&mut hidden), Progress::Started(vec![first.clone()]));
+    assert_eq!(hidden.host_cursor(&first), HostCursor::Absent);
+
+    let mut portal = FakePortal::new();
+    portal.will_grant(response(vec![stream(11, 0)], "fresh"));
+    let mut visible = MirrorSet::new(portal, CursorPolicy::Visible, TokenStore::new());
+    visible.set_streams(Box::new(RecordingSource::new(log)));
+    visible.attach(roster());
+    let _ = visible.mirror(&first);
+    assert_eq!(pump(&mut visible), Progress::Started(vec![first.clone()]));
+    assert_eq!(visible.host_cursor(&first), HostCursor::Embedded);
+}
+
 fn mirrors(log: &StreamLog) -> MirrorSet<FakePortal> {
     let mut portal = FakePortal::new();
     portal.will_grant(response(vec![stream(11, 0), stream(12, 1)], "fresh"));

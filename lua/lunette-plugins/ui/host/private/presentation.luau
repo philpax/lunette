@@ -1,7 +1,9 @@
 -- Places panels whose presentation the host controls: dialogs in front of their parent, or of the head, follow
--- panels lazily ahead of the head, and world panels made without a pose ahead of the head when they first show.
+-- panels lazily ahead of the head, and world panels made without a pose ahead of the head, or where their options say,
+-- when they first show.
 
 local uiHost = require '@lunette-contracts/ui-host'
+local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local records = require './records'
 
@@ -18,19 +20,20 @@ local DIALOG_DISTANCE = 0.6
 
 export type Head = { position: vector, forward: vector }
 
--- The head's position and horizontal forward direction, or nil when the head is untracked.
-function presentation.head(): Head?
+-- The head's position and its forward direction levelled in the workspace frame, both in the frame, or nil when the
+-- head is untracked. Panels are posed in the frame, so they open level with its horizontal plane.
+function presentation.head(frame: Mat4): Head?
   local headset = lovr.headset
   if not headset or not headset.getPosition then
     return nil
   end
-  local x, y, z = headset.getPosition 'head'
-  local fx, _, fz = headset.getDirection 'head'
-  local length = math.sqrt(fx * fx + fz * fz)
+  local position = workspaceFrame.pointToFrame(frame, vector.pack(headset.getPosition 'head'))
+  local forward = workspaceFrame.directionToFrame(frame, vector.pack(headset.getDirection 'head'))
+  local length = math.sqrt(forward.x * forward.x + forward.z * forward.z)
   if length < 1e-6 then
     return nil
   end
-  return { position = vector.pack(x, y, z), forward = vector.pack(fx / length, 0, fz / length) }
+  return { position = position, forward = vector.pack(forward.x / length, 0, forward.z / length) }
 end
 
 -- A pose at the point, facing the head.
@@ -40,6 +43,12 @@ local function facing(point: vector, head: vector): Mat4
   return lovr.math.mat4():translate(point.x, point.y, point.z):rotate(angle, 0, 1, 0)
 end
 
+-- A pose at the point whose front points at the head from any height.
+local function leaning(point: vector, head: vector): Mat4
+  local level = vector.magnitude(vector.pack(head.x - point.x, 0, head.z - point.z))
+  return facing(point, head):rotate(-math.atan2(head.y - point.y, level), 1, 0, 0)
+end
+
 local function ahead(head: Head, distance: number, drop: number): vector
   local point = head.position + head.forward * distance
   return vector.pack(point.x, point.y - drop, point.z)
@@ -47,19 +56,18 @@ end
 
 function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
   local target = record.target
-  if not target or target.dead or not target.pose then
+  local pose = if target then target.pose else nil
+  if not target or target.dead or not pose then
     return false
   end
   -- The panel sits tangent to the target's bottom edge, including when the target is curved.
   local width, height = target.width or 0, target.height or 0
-  local surface = curved.surface(width, height, target.curve or 0, target.curveAxis or 0)
+  local surface = curved.kept(record.targetShape, width, height, target.curve or 0, target.curveAxis or 0)
+  local held = if surface == record.targetShape then record.targetEdge else nil
+  local edge = held or curved.frame(surface, width / 2, height, 0)
+  record.targetShape, record.targetEdge = surface, edge
   local below = record.gap + record.height / 2
-  record.pose:set(
-    lovr.math
-      .mat4(target.pose)
-      :mul(curved.frame(surface, width / 2, height, 0))
-      :translate(0, -below, theme.elevation.contentOffset)
-  )
+  record.pose:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
   return true
 end
 
@@ -78,7 +86,12 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
     -- where it opened until it is moved.
     if record.placeAhead and record.visible and head then
       record.placeAhead = nil
-      record.pose:set(facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position))
+      local opens = if record.options then record.options.opens else nil
+      record.pose:set(
+        if opens
+          then leaning(ahead(head, opens.distance, opens.drop), head.position):translate(opens.side or 0, 0, 0)
+          else facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+      )
     end
   elseif record.presentation == 'dialog' then
     local parent = record.parent

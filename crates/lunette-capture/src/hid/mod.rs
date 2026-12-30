@@ -6,9 +6,18 @@
 
 #[cfg(target_os = "linux")]
 pub mod evdev;
+pub mod gate;
+pub mod identity;
 pub mod key;
 pub mod mapping;
 pub mod pointer;
+// Only Windows injection and capture read scan codes; elsewhere the module is
+// compiled for its tests.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only Windows reads scan codes")
+)]
+pub(crate) mod scancode;
 #[cfg(target_os = "linux")]
 pub mod selection;
 
@@ -17,7 +26,8 @@ pub use crate::hid::selection::{
     NoHostInput, PROVIDER_ORDER, ProviderError, ProviderFailure, ProviderKind, Selected, select,
 };
 pub use crate::hid::{
+    gate::InjectionGate,
     key::{KeyModifiers, PointerButton, VirtualKey, XkbKeymap},
     mapping::{DesktopLayout, MappingError, MonitorMapping, PanelPoint},
-    pointer::{DesktopExtent, DesktopPoint, WheelDelta},
+    pointer::{DesktopExtent, DesktopPoint, RelativeMotion, RelativeSupport, WheelDelta},
 };

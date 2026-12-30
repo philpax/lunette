@@ -39,7 +39,7 @@ confdir := $(DESTDIR)$(SYSCONFDIR)/xdg/lunette
 export LUNETTE_PREFIX = $(PREFIX)
 export LUNETTE_SYSCONFDIR = $(SYSCONFDIR)
 
-.PHONY: all build run install install-binary install-lua install-config bench-desktop check check-all check-native check-install check-format check-stylua check-headset check-headset-runtime check-codegen check-graphics check-benchmarks check-benchmark-layout check-benchmark-graph check-benchmark-desktop check-benchmark-offscreen check-rust check-clippy check-test check-frame-trace check-definitions check-luau check-lua clean
+.PHONY: all build run bindings install install-binary install-lua install-config bench-desktop check check-all check-native check-install check-format check-stylua check-headset check-headset-runtime check-codegen check-graphics check-benchmarks check-benchmark-layout check-benchmark-graph check-benchmark-desktop check-benchmark-offscreen check-rust check-clippy check-test check-frame-trace check-definitions check-luau check-bindings check-lua clean
 
 # The generator owns the install list. It omits the testing root.
 install_manifest := $(CARGO) run -p lunette-generate-definitions -- --manifest
@@ -63,7 +63,7 @@ bench-desktop:
 # The checks are independent, so these run them in parallel and print each
 # one's output when it finishes. Cargo builds for one check at a time and runs
 # the checks' tests together.
-CHECKS := check-format check-install check-graphics check-rust check-benchmarks
+CHECKS := check-format check-install check-graphics check-rust check-bindings check-benchmarks
 
 check:
 	@$(MAKE) --no-print-directory -j --output-sync=target $(CHECKS)
@@ -119,8 +119,24 @@ check-definitions:
 check-luau:
 	$(CARGO) nextest run -p lunette --test luau_check
 
+# The bindings reference is generated from a headless run of the shipped desktop
+# with the bindings-reference development plugin, by the lunette that `make run`
+# builds. docs/development/build-and-development.md#bindings-reference
+# describes the run.
+bindings_lunette := $(CARGO_TARGET_DIR)/debug/lunette
+bindings_reference := PYTHONDONTWRITEBYTECODE=1 python3 dev/tools/bindings_reference.py
+
+bindings:
+	$(CARGO) build -p lunette --bin lunette
+	$(bindings_reference) write --lunette "$(bindings_lunette)" docs/users/bindings
+
+check-bindings:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dev/tools -p 'test_bindings_reference.py'
+	$(CARGO) build -p lunette --bin lunette
+	$(bindings_reference) check --lunette "$(bindings_lunette)" docs/users/bindings
+
 # The checks a change confined to Lua, its documentation, or the examples can fail.
-check-lua: check-stylua
+check-lua: check-stylua check-bindings
 	$(CARGO) nextest run -p lunette --test lua --test luau_check
 
 # Offscreen validation uses the same explicit lavapipe selection as check-graphics.

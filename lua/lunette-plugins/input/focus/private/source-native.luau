@@ -132,7 +132,8 @@ function native.new(label: string, cleanup: ((boolean) -> ())?): Driver
     pending[#pending + 1] = {
       label = 'release modifiers',
       run = function(): boolean
-        return live(target) and target.sink:setModifiers({}, target.seat)
+        -- A window or a monitor that has gone holds nothing to clear.
+        return not live(target) or target.sink:setModifiers({}, target.seat)
       end,
     }
     local result = invoke('set modifiers', function(): boolean
@@ -147,7 +148,7 @@ function native.new(label: string, cleanup: ((boolean) -> ())?): Driver
     pending[#pending + 1] = {
       label = 'release key',
       run = function(): boolean
-        return live(target) and target.sink:key(code, false, target.seat)
+        return not live(target) or target.sink:key(code, false, target.seat)
       end,
     }
     result = invoke('press key', function(): boolean

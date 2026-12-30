@@ -122,6 +122,16 @@ function routes.focus(state: State, route: Route, eligible: () -> boolean): bool
   return true
 end
 
+-- Gives the current route's seat its focus again, and answers whether the route holds it.
+function routes.reassert(state: State, route: Route): boolean
+  local target = route.target
+  local seat = if target then authoritySeat(target) else nil
+  if target and target.kind == 'native' and seat and not seat.dead then
+    return seat:setFocus(target.sink)
+  end
+  return true
+end
+
 function routes.blur(state: State, route: Route): boolean
   local current = state.current == route
   if current then

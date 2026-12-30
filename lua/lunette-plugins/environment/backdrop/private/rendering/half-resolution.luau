@@ -1,4 +1,4 @@
--- Owns the stereo curtain target and records its camera copy and premultiplied composite.
+-- Owns the stereo target of the sky and the curtains, and records its camera copy and composite.
 local plugin = require '@lunette-plugin'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 
@@ -13,7 +13,8 @@ export type Target = {
 }
 export type Renderer = {
   read prepare: (Pass) -> Target?,
-  read composite: (Pass, Target) -> (),
+  -- Draws the target over the whole view. An opaque one replaces what is there, which costs less than blending.
+  read composite: (Pass, Target, boolean) -> (),
 }
 type OwnedTarget = {
   read target: Target,
@@ -28,13 +29,10 @@ vec4 lovrmain() {
 }
 ]]
 local FRAGMENT = [[
-uniform texture2DArray curtainTexture;
-uniform sampler curtainSampler;
+uniform texture2DArray backdropTexture;
+uniform sampler backdropSampler;
 vec4 lovrmain() {
-  vec4 curtain = texture(sampler2DArray(curtainTexture, curtainSampler), vec3(UV, ViewIndex));
-  // Zero alpha can still carry emitted light, so only entirely empty pixels skip blending.
-  if (all(equal(curtain, vec4(0.)))) discard;
-  return curtain;
+  return texture(sampler2DArray(backdropTexture, backdropSampler), vec3(UV, ViewIndex));
 }
 ]]
 
@@ -58,7 +56,7 @@ local function acquire(context: plugin.Context, width: number, height: number): 
       table.insert(releases, 1, function(): ()
         sampler:release()
       end)
-      local shader = lovr.graphics.newShader(VERTEX, FRAGMENT, { label = 'desktop/backdrop curtain composite' })
+      local shader = lovr.graphics.newShader(VERTEX, FRAGMENT, { label = 'desktop/backdrop composite' })
       table.insert(releases, 1, function(): ()
         shader:release()
       end)
@@ -130,11 +128,15 @@ function halfResolution.new(context: plugin.Context): Renderer
       end
       return replacement.target
     end,
-    composite = function(main: Pass, target: Target): ()
+    composite = function(main: Pass, target: Target, opaque: boolean): ()
       main:setShader(target.shader)
-      main:send('curtainTexture', target.texture)
-      main:send('curtainSampler', target.sampler)
+      main:send('backdropTexture', target.texture)
+      main:send('backdropSampler', target.sampler)
+      if opaque then
+        main:setBlendMode()
+      end
       main:mesh(3)
+      main:setBlendMode('alpha', 'premultiplied')
     end,
   }
 end

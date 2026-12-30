@@ -72,7 +72,7 @@ test('resource compilation failure restores the pass and releases partial acquis
   end
   visible(env)
   expect.equal(#env.native.events.reported, 1, 'compile failure reaches frame boundary')
-  expect.equal(#env.recorder.meshAcquisitions, 3, 'meshes created before compilation')
+  expect.equal(#env.recorder.meshAcquisitions, 4, 'meshes created before compilation')
   env.recorder:assertMeshesReleased()
   env.recorder:assertRestored()
   env.session:close()
@@ -90,7 +90,7 @@ test('orientation stays world stable and the background draws before foreground'
       service:onDraw(context, {
         phase = 'scene',
         run = function()
-          foreground = #env.drawn == 5
+          foreground = #env.drawn == 6
         end,
       })
     end,

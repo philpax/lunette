@@ -61,6 +61,43 @@ fn snapshots_are_detached_and_reentrant_during_load_and_cleanup() -> mlua::Resul
 }
 
 #[test]
+fn an_unchanged_runtime_answers_the_same_snapshot_and_every_change_a_new_one() -> mlua::Result<()> {
+    let lua = lua()?;
+    lua.load(
+        r#"
+        local p = native.plugin
+        local runtime = p.runtime()
+        local effect
+        local definition = p.define({}, {}, function(context)
+            effect = context:effect(function() return function() end end)
+            return {}
+        end, 'changing')
+        local instance = runtime:use(definition, nil)
+        local last = runtime:snapshot()
+        assert(runtime:snapshot() == last, 'nothing changed')
+        assert(not pcall(function() last.closed = true end), 'the shared table is immutable')
+        local function changes(label, change)
+            change()
+            local current = runtime:snapshot()
+            assert(current ~= last, label .. ' answers a new snapshot')
+            assert(runtime:snapshot() == current, label .. ' answers it again')
+            last = current
+        end
+        changes('an enabled instance', function() instance:enable() end)
+        changes('a disposed effect', function() effect:dispose() end)
+        changes('a requested reload', function() instance:requestReload(nil) end)
+        changes('a drain', function() runtime:drain() end)
+        changes('a disabled instance', function() instance:disable() end)
+        changes('another instance', function() runtime:use(definition, nil) end)
+        changes('a closed runtime', function() runtime:close() end)
+        local other = p.runtime()
+        assert(other:snapshot() ~= p.runtime():snapshot(), 'runtimes share nothing')
+    "#,
+    )
+    .exec()
+}
+
+#[test]
 fn compact_status_observes_intents_and_reentrant_lifecycle_without_draining() -> mlua::Result<()> {
     let lua = lua()?;
     lua.load(r#"

@@ -2,6 +2,7 @@
 -- receives a new target keeps its velocity, so a hover that ends during the lift turns around smoothly.
 
 local records = require './records'
+local stale = require './stale'
 
 local motion = {}
 
@@ -52,23 +53,38 @@ function motion.of(node: records.Node, name: string, initial: number): Channel
   return channel
 end
 
--- Advances every node's channels and the lift that hover and press drive, answering whether anything moved.
+-- Has motion advance a node until its channels rest. Whatever gives a channel or the lift a new target calls it.
+function motion.wake(node: records.Node): ()
+  node.panel.moving[node] = true
+end
+
+-- Advances the channels of the nodes that move, and the lift that hover and press drive, answering whether anything
+-- moved.
 function motion.panel(panel: records.Panel, dt: number, duration: number): boolean
   local moving = false
-  for _, node in panel.nodes do
+  for node in panel.moving do
+    local resting = true
     local lift = motion.of(node, 'elevation', 0)
     lift.target = node.liftTarget
     if motion.step(lift, dt, duration) then
-      moving = true
+      resting = false
+      node.lift = lift.value
+      stale.lift(node)
     end
-    node.lift = lift.value
     for name, channel in node.channels do
       if name ~= 'elevation' and motion.step(channel, dt, duration) then
-        moving = true
-        if name ~= 'opacity' then
-          node.primitives = nil
+        resting = false
+        if name == 'opacity' then
+          stale.packing(panel)
+        else
+          stale.recording(node)
         end
       end
+    end
+    if resting then
+      panel.moving[node] = nil
+    else
+      moving = true
     end
   end
   local fade = panel.fade

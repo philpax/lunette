@@ -68,6 +68,10 @@
 
               # Runs the tests of every test binary in one pool for the checks.
               cargo-nextest
+
+              # lunette starts this bridge for applications that need an X
+              # server, such as VLC, when it finds it.
+              xwayland-satellite
             ];
 
             buildInputs = with pkgs; [

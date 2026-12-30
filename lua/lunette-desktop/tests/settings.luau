@@ -32,7 +32,7 @@ local function sameEntries(actual: Entries, expected: Entries)
 end
 
 local CONFIGS = {
-  laser = { aim = { enabled = false } },
+  laser = { filter = { enabled = false }, gain = { enabled = false } },
   audio = {},
   ['audio-analysis'] = {},
   ['desktop/backdrop'] = { enabled = false },

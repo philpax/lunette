@@ -20,6 +20,11 @@ local TRANSFORM_GLYPH = '<path d="M5.5 4h2v16h-2z'
   .. 'M6.5 1.5 9.3 4.5H3.7zM6.5 22.5 3.7 19.5h5.6z'
   .. 'M2 10.5h9v2H2zM1 11.5 4 8.7v5.6zM12 11.5 9 8.7v5.6z"/>'
 
+-- Three dots in a column, the convention for a menu of further actions.
+local MENU = '<path d="M10 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0z'
+  .. 'M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0z'
+  .. 'M10 19a2 2 0 1 0 4 0a2 2 0 1 0-4 0z"/>'
+
 local function document(content: string): uiHost.ImageSource
   return {
     kind = 'svg',
@@ -31,6 +36,7 @@ local function document(content: string): uiHost.ImageSource
 end
 
 icons.gear = document(GEAR)
+icons.menu = document(MENU)
 icons.inputLock = document(INPUT_GLYPH .. LOCK_BADGE)
 icons.transformLock = document(TRANSFORM_GLYPH .. LOCK_BADGE)
 

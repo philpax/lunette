@@ -183,4 +183,51 @@ test('a value the file cannot hold is reported and not saved', function()
   running.runtime:close()
 end)
 
+test('a migration rewrites only saved fields, once, and the configuration it never sees stays as configured', function()
+  testing.native()
+  local seen: { { [string]: unknown } } = {}
+  local function renaming(starts: { Settings }): adapter.Definition<any>
+    return plugin.consumer({
+      name = 'migrated',
+      schema = schema.object {
+        value = schema.default(schema.number { integer = true, minimum = 0 })(1),
+        label = schema.default(schema.string()) 'plain',
+      },
+      migrateSaved = function(fields: { [string]: unknown }): { [string]: unknown }?
+        table.insert(seen, table.clone(fields))
+        if fields.label ~= 'old' then
+          return nil
+        end
+        fields.label = 'new'
+        return fields
+      end,
+      init = function(_context: adapter.Context, current: Settings)
+        table.insert(starts, current)
+      end,
+    }).definition
+  end
+  local starts: { Settings } = {}
+  local saved = memory { migrated = { label = 'old' } }
+  local running = management.start(
+    { { id = 'migrated', definition = renaming(starts), config = { value = 2 } } },
+    { saved = saved }
+  )
+  expect.equal(starts[1].label, 'new', 'the migrated field applies')
+  expect.equal(saved.overrides.migrated.label, 'new', 'the saved field is rewritten')
+  expect.equal(saved.writes, 1, 'and written once')
+  expect.equal(seen[1].value, nil, 'the migration sees only saved fields')
+  running.runtime:close()
+
+  table.clear(starts)
+  local untouched = memory()
+  running = management.start(
+    { { id = 'migrated', definition = renaming(starts), config = { label = 'old' } } },
+    { saved = untouched }
+  )
+  expect.equal(starts[1].label, 'old', 'a configured field is not migrated')
+  expect.equal(untouched.overrides.migrated, nil, 'and nothing is saved')
+  expect.equal(untouched.writes, 0, 'or written')
+  running.runtime:close()
+end)
+
 return test

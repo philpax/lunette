@@ -13,6 +13,8 @@ local shape = require './shape'
 local overlay = {}
 
 local GAP = 0.002
+-- The gap to a panel that an overlay stands beside, which leaves room for the outline drawn around that panel.
+local BESIDE_GAP = 0.024
 
 -- The node an overlay is positioned against: the portal's parent, or the portal itself at the root.
 function overlay.anchor(portal: records.Node): records.Node
@@ -34,6 +36,8 @@ function overlay.render(provider: panel.Provider, portal: records.Node): records
     }
     created.fade = { value = 0, target = 1, velocity = 0 }
     created.essential = opener.essential
+    -- A panel that bends or turns can pass in front of its own popup, which still takes the input there.
+    created.above = opener.target or provider.surfaceOf(opener)
     portal.overlay = created
     record = created
     local surface = panel.surface(provider, created, nil)
@@ -58,11 +62,12 @@ function overlay.render(provider: panel.Provider, portal: records.Node): records
 end
 
 -- Closes the portal's overlay: it takes no more hits and fades out, and the host destroys it once it has faded.
-function overlay.close(_provider: panel.Provider, portal: records.Node): ()
+function overlay.close(provider: panel.Provider, portal: records.Node): ()
   local record = portal.overlay
   if record then
     portal.overlay = nil
     record.closing = true
+    provider.withdraw(record)
     local fade = record.fade
     if fade then
       fade.target = 0
@@ -93,13 +98,17 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
   if placement == 'right' then
     left, top = anchor.x + anchor.width + GAP, anchor.y
   end
-  -- Overlays stay within the opener's width where they fit, sliding along the edge rather than overhanging it.
-  if left + width > opener.width and width <= opener.width then
+  -- 'beside' stands clear of the whole opener, level with the anchor, as a submenu does. Other overlays stay within the
+  -- opener's width where they fit, sliding along the edge rather than overhanging it.
+  if placement == 'beside' then
+    left, top = opener.width + BESIDE_GAP, anchor.y
+  elseif left + width > opener.width and width <= opener.width then
     left = opener.width - width
   end
   -- On a curved opener the overlay stays flat, tangent to the curve at its centre.
   local elevation = anchor.z + theme.elevation.raised
-  -- The overlay zooms with its opener, so the frame's scale moves to the overlay's own zoom.
+  -- The overlay scales with its opener: its pose drops the scale that the opener's frame carries, and its own scale
+  -- factor applies it instead.
   record.scale = opener.scale
   if relation.sticky then
     -- A sticky overlay is parented to the panel its opener is attached to, or to the opener itself. Binding to the

@@ -10,8 +10,24 @@ pub mod nodes;
 pub mod source;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+use lunette_luau::closed_set;
 
 use crate::portal::PortalError;
+
+closed_set! {
+    /// How a monitor mirror shows the host desktop's cursor.
+    ///
+    /// No capture source reports the host cursor's shape and position as
+    /// metadata: `wlx-capture` neither negotiates the portal's cursor metadata
+    /// nor exposes more than its position, and `wlr-screencopy` has none.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum HostCursor {
+        /// The captured image carries the host cursor.
+        Embedded = "embedded",
+        /// The captured image leaves the host cursor out.
+        Absent = "absent",
+    }
+}
 
 /// The result of starting an explicit fresh selection.
 #[derive(Clone, Debug, PartialEq, Eq)]

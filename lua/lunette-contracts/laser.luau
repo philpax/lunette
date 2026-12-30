@@ -10,6 +10,8 @@ local laser = {}
 
 export type Owner = plugin.Owner
 export type Hand = 'left' | 'right'
+-- A face-button role, which the laser's configuration maps to the buttons of a controller profile.
+export type FaceButton = 'lower' | 'upper'
 export type Input = interaction.Input
 export type Surface = vocabulary.Surface
 export type PointerEvent = vocabulary.PointerEvent
@@ -22,24 +24,6 @@ export type StyleOverride = {
   read cursorRadius: number?,
   read hapticStrength: number?,
   read hapticDuration: number?,
-}
-
--- Cutoffs are in hertz. Betas scale cutoff by unit-direction speed and positional speed in metres per second.
-export type Aim = {
-  read enabled: boolean,
-  read minCutoff: number,
-  read derivativeCutoff: number,
-  read angularBeta: number,
-  read positionBeta: number,
-  read resetAfter: number,
-}
-export type AimOverride = {
-  read enabled: boolean?,
-  read minCutoff: number?,
-  read derivativeCutoff: number?,
-  read angularBeta: number?,
-  read positionBeta: number?,
-  read resetAfter: number?,
 }
 
 -- Trigger pressure is a fraction; unlockAngle is in radians, and unlockDistance is in metres.
@@ -57,7 +41,6 @@ export type TriggerLockOverride = {
 }
 
 export type Options = {
-  read aim: AimOverride?,
   read triggerLock: TriggerLockOverride?,
   read seat: lunette.Seat?,
   read name: string?,
@@ -68,6 +51,8 @@ export type Options = {
 
 export type Laser = {
   read hand: Hand,
+  -- The pointer of the hand's interactor now: the controller's ray, or the pinch ray of a tracked hand that has no
+  -- controller. It changes when the hand changes between them, so a reader takes it again each frame.
   read pointer: interaction.Pointer,
   read dead: boolean,
   read destroy: (Laser) -> boolean,
@@ -81,11 +66,19 @@ export type Service = {
   read attach: (Service, Owner, Options?) -> { Laser },
   read update: (Service, { read [number]: Surface }) -> (),
   read draw: (Service, Pass) -> (),
+  -- The pointer of the hand's laser now, whichever owner holds it, or nil while the hand has no laser.
+  read pointer: (Service, Hand) -> interaction.Pointer?,
+  -- Whether the hand's face button of the role is down now, through the configured profile buttons. Tracking is not
+  -- consulted, so a hold that spans a tracking loss stays one hold.
+  read faceButton: (Service, Hand, FaceButton) -> boolean,
+  -- The fraction of full gain that the held precision modifier leaves both hands' rays, or nil while it is not held. A
+  -- mechanism slows an axis that the rays do not carry, such as the thumbstick's, by the same fraction.
+  read precision: (Service) -> number?,
 }
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 3 }
+local capability = plugin.capability<<Service>> { name = 'lunette/laser', version = 7 }
 
 laser.capability = capability
 

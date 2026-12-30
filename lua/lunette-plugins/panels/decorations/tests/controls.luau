@@ -44,6 +44,7 @@ local function boot(chrome: boolean?, persistence: boolean?): Environment
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     'theme',
     'laser',
     'keyboard',
@@ -352,7 +353,6 @@ test('dragging a window titlebar moves the window and drops it once', function()
     end
   end
   local bar = assert(titlebar, 'the window has a titlebar')
-  local tx, ty, tz = bar:pose():getPosition()
   local released: { drops.Drop } = {}
   local observer = env.running.session:observe(drops.capability)
   observer.service:onDropped(observer.context, {
@@ -361,6 +361,8 @@ test('dragging a window titlebar moves the window and drops it once', function()
     end,
   })
   local px, py, pz = env.panel.pose:getPosition()
+  -- Where the titlebar sits relative to the window, which it keeps as the window moves and turns to face the head.
+  local attached = lovr.math.newMat4(env.panel.pose):invert():mul(bar:pose())
   local origin = lovr.math.newMat4():translate(px - 0.2, py - env.panel.height / 2 - 0.025, pz + 0.5)
   env.running:pose('right', origin)
   env.running:tracked('right', true)
@@ -371,9 +373,10 @@ test('dragging a window titlebar moves the window and drops it once', function()
   env.running:step()
   env.running:draw()
   local bx, by, bz = bar:pose():getPosition()
-  expect.near(bx, tx + 0.3, 1e-5, 'the titlebar follows the window in x in the same draw')
-  expect.near(by, ty + 0.1, 1e-5, 'the titlebar follows the window in y in the same draw')
-  expect.near(bz, tz - 0.1, 1e-5, 'the titlebar follows the window in z in the same draw')
+  local ex, ey, ez = lovr.math.newMat4(env.panel.pose):mul(attached):getPosition()
+  expect.near(bx, ex, 1e-5, 'the titlebar follows the window in x in the same draw')
+  expect.near(by, ey, 1e-5, 'the titlebar follows the window in y in the same draw')
+  expect.near(bz, ez, 1e-5, 'the titlebar follows the window in z in the same draw')
   env.running:button('right', 'trigger', false)
   env.running:step()
   local x, y, z = env.panel.pose:getPosition()
@@ -482,12 +485,13 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
     expect.equal(presses(), 0, 'locked content sends no native press to its source or the panel behind it')
 
     local px, py, pz = entry.panel.pose:getPosition()
+    -- A grab within reach follows the controller at full gain, so the panel moves exactly as the controller does.
     local title = fixture.nodeGeometry(node(env, entry.titlebar, 'title'))
-    env.running:aim(title, title.logicalWidth / 2, title.logicalHeight / 2)
+    env.running:pose('right', lovr.math.newMat4(title.pose):translate(0, 0, 0.5))
     env.running:step()
     env.running:button('right', 'trigger', true)
     env.running:step()
-    local moved = lovr.math.newMat4(title.pose):translate(0.3, 0.1, 0.9)
+    local moved = lovr.math.newMat4(title.pose):translate(0.3, 0.1, 0.4)
     env.running:pose('right', moved)
     env.running:step()
     env.running:button('right', 'trigger', false)
@@ -589,26 +593,34 @@ test('retained lock callbacks read live state and guard the context and both han
   expect.equal(changes, 3, 'the transform toggle runs once')
 end)
 
-test('a titlebar curves its native panel, and only a commit notifies', function()
+test('a titlebar curves its native panel through a session, and only the commit notifies', function()
   local env = boot()
+  env.running:step()
+  env.running:step()
   local changes = 0
   env.registry.service:onCurveChanged(env.registry.context, {
     run = function(): ()
       changes += 1
     end,
   })
-  expect.equal(changes, 0, 'no curve change before any control')
   for _, entry in { { titlebar = WINDOW, panel = env.panel }, { titlebar = MONITOR, panel = env.mirror } } do
     local before = changes
     local options = controls.options(env.registry.context, entry.panel, nil, function() end)
     expect.equal(changes, before, 'the controller construction does not notify')
-    local properties = assert(options.properties)
-    properties.setCurve(0.5, math.pi / 4, false)
-    expect.near(entry.panel.curve, 0.5, 1e-9, 'the preview applies the curve')
-    expect.near(entry.panel.curveAxis, math.pi / 4, 1e-9, 'the preview applies the axis')
+    expect.equal(assert(options.properties).bend().curve, 0, 'the controller reads the flat panel')
+    clickNode(env, entry.titlebar, 'settings/gear')
+    env.running:step()
+    env.running:step()
+    local track = node(env, entry.titlebar, 'settings/popup/body/bend/track')
+    track.props.onPreview(45)
+    env.running:step()
+    expect.truthy(entry.panel.curve > 0, 'the preview applies the curve')
     expect.equal(changes, before, 'the preview does not notify')
-    properties.setCurve(0.5, math.pi / 4, true)
+    track.props.onFinish(45)
+    env.running:step()
     expect.equal(changes, before + 1, 'the commit notifies once')
+    clickNode(env, entry.titlebar, 'settings/gear')
+    env.running:step()
   end
   env.running:close()
 end)
@@ -773,14 +785,17 @@ test('a window and monitor titlebar turn the target axis', function()
     env.running:step()
     env.running:step()
     local track = node(env, entry.titlebar, 'settings/popup/body/axis/track')
+    local before = env.running.native.events.fileWrites[file] or 0
     track.props.onPreview(45)
     env.running:step()
     expect.near(entry.panel.curveAxis, math.rad(45), 1e-9, 'the preview turns the axis')
     local writes = env.running.native.events.fileWrites[file] or 0
+    expect.equal(writes, before, 'the preview saves nothing')
     track.props.onFinish(45)
     env.running:step()
     expect.near(entry.panel.curveAxis, math.rad(45), 1e-9, 'the commit turns the axis')
-    expect.equal((env.running.native.events.fileWrites[file] or 0), writes + 1, 'the commit saves once')
+    -- The commit saves the properties, and its drop saves the arrangement, which writes them again.
+    expect.truthy((env.running.native.events.fileWrites[file] or 0) > writes, 'the commit saves')
     clickNode(env, entry.titlebar, 'settings/gear')
     env.running:step()
   end

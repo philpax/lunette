@@ -34,6 +34,19 @@ const FORK_BRANCH: &str = "lunette";
 const CHECKER_DEFINITIONS: &str = "etc/lunette/definitions.luau";
 /// The exact metadata module for the callback with host-specific returns.
 const DRAW_METADATA: &str = "lovr/callbacks/draw";
+/// The exact metadata module for the configuration callback, whose table also
+/// carries lunette's native settings.
+const CONF_METADATA: &str = "lovr/callbacks/conf";
+/// The input callbacks host input capture also calls, with a trailing source.
+const INPUT_CALLBACK_METADATA: [&str; 7] = [
+    "lovr/callbacks/keypressed",
+    "lovr/callbacks/keyreleased",
+    "lovr/callbacks/textinput",
+    "lovr/callbacks/mousemoved",
+    "lovr/callbacks/mousepressed",
+    "lovr/callbacks/mousereleased",
+    "lovr/callbacks/wheelmoved",
+];
 /// The exact metadata modules for canvas arguments with runtime-supported keys.
 const CANVAS_METADATA: [&str; 2] = ["lovr/graphics/newPass", "lovr/graphics/Pass/setCanvas"];
 /// The exact metadata modules with locally corrected graphics method variants.
@@ -360,6 +373,139 @@ fn extend_draw_metadata(lua: &Lua, name: &str, value: mlua::Value) -> mlua::Resu
     Ok(mlua::Value::Table(metadata))
 }
 
+/// Adds lunette's native settings to the configuration table.
+///
+/// `conf.luau` sets the fields of `t.lunette.capture`, which the native layer
+/// reads at startup, so a plugin cannot rebind the capture chord. LÖVR ignores the field, and its
+/// metadata does not describe it.
+fn extend_conf_metadata(lua: &Lua, name: &str, value: mlua::Value) -> mlua::Result<mlua::Value> {
+    if name != CONF_METADATA {
+        return Ok(value);
+    }
+
+    let mlua::Value::Table(metadata) = value else {
+        return Err(mlua::Error::RuntimeError(
+            "lovr/callbacks/conf metadata is not a table".to_owned(),
+        ));
+    };
+    let arguments: Table = metadata.get("arguments")?;
+    let t: Table = arguments.get("t")?;
+    let fields: Table = t.get("table")?;
+
+    let chord = lua.create_table()?;
+    chord.set("name", "chord")?;
+    chord.set("type", "{ KeyCode }?")?;
+    chord.set(
+        "description",
+        "The keys that, held together, end host input capture, as LÖVR key names. A modifier \
+         names either side. Super+Shift+Escape when unset.",
+    )?;
+    let listen = lua.create_table()?;
+    listen.set("name", "listen")?;
+    listen.set("type", "boolean?")?;
+    listen.set(
+        "description",
+        "Whether lunette reads the keyboard while capture is off, so that the chord also starts \
+         capture. False when unset.",
+    )?;
+    let capture = lua.create_table()?;
+    capture.set("name", "capture")?;
+    capture.set("type", "table?")?;
+    capture.set("description", "Host input capture.")?;
+    capture.set("table", lua.create_sequence_from([chord, listen])?)?;
+    let lunette = lua.create_table()?;
+    lunette.set("name", "lunette")?;
+    lunette.set("type", "table?")?;
+    lunette.set(
+        "description",
+        "Native lunette settings, which the native layer reads at startup.",
+    )?;
+    lunette.set("table", lua.create_sequence_from([capture])?)?;
+    fields.raw_set(fields.raw_len() + 1, lunette)?;
+
+    Ok(mlua::Value::Table(metadata))
+}
+
+/// Adds the trailing source that host input capture passes to LÖVR's input
+/// callbacks, and the modifier snapshot it passes to `lovr.textinput`.
+///
+/// The native layer delivers captured input through LÖVR's event queue to the
+/// same callbacks as the desktop window's input, with `'capture'` after LÖVR's
+/// own arguments. The window's events carry no source.
+fn extend_input_callback_metadata(
+    lua: &Lua,
+    name: &str,
+    value: mlua::Value,
+) -> mlua::Result<mlua::Value> {
+    if !INPUT_CALLBACK_METADATA.contains(&name) {
+        return Ok(value);
+    }
+
+    let mlua::Value::Table(metadata) = value else {
+        return Err(mlua::Error::RuntimeError(format!(
+            "{name} metadata is not a table"
+        )));
+    };
+    let arguments: Table = metadata.get("arguments")?;
+    let mut added = Vec::new();
+    if name == "lovr/callbacks/textinput" {
+        arguments.set("modifiers", modifier_snapshot(lua)?)?;
+        added.push("modifiers");
+    }
+    let source = lua.create_table()?;
+    // A string rather than the singleton `"capture"`, because lovr-docs
+    // validates every lowercase word of a type against Lua's primitive types.
+    source.set("type", "string?")?;
+    source.set(
+        "description",
+        "`'capture'` for input from host input capture, and nil for the desktop window's own input.",
+    )?;
+    arguments.set("source", source)?;
+    added.push("source");
+
+    let variants: Table = metadata.get("variants")?;
+    for variant in variants.sequence_values::<Table>() {
+        let variant_arguments: Table = variant?.get("arguments")?;
+        for argument in &added {
+            variant_arguments.raw_set(variant_arguments.raw_len() + 1, *argument)?;
+        }
+    }
+
+    Ok(mlua::Value::Table(metadata))
+}
+
+/// The modifier snapshot argument `lovr.keypressed` documents, for the
+/// callbacks that receive the same snapshot from host input capture.
+fn modifier_snapshot(lua: &Lua) -> mlua::Result<Table> {
+    let fields = lua.create_table()?;
+    for (field, description) in [
+        ("shift", "Whether Shift is active."),
+        ("control", "Whether Control is active."),
+        ("alt", "Whether Alt is active."),
+        (
+            "super",
+            "Whether Super (the Windows or Command key) is active.",
+        ),
+        ("capsLock", "Whether Caps Lock is active."),
+        ("numLock", "Whether Num Lock is active."),
+    ] {
+        let entry = lua.create_table()?;
+        entry.set("name", field)?;
+        entry.set("type", "boolean")?;
+        entry.set("description", description)?;
+        fields.raw_set(fields.raw_len() + 1, entry)?;
+    }
+    let snapshot = lua.create_table()?;
+    snapshot.set("type", "table?")?;
+    snapshot.set("mutable", false)?;
+    snapshot.set(
+        "description",
+        "The modifier snapshot for captured text, or nil for the desktop window's text.",
+    )?;
+    snapshot.set("table", fields)?;
+    Ok(snapshot)
+}
+
 /// Corrects the optional canvas result and adds the numeric vertex-count draw variant.
 fn extend_graphics_method_metadata(
     lua: &Lua,
@@ -499,6 +645,8 @@ fn install_require(lua: &Lua, api_root: &Path) -> mlua::Result<()> {
             .set_name(format!("@lovr-docs/api/{}.lua", name.replace('.', "/")))
             .eval()?;
         let value = extend_draw_metadata(lua, &name, value)?;
+        let value = extend_conf_metadata(lua, &name, value)?;
+        let value = extend_input_callback_metadata(lua, &name, value)?;
         let value = extend_canvas_metadata(lua, &name, value)?;
         let value = extend_graphics_method_metadata(lua, &name, value)?;
         loaded.set(name, value.clone())?;

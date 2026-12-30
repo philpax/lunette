@@ -1,6 +1,6 @@
 # Virtual keyboards
 
-Creates keyboards as [UI host](../../ui/host/README.md) panels. Each key is a raised node that travels when it is pressed, so a keyboard takes rays, fingertips, press pulses, the theme, curvature, grabs, and two-handed resizing as any toolkit panel does. The owner of a keyboard places it and decides when it shows; a hide key and the Close button only ask the owner.
+Creates keyboards as [UI host](../../ui/host/README.md) panels. Each key is a raised node that travels when it is pressed, so a keyboard takes rays, fingertips, press pulses, the theme, curvature, and [manipulation](../../manipulation/README.md) as any toolkit panel does. The owner of a keyboard places it and decides when it shows; a hide key and the Close button only ask the owner.
 
 A keyboard shows one of several arrangements, which the dropdown in its header lists and chooses between. The choice applies to every keyboard, and the keyboard saves it, with the layer shown, as [saved settings](../../storage/README.md#saved-settings), so both last across reloads and restarts. Switching arrangement releases held keys and modifiers and shows the arrangement's base layer. A keyboard with one arrangement has no dropdown.
 

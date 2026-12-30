@@ -244,7 +244,7 @@ fn window_info(handle: HWND) -> Option<Window> {
         }
         let title = read_title(handle)?;
         let bounds = window_bounds(handle)?;
-        (id.live_handle().is_some()).then(|| Window { id, title, bounds })
+        (id.live_handle().is_some()).then_some(Window { id, title, bounds })
     }
 }
 

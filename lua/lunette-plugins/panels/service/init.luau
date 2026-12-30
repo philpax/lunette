@@ -11,6 +11,8 @@ local theme = require '@lunette-contracts/theme'
 local appearance = require '@self/private/appearance'
 local frame = require '@self/private/frame'
 local clientPixels = require '@lunette-plugins/graphics/client-pixels'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
+local passState = require '@lunette-plugins/graphics/pass-state'
 
 export type Service = contracts.Service
 export type Owner = contracts.Owner
@@ -33,6 +35,7 @@ type ProviderState = {
   lockChanged: listeners.Listeners<contracts.PanelCallback>,
   curveChanged: listeners.Listeners<contracts.PanelCallback>,
   transformLockChanged: listeners.Listeners<contracts.PanelCallback>,
+  hiddenChanged: listeners.Listeners<contracts.PanelCallback>,
   removed: listeners.Listeners<RemovedListener>,
   host: panel.Host,
   -- Whether the headset composites curved layers; the service refreshes it once per update.
@@ -89,14 +92,18 @@ end
 
 local REMOVED_KEYS: { string } = { 'panel', 'run' }
 
+-- A session without the headset module, such as the headless run that generates the bindings reference, has no
+-- layers to curve.
 local function supportsLayerCurve(): boolean
-  local features = lovr.headset.getFeatures()
-  return features.layerCurve == true
+  local headset = lovr.headset
+  return headset ~= nil and headset.getFeatures().layerCurve == true
 end
 
 local function build(context: plugin.Context, settings: Settings): Service
   local themes = context:require(theme.capability)
   local paint = appearance.prepare(themes:current(), settings)
+  -- Panel poses are relative to the workspace frame, and drawing, picking, and layers are in runtime space.
+  local workspace = workspaceFrame.follow(context, 'panels/workspace-frame')
   local state: ProviderState
   local function currentPaint(): appearance.Paint
     if not state.active or not context:active() then
@@ -138,8 +145,19 @@ local function build(context: plugin.Context, settings: Settings): Service
         callback(target)
       end)
     end,
+    hiddenChanged = function(target: panel.State)
+      state.hiddenChanged:each('panels: hidden listener', function(callback: contracts.PanelCallback)
+        callback(target)
+      end)
+    end,
     layerCurve = function(): boolean
       return state.layerCurve
+    end,
+    toRuntime = function(pose: Mat4): Mat4
+      return workspace:toRuntime(pose)
+    end,
+    pointToRuntime = function(point: vector): vector
+      return workspace:pointToRuntime(point)
     end,
     removed = function(target: panel.State)
       local index = table.find(state.panels, target)
@@ -164,6 +182,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     lockChanged = listeners.new<<contracts.PanelCallback>>(context),
     curveChanged = listeners.new<<contracts.PanelCallback>>(context),
     transformLockChanged = listeners.new<<contracts.PanelCallback>>(context),
+    hiddenChanged = listeners.new<<contracts.PanelCallback>>(context),
     removed = listeners.new<<RemovedListener>>(context),
     host = host,
     layerCurve = supportsLayerCurve(),
@@ -180,6 +199,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       state.lockChanged:clear()
       state.curveChanged:clear()
       state.transformLockChanged:clear()
+      state.hiddenChanged:clear()
       state.removed:clear()
     end
   end)
@@ -194,6 +214,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         result[#result + 1] = entry
       end
       for _, entry in ipairs(state.transformLockChanged:inspect 'panels.onTransformLockChanged') do
+        result[#result + 1] = entry
+      end
+      for _, entry in ipairs(state.hiddenChanged:inspect 'panels.onHiddenChanged') do
         result[#result + 1] = entry
       end
       local claims, meshes = 0, 0
@@ -304,9 +327,12 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     draw = function(_self: Service, pass: Pass)
       currentPaint()
-      for _, target in ipairs(livePanels(state)) do
-        target:draw(pass)
-      end
+      passState.withRestore(pass, function(): ()
+        pass:transform(workspace:shared())
+        for _, target in ipairs(livePanels(state)) do
+          target:draw(pass)
+        end
+      end)
     end,
     isInputLocked = function(_self: Service, sink: lunette.Sink): boolean
       for _, target in ipairs(state.panels) do
@@ -327,6 +353,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     onTransformLockChanged = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
       listeners.check('panels onTransformLockChanged', listener)
       return state.transformLockChanged:add(owner, listener.run)
+    end,
+    onHiddenChanged = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
+      listeners.check('panels onHiddenChanged', listener)
+      return state.hiddenChanged:add(owner, listener.run)
     end,
     onAdded = function(_self: Service, owner: Owner, listener: contracts.AddedListener): plugin.Effect
       listeners.check('panels onAdded', listener)

@@ -1,6 +1,7 @@
 local testing = require '@testing'
 local render = require '@testing/render'
 local fixture = require './support/half-resolution'
+local shader = require '../private/rendering/shader'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -31,8 +32,8 @@ for _, miniatureFirst in { false, true } do
     if not miniatureFirst then
       expect.equal(#fixture.calls(env.recorder, 'compute'), 0, 'the main pass depends on prerequisite fields')
       local composite = fixture.calls(env.recorder, 'mesh')
-      expect.equal(#composite, 1, 'one composite samples the curtain target')
-      expect.equal(composite[1].state.setBlendMode[2], 'premultiplied', 'the composite preserves premultiplied colour')
+      expect.equal(#composite, 1, 'one composite samples the prepared target')
+      expect.equal(composite[1].state.setBlendMode.n, 0, 'an opaque backdrop is not blended')
       env.renderer.miniature(env.pass, value, 0.5, nil, 0.7)
       expect.equal(#fixture.calls(env.recorder, 'compute'), 0, 'the miniature reuses the earlier prerequisite')
     end
@@ -40,6 +41,45 @@ for _, miniatureFirst in { false, true } do
     fixture.close(env)
   end)
 end
+
+-- The meshes that a pass draws, by the name that the resources give them.
+local function drawn(recorder: render.Recorder): string
+  local names: { string } = {}
+  local current: any = nil
+  for _, call in recorder.calls do
+    if call[1] == 'setShader' then
+      current = call[2]
+    elseif call[1] == 'draw' then
+      local name = 'other'
+      for key, source in shader :: any do
+        if current.fragment == source then
+          name = key
+        end
+      end
+      table.insert(names, name)
+    end
+  end
+  return table.concat(names, ' ')
+end
+
+test('the sky and the curtains draw at reduced resolution, and only sharp detail at full resolution', function()
+  local env = fixture.boot(true)
+  local value = fixture.frame(env)
+  local target = fixture.preparation(env.renderer.render(env.pass, value, vector.zero))
+  expect.equal(
+    drawn(target.recorder),
+    'skyCachedFragment curtainCachedFragment curtainCachedFragment curtainCachedFragment'
+  )
+  expect.equal(drawn(env.recorder), 'starFragment wispFragment')
+  local star = fixture.calls(env.recorder, 'draw')[1]
+  expect.equal(star.state.setBlendMode[2], 'premultiplied', 'the stars blend after an opaque composite')
+  table.clear(env.recorder.calls)
+  value.visibility = 0.5
+  env.renderer.render(env.pass, value, vector.zero)
+  local composite = fixture.calls(env.recorder, 'mesh')[1]
+  expect.equal(composite.state.setBlendMode[2], 'premultiplied', 'a fading backdrop blends with what is behind it')
+  fixture.close(env)
+end)
 
 test("a repeated scene reuses its target, resets it once per recording, and uploads a fresh frame's waves", function()
   local env = fixture.boot(true)

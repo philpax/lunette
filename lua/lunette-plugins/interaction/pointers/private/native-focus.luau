@@ -21,9 +21,21 @@ function nativeFocus.detach(state: State): (() -> ())?
     else nil
 end
 
+-- How the pointer gives the focus: by a press or by a program, or because it moved onto the sink.
+export type Manner = 'press' | 'follow'
+
+local function take(target: focusContract.TargetHandle, manner: Manner): ()
+  if manner == 'follow' then
+    target:follow()
+  else
+    target:focus()
+  end
+end
+
 function nativeFocus.give(
   state: State,
   sink: lunette.Sink?,
+  manner: Manner,
   context: plugin.Context,
   service: focusContract.Service,
   current: () -> boolean
@@ -50,7 +62,7 @@ function nativeFocus.give(
     and not previous.sink.dead
     and focusContract.sameNative(previous, resolved)
   then
-    target:focus()
+    take(target, manner)
     return
   end
   local inverse = nativeFocus.detach(state)
@@ -66,7 +78,7 @@ function nativeFocus.give(
     return
   end
   state.focusTarget, state.focused = registered, resolved
-  registered:focus()
+  take(registered, manner)
 end
 
 return nativeFocus

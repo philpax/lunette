@@ -6,6 +6,8 @@ local schema = require '@lunette-plugin/schema'
 local tokens = require './tokens'
 local shapes = require './props'
 local settings = require './settings'
+local bending = require './bending'
+local contextMenu = require './context-menu'
 
 local optional = schema.optional
 
@@ -20,12 +22,19 @@ local function bottomRounded(draw: uiHost.Draw, bounds: uiHost.Rect, radius: num
   draw:box({ x = bounds.x, y = bounds.y, width = bounds.width, height = bounds.height / 2 }, { fill = fill })
 end
 
-function structure.register(service: uiHost.Service, owner: any): { [string]: uiHost.Constructor }
+function structure.register(
+  service: uiHost.Service,
+  owner: any,
+  menus: contextMenu.Menus,
+  openers: settings.Openers,
+  bender: bending.Bending
+): { [string]: uiHost.Constructor }
   local constructors: { [string]: uiHost.Constructor } = {}
 
   -- Panel props: the container props, and the chrome. A title gives the panel a header band along its bottom edge,
-  -- which shows the detail beside the title, a back button for onBack, a close button for onClose, and the children
-  -- of any HeaderActions child. The band's empty space is a handle, so a trigger drag on it moves a grabbable panel.
+  -- which shows the detail beside the title, a back button for onBack, a close button for onClose, the children of
+  -- any HeaderActions child, the menu control, and the Settings control. The band's empty space is a handle, so a
+  -- trigger drag on it moves a grabbable panel.
   constructors.Panel = service:registerKind(owner, {
     name = 'lunette/panel',
     props = shapes.container {
@@ -33,12 +42,21 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
       detail = optional(schema.string()),
       onBack = optional(shapes.activate),
       onClose = optional(shapes.activate),
-      -- The header's Settings control: the gear and quick locks left of close, with the bend, axis, and both locks.
+      -- The header's Settings control: the gear and quick locks left of close, with the bend, axis, both locks, and
+      -- the sections that other plugins contribute.
       -- A dialog's own header is not a Panel, so it has no such control.
       propertiesControl = optional(schema.boolean()),
       properties = optional(settings.schema),
+      -- The header's menu control, which opens the panel's context menu while a menu provider runs. `menuControl =
+      -- false` omits it. `menuOpen` controls whether the menu is open, for a caller that also opens it another way,
+      -- and `onMenuOpenChange` hears each change the control asks for.
+      menuControl = optional(schema.boolean()),
+      menuOpen = optional(schema.boolean()),
+      onMenuOpenChange = optional(schema.callback(function(_open: boolean) end)),
     },
     state = {
+      menuOpen = false,
+      menuRevision = 0,
       settingsOpen = false,
       seeded = false,
       inputLocked = false,
@@ -86,8 +104,12 @@ function structure.register(service: uiHost.Service, owner: any): { [string]: ui
           content[#content + 1] = child
         end
       end
-      -- The Settings control follows the caller's header actions and precedes close.
-      local control = settings.control(props, state, act, props.properties)
+      -- The menu control and then the Settings control follow the caller's header actions and precede close.
+      local menuControl = contextMenu.control(props, state, act, menus)
+      if menuControl then
+        actions[#actions + 1] = menuControl :: uiHost.Element
+      end
+      local control = settings.control(props, state, act, props.properties, openers, bender)
       if control then
         actions[#actions + 1] = control :: uiHost.Element
       end

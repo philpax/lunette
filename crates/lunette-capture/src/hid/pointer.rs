@@ -99,9 +99,15 @@ impl fmt::Display for DesktopExtent {
 /// high-resolution axes are 120ths of a detent, and `wl_pointer.axis` is ten
 /// surface-local units per detent. The unit has to be stated once, here, and
 /// not implied differently at each end.
+///
+/// So has the direction: `y` grows as the wheel turns up, away from the user,
+/// as the kernel's `REL_WHEEL` and Windows's `MOUSEEVENTF_WHEEL` do. A scroll
+/// distance, such as `wl_pointer.axis` or Lua's `sink:scroll`, grows downwards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 pub struct WheelDelta {
+    /// Rightward.
     pub x: f64,
+    /// Upward, away from the user.
     pub y: f64,
 }
 
@@ -123,11 +129,50 @@ impl fmt::Display for WheelDelta {
     }
 }
 
+/// Relative pointer motion in device units, x rightward and y downward, as
+/// relative mouse mode sends it to an application that locks the host pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RelativeMotion {
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl RelativeMotion {
+    pub const ZERO: Self = Self { dx: 0.0, dy: 0.0 };
+
+    /// Motion with finite components, or `None`.
+    #[must_use]
+    pub fn new(dx: f64, dy: f64) -> Option<Self> {
+        (dx.is_finite() && dy.is_finite()).then_some(Self { dx, dy })
+    }
+
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        self.dx == 0.0 && self.dy == 0.0
+    }
+}
+
+/// Whether relative motion reaches the host desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelativeSupport {
+    Available,
+    /// Neither a relative uinput device nor a Wayland virtual pointer is open,
+    /// for the reason given.
+    Unavailable(String),
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn non_finite_relative_motion_is_refused() {
+        assert_eq!(RelativeMotion::new(f64::NAN, 0.0), None);
+        assert_eq!(RelativeMotion::new(0.0, f64::INFINITY), None);
+        assert!(RelativeMotion::new(-2.0, 3.0).is_some());
+    }
 
     #[test]
     fn an_extent_that_cannot_be_divided_through_is_rejected() {

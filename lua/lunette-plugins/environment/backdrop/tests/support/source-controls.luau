@@ -12,12 +12,15 @@ local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
 local lunette = require '@lunette'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 
 local fixture = {}
 
 export type Options = {
   read settings: selection.Settings?,
   read freshProcesses: boolean?,
+  -- The workspace frame that panels are posed in, as the last persisted frame.
+  read workspaceFrame: Mat4?,
 }
 export type Process = { id: number, argv: { read [number]: string }, dead: boolean }
 export type ProcessBoundary = { read retained: () -> number }
@@ -61,6 +64,10 @@ end
 function fixture.boot(options: Options?): Environment
   options = options or {}
   local native = testing.native()
+  local frame = options.workspaceFrame
+  if frame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
   local processBoundary = if options.freshProcesses then freshProcesses(native) else nil
   local choice = selection.new(options.settings)
   local view = fixture.view()

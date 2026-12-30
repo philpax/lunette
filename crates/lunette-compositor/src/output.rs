@@ -14,7 +14,7 @@
 //! The output commands on [`Application`] propagate an output's mode and scale
 //! to the clients that see it: the surface scales and the toplevel configures.
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::atomic::Ordering};
 
 use smithay::{
     reexports::wayland_server::{
@@ -272,9 +272,12 @@ impl OutputEntry {
         self.mode
     }
 
-    /// Returns the logical bounds used for toplevel configuration.
-    pub(crate) fn logical_size(&self) -> Size<i32, Logical> {
-        mode_logical_size(self.mode)
+    /// Returns the bounds used for toplevel configuration: the mode's size in
+    /// pixels, taken as logical units whatever the scale. A scale changes how
+    /// many buffer pixels a client draws, not its logical size, so a change of
+    /// scale changes no window's size limits.
+    pub(crate) fn window_bounds(&self) -> Size<i32, Logical> {
+        logical_size(self.mode.size)
     }
 
     fn live_surfaces(&self) -> impl Iterator<Item = WlSurface> + '_ {
@@ -418,9 +421,12 @@ impl Application {
         self.rescale_output(DEFAULT_OUTPUT);
     }
 
-    /// Updates surface scales, size limits, and toplevel configures together.
-    /// Windows keep their committed size when it fits the new bounds and are
-    /// clamped when it does not.
+    /// Updates surface scales, and the size limits and toplevel configures of
+    /// windows whose bounds changed. A scale alone changes no window's bounds,
+    /// so a window keeps its logical size and a panel its size in metres. A
+    /// window keeps the size it was last asked for, or its committed size when
+    /// nothing is pending, where that fits new bounds, and is clamped where it
+    /// does not.
     pub(crate) fn rescale_output(&mut self, output: OutputId) {
         for surface in self.outputs.surfaces_on(output) {
             self.send_surface_scale(&surface);
@@ -428,9 +434,18 @@ impl Application {
 
         let bounds = self.output_bounds(output);
         for window in self.windows.on_output(output) {
+            if window.bounds == bounds {
+                continue;
+            }
             window.refresh_constraints(bounds);
-            let size = logical_size(window.size());
-            window.request_size(size, bounds);
+            let wanted = window
+                .pending_configure
+                .map_or_else(|| logical_size(window.size()), |pending| pending.size);
+            // A window that has committed nothing yet chooses its own first
+            // size, so it is not asked for one.
+            if !wanted.is_empty() {
+                window.request_size(wanted, bounds);
+            }
         }
     }
 
@@ -455,7 +470,7 @@ impl Application {
             .or_else(|| self.outputs.get(DEFAULT_OUTPUT))
             .map_or_else(
                 || logical_size(self.config.output.size),
-                |entry| entry.logical_size(),
+                |entry| entry.window_bounds(),
             )
     }
 
@@ -479,17 +494,15 @@ impl Application {
     /// Smithay stores fractional-scale state in thread-affine surface data, so this
     /// method runs on the compositor thread alone.
     pub(crate) fn send_surface_scale(&self, surface: &WlSurface) {
-        let mode = self.mode_of(self.output_of(surface));
+        let scale = shown_scale(
+            surface.client().as_ref(),
+            self.mode_of(self.output_of(surface)).scale,
+        );
 
         with_states(surface, |states| {
-            send_surface_state(
-                surface,
-                states,
-                integer_scale(mode.scale),
-                Transform::Normal,
-            );
+            send_surface_state(surface, states, integer_scale(scale), Transform::Normal);
             with_fractional_scale(states, |fractional| {
-                fractional.set_preferred_scale(mode.scale.get());
+                fractional.set_preferred_scale(scale.get());
             });
         });
     }
@@ -521,6 +534,17 @@ impl ClientState {
         }
     }
 
+    /// Shows this client every output and surface at a scale of one, whatever the
+    /// output's scale.
+    ///
+    /// The X11 bridge needs this. X11 has no scale that changes while a window
+    /// is open: the bridge changes the display's density instead, and a program
+    /// such as one that uses Qt 5 then draws at another size into a window that
+    /// keeps its own, which crops it.
+    pub(crate) fn hold_at_scale_one(&self) {
+        self.unscaled.store(true, Ordering::Relaxed);
+    }
+
     /// Whether this client may see and bind an output's global.
     ///
     /// An assigned client sees exactly its assigned output. An unassigned client
@@ -538,6 +562,14 @@ pub(crate) fn logical_size(size: PixelSize) -> Size<i32, Logical> {
         reason = "a size beyond two billion pixels is not a mode any hardware or protocol carries"
     )]
     Size::new(size.width as i32, size.height as i32)
+}
+
+/// The scale that a client is told of an output or a surface with this scale.
+fn shown_scale(client: Option<&Client>, scale: OutputScale) -> OutputScale {
+    let unscaled = client
+        .and_then(|client| client.get_data::<ClientState>())
+        .is_some_and(|state| state.unscaled.load(Ordering::Relaxed));
+    if unscaled { OutputScale::ONE } else { scale }
 }
 
 fn assigned_output(surface: &WlSurface) -> Option<OutputId> {
@@ -563,7 +595,8 @@ enum OutputName {
 /// followed by `done` when supported. A bound resource receives its name only
 /// once; later configurations resend the other properties.
 fn send_configuration(entry: &OutputEntry, instance: &WlOutput, name: OutputName) {
-    let physical = physical_size(entry.mode.size, entry.mode.scale.get());
+    let scale = shown_scale(instance.client().as_ref(), entry.mode.scale);
+    let physical = physical_size(entry.mode.size, scale.get());
     instance.geometry(
         0,
         0,
@@ -589,7 +622,7 @@ fn send_configuration(entry: &OutputEntry, instance: &WlOutput, name: OutputName
     );
 
     if instance.version() >= 2 {
-        instance.scale(integer_scale(entry.mode.scale));
+        instance.scale(integer_scale(scale));
     }
     if instance.version() >= 4 {
         if name == OutputName::Unsent {
@@ -621,22 +654,6 @@ pub(crate) fn integer_scale(scale: OutputScale) -> i32 {
     )]
     let ceiling = scale.get().ceil() as i32;
     ceiling.max(1)
-}
-
-/// Returns logical bounds by dividing the physical mode by its fractional
-/// scale, not by the whole-number protocol scale.
-fn mode_logical_size(mode: OutputMode) -> Size<i32, Logical> {
-    let logical = |pixels: u32| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the quotient of a pixel count by a positive scale is far below the sign bit, \
-                      and it is clamped to at least one"
-        )]
-        let logical = (f64::from(pixels) / mode.scale.get()).round() as i32;
-        logical.max(1)
-    };
-
-    Size::new(logical(mode.size.width), logical(mode.size.height))
 }
 
 /// Returns the physical size in millimetres for `wl_output.geometry`, derived
@@ -721,15 +738,6 @@ impl Dispatch<WlOutput, OutputResource> for Application {
 )]
 mod tests {
     use super::*;
-    use crate::protocol::RefreshRate;
-
-    fn mode(width: u32, height: u32, scale: f64) -> OutputMode {
-        OutputMode {
-            size: PixelSize::new(width, height),
-            scale: OutputScale::new(scale).expect("the test names a positive scale"),
-            refresh: RefreshRate::from_millihertz(60_000),
-        }
-    }
 
     #[test]
     fn physical_size_holds_density_across_modes() {
@@ -772,26 +780,5 @@ mod tests {
         assert_eq!(scale(1.5), 2);
         assert_eq!(scale(2.0), 2);
         assert_eq!(scale(0.5), 1);
-    }
-
-    #[test]
-    fn logical_size_divides_by_the_fractional_scale() {
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 1.0)),
-            Size::new(2560, 1440)
-        );
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 2.0)),
-            Size::new(1280, 720)
-        );
-        assert_eq!(
-            mode_logical_size(mode(2560, 1440, 1.5)),
-            Size::new(1707, 960)
-        );
-    }
-
-    #[test]
-    fn logical_size_is_never_zero() {
-        assert_eq!(mode_logical_size(mode(1, 1, 8.0)), Size::new(1, 1));
     }
 }

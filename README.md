@@ -39,7 +39,7 @@ lunette runs on Linux as an overlay through one of two backends:
 
 ## Building
 
-lunette needs a Rust toolchain (through rustup), CMake, a C and C++ compiler, clang for bindgen, pkg-config, glslang, shaderc, and the development packages for Vulkan, Wayland, X11, xkbcommon, PipeWire, D-Bus, ALSA, OpenSSL, curl, and the OpenXR loader. [flake.nix](flake.nix) is the authoritative list. Clone recursively, as LÖVR's dependencies are nested submodules:
+lunette needs a Rust toolchain (through rustup), CMake, a C and C++ compiler, clang for bindgen, pkg-config, glslang, shaderc, and the development packages for Vulkan, Wayland, X11, xkbcommon, PipeWire, D-Bus, ALSA, OpenSSL, curl, and the OpenXR loader. [flake.nix](flake.nix) is the authoritative list. Applications that need an X server also need `xwayland-satellite` when lunette starts. Clone recursively, as LÖVR's dependencies are nested submodules:
 
 ```sh
 git clone --recursive https://github.com/philpax/lunette

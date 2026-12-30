@@ -15,7 +15,8 @@ function wristMenu.row(id: string): string
   return 'actions/' .. uiHost.keyOf(id)
 end
 
--- A wrist pose from which the menu, at its default offset, faces a head at the fixtures' default pose. The menu fades
+-- A wrist pose in the workspace frame from which the menu, at its default offset, faces a head at the fixtures' default
+-- pose. The menu fades
 -- as it turns away from the head, so a wrist held edge-on to it shows nothing to press.
 function wristMenu.facingPose(): Mat4
   return lovr.math.newMat4():translate(-0.125, 1.5, -0.43):rotate(math.pi / 2, 0, 1, 0)
@@ -28,7 +29,7 @@ function wristMenu.face(fixture: vrUi.Fixture, panels: uiPanels.Recorder, hand: 
     return
   end
   local wrist: vrUi.Hand = if hand == 'left' then 'right' else 'left'
-  fixture:pose(wrist, wristMenu.facingPose())
+  fixture:pose(wrist, panels:placed(wristMenu.facingPose()))
   fixture:tracked(wrist, true)
   for _ = 1, 60 do
     if panels:pressable(wristMenu.PANEL) then

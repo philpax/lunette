@@ -3,6 +3,8 @@ local adapter = require '@lunette-plugin/adapter'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local vrUi = require '@testing/vr-ui'
+local native = require '@testing/native'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 
 local fixture = {}
 
@@ -15,6 +17,8 @@ export type State = {
   components: uiComponents.Service?,
   -- The element the panel's root mount point submits on its next render.
   element: uiHost.Element?,
+  -- The workspace frame the panels are posed in, which aiming converts their poses through.
+  workspaceFrame: Mat4,
 }
 
 export type Options = {
@@ -29,26 +33,40 @@ export type Options = {
   -- Further plugin definitions to load after the standard kinds, such as the notifications provider, each a
   -- definition or a table of a definition and its config.
   plugins: { any }?,
+  -- The workspace frame the host starts in, as the last persisted frame. The default frame is the identity.
+  workspaceFrame: Mat4?,
+  -- The UI host's configuration.
+  config: any?,
 }
 
 function fixture.boot(options: Options?): State
   options = options or {}
-  local running = vrUi.boot {
+  local fake = native.new()
+  local frame = lovr.math.newMat4(options.workspaceFrame or lovr.math.mat4())
+  if options.workspaceFrame then
+    store.write(frame, store.EYE_HEIGHT)
+  end
+  local running = vrUi.boot({
     'theme',
     'frame',
     'surfaces',
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = options.triggerLock == true } },
+      config = {
+        filter = { enabled = false },
+        gain = { enabled = false },
+        triggerLock = { enabled = options.triggerLock == true },
+      },
     },
     'desktop/pointing',
-    { id = 'ui-host', definition = require('@lunette-plugins/ui/host').definition },
-  }
-  local state: State = { fixture = running } :: any
+    { id = 'ui-host', definition = require('@lunette-plugins/ui/host').definition, config = options.config },
+  }, { native = fake })
+  local state: State = { fixture = running, workspaceFrame = frame } :: any
   local session = assert(running.session)
   local requires: { any } = { uiHost.capability }
   if options.standard then
@@ -193,7 +211,7 @@ end
 function fixture.geometry(state: State): vrUi.Geometry
   local width, height = state.panel:size()
   return {
-    pose = state.panel:pose(),
+    pose = lovr.math.newMat4(state.workspaceFrame):mul(state.panel:pose()),
     width = width,
     height = height,
     logicalWidth = width,
@@ -223,7 +241,7 @@ function fixture.pointer(): any
   }
 end
 
--- A geometry centred on a node, for aiming at it wherever its panel is, including an overlay.
+-- A geometry centred on a node, for aiming at it wherever its panel is, including an overlay, in the default frame.
 function fixture.nodeGeometry(node: uiHost.Node): any
   return { pose = node:pose(), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true }
 end
@@ -231,7 +249,9 @@ end
 -- Clicks the centre of the node at the key path.
 function fixture.click(state: State, path: string): ()
   local node = assert(state.panel:find(path), `no node at {path}`)
-  state.fixture:click(fixture.nodeGeometry(node), 0.5, 0.5)
+  local geometry = fixture.nodeGeometry(node)
+  geometry.pose = lovr.math.newMat4(state.workspaceFrame):mul(geometry.pose)
+  state.fixture:click(geometry, 0.5, 0.5)
 end
 
 return fixture

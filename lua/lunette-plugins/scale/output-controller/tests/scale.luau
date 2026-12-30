@@ -1,6 +1,7 @@
 local testing = require '@testing'
 local expect = testing.expect
 local panelsContract = require '@lunette-contracts/panels'
+local store = require '@lunette-plugins/session/workspace-frame-store'
 
 type Environment = {
   session: testing.Session,
@@ -12,9 +13,9 @@ type Environment = {
 
 local test = testing.suite()
 
-local function start(): Environment
+local function start(native: testing.Native?): Environment
   local env: Environment = {}
-  env.session = testing.boot { 'frame', 'theme', 'surfaces', 'panels', 'scale', 'desktop/scale' }
+  env.session = testing.boot({ 'frame', 'theme', 'surfaces', 'panels', 'scale', 'desktop/scale' }, { native = native })
   env.native = env.session.native
   env.panels = env.session:observe(panelsContract.capability)
   env.primary = env.native.events.outputs[1]
@@ -75,6 +76,18 @@ test('unloading restores the original scale, unless something else set it', func
   env.primary:setMode { scale = 1.5 }
   env.session.instances['desktop/scale']:disable()
   expect.equal(env.primary.scale, 1.5, 'the scale another plugin set')
+  env.session:close()
+end)
+
+test('the distance to the head is measured in the workspace frame that panels are posed in', function()
+  local native = testing.native()
+  local frame = lovr.math.newMat4():translate(2, 0, 0):rotate(math.pi / 2, 0, 1, 0)
+  store.write(frame, store.EYE_HEIGHT)
+  native.events.headPose:set(lovr.math.newMat4(frame):translate(0, 1.5, 0))
+  local env = start(native)
+  windowAt(env, 1, env.primary, 0.5)
+  env.session:update()
+  expect.equal(env.primary.scale, 2, 'the panel half a metre from the head in the frame')
   env.session:close()
 end)
 

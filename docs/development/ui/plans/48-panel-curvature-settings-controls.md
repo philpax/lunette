@@ -107,7 +107,7 @@ Add an optional final `git log --oneline` review to confirm the slices are coher
 2. Add `lua/lunette-plugins/graphics/curved-surface.luau`:
    - `curvature(width, height, curve, axis)`: the across-axis extent and the full-turn clamp.
    - `halfAngle(width, curve)` and `limit(width, curve)` as the single shared clamp.
-   - `toPanel`, `ray`, and `frame`/`localRay` for a panel pose, width, height, curve, axis, and scale; the native adapters pass scale 1, the toolkit adapters pass the panel zoom.
+   - `toPanel`, `ray`, and `frame`/`localRay` for a panel pose, width, height, curve, axis, and scale; the native adapters pass scale 1, the toolkit adapters pass the panel scale.
    - The native panels use the positive-vertical subset; the toolkit host uses signed and tilted. The shared module is a pure library, not a contract.
    - Add `graphics/curved-surface.luau` to the shared-module allowlist in `crates/lunette/tests/luau_check.rs`; document it in `lua/lunette-plugins/graphics/README.md` (the plugins README table is for removed-path migration, not new modules).
    - `make check-luau` is part of the gate.

@@ -9,7 +9,7 @@ type VolumeDraw = (Pass, uiHost.Volume) -> ()
 
 local function ignore(...: unknown): () end
 
-test('warm visual reruns keep geometry storage across nodes and registration lifetimes', function()
+test('warm visual reruns allocate little across nodes and registration lifetimes', function()
   local native = testing.native()
   local visuals: { [string]: uiHost.Visual } = {}
   local effects: { () -> () } = {}
@@ -25,12 +25,12 @@ test('warm visual reruns keep geometry storage across nodes and registration lif
       effects[#effects + 1] = acquire()
     end,
   }
-  local rows: { scene.Row } = {}
-  for index = 1, 24 do
-    rows[index] = { spectrum = table.create(8, 0.5), stereo = table.create(8, 0.2) }
+  local history = scene.newHistory()
+  for _ = 1, scene.ROWS do
+    scene.push(history, { spectrum = table.create(8, 0.5), stereo = table.create(8, 0.2) } :: any)
   end
   local sources: kinds.Sources = {
-    history = rows,
+    history = history,
     observed = { raw = table.create(8, 1), frame = { waves = {} } :: any, facing = 0.5, anchor = 0.25 },
     palette = { bass = { 0.2, 0.3, 0.4 }, mid = { 0.4, 0.5, 0.6 }, treble = { 0.6, 0.7, 0.8 } },
     miniature = ignore,
@@ -52,12 +52,11 @@ test('warm visual reruns keep geometry storage across nodes and registration lif
     setDepthTest = ignore,
     setDepthWrite = ignore,
     setColor = ignore,
-    box = ignore,
+    send = ignore,
+    draw = ignore,
     translate = ignore,
     rotate = ignore,
     cylinder = ignore,
-    capsule = ignore,
-    sphere = ignore,
   }
   local partialHost = host :: any
   local partialOwner = owner :: any
@@ -87,8 +86,8 @@ test('warm visual reruns keep geometry storage across nodes and registration lif
     local growth = collectgarbage 'count' - before
     collectgarbage 'restart'
     assert(ok, problem)
-    expect.truthy(growth < 128, 'warm visual reruns allocate less than 128 KiB with collection stopped')
-    expect.equal(#effects, 1, 'the registration acquires one shader')
+    expect.truthy(growth < 64, 'warm visual reruns allocate less than 64 KiB with collection stopped')
+    expect.equal(#effects, 1, 'the registration acquires its resources once')
     effects[1]()
     table.clear(effects)
   end

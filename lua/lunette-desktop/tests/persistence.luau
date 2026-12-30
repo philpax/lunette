@@ -112,6 +112,86 @@ test('a moved monitor mirror returns where it was left, present at startup or ar
   session:close()
 end)
 
+test('a resized window restores its density, even where its client refuses the saved content size', function()
+  local session, native = boot(nil, {})
+  local window = native.newWindow(1)
+  native.events.windows = { window }
+  native.emit('onWindowOpened', { window = window })
+  local panels = session:observe(panelsContract.capability).service
+  local panel = assert(panels:forSource(window))
+  window.width, window.height = 1000, 800
+  panels:update()
+  assert(panel.setContentSize)(panel, 1200, 800, 1.5)
+  window:answer(1200, 800)
+  panels:update()
+  session:drop(panel)
+  local saved = native.events.saved
+  session:close()
+
+  session, native = boot(saved, {})
+  panels = session:observe(panelsContract.capability).service
+  local reopened = native.newWindow(2)
+  native.events.windows = { reopened }
+  native.emit('onWindowOpened', { window = reopened })
+  local restored = assert(panels:forSource(reopened))
+  local request = reopened.requests[#reopened.requests]
+  expect.equal(request and request.width, 1200, 'the restore asks for the saved content width')
+  expect.equal(request and request.height, 800, 'and the saved content height')
+  -- The client keeps a size of its own.
+  reopened:answer(1000, 700)
+  panels:update()
+  expect.falsy(restored.resizing, 'the answer settles the restore')
+  expect.near(restored.width, 1.25, 1e-12, 'the saved density gives the size in metres of the size the client chose')
+  expect.near(restored.height, 0.875, 1e-12, 'in both dimensions')
+  session:close()
+end)
+
+test('a window never resized restores its size in metres and asks its client for nothing', function()
+  local session, native = boot(nil, {})
+  local window = native.newWindow(1)
+  native.events.windows = { window }
+  native.emit('onWindowOpened', { window = window })
+  local panels = session:observe(panelsContract.capability).service
+  local panel = assert(panels:forSource(window))
+  window.width, window.height = 1200, 800
+  panels:update()
+  panel:setSize(1.5)
+  session:drop(panel)
+  local saved = native.events.saved
+  session:close()
+
+  session, native = boot(saved, {})
+  panels = session:observe(panelsContract.capability).service
+  local reopened = native.newWindow(2)
+  reopened.width, reopened.height = 900, 600
+  native.events.windows = { reopened }
+  native.emit('onWindowOpened', { window = reopened })
+  local restored = assert(panels:forSource(reopened))
+  expect.equal(#reopened.requests, 0, 'the restore asks the client for no content size')
+  expect.near(restored.width, 1.5, 1e-12, 'the saved width')
+  expect.equal(restored.density, nil, 'the panel is not at a density')
+  session:close()
+end)
+
+test('a mirror restores its width whatever the host monitor reports next time', function()
+  local session, native = boot(nil, { 'monitor-a' })
+  local mirror = mirrorOf(session, native, 'monitor-a')
+  mirror:setSize(2.4)
+  session:drop(mirror)
+  local saved = native.events.saved
+  session:close()
+
+  local fake = testing.native()
+  fake.events.saved = saved
+  local monitor = fake.newMonitor 'monitor-a'
+  -- The host now runs the monitor at another resolution and scale.
+  monitor.logicalWidth, monitor.logicalHeight = 1280, 720
+  table.insert(fake.events.monitors, monitor)
+  session = testing.boot(ENTRIES, { native = fake })
+  expect.near(mirrorOf(session, fake, 'monitor-a').width, 2.4, 1e-12, 'the mirror keeps its saved width')
+  session:close()
+end)
+
 test('a save while a mirrored monitor or an application is absent keeps its saved place', function()
   local session, native = boot(nil, { 'monitor-a' })
   local window = native.newWindow(1)

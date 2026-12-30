@@ -43,15 +43,36 @@ test('a panel takes its size from its source, is found by it, and only its creat
   env.session:close()
 end)
 
+test('the service starts and makes panels without the graphics and headset modules', function()
+  local native = testing.native()
+  -- The headless run that generates the bindings reference has neither module.
+  lovr.graphics = nil
+  lovr.headset = nil
+  local session = testing.start {
+    'theme',
+    { id = 'panels', definition = require('../').definition },
+  }
+  local observed = session:observe(contract.capability)
+  local service = assert(observed.service, 'the service starts')
+  local source = native.newWindow(17)
+  source.width, source.height = 800, 600
+  local panel = service:fromWindow(observed.context, source, { height = 1 })
+  service:update()
+  expect.equal(panel.kind, 'window', 'the panel is made')
+end)
+
 test('a monitor panel follows its oriented geometry, and is removed once its source dies', function()
   local env = start()
   local source = env.native.newMonitor 'portrait'
   source.logicalWidth, source.logicalHeight = 1080, 1920
   local panel = env.panels:fromMonitor(env.owner, source, { width = 1 })
   expect.near(panel.height, 1920 / 1080, 1e-9, 'the portrait aspect')
+  expect.equal(panel.contentWidth, 1080, 'the content width in logical pixels')
+  expect.equal(panel.setContentSize, nil, 'a mirror has a fixed content size')
   source.logicalWidth, source.logicalHeight = 1920, 1080
   env.panels:update()
   expect.near(panel.height, 1080 / 1920, 1e-9, 'rotation refreshes the aspect')
+  expect.equal(panel.contentWidth, 1920, 'the turned content width')
   source.dead = true
   env.panels:update()
   expect.truthy(panel.dead, 'the panel after its source died')

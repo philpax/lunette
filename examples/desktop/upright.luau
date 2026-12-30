@@ -1,11 +1,32 @@
--- The constraint preserves position and yaw while removing tilt and roll.
-local interaction = require '@lunette-plugins/interaction/pointers'
-local vocabulary = require '@lunette-contracts/vocabulary'
+-- A constraint stage keeps every manipulated target level: each proposed pose keeps its position and yaw and loses its
+-- pitch and roll. Poses are in the workspace frame, so level means level with the frame's horizontal plane.
+local plugin = require '@lunette-plugin'
+local interaction = require '@lunette-contracts/interaction'
 
-return function(target: vocabulary.Surface, pose: Mat4, base: interaction.ConstrainBase): Mat4
-  local kept = base(target, pose)
-  local x, y, z = kept:getPosition()
-  local forwardX, _, forwardZ = kept:mul(0, 0, -1, 0)
+export type Config = {}
+export type Settings = {}
+
+local function upright(_session: interaction.Session, state: interaction.TargetState): interaction.TargetState
+  local pose = state.pose
+  if not pose then
+    return state
+  end
+  local x, y, z = pose:getPosition()
+  local forwardX, _, forwardZ = pose:mul(0, 0, -1, 0)
   local yaw = math.atan2(-forwardX, -forwardZ)
-  return lovr.math.newMat4():translate(x, y, z):rotate(yaw, 0, 1, 0)
+  return {
+    pose = lovr.math.newMat4():translate(x, y, z):rotate(yaw, 0, 1, 0),
+    scale = state.scale,
+    contentSize = state.contentSize,
+    curvature = state.curvature,
+  }
 end
+
+return plugin.consumer<<Config, Settings>> {
+  name = 'upright',
+  requires = { interaction.capability },
+  init = function(context: plugin.Context, _settings: Settings)
+    local service: interaction.Service = context:require(interaction.capability)
+    service:addStage(context, { kind = 'constraint', run = upright })
+  end,
+}

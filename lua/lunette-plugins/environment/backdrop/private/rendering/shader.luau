@@ -1,9 +1,12 @@
--- Cached overhead light, analytic sky diagnostics, and emissive curtains with fixed onset positions.
+-- Cached overhead light, analytic sky diagnostics, stars, and emissive curtains with fixed onset positions.
 local model = require './model'
 local overheadField = require './overhead-field'
 local onsetField = require './onset-field'
 
 local shader = {}
+
+-- The angular radius of a star, in radians. It is about a pixel and a half on a headset.
+local STAR_RADIUS = 0.0014
 
 -- Waves arrive as (age, faded strength, longitude, band), with band 1 bass, 2 mid, and 3 treble. Live waves fill the
 -- first `backdropWaveCount` slots, grouped stably by band. The cumulative ends bound the curtain's band loops.
@@ -66,20 +69,17 @@ shader.skyVertex = [[
     return DefaultPosition;
   }
 ]]
+-- Everything here varies slowly across the view, so large targets draw it at reduced resolution. Detail that needs full
+-- resolution belongs to the stars.
 local SKY = [[
   uniform vec4 backdropSky;
   uniform vec4 backdropResponse;
   uniform vec3 backdropZenith;
   uniform vec3 backdropHorizon;
-  uniform vec3 backdropGlint;
   uniform vec3 backdropTreble;
   uniform vec3 backdropMid;
 
   in vec3 skyDirection;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-  }
 ]] .. overheadField .. [[
   vec3 overhead(vec3 direction, float time, float energy, out vec2 projected, out vec2 field, out float density) {
     // The overhead field is absent below the horizon, where the nadir projection is singular.
@@ -110,33 +110,6 @@ local SKY = [[
     float up = smoothstep(0., .85, height);
     vec3 sky = mix(backdropHorizon, backdropZenith, up);
     sky *= mix(.18, 1., smoothstep(-.2, .12, height));
-    float above = smoothstep(.05, .5, height);
-    if (above > 0.) {
-      vec2 cell = floor(UV * vec2(360., 180.));
-      float seed = hash(cell);
-      // Even the strongest treble onset only lights seeds at or above .994.
-      if (seed >= .998 - .004) {
-        vec2 point = fract(UV * vec2(360., 180.)) - .5;
-        float shape = 1. - smoothstep(.015, .08, length(point));
-        if (shape > 0.) {
-          float burst = 0.;
-          for (int i = 0; i < min(backdropWaveCount, WAVES); i++) {
-            vec4 wave = backdropWaves[i];
-            if (wave.w > 2.5) {
-              float distance = ringDistance(UV.x, wave.z);
-              burst += wave.y * exp(-distance * distance * 300.);
-            }
-          }
-          float star = step(.998, seed) * shape;
-          // A treble burst adds stars of its own and lights them only in the treble hue.
-          float extra = step(.998 - .004 * min(burst, 1.), seed) * shape;
-          float rate = .0092038847 * (1. + backdropResponse.z * 3.);
-          float twinkle = .6 + .4 * sin(backdropSky.y * rate + seed * 6.2831853);
-          sky += backdropGlint * star * twinkle * above * .13;
-          sky += backdropTreble * extra * twinkle * above * min(burst, 1.) * .6;
-        }
-      }
-    }
     // The curtains' light spills into the low sky as a faint airglow that swells with the mid band.
     float airglow = exp(-abs(height - .3) * 6.) * smoothstep(.08, .2, height);
     sky += backdropMid * airglow * (.005 + .015 * backdropResponse.y);
@@ -179,8 +152,8 @@ local SKY = [[
     return vec4((clamp(sky * backdropSky.z, 0., .12) + min(field, vec3(.35))) * alpha, alpha);
   }
 ]]
-shader.skyFragment = withWaves(SKY)
-shader.skyCachedFragment = withWaves('#define BACKDROP_CACHED_OVERHEAD\n' .. SKY)
+shader.skyFragment = SKY
+shader.skyCachedFragment = '#define BACKDROP_CACHED_OVERHEAD\n' .. SKY
 shader.skyCompute = [[
   layout(local_size_x = 8, local_size_y = 8) in;
   layout(rgba16f) uniform writeonly image2D overheadImage;
@@ -201,6 +174,54 @@ shader.skyCompute = [[
     vec2 field;
     float density;
     imageStore(overheadImage, pixel, vec4(overheadAt(q, time, energy, field, density), 1.));
+  }
+]]
+-- A star's normal carries its seed and its longitude.
+shader.starVertex = withWaves [[
+  uniform vec4 backdropSky;
+  uniform vec4 backdropResponse;
+  uniform vec3 backdropGlint;
+  uniform vec3 backdropTreble;
+
+  out vec3 starLight;
+
+  vec4 lovrmain() {
+    float seed = VertexNormal.x;
+    vec3 toward = normalize(VertexPosition.xyz);
+    float above = smoothstep(.05, .5, toward.y);
+    float burst = 0.;
+    for (int i = 0; i < min(backdropWaveCount, WAVES); i++) {
+      vec4 wave = backdropWaves[i];
+      if (wave.w > 2.5) {
+        float distance = ringDistance(VertexNormal.y, wave.z);
+        burst += wave.y * exp(-distance * distance * 300.);
+      }
+    }
+    burst = min(burst, 1.);
+    // A treble burst adds stars of its own and lights them only in the treble hue.
+    float star = step(.998, seed);
+    float extra = step(.998 - .004 * burst, seed);
+    float rate = .0092038847 * (1. + backdropResponse.z * 3.);
+    float twinkle = .6 + .4 * sin(backdropSky.y * rate + seed * 6.2831853);
+    vec3 light = (backdropGlint * star * .13 + backdropTreble * extra * burst * .6) * twinkle * above;
+    // The bound leaves room for the sky behind, and keeps a burst as calm as the rest of it.
+    starLight = min(light * backdropSky.z, vec3(.1)) * clamp(backdropSky.x, 0., 1.);
+    // An unlit star collapses to a point.
+    float size = starLight == vec3(0.) ? 0. : STAR_RADIUS * length(VertexPosition.xyz);
+    vec3 side = normalize(cross(vec3(0., 1., 0.), toward));
+    vec3 up = cross(toward, side);
+    vec2 corner = VertexUV * 2. - 1.;
+    return ClipFromLocal * vec4(VertexPosition.xyz + (side * corner.x + up * corner.y) * size, 1.);
+  }
+]]
+shader.starVertex = string.gsub(shader.starVertex, 'STAR_RADIUS', tostring(STAR_RADIUS))
+shader.starFragment = [[
+  in vec3 starLight;
+
+  vec4 lovrmain() {
+    float shape = 1. - smoothstep(.19, 1., length(UV * 2. - 1.));
+    // Without alpha the light adds to the sky and the curtains behind it.
+    return vec4(starLight * shape, 0.);
   }
 ]]
 shader.curtainVertex = withWaves(SPECTRUM .. [[
@@ -365,7 +386,7 @@ local function curtainFragment(onsets: string, bindings: string): string
     light *= hem * (.4 + .6 * rays) * streak * folds * extent * backdropResponse.w * .7;
 
     // The light is emitted rather than painted: alpha stays below the colour so overlapping curtains add up and
-    // glow, while still dimming the stars behind them a little.
+    // glow, while still dimming the sky behind them a little.
     float peak = max(max(light.r, light.g), light.b);
     // Scaling by the brightest channel limits the colour without bleaching it; what exceeds the bound turns a
     // little toward white, so the hottest cores glow instead of clipping into flat colour.

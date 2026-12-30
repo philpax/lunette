@@ -84,4 +84,14 @@ test('a listener that raises is reported, and the listeners after it still run',
   env.session:close()
 end)
 
+test('a list answers whether delivery would reach any listener', function()
+  local env = start()
+  expect.falsy(env.list:any(), 'an empty list reaches none')
+  local added = env.list:add(env.owner, function() end)
+  expect.truthy(env.list:any(), 'a registered listener is reached')
+  added:dispose()
+  expect.falsy(env.list:any(), 'and a disposed one is not')
+  env.session:close()
+end)
+
 return test

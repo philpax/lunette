@@ -1,4 +1,4 @@
--- Publishes owner-scoped notifications when a surface grab ends.
+-- Publishes owner-scoped notifications when a manipulation session commits.
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/drops'
 local listeners = require '@lunette-plugins/registration/listeners'
@@ -18,7 +18,7 @@ local function create(context: plugin.Context): contract.Service
     -- provider is the only emitter, so the drop is not validated.
     emit = function(_self: contract.Service, owner: contract.Owner, drop: contract.Drop): ()
       context:checkOwner(owner)
-      local delivered: contract.Drop = table.freeze { surface = drop.surface, pointer = drop.pointer }
+      local delivered: contract.Drop = table.freeze { surface = drop.surface }
       heard:each('drops: listener', function(run: (contract.Drop) -> ()): ()
         run(delivered)
       end)

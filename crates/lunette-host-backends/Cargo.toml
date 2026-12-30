@@ -26,5 +26,10 @@ wlx-capture.workspace = true
 [dev-dependencies]
 pretty_assertions.workspace = true
 
+[features]
+# `hid::recording`, a provider that records its calls, for the tests of crates
+# that drive host input.
+test-fakes = []
+
 [lints]
 workspace = true

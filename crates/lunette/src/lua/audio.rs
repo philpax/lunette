@@ -18,7 +18,7 @@ use crate::{
         LuaTexture, Process, Session,
         declarations::{
             AliasSpec, Aliased, Described, HandleSpec, NullTexture, Parameter, Surface, Type,
-            Typed, add_fields, add_methods, handle,
+            Typed, add_fields, add_methods, handle, variant,
         },
     },
 };
@@ -387,17 +387,6 @@ impl IntoLua for SampleFrameTiming {
     fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
         "sample-frames".into_lua(lua)
     }
-}
-
-fn variant(kind: &'static str, fields: impl IntoIterator<Item = (&'static str, Type)>) -> Type {
-    Type::Record(
-        std::iter::once(Parameter {
-            name: "kind",
-            ty: Type::Literal(kind),
-        })
-        .chain(fields.into_iter().map(|(name, ty)| Parameter { name, ty }))
-        .collect(),
-    )
 }
 
 fn unavailable_reason(reason: UnavailableReason) -> &'static str {

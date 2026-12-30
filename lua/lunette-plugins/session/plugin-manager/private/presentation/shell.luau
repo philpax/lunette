@@ -192,7 +192,7 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
   opener = toggle.attach(context, services.menu, {
     id = 'desktop/manager/open',
     label = 'Plugins',
-    group = 'Session',
+    group = 'System',
     visible = settings.visible,
     show = function(): ()
       setVisible(true)

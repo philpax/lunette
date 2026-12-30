@@ -33,7 +33,6 @@ pub use lunette_protocol::selection::{FakeHost, FakeHostSource, HostCall};
 use slotmap::DenseSlotMap;
 use smithay::{
     backend::allocator::{Buffer, Fourcc, Modifier, dmabuf::Dmabuf},
-    input::pointer::CursorImageStatus,
     reexports::{calloop, wayland_server::Client},
 };
 
@@ -41,9 +40,9 @@ use crate::{
     config::CompositorConfig,
     protocol::{
         Command, Event, ImageHandle, ImportedImage, OutputId, Pid, PixelSize, ProcessInstance,
-        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, SeatId, Snapshot,
-        Stream,
+        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, Snapshot, Stream,
     },
+    satellite::XwaylandSatellite,
     spawn::{
         AUTH_VARIABLE, AdoptedIds, ChildProcess, Liveness, ProcessInspector, ProcessSpawner,
         SpawnError, SpawnPlan, add_external_process, find_environment_value, snapshot,
@@ -53,7 +52,7 @@ use crate::{
         COMMAND_CAPACITY, CommandSender, CompositorHandle, CompositorLoop, EVENT_CAPACITY,
         EventReceiver, EventSender, Ingredients, LoopData, SnapshotReader, build, snapshot_channel,
     },
-    wayvr::comp::ClientState,
+    wayvr::{WaylandEnv, comp::ClientState},
 };
 
 /// Registers adopted processes through the production allocator and returns their snapshots.
@@ -149,13 +148,32 @@ impl TestCompositor {
         Self::with_config(CompositorConfig::default())
     }
 
+    /// Runs the X11 bridge as this process, so that the clients a test connects
+    /// are the bridge's.
+    #[must_use]
+    pub fn with_own_bridge() -> Self {
+        let spawns = SpawnLog::default();
+        spawns.with(|state| state.next_is_this_process = true);
+        Self::with_spawns(
+            CompositorConfig {
+                display: Some(WaylandEnv { display_num: 20 }),
+                satellite: Some(XwaylandSatellite::resolve(None)),
+                ..CompositorConfig::default()
+            },
+            spawns,
+        )
+    }
+
     #[must_use]
     pub fn with_config(config: CompositorConfig) -> Self {
+        Self::with_spawns(config, SpawnLog::default())
+    }
+
+    fn with_spawns(config: CompositorConfig, spawns: SpawnLog) -> Self {
         let (commands, command_channel) = calloop::channel::sync_channel(COMMAND_CAPACITY);
         let (event_sender, events) = mpsc::sync_channel(EVENT_CAPACITY);
         let (snapshots, reader) = snapshot_channel();
         let imports = ImportLog::default();
-        let spawns = SpawnLog::default();
         let proc = FakeInspector::default();
 
         let (event_loop, data) = build(Ingredients {
@@ -303,22 +321,6 @@ impl TestCompositor {
         self.proc.clone()
     }
 
-    /// Returns cursor state from the compositor because a client cannot observe
-    /// another seat's cursor state.
-    #[must_use]
-    pub fn cursor_image(&self, seat: SeatId) -> Option<CursorImage> {
-        self.data
-            .state
-            .seats
-            .get(seat)
-            .map(|entry| crate::seat::cursor_image(entry.seat()))
-            .map(|status| match status {
-                CursorImageStatus::Hidden => CursorImage::Hidden,
-                CursorImageStatus::Named(_) => CursorImage::Named,
-                CursorImageStatus::Surface(_) => CursorImage::Surface,
-            })
-    }
-
     /// Makes the next client this process connects attributable to the spawn at
     /// `index`. A socket-pair peer reports the test process's pid, which the
     /// fake child does not have, so attribution falls back to the spawn's
@@ -353,13 +355,6 @@ impl Default for TestCompositor {
     fn default() -> Self {
         Self::new()
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CursorImage {
-    Hidden,
-    Named,
-    Surface,
 }
 
 /// Records importer requests and injected failures.
@@ -517,6 +512,8 @@ struct SpawnLogState {
     children: Vec<Arc<Mutex<FakeChildState>>>,
     refusal: Option<String>,
     next_pid: i32,
+    /// Gives the next child the test's own process id.
+    next_is_this_process: bool,
 }
 
 impl SpawnLog {
@@ -590,8 +587,12 @@ impl ProcessSpawner for FakeSpawner {
             }
 
             state.next_pid += 1;
-            let pid = Pid::new(10_000 + state.next_pid)
-                .unwrap_or_else(|| unreachable!("the counter starts above zero"));
+            let raw = if std::mem::take(&mut state.next_is_this_process) {
+                std::process::id().cast_signed()
+            } else {
+                10_000 + state.next_pid
+            };
+            let pid = Pid::new(raw).unwrap_or_else(|| unreachable!("both are above zero"));
             let child = Arc::new(Mutex::new(FakeChildState {
                 pid,
                 outcome: None,

@@ -70,7 +70,12 @@ local function build(
               panel:setSize(nil, config.height)
             end
           end
-          drop.pointer:withdraw()
+          local target = input:targetFor(surface)
+          local control = if target and not input:sessionOf(target) then input:begin(ctx, { target = target }) else nil
+          if control and control.session.live then
+            control:propose({ scale = 1 }, 'exact')
+            control:commit()
+          end
           board:setVisible(true)
         end,
       })

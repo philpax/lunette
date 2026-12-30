@@ -398,12 +398,15 @@ fn a_dispatcher_is_installed_for_every_event_the_module_can_push() {
     assert_eq!(
         names,
         vec![
+            "luncapturedinput".to_owned(),
+            "luninputcapturechanged".to_owned(),
             "lunmonitoradded".to_owned(),
             "lunprocessexited".to_owned(),
             "lunprocessoutput".to_owned(),
             "lunwindowclosed".to_owned(),
             "lunwindowopened".to_owned(),
         ],
-        "a name here is an event a configuration can subscribe to"
+        "a name here is an event a configuration can subscribe to, or captured input, which \
+         reaches LÖVR's own callbacks"
     );
 }

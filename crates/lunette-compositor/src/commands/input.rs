@@ -452,6 +452,9 @@ impl Application {
         if !held_here && !self.pointer_over(seat, sink, what) {
             return;
         }
+        if pressed {
+            self.close_popups_of_other_seats(seat);
+        }
         if let (Some(window), Some(entry)) = (window, self.seats.get_mut(seat)) {
             entry.remember_press(button, window, pressed);
         }

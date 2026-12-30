@@ -10,7 +10,7 @@ Shipped plugins live under [responsibility categories](../../lua/lunette-plugins
 
 The standard library is read-only, and its global names, such as `math`, `type`, and `pairs`, cannot be reassigned. A plugin that needs different behavior provides it through a service or its own module rather than patching a library.
 
-Supported author imports are a plugin's entry, its declared config module, its deliberate extensions, and exact public libraries. A neighbouring source file is not implicitly public. Private sources linked as implementation references do not become supported imports. The plugin guides define this boundary, and the [production dependency check](../../crates/lunette/tests/plugin_dependencies.rs) guards resolved source imports.
+Supported author imports are a plugin's entry, its declared config module, its deliberate extensions, and exact public libraries. A neighbouring source file is not implicitly public. Private sources linked as implementation references do not become supported imports. The plugin guides define this boundary, and the [production dependency check](../../crates/lunette/tests/luau_check.rs) guards resolved source imports.
 
 ## Start a configuration
 
@@ -64,13 +64,21 @@ The [theme provider](../../lua/lunette-plugins/ui/theme/README.md) owns the sess
 
 ## Change pointer behavior
 
-[`examples/desktop/upright.luau`](../../examples/desktop/upright.luau) extends the interaction provider's movement constraint. A custom drive hook can use public [picking and scrolling arithmetic](../../lua/lunette-plugins/interaction/picking.luau) while preserving the service's input guarantees. See the [interaction](../../lua/lunette-plugins/interaction/pointers/README.md) and [laser](../../lua/lunette-plugins/input/laser/README.md) plugins for hooks and pointer configuration.
+A custom drive hook can use public [picking and scrolling arithmetic](../../lua/lunette-plugins/interaction/picking.luau) while preserving the service's input guarantees. The laser provider owns the gain pipeline for every ray it produces, including a tracked hand's pinch ray, and each of its stages is replaceable. See the [interaction](../../lua/lunette-plugins/interaction/pointers/README.md) and [laser](../../lua/lunette-plugins/input/laser/README.md) plugins for hooks, gain stages, and pointer configuration.
 
-A replacement provider that carries surfaces must preserve [capture cancellation](../../lua/lunette-contracts/docs/input.md#surface-pointer-delivery) and [drop notifications](../../lua/lunette-contracts/docs/input.md#drops). The desktop uses drops to save placement.
+A replacement interaction provider must preserve [capture cancellation](../../lua/lunette-contracts/docs/input.md#surface-pointer-delivery), [drop notifications](../../lua/lunette-contracts/docs/input.md#drops), and the [session guarantees](../../lua/lunette-contracts/docs/manipulation.md#sessions), including the recording of committed sessions in the history that [Undo and redo](../../lua/lunette-contracts/docs/manipulation.md#undo-and-redo) states. The desktop uses drops to save placement.
+
+## Change manipulation
+
+Each manipulation mechanism, such as direct grab, the keyboard chords, or the gizmo, is an independent plugin in the [manipulation category](../../lua/lunette-plugins/manipulation/README.md). A desktop patch disables or replaces one mechanism by its entry id, such as `desktop/grab`, and leaves the interaction service and the other mechanisms in place; [Configure or replace an entry](#configure-or-replace-an-entry) describes patches. A replacement mechanism starts and ends sessions through the [interaction contract](../../lua/lunette-contracts/interaction.luau), reads the [selection](../../lua/lunette-contracts/selection.luau) and [workspace frame](../../lua/lunette-contracts/workspace-frame.luau) contracts, and preserves the [manipulation guarantees](../../lua/lunette-contracts/docs/manipulation.md). It imports reusable geometry from the category libraries rather than from another mechanism, adds panel context menu actions through the menu contract as [menu contributions](../../lua/lunette-contracts/docs/manipulation.md#menu-contributions) states, and registers each binding it acts on.
+
+A plugin that restricts states in every session registers a constraint stage with the interaction service rather than replacing a mechanism. [`examples/desktop/upright.luau`](../../examples/desktop/upright.luau) registers a stage that keeps a target's position and yaw and removes its pitch and roll relative to the workspace frame. A registered stage runs after the mechanism's own constraints and before the target's limits, as [constraint stages](../../lua/lunette-contracts/docs/manipulation.md#constraint-stages) states.
+
+A plugin makes its own changes undoable through the [history service](../../lua/lunette-plugins/session/history/README.md). It declares a kind with a name, a version, and a schema from the [contract schemas](../../lua/lunette-contracts/schemas/README.md) for the kind's values, registers a handler that checks and applies an entry through the plugin's normal path, records an entry after each committed change, and reports to the history service when a subject closes or is destroyed, so the service drops that subject's entries. An entry names its subject by a stable identity rather than a handle, and its values are plain data. The [history guarantees](../../lua/lunette-contracts/docs/history.md) state validation, refusal, grouping, coalescing, and what happens to the plugin's entries across a plugin restart and a source reload.
 
 ## Add session controls
 
-[`examples/desktop/hide-windows.luau`](../../examples/desktop/hide-windows.luau) adds a wrist-menu action. Actions keep workflows reachable in VR; key bindings are optional additions. [The UI guide](ui.md) and [`examples/ui`](../../examples/ui) show a menu-opened form with the shared keyboard.
+[`examples/desktop/hide-windows.luau`](../../examples/desktop/hide-windows.luau) adds a wrist-menu action. Actions keep workflows reachable in VR; key bindings are optional additions. A plugin registers every binding it acts on, for every input method, with the bindings service, so the [bindings reference](../users/bindings/README.md) lists it. [Bindings](../../lua/lunette-contracts/docs/manipulation.md#bindings) states the registration rules, including the inputs that registration refuses. [The UI guide](ui.md) and [`examples/ui`](../../examples/ui) show a menu-opened form with the shared keyboard.
 
 ## Other desktop extensions
 

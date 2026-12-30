@@ -22,7 +22,6 @@ export type Paint = {
   -- The theme the paint was resolved from; the theme service resolves a new table on each change.
   read theme: contract.Theme,
   read style: Style,
-  read font: Font,
 }
 
 -- A window's border takes the theme's rule colour, and the accent while highlighted; monitors stay square.
@@ -41,7 +40,7 @@ function appearance.prepare(theme: contract.Theme, settings: config.Settings): P
     titleMargin = explicit.titleMargin,
     titleColor = if explicit.titleColor == nil then theme.colors.ink else explicit.titleColor,
   }
-  return table.freeze { theme = theme, style = style, font = lovr.graphics.getDefaultFont() }
+  return table.freeze { theme = theme, style = style }
 end
 
 return appearance

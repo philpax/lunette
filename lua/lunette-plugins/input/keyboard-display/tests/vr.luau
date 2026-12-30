@@ -34,10 +34,11 @@ local function boot(): Environment
     'drops',
     'focus',
     'interaction',
+    'desktop/grab',
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = false } },
+      config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
     },
     {
       id = 'keyboard',

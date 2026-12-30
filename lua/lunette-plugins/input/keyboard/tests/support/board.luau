@@ -42,7 +42,7 @@ function board.start(config: keyboard.Config?): Environment
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = false } },
+      config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
     },
     'ui-host',
     'ui-standard',

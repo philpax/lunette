@@ -2,18 +2,29 @@
 -- the wrist with the shortcuts, the menu button, and the local time and date, and battery meters hang below it; the menu button opens the list beside it, as if
 -- expanded out of it. Grabbing the open list tears it off the wrist: it stays where it is released, as a world panel,
 -- until it is closed, when it returns beside the gauntlet. On the wrist, both fade as they turn away from the head.
+-- A secondary click on empty space brings the list to the mouse cursor, and the menu binding brings it in front of the
+-- user. A primary click on empty space closes such a list until it is moved.
 local plugin = require '@lunette-plugin'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
+local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
+local interaction = require '@lunette-contracts/interaction'
+local surfaces = require '@lunette-contracts/surfaces'
+local picking = require '@lunette-plugins/interaction/picking'
 local ui = require '@lunette-plugins/ui/react'
+local actionList = require '@lunette-plugins/menu/action-list'
+local summoning = require '@lunette-plugins/menu/summoning'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
-local rows = require '@self/private/rows'
 local view = require '@self/private/view'
 local facing = require '@self/private/facing'
 local battery = require '@self/private/battery'
 local kinds = require '@self/private/kinds'
+local renamed = require '@self/private/shortcuts'
+local cursorOpening = require '@self/private/cursor-opening'
+local presence = require '@self/private/presence'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -67,19 +78,35 @@ local function metersPose(pose: Mat4, gauntletHeight: number, metersHeight: numb
   return lovr.math.newMat4(pose):translate(0, -(edge + METER_GAP + metersHeight / 2), -depth)
 end
 
+-- A render, a layout, and the panel that takes its size each follow the one before by a frame.
+local SETTLING = 3
+
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
 local LIST_GAP = 0.01
 
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/menu',
   schema = config.schema,
-  requires = { uiHost.capability, uiComponents.capability, frame.capability, menu.capability },
+  migrateSaved = renamed.migrateSaved,
+  requires = {
+    uiHost.capability,
+    uiComponents.capability,
+    focus.capability,
+    frame.capability,
+    interaction.capability,
+    menu.capability,
+    surfaces.capability,
+  },
   init = function(context: plugin.Context, settings: Settings): ()
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
-    local expanded = settings.expanded
+    local focused: focus.Service = context:require(focus.capability)
+    local offered: surfaces.Service = context:require(surfaces.capability)
+    local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
+    local shortcuts = renamed.current(settings.shortcuts) :: { string }
+    local expanded, away = settings.expanded, settings.away
     -- Both panels hold the control that brings hidden panels back, so they stay when panels are hidden.
     local gauntlet = host:newPanel(context, {
       name = 'desktop/menu',
@@ -88,17 +115,19 @@ return plugin.consumer<<Config, Settings>> {
       height = settings.size * 2,
       grabbable = false,
       essential = true,
+      passive = true,
       curve = WRAP_CURVE,
       curveAxis = WRAP_AXIS,
       visible = false,
     })
     local list = host:newPanel(context, {
       name = 'desktop/menu/list',
-      size = 'content',
       width = expanded.width,
       height = expanded.height,
       grabbable = true,
       essential = true,
+      -- The mouse uses it without taking the keys from the window that the user types in.
+      passive = true,
       visible = false,
     })
     local meters = host:newPanel(context, {
@@ -106,6 +135,7 @@ return plugin.consumer<<Config, Settings>> {
       size = 'content',
       grabbable = false,
       essential = true,
+      passive = true,
       visible = false,
     })
     local constructors = kinds.register(host, context)
@@ -113,13 +143,21 @@ return plugin.consumer<<Config, Settings>> {
     list:setPlacementKey(nil)
     local device: Device = if settings.hand == 'left' then 'hand/left' else 'hand/right'
     local tracked = false
-    -- Set while the open list is torn off the wrist.
+    local wristDevice = presence.new()
+    -- Set while the open list is away from the wrist.
     local detached = false
+    -- Set while the list is away from the wrist because a click or the menu binding brought it there, not because the
+    -- user tore it off. Such a list is neither saved as open nor keyed for placement memory.
+    local summoned = false
+    -- Set once the user has moved a summoned list, which a click elsewhere then leaves open.
+    local settled = false
+    -- Set from the menu binding until the list takes keyboard focus.
+    local focusing = false
     local gauntletShown, listShown, metersShown = false, false, false
     -- The pose the menu last placed the list at beside the gauntlet, which a grab changes.
     local placed: { number }? = nil
     local opened = ui.store(false)
-    local snapshot = ui.store(menuService:list() :: rows.Snapshot)
+    local snapshot = ui.store(menuService:list() :: actionList.Snapshot)
     local time = ui.store(os.date(TIME_FORMAT))
     local date = ui.store(os.date(DATE_FORMAT))
     local batteries = ui.store(battery.read(lovr.headset))
@@ -127,14 +165,36 @@ return plugin.consumer<<Config, Settings>> {
     local function live(): boolean
       return context:active() and not gauntlet.dead and not list.dead and not meters.dead
     end
+    -- Scales the list's content with it, as a scale handle does. One is its ordinary size.
+    local function resize(factor: number): ()
+      local surface = list:surface()
+      local setSize = surface and surface.setSize
+      if surface and setSize then
+        local width = list:size()
+        setSize(surface, width * factor)
+      end
+    end
+    -- Frames for which the list waits for its content to take a new size before it shows.
+    local settling = 0
+    -- Lays the list out in a content size. The scale stays.
+    local function layOut(size: { read width: number, read height: number }): ()
+      local width, height = list:size()
+      if width == size.width and height == size.height then
+        return
+      end
+      list:setSize(size.width, size.height)
+      settling = SETTLING
+    end
     local function setOpened(value: boolean): ()
       if not live() then
         return
       end
       if not value then
-        detached = false
+        detached, summoned, settled, focusing = false, false, false, false
         placed = nil
         list:setPlacementKey(nil)
+        resize(1)
+        layOut(expanded)
       end
       opened:set(value)
     end
@@ -159,6 +219,30 @@ return plugin.consumer<<Config, Settings>> {
         gauntlet:setVisible(value)
       end
     end
+    -- Opens the list away from the wrist at a pose in the workspace frame, or moves it there. A list
+    -- that the user tore off stays theirs: it closes and is saved as before.
+    local function openListAt(pose: Mat4, head: vector): ()
+      if not live() then
+        return
+      end
+      summoned = summoned or not detached
+      detached, settled = true, false
+      if summoned then
+        list:setPlacementKey(nil)
+      end
+      setOpened(true)
+      resize(away.scale)
+      layOut(away)
+      list:setPose(pose)
+      placed = { pose:unpack(true) }
+      local x, y, z = pose:mul(-away.width * away.scale / 2, away.height * away.scale / 2, 0)
+      local surface = list:surface()
+      if surface then
+        summoning.stands(surface, if summoned then vector.magnitude(vector.create(x, y, z) - head) else nil)
+      end
+      list:setOpacity(1)
+      showList(settling == 0)
+    end
     ui.mount(
       gauntlet,
       view.Gauntlet {
@@ -167,7 +251,7 @@ return plugin.consumer<<Config, Settings>> {
         time = time,
         date = date,
         kinds = constructors,
-        shortcuts = settings.shortcuts,
+        shortcuts = shortcuts,
         size = settings.size,
         toggle = function(): ()
           if tracked then
@@ -188,13 +272,31 @@ return plugin.consumer<<Config, Settings>> {
       view.Batteries { batteries = batteries, kinds = constructors, size = settings.size },
       { components = components, owner = context }
     )
+    local submenus = actionList.submenus(context, {
+      menus = menuService,
+      frames = frameService,
+      panel = function(): uiHost.Panel?
+        return list
+      end,
+      hasKeys = function(): boolean
+        return listShown and focused:focusedSurface() == list:surface()
+      end,
+      -- A choice from a submenu closes the list, so what it opens can take the list's place.
+      close = function(): ()
+        setOpened(false)
+      end,
+    })
+    opened:subscribe(function(value: boolean): ()
+      if not value then
+        submenus.dismiss()
+      end
+    end)
     ui.mount(
       list,
       view.List {
         snapshot = snapshot,
+        submenus = submenus,
         time = time,
-        width = expanded.width,
-        height = expanded.height,
         close = function(): ()
           if reachable() then
             setOpened(false)
@@ -211,10 +313,10 @@ return plugin.consumer<<Config, Settings>> {
     -- The saved state last written, so a change saves once.
     local savedOpen, savedDetached = settings.open, settings.detached
     local function remember(): ()
-      local isOpen = opened:get()
-      if isOpen ~= savedOpen or detached ~= savedDetached then
-        savedOpen, savedDetached = isOpen, detached
-        context:save { open = isOpen, detached = detached }
+      local isOpen, isDetached = opened:get() and not summoned, detached and not summoned
+      if isOpen ~= savedOpen or isDetached ~= savedDetached then
+        savedOpen, savedDetached = isOpen, isDetached
+        context:save { open = isOpen, detached = isDetached }
       end
     end
     -- A list left torn off returns torn off, and placement memory moves it to where it was left before it is first
@@ -241,6 +343,11 @@ return plugin.consumer<<Config, Settings>> {
         if not live() then
           return
         end
+        settling = math.max(settling - 1, 0)
+        if focusing and listShown then
+          local first = actionList.first(list, snapshot:get())
+          focusing = not (first and first:focus())
+        end
         remember()
         local now = os.date(TIME_FORMAT)
         if now ~= time:get() then
@@ -252,12 +359,30 @@ return plugin.consumer<<Config, Settings>> {
           sinceBatteries = 0
           batteries:set(battery.read(lovr.headset))
         end
-        if not detached and placed and opened:get() and moved(list, placed) then
-          detached = true
-          -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
-          list:setPlacementKey(PLACEMENT_KEY)
+        -- A grab tears a list off the wrist, and makes a summoned one stay.
+        if placed and opened:get() and moved(list, placed) then
+          local surface = list:surface()
+          if summoned then
+            settled = true
+            if surface then
+              summoning.stands(surface, nil)
+            end
+          elseif not detached then
+            detached = true
+            -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
+            list:setPlacementKey(PLACEMENT_KEY)
+          end
         end
-        tracked = lovr.headset.isTracked(device)
+        local headset = lovr.headset
+        -- The desktop simulator's hands keep one pose until the mouse moves them.
+        local moving = headset ~= nil and headset.isActive()
+        tracked = headset ~= nil
+          and presence.update(
+            wristDevice,
+            headset.isTracked(device),
+            { headset.getPose(device) },
+            if moving then dt else 0
+          )
         if not tracked then
           showGauntlet(false)
           showMeters(false)
@@ -265,14 +390,18 @@ return plugin.consumer<<Config, Settings>> {
           if not detached and opened:get() then
             setOpened(false)
           end
-          placed = nil
-          showList(opened:get() and detached)
+          if not detached then
+            placed = nil
+          end
+          showList(opened:get() and detached and settling == 0)
           return
         end
-        local pose = wristPose(device, settings.offset, settings.size)
-        gauntlet:setPose(pose)
+        -- The wrist and the head are tracked in runtime space, and the menu is posed in the workspace frame.
+        local wrist = wristPose(device, settings.offset, settings.size)
         local hx, hy, hz = lovr.headset.getPose 'head'
-        local opacity = facing.opacity(facing.angle(pose, vector.pack(hx, hy, hz)), settings.facing)
+        local opacity = facing.opacity(facing.angle(wrist, vector.pack(hx, hy, hz)), settings.facing)
+        local pose = workspace:toFrame(wrist)
+        gauntlet:setPose(pose)
         gauntlet:setOpacity(opacity)
         showGauntlet(true)
         if #batteries:get() > 0 then
@@ -294,7 +423,37 @@ return plugin.consumer<<Config, Settings>> {
           list:setOpacity(opacity)
           placed = { listPose:unpack(true) }
         end
-        showList(opened:get())
+        showList(opened:get() and settling == 0)
+      end,
+    })
+    cursorOpening.watch(context, context:require(interaction.capability), frameService, {
+      open = function(click: cursorOpening.Click): ()
+        local head, corner = workspace:pointToFrame(click.head), workspace:pointToFrame(click.point)
+        openListAt(summoning.pose(head, corner, away.width * away.scale, away.height * away.scale), head)
+      end,
+      dismiss = function(): ()
+        if summoned and not settled then
+          setOpened(false)
+        end
+      end,
+      summon = function(): ()
+        local headset = lovr.headset
+        if listShown and focused:focusedSurface() == list:surface() then
+          setOpened(false)
+          return
+        elseif not headset or not headset.isTracked 'head' then
+          return
+        end
+        local x, y, z, angle, ax, ay, az = headset.getPose 'head'
+        local eyes = lovr.math.newMat4(x, y, z, angle, ax, ay, az)
+        local head = workspace:toFrame(eyes)
+        -- A list that the user can see stays where it is and takes the keys.
+        if not listShown or not summoning.inView(head, vector.create(list:pose():getPosition())) then
+          local origin = vector.create(x, y, z)
+          local _, _, _, distance = picking.pick(offered:all(), origin, summoning.sight(eyes), math.huge)
+          openListAt(summoning.ahead(head, distance), vector.create(head:getPosition()))
+        end
+        focusing = true
       end,
     })
   end,

@@ -4,6 +4,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local records = require './records'
 local handles = require './handles'
+local motion = require './motion'
 
 local input = {}
 
@@ -75,8 +76,8 @@ end
 -- are tested first.
 function input.deepest(panel: records.Panel, x: number, y: number): records.Node?
   local function visit(node: records.Node): records.Node?
-    local inside = contains(node, x, y)
-    if node.kind.registration.clip and not inside then
+    -- A clipping node's box is its own, so this honours the clip as well.
+    if x < node.left or y < node.top or x > node.right or y > node.bottom then
       return nil
     end
     for index = #node.children, 1, -1 do
@@ -85,7 +86,7 @@ function input.deepest(panel: records.Panel, x: number, y: number): records.Node
         return found
       end
     end
-    return if inside then node else nil
+    return if contains(node, x, y) then node else nil
   end
   return if panel.root then visit(panel.root) else nil
 end
@@ -142,6 +143,19 @@ function input.target(
   return nil
 end
 
+-- Whether the point lies on a handle node such as a header, or on a control inside one. An overlay that a header's control
+-- opens is a panel of its own, so its content is not on the handle.
+function input.handled(panel: records.Panel, x: number, y: number): boolean
+  local node = input.deepest(panel, x, y)
+  while node and node.panel == panel do
+    if node.kind.registration.handle then
+      return true
+    end
+    node = node.parent
+  end
+  return false
+end
+
 -- Whether a trigger press at the point grabs the panel: no hit target lies under it, and the panel is attached to a
 -- surface, or the point lies on a handle node such as a header.
 function input.grabs(panel: records.Panel, env: records.Environment, x: number, y: number): boolean
@@ -151,17 +165,7 @@ function input.grabs(panel: records.Panel, env: records.Environment, x: number, 
   if panel.target then
     return true
   end
-  if not panel.grabbable then
-    return false
-  end
-  local node = input.deepest(panel, x, y)
-  while node do
-    if node.kind.registration.handle then
-      return true
-    end
-    node = node.parent
-  end
-  return false
+  return panel.grabbable and input.handled(panel, x, y)
 end
 
 -- Whether a trigger press at the point begins a drag on the node that would capture it. A claim belongs to the node
@@ -234,12 +238,21 @@ local function respond(node: records.Node): ()
   elseif response and response.lift and node.host.hovers > 0 then
     target = tokens.hoverLift
   end
-  node.liftTarget = target
+  if node.liftTarget ~= target then
+    node.liftTarget = target
+    if not node.dead then
+      motion.wake(node)
+    end
+  end
   handles.hostChanged(node)
 end
 
 local function key(pointer: Pointer): vocabulary.Pointer | Pointer
   return if pointer.source == 'ray' then pointer.ray else pointer
+end
+
+local function method(pointer: Pointer): vocabulary.InteractorKind
+  return if pointer.source == 'ray' then pointer.ray.kind else 'hand'
 end
 
 -- A callback can route newer input through the same record, or remove it and create another one.
@@ -524,7 +537,7 @@ local function route(
     if env.blocked(panel) or not current() then
       return
     end
-    env.pressed(panel, input.deepest(panel, x, y))
+    env.pressed(panel, input.deepest(panel, x, y), method(event.pointer))
     -- A node takes one capture at a time, so a second pointer cannot press it while it is held.
     if not current() or panel.dead or state.capture or not target or target.dead or target.host.pressed then
       return
@@ -643,16 +656,6 @@ function input.surface(
   else
     input.pointer(router, panel, env, { kind = event.kind, pointer = pointer, x = event.x, y = event.y })
   end
-end
-
--- Whether any pointer hovers or holds a node of a host panel.
-function input.pointing(router: Router): boolean
-  for _, state in router.pointers do
-    if state.hovered or state.capture then
-      return true
-    end
-  end
-  return false
 end
 
 -- Moves what pointers hold on a node to the node that replaces it under a changed registration: a capture in

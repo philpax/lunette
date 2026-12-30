@@ -27,7 +27,7 @@ test('the trigger and thumbstick reach a native sink as a primary button and scr
     {
       id = 'laser',
       definition = require('@lunette-plugins/input/laser').definition,
-      config = { aim = { enabled = false }, triggerLock = { enabled = false } },
+      config = { filter = { enabled = false }, gain = { enabled = false }, triggerLock = { enabled = false } },
     },
     'keyboard',
     'desktop/pointing',

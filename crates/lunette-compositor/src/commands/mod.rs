@@ -35,7 +35,7 @@ pub(crate) use crate::commands::input::{KeymapUploadError, WheelDelta};
 use crate::{
     config::DEFAULT_OUTPUT,
     output::logical_size,
-    protocol::{Command, Event, PixelSize, ToplevelState, ToplevelStates, WindowId},
+    protocol::{Command, Event, PixelSize, ResizeRequest, ToplevelState, ToplevelStates, WindowId},
     spawn,
     thread::SnapshotParts,
     wayvr::{WayVRTask, comp::Application, window::CreateWindowParams},
@@ -61,7 +61,8 @@ impl Application {
                 window,
                 size,
                 states,
-            } => self.configure_window(window, size, &states),
+                request,
+            } => self.configure_window(window, size, &states, request),
             Command::Pointer {
                 seat,
                 sink,
@@ -241,6 +242,7 @@ impl Application {
         window: WindowId,
         size: Option<PixelSize>,
         states: &ToplevelStates,
+        request: ResizeRequest,
     ) {
         let bounds = self.output_bounds(
             self.windows
@@ -259,6 +261,7 @@ impl Application {
                 pending.states.set(protocol_state(*state));
             }
         });
+        tracked.note_request(request);
         tracked.request_size(size.map_or(bounds, logical_size), bounds);
     }
 

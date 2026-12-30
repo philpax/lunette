@@ -117,7 +117,7 @@ return plugin.consumer<<config.Config, config.Settings>> {
     local appearance = actions:register(context, {
       id = 'desktop/default-appearance',
       label = 'Default appearance',
-      group = 'Session',
+      group = 'Appearance',
       selected = appearanceShown,
       run = function(): ()
         host:setDefaultAppearance(not host:defaultAppearance())
@@ -137,7 +137,7 @@ return plugin.consumer<<config.Config, config.Settings>> {
     panel = toggle.attach(context, actions, {
       id = 'desktop/accessibility',
       label = 'Accessibility',
-      group = 'Session',
+      group = 'Appearance',
       visible = settings.visible,
       show = function(requested: boolean): ()
         local made = host:newPanel(context, { name = 'Accessibility' })

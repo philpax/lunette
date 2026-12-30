@@ -44,6 +44,8 @@ A full hand mesh and richer proximity lighting remain separate work. The drawing
 
 The interaction providers own ray and cursor rendering. A disabled idle ray follows near-touch arbitration, while an existing ray capture remains active. Cursor and hit geometry must remain consistent with raised controls. The provider's source owns sizes, filtering, and trigger-lock parameters rather than copied theme defaults here.
 
+A drawn laser ray, including a tracked hand's pinch ray, is the effective ray after the gain pipeline, so the ray the user sees is the ray that picks. The mouse cursor plugin owns the cursor's appearance policy for each kind of target and its look, as [Manipulation](manipulation.md#cursor) describes. Manipulation mechanisms draw their own feedback, such as snapping guides and the gizmo, rather than relying on host node response.
+
 ## Reduced motion
 
 The host's reduced-motion setting snaps its motion channels to their targets, including hover lift and press travel. It does not implement the proposed per-role substitutes for spatial fades, inertial gestures, looping indicators, and layout transitions. Consumers with independent animation must consume the relevant accessibility setting explicitly.

@@ -12,7 +12,7 @@ use mlua::{Function, Lua, Value};
 use crate::plugin::{
     attachment::{
         error::{AttachmentError, PluginFailure, PluginLabel},
-        snapshot::PluginEffectState,
+        snapshot::{PluginEffectState, PublishedSnapshot},
     },
     contracts::{ContractRegistry, DeclarationField},
     graph::{ActivationId, Graph, InstanceId},
@@ -65,6 +65,8 @@ pub(super) struct RuntimeState {
     /// Host shutdown collects failures because the configuration's listeners are being removed.
     pub(super) collect_failures: bool,
     pub(super) collected: Vec<AttachmentError>,
+    /// The snapshot that Lua received last, which answers later reads while nothing changes.
+    pub(super) published_snapshot: Option<PublishedSnapshot>,
 }
 
 impl RuntimeState {
@@ -78,6 +80,7 @@ impl RuntimeState {
             closed: false,
             collect_failures: false,
             collected: Vec::new(),
+            published_snapshot: None,
         }
     }
 

@@ -6,6 +6,7 @@
 pub mod aliases;
 pub mod audio;
 pub mod callback_error;
+pub mod capture;
 pub mod control;
 pub mod environment;
 pub mod events;

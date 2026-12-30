@@ -76,11 +76,18 @@ export type Definition<C> = {
   read init: (never, C, never) -> (),
   read schema: schema.Metadata?,
   read resolve: ((unknown) -> unknown)?,
+  read migrateSaved: SavedMigration?,
 }
+
+-- Rewrites an entry's saved fields from an earlier version, such as an id a later version renamed, and answers the
+-- rewritten fields, or nil when nothing changes. It receives a copy and sees only saved fields, never the entry's
+-- configuration.
+export type SavedMigration = ({ [string]: unknown }) -> { [string]: unknown }?
 
 export type Configuration = {
   read schema: schema.Metadata?,
   read resolve: (unknown) -> unknown,
+  read migrateSaved: SavedMigration?,
 }
 
 type DefinitionRecord<C> = Definition<C> & {
@@ -100,8 +107,19 @@ export type Instance<C> = {
 -- Receives an entry's saved changes, by the instance id of the context that saved them.
 export type Saver = (instanceId: string, changes: { [string]: unknown }) -> ()
 
+-- Answers the composition position of an installed root instance, by instance id, or nil for one outside the
+-- composition.
+export type Positions = (instanceId: string) -> number?
+
+-- Answers the entry id of an installed root instance, by instance id, or nil for one outside the composition.
+export type Entries = (instanceId: string) -> string?
+
+-- Without `position`, a root instance's position is the order in which `use` installed it. Without `entry`, a root
+-- instance's entry id is its definition's name.
 export type RuntimeOptions = {
   read save: Saver?,
+  read position: Positions?,
+  read entry: Entries?,
 }
 
 export type Runtime = {
@@ -202,10 +220,85 @@ local nativeContexts: { [Context]: NativeContext } = setmetatable({}, { __mode =
 local ownerLabels: { [Owner]: string } = setmetatable({}, { __mode = 'k' })
 -- The savers of runtimes that keep saved settings. A context finds its runtime by asking each which owns it.
 local savers: { [NativeRuntime]: Saver } = setmetatable({}, { __mode = 'k' }) :: any
+-- Each open runtime's composition positions and entry ids of its root instances, and the parent of each live child
+-- instance, by instance id. An instance keeps its id across restarts, so its position survives them. Without a
+-- supplied `position`, `roots` holds the installation order and definition name of each root that has not been
+-- removed.
+type Root = { read instance: NativeInstance, read position: number, read name: string }
+type Installed = {
+  position: Positions?,
+  entry: Entries?,
+  roots: { [string]: Root },
+  parents: { [string]: string },
+  count: number,
+}
+local installed: { [NativeRuntime]: Installed } = setmetatable({}, { __mode = 'k' }) :: any
 
 -- Reads registered metadata without invoking the owner's callbacks.
 function adapter.ownerLabel(owner: Owner): string
   return ownerLabels[owner] or 'unregistered owner'
+end
+
+-- Answers the runtime and instance id that own a context, or nil for a context outside every open runtime.
+local function installation(nativeContext: NativeContext): (Installed?, string?)
+  for nativeRuntime, record in installed do
+    local id = nativeRuntime:ownerId(nativeContext)
+    if id then
+      return record, id
+    end
+  end
+  return nil, nil
+end
+
+-- Answers the runtime record and root instance id of an owner, or nil for a value that is not a context of an open
+-- runtime. A child's root is the root instance it descends from.
+local function rootOf(owner: Owner): (Installed?, string?)
+  local nativeContext = nativeContexts[(owner :: unknown) :: Context]
+  if nativeContext == nil then
+    return nil, nil
+  end
+  local record, id = installation(nativeContext)
+  if record == nil or id == nil then
+    return nil, nil
+  end
+  local current: string = id
+  local parent = record.parents[current]
+  while parent ~= nil do
+    current = parent
+    parent = record.parents[current]
+  end
+  return record, current
+end
+
+-- Answers the composition position of the owner's root entry, or nil for a value that is not a context of an open
+-- runtime. A child shares its root's position. Positions order owners only within one runtime, so the facade exposes
+-- them only through the ordered registry. Reads no callbacks.
+function adapter.ownerPosition(owner: Owner): number?
+  local record, root = rootOf(owner)
+  if record == nil or root == nil then
+    return nil
+  end
+  local position = record.position
+  if position then
+    return position(root)
+  end
+  local installedRoot = record.roots[root]
+  return if installedRoot then installedRoot.position else nil
+end
+
+-- Answers the entry id of the owner's root entry, or nil for a value that is not a context of an open runtime. A child
+-- shares its root's entry id, and a restart keeps it. Reads no callbacks.
+function adapter.ownerEntry(owner: Owner): string?
+  local record, root = rootOf(owner)
+  if record == nil or root == nil then
+    return nil
+  end
+  local entry = record.entry
+  if entry then
+    return entry(root)
+  end
+  local installedRoot = record.roots[root]
+  return if installedRoot then installedRoot.name else nil
 end
 
 local function ownerContext(owner: Owner, level: number): NativeContext
@@ -241,6 +334,18 @@ local function wrapContext(nativeContext: NativeContext, required: Declaration):
     child = function<C>(_self: Context, definition: Definition<C>, config: C?): ()
       local instance: NativeInstance =
         nativeContext:child(unwrapDefinition(definition), if config == nil then EMPTY else config)
+      local record, parent = installation(nativeContext)
+      if record and parent then
+        local parents = record.parents
+        local id = instance:id()
+        parents[id] = parent
+        -- A child instance ends with the activation that made it.
+        nativeContext:effect(function(): () -> ()
+          return function(): ()
+            parents[id] = nil
+          end
+        end)
+      end
       instance:enable()
     end,
     checkOwner = function(_self: Context, caller: Owner): ()
@@ -521,6 +626,7 @@ function adapter.define<C>(spec: Spec<C>, configuration: Configuration?): Defini
     init = init,
     schema = if configuration then configuration.schema else nil,
     resolve = if configuration then configuration.resolve else nil,
+    migrateSaved = if configuration then configuration.migrateSaved else nil,
     nativeDefinition = nativeDefinition,
   } :: Definition<C>
   definitions[definition] = true
@@ -533,9 +639,27 @@ function adapter.runtime(options: RuntimeOptions?): Runtime
   if save then
     savers[nativeRuntime] = save
   end
+  local record: Installed = {
+    position = options and options.position,
+    entry = options and options.entry,
+    roots = {},
+    parents = {},
+    count = 0,
+  }
+  installed[nativeRuntime] = record
   local runtime = {
     use = function<C>(_self: Runtime, definition: Definition<C>, config: C): Instance<C>
       local instance: NativeInstance = nativeRuntime:use(unwrapDefinition(definition), config)
+      if record.position == nil then
+        -- Installation is where roots appear, so it is where removed ones are forgotten.
+        for id, root in record.roots do
+          if root.instance:state() == 'removed' then
+            record.roots[id] = nil
+          end
+        end
+        record.count += 1
+        record.roots[instance:id()] = { instance = instance, position = record.count, name = definition.name }
+      end
       return (instance :: unknown) :: Instance<C>
     end,
     snapshot = function(_self: Runtime): native.PluginRuntimeSnapshot
@@ -553,6 +677,7 @@ function adapter.runtime(options: RuntimeOptions?): Runtime
     end,
     close = function(_self: Runtime): ()
       savers[nativeRuntime] = nil
+      installed[nativeRuntime] = nil
       nativeRuntime:close()
     end,
     drain = function(_self: Runtime): ()

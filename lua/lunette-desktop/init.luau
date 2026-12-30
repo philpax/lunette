@@ -2,6 +2,7 @@
 
 local plugin = require '@lunette-plugin'
 local frame = require '@lunette-plugins/session/frame'
+local workspaceFrame = require '@lunette-plugins/session/workspace-frame'
 local savedSettings = require '@lunette-plugins/storage/saved-settings'
 local surfaces = require '@lunette-plugins/interaction/surfaces'
 local panels = require '@lunette-plugins/panels/service'
@@ -18,6 +19,8 @@ local notifications = require '@lunette-plugins/ui/notifications'
 local accessibilityProvider = require '@lunette-plugins/ui/accessibility'
 local accessibilitySettings = require '@lunette-plugins/ui/accessibility-settings'
 local menu = require '@lunette-plugins/menu/action-registry'
+local history = require '@lunette-plugins/session/history'
+local selection = require '@lunette-plugins/manipulation/selection'
 local tags = require '@lunette-plugins/workspace/tags'
 local rules = require '@lunette-plugins/window/rule-resolver'
 local placement = require '@lunette-plugins/window/placement'
@@ -36,12 +39,22 @@ local monitors = require '@lunette-plugins/panels/monitors'
 local decorations = require '@lunette-plugins/panels/decorations'
 local pointing = require '@lunette-plugins/input/hand-pointers'
 local mousePointer = require '@lunette-plugins/input/mouse-pointer'
+local grab = require '@lunette-plugins/manipulation/grab'
+local chords = require '@lunette-plugins/manipulation/chords'
+local snapping = require '@lunette-plugins/manipulation/snapping'
+local handles = require '@lunette-plugins/manipulation/handles'
+local gizmo = require '@lunette-plugins/manipulation/gizmo'
+local inspector = require '@lunette-plugins/manipulation/inspector'
 local simulator = require '@lunette-plugins/input/simulator'
 local input = require '@lunette-plugins/input/physical-routing'
+local keyboardFocus = require '@lunette-plugins/input/keyboard-focus'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
+local bindingsPanel = require '@lunette-plugins/input/bindings-panel'
+local hostCapture = require '@lunette-plugins/input/host-capture'
+local desktopEntries = require '@lunette-plugins/session/desktop-entries'
+local launcher = require '@lunette-plugins/menu/launcher'
 local wristMenu = require '@lunette-plugins/menu/wrist-menu'
 local actions = require '@lunette-plugins/session/menu-actions'
-local recenter = require '@lunette-plugins/session/playspace-recenter'
 local errors = require '@lunette-plugins/diagnostics/error-display'
 local recovery = require '@lunette-plugins/diagnostics/recovery'
 local workspaces = require '@lunette-plugins/workspace/controller'
@@ -65,9 +78,10 @@ type Options = {
 
 local OPTION_KEYS: { string } = { 'patches', 'settings' }
 
--- Persistence and arrangement use factories to preserve state across activations. Rule sources precede adoption so they resolve the first window.
+-- Persistence, arrangement, and the history use factories to preserve state across activations. Rule sources precede adoption so they resolve the first window.
 local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'frame', definition = frame.definition },
+  { id = 'workspace-frame', definition = workspaceFrame.definition },
   { id = 'theme', definition = theme.definition },
   { id = 'surfaces', definition = surfaces.definition },
   { id = 'panels', definition = panels.definition },
@@ -82,6 +96,8 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'notifications', definition = notifications.definition },
   { id = 'accessibility', definition = accessibilityProvider.definition },
   { id = 'menu', definition = menu.definition },
+  { id = 'history', definition = history.definition },
+  { id = 'selection', definition = selection.definition },
   { id = 'tags', definition = tags.definition },
   { id = 'rules', definition = rules.definition },
   { id = 'placement', definition = placement.definition },
@@ -91,18 +107,28 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'errors', definition = errorStream.definition },
   { id = 'pacing', definition = pacingProvider.definition },
   { id = 'scale', definition = scaleProvider.definition },
+  { id = 'applications', definition = desktopEntries.definition },
   { id = 'audio', definition = audio.definition },
   { id = 'audio-analysis', definition = audioAnalysis.definition },
   { id = 'desktop/render', definition = render.definition },
   { id = 'desktop/decorations', definition = decorations.definition },
   { id = 'desktop/pointing', definition = pointing.definition },
   { id = 'desktop/mouse-pointer', definition = mousePointer.definition },
+  { id = 'desktop/keyboard-focus', definition = keyboardFocus.definition },
+  { id = 'desktop/grab', definition = grab.definition },
+  { id = 'desktop/chords', definition = chords.definition },
+  { id = 'desktop/snapping', definition = snapping.definition },
+  { id = 'desktop/handles', definition = handles.definition },
+  { id = 'desktop/gizmo', definition = gizmo.definition },
+  { id = 'desktop/inspector', definition = inspector.definition },
   { id = 'desktop/simulator', definition = simulator.definition },
   { id = 'desktop/input', definition = input.definition },
   { id = 'desktop/keyboard', definition = keyboardDisplay.definition },
   { id = 'desktop/menu', definition = wristMenu.definition },
   { id = 'desktop/actions', definition = actions.definition },
-  { id = 'desktop/recenter', definition = recenter.definition },
+  { id = 'desktop/capture', definition = hostCapture.definition },
+  { id = 'desktop/bindings', definition = bindingsPanel.definition },
+  { id = 'desktop/launcher', definition = launcher.definition },
   { id = 'desktop/errors', definition = errors.definition },
   { id = 'diagnostics/recovery', definition = recovery.definition },
   { id = 'desktop/workspaces', definition = workspaces.definition },

@@ -6,6 +6,8 @@ local keyboard = require '@lunette-contracts/keyboard'
 local drops = require '@lunette-contracts/drops'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local native = require '@lunette'
+local history = require '@lunette-contracts/history'
+local schema = require '@lunette-plugin/schema'
 type Config = { read title: string, read height: number }
 local definition = adapter.define {
   name = 'definition',
@@ -38,7 +40,7 @@ local definition = adapter.define {
     dropService:onDropped(ctx, {
       run = function(drop: drops.Drop)
         panelRegistry:all()[1]:setSize('wide', nil) -- reject: number.
-        drop.pointer:withdraw(42) -- reject: Argument count.
+        input:newPointer(ctx):withdraw(42) -- reject: Argument count.
       end,
     })
   end,
@@ -65,7 +67,33 @@ local function narrowNew(self: NarrowKeyboards, owner: keyboard.Owner, options: 
 end
 local wrongSelf: (keyboard.Service, keyboard.Owner, keyboard.Options?) -> keyboard.Keyboard = narrowNew -- reject.
 
+-- A kind's declaration carries its values' type to records and handlers.
+local COUNT = schema.object { count = schema.number() }
+type Count = schema.Output<typeof(COUNT)>
+local counted = history.kind<<{ read name: string }>> { name = 'test/count', version = 1, schema = COUNT } -- reject.
+local counts = history.kind<<Count>> { name = 'test/count', version = 1, schema = COUNT }
+history.change(counts, { subject = 'a', before = { count = 1 }, after = { count = 'two' } }) -- reject.
+local function handle(service: history.Service, owner: history.Owner): ()
+  service:handle(owner, counts, {
+    check = function(application: history.Application<Count>): history.Readiness
+      local _wrong: string = application.to.count -- reject.
+      return history.READY
+    end,
+    apply = function(_application: history.Application<Count>): () end,
+  })
+  -- The kind and the handler disagree on the values' type.
+  local named: history.Handler<{ read name: string }> = {
+    check = function(_application: history.Application<{ read name: string }>): history.Readiness
+      return history.READY
+    end,
+    apply = function(_application: history.Application<{ read name: string }>): () end,
+  }
+  service:handle(owner, counts, named) -- reject.
+end
+
 return {
+  counted = counted,
+  handle = handle,
   widened = widened,
   confused = confused,
   definition = definition,

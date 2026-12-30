@@ -126,6 +126,18 @@ function graph.layout(snapshot: Snapshot): Layout
   table.sort(nodes, function(a: Node, b: Node): boolean
     return if a.name == b.name then a.id < b.id else a.name < b.name
   end)
+  local present: { [string]: boolean } = {}
+  for _, node in nodes do
+    present[node.id] = true
+  end
+  local providers: { [string]: { string } } = {}
+  for _, edge in snapshot.edges do
+    if edge.kind == 'dependency' and present[edge.to] then
+      local list = providers[edge.from] or {}
+      providers[edge.from] = list
+      list[#list + 1] = edge.to
+    end
+  end
   local levels: { [string]: number } = {}
   local visiting: { [string]: boolean } = {}
   local function level(id: string): number
@@ -137,10 +149,8 @@ function graph.layout(snapshot: Snapshot): Layout
     end
     visiting[id] = true
     local depth = 0
-    for _, edge in snapshot.edges do
-      if edge.kind == 'dependency' and edge.from == id and graph.node(snapshot, edge.to) then
-        depth = math.max(depth, level(edge.to) + 1)
-      end
+    for _, provider in providers[id] or {} do
+      depth = math.max(depth, level(provider) + 1)
     end
     visiting[id] = nil
     levels[id] = depth

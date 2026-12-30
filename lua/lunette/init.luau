@@ -18,7 +18,7 @@ export type PointerButton = 'left' | 'right' | 'middle' | 'back' | 'forward'
 
 -- The name of a key `lunette.keyCodes()` answers with an evdev code for.
 -- Indexing the table with any other name is a type error.
-export type KeyName = 'escape' | 'digit1' | 'digit2' | 'digit3' | 'digit4' | 'digit5' | 'digit6' | 'digit7' | 'digit8' | 'digit9' | 'digit0' | 'minus' | 'equal' | 'backspace' | 'tab' | 'q' | 'w' | 'e' | 'r' | 't' | 'y' | 'u' | 'i' | 'o' | 'p' | 'leftBrace' | 'rightBrace' | 'enter' | 'leftCtrl' | 'a' | 's' | 'd' | 'f' | 'g' | 'h' | 'j' | 'k' | 'l' | 'semicolon' | 'apostrophe' | 'grave' | 'leftShift' | 'backslash' | 'z' | 'x' | 'c' | 'v' | 'b' | 'n' | 'm' | 'comma' | 'dot' | 'slash' | 'rightShift' | 'keypadAsterisk' | 'leftAlt' | 'space' | 'capsLock' | 'f1' | 'f2' | 'f3' | 'f4' | 'f5' | 'f6' | 'f7' | 'f8' | 'f9' | 'f10' | 'numLock' | 'scrollLock' | 'keypad7' | 'keypad8' | 'keypad9' | 'keypadMinus' | 'keypad4' | 'keypad5' | 'keypad6' | 'keypadPlus' | 'keypad1' | 'keypad2' | 'keypad3' | 'keypad0' | 'keypadDot' | 'zenkakuHankaku' | 'intlBackslash' | 'f11' | 'f12' | 'intlRo' | 'katakana' | 'hiragana' | 'henkan' | 'katakanaHiragana' | 'muhenkan' | 'keypadJpComma' | 'keypadEnter' | 'rightCtrl' | 'keypadSlash' | 'sysRq' | 'rightAlt' | 'home' | 'up' | 'pageUp' | 'left' | 'right' | 'end' | 'down' | 'pageDown' | 'insert' | 'delete' | 'mute' | 'volumeDown' | 'volumeUp' | 'power' | 'keypadEqual' | 'pause' | 'keypadComma' | 'hangeul' | 'hanja' | 'intlYen' | 'leftMeta' | 'rightMeta' | 'compose' | 'stop' | 'again' | 'undo' | 'copy' | 'paste' | 'find' | 'cut' | 'help' | 'menu' | 'calculator' | 'sleep' | 'mail' | 'bookmarks' | 'computer' | 'back' | 'forward' | 'nextSong' | 'playPause' | 'previousSong' | 'stopCd' | 'record' | 'rewind' | 'homePage' | 'refresh' | 'scrollUp' | 'scrollDown' | 'f13' | 'f14' | 'f15' | 'f16' | 'f17' | 'f18' | 'f19' | 'f20' | 'f21' | 'f22' | 'f23' | 'f24' | 'search' | 'brightnessDown' | 'brightnessUp' | 'media' | 'switchVideoMode'
+export type KeyName = 'escape' | 'digit1' | 'digit2' | 'digit3' | 'digit4' | 'digit5' | 'digit6' | 'digit7' | 'digit8' | 'digit9' | 'digit0' | 'minus' | 'equal' | 'backspace' | 'tab' | 'q' | 'w' | 'e' | 'r' | 't' | 'y' | 'u' | 'i' | 'o' | 'p' | 'leftBrace' | 'rightBrace' | 'enter' | 'leftCtrl' | 'a' | 's' | 'd' | 'f' | 'g' | 'h' | 'j' | 'k' | 'l' | 'semicolon' | 'apostrophe' | 'grave' | 'leftShift' | 'backslash' | 'z' | 'x' | 'c' | 'v' | 'b' | 'n' | 'm' | 'comma' | 'dot' | 'slash' | 'rightShift' | 'keypadAsterisk' | 'leftAlt' | 'space' | 'capsLock' | 'f1' | 'f2' | 'f3' | 'f4' | 'f5' | 'f6' | 'f7' | 'f8' | 'f9' | 'f10' | 'numLock' | 'scrollLock' | 'keypad7' | 'keypad8' | 'keypad9' | 'keypadMinus' | 'keypad4' | 'keypad5' | 'keypad6' | 'keypadPlus' | 'keypad1' | 'keypad2' | 'keypad3' | 'keypad0' | 'keypadDot' | 'zenkakuHankaku' | 'intlBackslash' | 'f11' | 'f12' | 'intlRo' | 'katakana' | 'hiragana' | 'henkan' | 'katakanaHiragana' | 'muhenkan' | 'keypadJpComma' | 'keypadEnter' | 'rightCtrl' | 'keypadSlash' | 'sysRq' | 'rightAlt' | 'lineFeed' | 'home' | 'up' | 'pageUp' | 'left' | 'right' | 'end' | 'down' | 'pageDown' | 'insert' | 'delete' | 'macro' | 'mute' | 'volumeDown' | 'volumeUp' | 'power' | 'keypadEqual' | 'keypadPlusMinus' | 'pause' | 'scale' | 'keypadComma' | 'hangeul' | 'hanja' | 'intlYen' | 'leftMeta' | 'rightMeta' | 'compose' | 'stop' | 'again' | 'props' | 'undo' | 'front' | 'copy' | 'open' | 'paste' | 'find' | 'cut' | 'help' | 'menu' | 'calculator' | 'setup' | 'sleep' | 'wakeUp' | 'file' | 'sendFile' | 'deleteFile' | 'transfer' | 'program1' | 'program2' | 'www' | 'msDos' | 'screenLock' | 'rotateDisplay' | 'cycleWindows' | 'mail' | 'bookmarks' | 'computer' | 'back' | 'forward' | 'closeCd' | 'ejectCd' | 'ejectCloseCd' | 'nextSong' | 'playPause' | 'previousSong' | 'stopCd' | 'record' | 'rewind' | 'phone' | 'iso' | 'config' | 'homePage' | 'refresh' | 'exit' | 'move' | 'edit' | 'scrollUp' | 'scrollDown' | 'keypadLeftParen' | 'keypadRightParen' | 'new' | 'redo' | 'f13' | 'f14' | 'f15' | 'f16' | 'f17' | 'f18' | 'f19' | 'f20' | 'f21' | 'f22' | 'f23' | 'f24' | 'playCd' | 'pauseCd' | 'program3' | 'program4' | 'allApplications' | 'suspend' | 'close' | 'play' | 'fastForward' | 'bassBoost' | 'print' | 'hp' | 'camera' | 'sound' | 'question' | 'email' | 'chat' | 'search' | 'connect' | 'finance' | 'sport' | 'shop' | 'altErase' | 'cancel' | 'brightnessDown' | 'brightnessUp' | 'media' | 'switchVideoMode' | 'keyboardLightToggle' | 'keyboardLightDown' | 'keyboardLightUp' | 'send' | 'reply' | 'forwardMail' | 'save' | 'documents' | 'battery' | 'bluetooth' | 'wlan' | 'uwb' | 'videoNext' | 'videoPrevious' | 'brightnessCycle' | 'brightnessAuto' | 'displayOff' | 'wwan' | 'rfKill' | 'micMute'
 
 -- The name of a modifier a seat can hold, as `lunette.modifierNames()` lists
 -- them. The runtime refuses anything else.
@@ -35,6 +35,16 @@ export type AudioState = { read kind: 'starting' } | { read kind: 'active', read
 -- One frame's read-only audio publication. Retained blocks remain valid in
 -- later frames.
 export type AudioSnapshot = { read source: AudioSource, read state: AudioState, read frameGeneration: number, read blocks: { read [number]: AudioBlock } }
+
+-- The cursor a seat's pointer shows, as the client under it requested.
+-- `hidden`: the client hides it, or its cursor surface has no content.
+-- `default`: the compositor's own cursor, which a seat shows until a client
+-- sets a cursor and while its pointer is over no client. `image`: the client
+-- draws it. The image has its surface's `id`, its size in surface coordinates,
+-- the hotspot that sits at the pointer as an offset from its top-left corner,
+-- the part of the texture it shows, this frame's texture or `false` when the
+-- frame has none, and whether the fourth pixel component is padding.
+export type SeatCursor = { read kind: 'hidden' } | { read kind: 'default' } | { read kind: 'image', read id: number, read width: number, read height: number, read hotspotX: number, read hotspotY: number, read crop: Crop, read texture: Texture | false, read opaque: boolean }
 
 -- A reused coherent CPU frame record. Durations are seconds; heap values are
 -- net KiB. Missing phases are nil.
@@ -111,13 +121,24 @@ export type Sink = {
   -- Moves the pointer to a pixel of the surface. The seat argument defaults to
   -- the seat every session starts with.
   read pointer: (self: Sink, x: number, y: number, seat: Seat?) -> boolean,
-  -- Presses or releases a pointer button.
+  -- Presses or releases a pointer button. A release is accepted after the
+  -- window has closed or the monitor has gone, as a key's is, because the seat
+  -- or the host still holds the button.
   read button: (self: Sink, button: PointerButton, pressed: boolean, seat: Seat?) -> boolean,
   -- Takes the pointer off this sink, ending a hover.
   read leave: (self: Sink, seat: Seat?) -> boolean,
-  -- Scrolls by a distance in surface pixels.
+  -- Scrolls by a distance in surface pixels, x rightward and y downward.
   read scroll: (self: Sink, dx: number, dy: number, seat: Seat?) -> boolean,
-  -- Presses or releases an evdev keycode on the seat's keyboard.
+  -- Moves the host cursor by raw relative motion in device units, x rightward
+  -- and y downward, which relative mouse mode sends so that an application
+  -- locking the host pointer reads it. Only a host sink takes it, and a window
+  -- sink answers false. Answers false as well when relative motion has no path
+  -- to the host, which `lunette.relativeMotion()` explains.
+  read moveRelative: (self: Sink, dx: number, dy: number) -> boolean,
+  -- Presses or releases an evdev keycode on the seat's keyboard. A pressed key
+  -- stays down until its release. A release is accepted after the window has
+  -- closed or the monitor has gone, because the seat or the host still holds
+  -- the key.
   read key: (self: Sink, key: number, pressed: boolean, seat: Seat?) -> boolean,
   -- Enters text, which the seat resolves to the strokes that produce it.
   read typeText: (self: Sink, text: string, seat: Seat?) -> boolean,
@@ -143,6 +164,22 @@ export type Window = {
   -- when the client scales it down.
   read width: number,
   read height: number,
+  -- The least size a resize request asks of the client, in surface coordinates:
+  -- its minimum size hint, or one pixel when it sets none, within its output's
+  -- bounds. A request is raised to it. Nil when the source reports no limits.
+  read minWidth: number?,
+  read minHeight: number?,
+  -- The greatest size a resize request asks of the client, in surface
+  -- coordinates: its maximum size hint, or its output's bounds when it sets
+  -- none, never below the minimum or 160 pixels and never beyond the bounds. A
+  -- request is lowered to it. Nil when the source reports no limits.
+  read maxWidth: number?,
+  read maxHeight: number?,
+  -- Whether the client has yet to answer the last size requested of it with a
+  -- commit. The commit that answers can carry another size than the one
+  -- requested, such as a terminal's whole cells. False before any request and
+  -- for a dead window.
+  read configuring: boolean,
   -- Whether the fourth pixel component is padding, so a consumer treats it as
   -- opaque. False until a texture exists.
   read opaque: boolean,
@@ -274,6 +311,11 @@ export type Monitor = {
   read logicalHeight: number,
   -- The current frame's UV transform, or nil before a frame is installed.
   read frameTransform: ('undefined' | 'normal' | 'rot90' | 'rot180' | 'rot270' | 'flipped' | 'flipped90' | 'flipped180' | 'flipped270')?,
+  -- How the mirror shows the host desktop's cursor: `embedded` when the
+  -- captured image carries it, and `absent` when capture leaves it out. No
+  -- capture source reports the host cursor's shape and position, so a consumer
+  -- that wants a cursor over an `absent` mirror draws its own.
+  read hostCursor: 'embedded' | 'absent',
   -- The host-domain sink for this monitor, present whether or not it is
   -- mirrored.
   read sink: Sink,
@@ -486,6 +528,10 @@ export type Seat = {
   -- The drag this seat's pointer carries, or nil. A client starts one from a
   -- press, and it lasts until the release or a cancellation.
   read drag: Drag?,
+  -- The cursor the client under this seat's pointer requests, as of this frame,
+  -- or nil when the seat is dead. An image's texture rotates with the client's
+  -- buffers, so read the cursor each frame.
+  read getCursor: (self: Seat) -> SeatCursor?,
   -- Withdraws this seat's `wl_seat` global or cancels its pending creation. The
   -- default seat cannot be removed. During a source reload the seat is held
   -- instead, and the replacement configuration keeps it by asking `newSeat` for
@@ -608,6 +654,68 @@ export type ReportErrorOptions = {
   traceback: string?,
 }
 
+-- One capture source that cannot capture on this host.
+export type InputCaptureUnavailable = {
+  source: 'evdev' | 'portal' | 'windows',
+  -- What is missing, such as device access or a portal backend without
+  -- InputCapture.
+  reason: string,
+}
+
+-- Host input capture's state and source.
+export type InputCaptureStatus = {
+  state: 'inactive' | 'pending' | 'active',
+  -- What a pending start waits for: `opening` for the source, which can show a
+  -- permission dialog, `held` for every key and button to be released, and
+  -- `barrier` for the host pointer to cross the right edge of the rightmost
+  -- screen, which starts portal capture.
+  waiting: ('opening' | 'held' | 'barrier')?,
+  -- The source that captures, while capture is active.
+  source: ('evdev' | 'portal' | 'windows')?,
+  -- Why each source could not capture, when that refused the last start. Empty
+  -- otherwise.
+  unavailable: { InputCaptureUnavailable },
+  -- Whether lunette reads the keyboard while capture is off, so that the
+  -- capture chord starts capture too. `conf.luau` asks for it, and it needs a
+  -- source that reads the keyboard then, which the portal does not. No event
+  -- reports a change.
+  listening: boolean,
+}
+
+-- A controller button held on both hands together.
+export type NativeControllerInput = {
+  -- LÖVR's name for the button.
+  button: string,
+  -- How long both are held, in seconds.
+  hold: number,
+}
+
+-- A native binding, which no plugin registers and none can rebind.
+export type NativeBinding = {
+  -- The pseudo-entry id binding inspection lists it under: `native/capture` or
+  -- `native/safe-mode`.
+  entry: string,
+  id: string,
+  -- The action in a few words, for a list that shows it beside its input.
+  title: string,
+  -- What the binding does, as the bindings reference states it.
+  description: string,
+  -- `always` for a binding reserved in every context, and `safe-mode` for one
+  -- reserved only within safe mode.
+  context: 'always' | 'safe-mode',
+  -- The keys held together, which trigger the binding as the last of them goes
+  -- down. A modifier stands for either side.
+  keys: { KeyCode },
+  controllers: NativeControllerInput?,
+}
+
+-- Whether raw relative motion reaches the host desktop.
+export type RelativeMotionSupport = {
+  available: boolean,
+  -- Why not, when it does not.
+  reason: string?,
+}
+
 -- A toplevel maps, and this frame's snapshot includes it.
 export type WindowOpenedEvent = {
   -- The window that opened.
@@ -651,6 +759,28 @@ export type ProcessOutputEvent = {
   -- The bytes written. A Lua string is a byte string, so non-UTF-8 output
   -- arrives intact.
   text: string,
+}
+
+-- Host input capture changes state, refuses a start, or answers a request that
+-- changes nothing, whether Lua asked, the native chord acted, or the native
+-- layer released capture on its own.
+export type InputCaptureChangedEvent = {
+  -- What happened: `pending` when a start was accepted and waits, and again
+  -- when it waits for something else, `started`, `ended`, `refused`, or
+  -- `unchanged` when a start finds capture pending or active, or a stop finds
+  -- it inactive.
+  change: 'pending' | 'started' | 'ended' | 'refused' | 'unchanged',
+  -- The state capture is in now.
+  state: 'inactive' | 'pending' | 'active',
+  -- The source that captures, when capture started.
+  source: ('evdev' | 'portal' | 'windows')?,
+  -- What a pending start waits for, or why capture ended or a start was
+  -- refused. Every reason to end but `chord` and `request` is an automatic
+  -- release.
+  reason: ('chord' | 'request' | 'stall' | 'hidden' | 'locked' | 'inactive' | 'sleep' | 'deactivated' | 'hook-removed' | 'secure-desktop' | 'failed' | 'held' | 'unavailable' | 'opening' | 'barrier')?,
+  -- What failed, when the reason to end is `failed`, or what stayed held, when
+  -- it is `held`.
+  detail: string?,
 }
 
 -- The lifecycle state of a plugin instance.
@@ -747,7 +877,8 @@ export type PluginRuntime = {
   -- Installs a definition with its configuration.
   read use: (self: PluginRuntime, definition: PluginDefinition, config: unknown) -> PluginInstance,
   -- Copies coherent runtime state without lifecycle work, callbacks, or
-  -- diagnostic consumption.
+  -- diagnostic consumption. Answers the same table as the last read while
+  -- nothing changed since.
   read snapshot: (self: PluginRuntime) -> PluginRuntimeSnapshot,
   -- Copies runtime lifecycle flags without inspecting instances or performing
   -- lifecycle work.
@@ -908,6 +1039,36 @@ export type Lunette = {
   -- dispatcher that protects each of several handlers reports one handler's
   -- error with it and continues with the next.
   read reportError: (options: ReportErrorOptions) -> (),
+  -- Host input capture's state, what a start waits for, the source while
+  -- capture is active, and why each source could not capture when that refused
+  -- the last start. Nothing opens before a start, so a host's sources are
+  -- unknown until one. The state is the one the last delivered
+  -- `lunette.onInputCaptureChanged` event reported.
+  read inputCapture: () -> InputCaptureStatus,
+  -- Asks host input capture to start, which opens its source. A start takes
+  -- effect once no key or button is held, or with the portal source once the
+  -- host pointer crosses the right edge of the rightmost screen. The native
+  -- layer refuses it while the XR session is not visible, while the host is
+  -- locked or its session inactive, and when no source works.
+  -- `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged`
+  -- while a start waits or capture is active.
+  read startInputCapture: () -> (),
+  -- Asks host input capture to end, or a waiting start to give up.
+  -- `lunette.onInputCaptureChanged` reports the outcome, which is `unchanged`
+  -- while capture is inactive.
+  read stopInputCapture: () -> (),
+  -- The native bindings, the capture chord that `conf.luau` sets and the safe
+  -- mode bindings, for binding inspection under the pseudo-entry ids
+  -- `native/capture` and `native/safe-mode`. A plugin can neither rebind nor
+  -- consume them. The table is fresh on each call.
+  read nativeBindings: () -> { NativeBinding },
+  -- Whether host injection takes the raw relative motion `sink:moveRelative`
+  -- sends for relative mouse mode, and why not when it does not.
+  read relativeMotion: () -> RelativeMotionSupport,
+  -- The scroll distance in surface pixels that a host sink sends the host
+  -- desktop as one wheel detent. A caller that counts a wheel in detents, as
+  -- relative mouse mode does, passes `sink:scroll` its detents times this.
+  read scrollUnitsPerDetent: () -> number,
   -- Every modifier name a seat accepts, in the order a keymap numbers them.
   -- `sink:setModifiers` takes these names.
   read modifierNames: () -> { ModifierName },
@@ -987,6 +1148,10 @@ export type Lunette = {
   -- that stops it. Every listener is called, in the order they subscribed, and
   -- a soft reload forgets all of them.
   read onProcessOutput: (handler: (event: ProcessOutputEvent) -> ()) -> () -> (),
+  -- Calls `handler` whenever this event is delivered, and answers the function
+  -- that stops it. Every listener is called, in the order they subscribed, and
+  -- a soft reload forgets all of them.
+  read onInputCaptureChanged: (handler: (event: InputCaptureChangedEvent) -> ()) -> () -> (),
   -- The native plugin facade.
   read plugin: PluginApi,
 }

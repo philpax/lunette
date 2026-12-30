@@ -11,6 +11,7 @@ export type ProviderSpec<C, S, T> = {
   read capability: adapter.Capability<T>,
   read requires: adapter.Declaration?,
   read schema: schema.Schema<C, S>?,
+  read migrateSaved: adapter.SavedMigration?,
   read build: (adapter.Context, S) -> T,
 }
 
@@ -24,6 +25,7 @@ export type ConsumerSpec<C, S> = {
   read name: string,
   read requires: adapter.Declaration?,
   read schema: schema.Schema<C, S>?,
+  read migrateSaved: adapter.SavedMigration?,
   read init: (adapter.Context, S) -> (),
 }
 
@@ -34,6 +36,7 @@ type Spec<C, S> = {
   read requires: adapter.Declaration?,
   read provides: adapter.Declaration?,
   read schema: schema.Schema<C, S>?,
+  read migrateSaved: adapter.SavedMigration?,
   read init: (adapter.Context, S, adapter.Publisher) -> (),
 }
 
@@ -59,6 +62,10 @@ local function create<C, S>(spec: Spec<C, S>): Provider<C>
   -- Rejects a forged descriptor before any of its methods run.
   schema.optional(descriptor)
   local requires, provides = spec.requires, spec.provides
+  local migrateSaved = spec.migrateSaved
+  if migrateSaved ~= nil and type(migrateSaved) ~= 'function' then
+    error('plugin ' .. name .. ': migrateSaved is a function, not a ' .. type(migrateSaved), 4)
+  end
 
   local function resolve(label: string, defaults: S, config: unknown): S
     return descriptor.resolve(config, defaults, 'plugin ' .. label)
@@ -87,6 +94,7 @@ local function create<C, S>(spec: Spec<C, S>): Provider<C>
       resolve = function(config: unknown): unknown
         return resolve(label, defaults, config)
       end,
+      migrateSaved = migrateSaved,
     })
   end
 
@@ -111,13 +119,14 @@ local function create<C, S>(spec: Spec<C, S>): Provider<C>
 end
 
 function configured.provider<C, S, T>(spec: ProviderSpec<C, S, T>): Provider<C>
-  checkSpec('provider', spec, { 'name', 'capability', 'requires', 'schema', 'build' }, 'build')
+  checkSpec('provider', spec, { 'name', 'capability', 'requires', 'schema', 'migrateSaved', 'build' }, 'build')
   local capability, build = spec.capability, spec.build
   return create<<C, S>> {
     name = spec.name,
     requires = spec.requires,
     provides = { capability },
     schema = spec.schema,
+    migrateSaved = spec.migrateSaved,
     init = function(context: adapter.Context, settings: S, publish: adapter.Publisher): ()
       publish:provide(capability, build(context, settings))
     end,
@@ -125,12 +134,13 @@ function configured.provider<C, S, T>(spec: ProviderSpec<C, S, T>): Provider<C>
 end
 
 function configured.consumer<C, S>(spec: ConsumerSpec<C, S>): Consumer<C>
-  checkSpec('consumer', spec, { 'name', 'requires', 'schema', 'init' }, 'init')
+  checkSpec('consumer', spec, { 'name', 'requires', 'schema', 'migrateSaved', 'init' }, 'init')
   local init = spec.init
   return create<<C, S>> {
     name = spec.name,
     requires = spec.requires,
     schema = spec.schema,
+    migrateSaved = spec.migrateSaved,
     init = function(context: adapter.Context, settings: S, _publish: adapter.Publisher): ()
       return init(context, settings)
     end,

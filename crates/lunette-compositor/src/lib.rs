@@ -15,12 +15,14 @@
 
 pub(crate) mod commands;
 pub mod config;
+pub(crate) mod cursor;
 pub(crate) mod drag;
 pub(crate) mod graphics;
 pub mod keymap;
 pub mod listener;
 pub(crate) mod output;
 pub(crate) mod pacing;
+pub(crate) mod popup_grabs;
 pub mod satellite;
 pub(crate) mod seat;
 pub(crate) mod selection;

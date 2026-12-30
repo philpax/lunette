@@ -19,6 +19,7 @@ use mlua::{
 pub(crate) use crate::lua::declarations::{
     macros::{handle, module, record},
     render::render_doc,
+    types::variant,
 };
 pub use crate::lua::declarations::{render::render, types::Textured};
 use crate::{

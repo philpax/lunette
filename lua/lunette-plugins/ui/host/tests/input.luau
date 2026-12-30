@@ -125,6 +125,7 @@ test('fully idle pointer records are forgotten without losing reentrant input', 
     dead = false,
     state = {},
     liftTarget = 0,
+    panel = { moving = {}, redrawn = {} },
     host = { hovers = 1 },
     kind = { registration = {} },
     handle = { theme = { elevation = {} } },
@@ -487,7 +488,11 @@ test('a scroll over locked content does not scroll it, and a trigger press on th
     buttons = { left = true },
     grip = false,
   }, { surface })
-  expect.equal(device.grabbed, surface, 'a trigger press on the locked header starts a spatial grab')
+  expect.equal(
+    device.session and device.session.target.surface,
+    surface,
+    'a trigger press on the locked header starts a spatial grab'
+  )
   state.fixture:close()
 end)
 

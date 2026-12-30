@@ -60,7 +60,7 @@ use wayland_protocols::{
             zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
         },
         shell::client::{
-            xdg_popup::XdgPopup,
+            xdg_popup::{self, XdgPopup},
             xdg_positioner::XdgPositioner,
             xdg_surface::{self, XdgSurface},
             xdg_toplevel::{self, XdgToplevel},
@@ -88,6 +88,8 @@ pub struct Driver {
     /// The decoration mode of the latest `zxdg_toplevel_decoration_v1.configure`.
     pub decoration_mode: Option<zxdg_toplevel_decoration_v1::Mode>,
     pub closed: bool,
+    /// The popups that the compositor closed.
+    pub(super) popups_done: Vec<ObjectId>,
     seats: Vec<SeatRecord>,
     /// Stores each pointer event with the object that received it, in arrival
     /// order, so tests can verify routing between seats.
@@ -932,6 +934,21 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Driver {
     }
 }
 
+impl Dispatch<XdgPopup, ()> for Driver {
+    fn event(
+        state: &mut Self,
+        popup: &XdgPopup,
+        event: xdg_popup::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, xdg_popup::Event::PopupDone) {
+            state.popups_done.push(popup.id());
+        }
+    }
+}
+
 delegate_noop!(Driver: ignore WpContentTypeManagerV1);
 delegate_noop!(Driver: ignore WpContentTypeV1);
 delegate_noop!(Driver: ignore WlCompositor);
@@ -946,7 +963,6 @@ delegate_noop!(Driver: ignore WpViewporter);
 delegate_noop!(Driver: ignore WpViewport);
 delegate_noop!(Driver: ignore WlSubsurface);
 delegate_noop!(Driver: ignore XdgPositioner);
-delegate_noop!(Driver: ignore XdgPopup);
 delegate_noop!(Driver: ignore ZxdgDecorationManagerV1);
 delegate_noop!(Driver: ignore ZwpRelativePointerManagerV1);
 delegate_noop!(Driver: ignore WpSinglePixelBufferManagerV1);

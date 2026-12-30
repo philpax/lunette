@@ -199,7 +199,21 @@ local SETTERS = {
   'setScissor',
   'setViewport',
 }
-local DRAW_METHODS = { 'plane', 'roundrect', 'text', 'line', 'sphere', 'box', 'capsule', 'cylinder', 'draw', 'mesh' }
+local DRAW_METHODS = {
+  'plane',
+  'roundrect',
+  'circle',
+  'text',
+  'line',
+  'sphere',
+  'box',
+  'capsule',
+  'cylinder',
+  'cone',
+  'torus',
+  'draw',
+  'mesh',
+}
 
 function render.new(calls: ({ Call } | () -> { Call })?): Recorder
   calls = calls or {}
@@ -747,6 +761,9 @@ newPass = function(recorder: Recorder): Pass
     if type(value) == 'table' and value.kind == 'buffer' then
       local buffer = value :: Buffer
       assert(not buffer.released, 'render recorder: released buffer sent')
+      -- Without a range, a send binds the whole buffer.
+      offset = offset or 0
+      extent = extent or buffer.capacity * 16 - offset
       assert(
         type(offset) == 'number'
           and offset >= 0

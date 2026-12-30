@@ -142,8 +142,8 @@ function state.new(file: string): State
         if declined then
           return false, declined
         end
-        -- Properties are written before the arrangement, so a version 3 file never replaces a version 2 file whose
-        -- input locks the properties store has not saved.
+        -- Properties are written before the arrangement, so a file of the current version, which holds no input
+        -- locks, never replaces a version 1 or 2 file whose input locks the properties store has not saved.
         local stored, storeMessage = store:save()
         if not stored then
           return false, storeMessage

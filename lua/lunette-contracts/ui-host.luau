@@ -39,7 +39,8 @@ export type Element = {
 
 -- The host's portal kind, 'lunette/portal', renders its children into an overlay panel raised above the portal's
 -- parent, which it uses as the anchor. Its props are `placement` ('below' or 'above', flipping when the overlay does
--- not fit), `matchWidth` to take at least the anchor's width, `hit` (false for an overlay that takes no input),
+-- not fit, 'right' of the anchor, or 'beside' the whole opener, level with the anchor and clear of the outline around
+-- the opener), `matchWidth` to take at least the anchor's width, `hit` (false for an overlay that takes no input),
 -- `onDismiss`, which runs on a press outside the overlay and its opener, `handoff`, which moves a ray press held
 -- inside the parent onto the new overlay so the press can be released on an item there, and `sticky`, which parents
 -- the overlay to its opener so it keeps the local pose it opened at until it is dismissed.
@@ -71,7 +72,7 @@ export type Node = {
   read setState: (Node, { [string]: any } | ({ read [string]: any }) -> { [string]: any }) -> (),
   -- The node's box in panel coordinates.
   read panelBounds: (Node) -> Rect,
-  -- The world pose of the centre of the node's surface, facing out of its panel.
+  -- The pose of the centre of the node's surface in the workspace frame, facing out of its panel.
   read pose: (Node) -> Mat4,
   -- Focuses the node, taking session focus for a text node, and answers whether the node is focusable.
   read focus: (Node) -> boolean,
@@ -247,6 +248,8 @@ export type Actions = {
   read setTransformLocked: (boolean, boolean?) -> (),
   -- Whether the transform lock can apply: a dialog or follow panel has no placement a grab can move.
   read transformAvailable: () -> boolean,
+  -- The surface that the node's panel offers for pointing, or nil once the panel is destroyed.
+  read surface: () -> vocabulary.Surface?,
 }
 
 export type Role =
@@ -398,6 +401,11 @@ export type Contribution = {
   read bind: (OutletMount) -> (),
 }
 
+-- A place relative to the head: metres ahead of it along the ground, and metres below eye level. The panel leans back or
+-- forward to face the head. `side` then moves it that many metres to the right within its own plane, so panels that open
+-- at one distance and drop stand beside each other.
+export type Opening = { read distance: number, read drop: number, read side: number? }
+
 export type PanelOptions = {
   read name: string,
   -- Fixed sizes in metres; a content-sized panel takes its content's size, up to these when given.
@@ -407,6 +415,8 @@ export type PanelOptions = {
   -- A world panel without a pose opens ahead of the head and stays there until it is moved. A grabbable world panel
   -- that a grab left somewhere in an earlier session opens there instead.
   read pose: Mat4?,
+  -- Where a world panel without a pose opens instead of straight ahead.
+  read opens: Opening?,
   read grabbable: boolean?,
   -- A panel created hidden shows when setVisible is called.
   read visible: boolean?,
@@ -436,6 +446,9 @@ export type PanelOptions = {
   -- A panel the user types with, such as a virtual keyboard. A press on it does not dismiss the overlays of other
   -- panels, and dialogs do not block it, because it types into them.
   read inputMethod: boolean?,
+  -- A panel beside what the user works in, such as a notification or the wrist gauntlet. The mouse moving over it leaves
+  -- keyboard focus where it is, as over an input method.
+  read passive: boolean?,
 }
 
 export type Panel = {
@@ -459,6 +472,8 @@ export type Panel = {
   read transformLocked: (Panel) -> boolean,
   read setTransformLocked: (Panel, boolean, boolean?) -> (),
   read grabbable: (Panel) -> boolean,
+  -- The surface that the panel offers for pointing, which pointer edges name, or nil once the panel is destroyed.
+  read surface: (Panel) -> vocabulary.Surface?,
   -- The shared value the properties store saves and restores.
   read properties: (Panel) -> panelProperties.PanelProperties,
   -- Sets a fixed panel's size, or a content-sized panel's maximum, in metres.
@@ -548,7 +563,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 2 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 5 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

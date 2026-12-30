@@ -22,6 +22,8 @@ export type Recorder = {
   read node: (Recorder, string, string) -> uiHost.Node?,
   -- Whether the host reports the named panel as taking input, which it does not while hidden or faded out.
   read pressable: (Recorder, string) -> boolean,
+  -- A pose in the workspace frame, in the runtime space that tracks the controllers.
+  read placed: (Recorder, Mat4) -> Mat4,
   -- Presses and releases the trigger with the ray on the centre of the node, then commits the result.
   read click: (Recorder, vrUi.Fixture, string, string, vrUi.Hand?) -> (),
 }
@@ -46,12 +48,15 @@ local function wrap(service: uiHost.Service, panels: { uiHost.Panel }, hosts: { 
   return table.freeze(wrapped) :: any
 end
 
--- A geometry centred on the node, facing out of its panel, for the fixture's aim.
-local function geometry(node: uiHost.Node): vrUi.Geometry
-  return { pose = node:pose(), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true }
-end
-
-function uiPanels.new(): Recorder
+-- `frame` answers the workspace frame, which nodes are posed in and controllers are not. Without it, the two agree.
+function uiPanels.new(frame: (() -> Mat4)?): Recorder
+  local function placed(pose: Mat4): Mat4
+    return if frame then lovr.math.newMat4(frame()):mul(pose) else pose
+  end
+  -- A geometry centred on the node, facing out of its panel, for the fixture's aim.
+  local function geometry(node: uiHost.Node): vrUi.Geometry
+    return { pose = placed(node:pose()), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true }
+  end
   local panels: { uiHost.Panel } = {}
   local hosts: { uiHost.Service } = {}
   local host = hostPlugin.definition
@@ -91,6 +96,9 @@ function uiPanels.new(): Recorder
   local fields = recorder :: any
   fields.definition = definition
   fields.entry = { id = 'ui-host', definition = definition }
+  fields.placed = function(_self: Recorder, pose: Mat4): Mat4
+    return placed(pose)
+  end
   fields.panel = function(_self: Recorder, name: string): uiHost.Panel?
     return find(name)
   end

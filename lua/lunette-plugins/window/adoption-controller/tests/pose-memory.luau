@@ -46,7 +46,7 @@ test('a dropped window keeps its pose, and the kept pose wins over a persisted o
   expect.equal(env.rules:resolve(window).pose, pose(2), 'a window that kept no pose takes the persisted one')
   local panel = env.panels:fromWindow(env.owner, window, { height = 1 })
   panel:setPose(lovr.math.newMat4():translate(3, 0, 0))
-  env.drops:emit(env.owner, { surface = panel, pointer = {} })
+  env.drops:emit(env.owner, { surface = panel })
   expect.equal(window.properties[vocabulary.POSE_PROPERTY], pose(3), 'the drop writes the pose to the window')
   expect.equal(env.rules:resolve(window).pose, pose(3), 'the kept pose wins over the persisted one')
   session:close()

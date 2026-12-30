@@ -129,7 +129,7 @@ for _, control in CONTROLS do
         if control.name == 'TextField' then
           local focus = require '@lunette-contracts/focus'
           local observed = assert(state.fixture.session):observe(focus.capability)
-          local source = assert(observed.service):newSource(assert(observed.context), { mode = 'virtual' })
+          local source = assert(observed.service):newSource(assert(observed.context))
           source:text 'x'
         elseif control.name == 'Slider' then
           expect.truthy(state.service:activate(), 'activation engages the enabled slider')
