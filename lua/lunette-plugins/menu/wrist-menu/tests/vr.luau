@@ -394,7 +394,17 @@ test('the open list sits to the right of the gauntlet, as if expanded out of it'
 end)
 
 test('dragging the open list by its header tears it off the wrist until it is closed', function()
-  local env = boot()
+  local saves: { { [string]: unknown } } = {}
+  -- The last of the menu's own saves. Placement memory saves the drop.
+  local function saved(): (unknown, unknown)
+    for index = #saves, 1, -1 do
+      if saves[index].open ~= nil then
+        return saves[index].open, saves[index].detached
+      end
+    end
+    return nil, nil
+  end
+  local env = boot(nil, nil, saves)
   local action = register(env, 'session/draft', { label = 'Draft' })
   click(env, 'open')
   env.running:step()
@@ -409,6 +419,8 @@ test('dragging the open list by its header tears it off the wrist until it is cl
   env.running:tracked(env.hand, false)
   env.running:step()
   expect.truthy(shown(env, LIST), 'the torn-off list stays shown without the wrist')
+  local open, detached = saved()
+  expect.truthy(open and detached, 'it is saved as open and torn off, so the next start brings it back')
   pick(env, wristMenu.row 'session/draft')
   expect.equal(action.calls, 1, 'the torn-off list still runs actions')
   env.running:pose(env.hand, wristMenu.facingPose())
@@ -416,6 +428,9 @@ test('dragging the open list by its header tears it off the wrist until it is cl
   env.running:step()
   pick(env, 'header/band/close')
   expect.falsy(shown(env, LIST), 'closing puts the list away')
+  env.running:step()
+  open, detached = saved()
+  expect.falsy(open or detached, 'and is saved')
   click(env, 'open')
   env.running:step()
   expect.truthy(vector.magnitude(position(env, LIST) - torn) > 0.1, 'and it opens beside the gauntlet again')

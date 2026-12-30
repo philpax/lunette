@@ -212,7 +212,7 @@ The panel is open at the first start. Super+/, the Mouse and keyboard action in 
 
 ### The menu by mouse and keyboard
 
-A right click on empty space opens the wrist menu's list at the cursor, facing the user. It has the same physical size at every distance. Super+M opens it in front of the user with the keys, and closes it while it has them. When the menu is already open and in view, Super+M gives it the keys where it is. A click on empty space closes it, and another right click moves it. Grabbing it makes it stay until its close button is pressed, and it is then there again at the next start. The `desktop/menu` entry's `away` setting sets the scale and the content size that it opens with, and `expanded` the content size on the wrist.
+A right click on empty space opens the wrist menu's list at the cursor, facing the user. It has the same physical size at every distance. Super+M opens it in front of the user with the keys, and closes it while it has them. When the menu is already open and in view, Super+M gives it the keys where it is. A click on empty space closes it, and another right click moves it. Grabbing it makes it stay until its close button is pressed or lunette reloads or restarts. A menu pulled off the wrist is there again after a reload or restart. The `desktop/menu` entry's `away` setting sets the scale and the content size that it opens with, and `expanded` the content size on the wrist.
 
 ### Mouse gestures
 

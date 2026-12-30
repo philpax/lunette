@@ -144,11 +144,13 @@ return plugin.consumer<<Config, Settings>> {
     list:setPlacementKey(nil)
     local device: Device = if settings.hand == 'left' then 'hand/left' else 'hand/right'
     local tracked = false
-    -- Set while the open list is torn off the wrist.
+    -- Set while the open list is away from the wrist.
     local detached = false
-    -- Set while a torn-off list is where a click brought it and nothing has moved it since. Such a list closes on a
-    -- click elsewhere, and is neither saved as open nor keyed for placement memory.
+    -- Set while the list is away from the wrist because a click or the menu binding brought it there, not because the
+    -- user tore it off. Such a list is neither saved as open nor keyed for placement memory.
     local summoned = false
+    -- Set once the user has moved a summoned list, which a click elsewhere then leaves open.
+    local settled = false
     -- Set from the menu binding until the list takes keyboard focus.
     local focusing = false
     local gauntletShown, listShown, metersShown = false, false, false
@@ -188,7 +190,7 @@ return plugin.consumer<<Config, Settings>> {
         return
       end
       if not value then
-        detached, summoned, focusing = false, false, false
+        detached, summoned, settled, focusing = false, false, false, false
         placed = nil
         list:setPlacementKey(nil)
         resize(1)
@@ -224,7 +226,7 @@ return plugin.consumer<<Config, Settings>> {
         return
       end
       summoned = summoned or not detached
-      detached = true
+      detached, settled = true, false
       if summoned then
         list:setPlacementKey(nil)
       end
@@ -350,11 +352,15 @@ return plugin.consumer<<Config, Settings>> {
           sinceBatteries = 0
           batteries:set(battery.read(lovr.headset))
         end
-        -- A grab makes a list on the wrist, or one that a click brought out, an ordinary torn-off list.
-        if (summoned or not detached) and placed and opened:get() and moved(list, placed) then
-          detached, summoned = true, false
-          -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
-          list:setPlacementKey(PLACEMENT_KEY)
+        -- A grab tears a list off the wrist, and makes a summoned one stay.
+        if placed and opened:get() and moved(list, placed) then
+          if summoned then
+            settled = true
+          elseif not detached then
+            detached = true
+            -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
+            list:setPlacementKey(PLACEMENT_KEY)
+          end
         end
         local headset = lovr.headset
         tracked = headset ~= nil and headset.isTracked(device)
@@ -407,7 +413,7 @@ return plugin.consumer<<Config, Settings>> {
         openListAt(cursorOpening.pose(head, corner, away.width * away.scale, away.height * away.scale))
       end,
       dismiss = function(): ()
-        if summoned then
+        if summoned and not settled then
           setOpened(false)
         end
       end,

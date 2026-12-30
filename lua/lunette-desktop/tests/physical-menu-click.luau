@@ -1,6 +1,7 @@
 -- A secondary click on empty space brings the wrist menu's list to the mouse cursor, on the shipped desktop with
 -- neither wrist tracked.
 local testing = require '@testing'
+local versionedFile = require '@lunette-plugins/storage/versioned-file'
 local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
@@ -141,7 +142,30 @@ test('once grabbed and moved, the list stays through a click elsewhere', functio
   rightSpace()
   physical.click(f)
   physical.step()
-  expect.truthy(shown(), 'it is an ordinary torn-off list')
+  expect.truthy(shown(), 'it stays until it is closed')
+end)
+
+test('a list that a click brought out is not saved, even once moved, so a reload leaves it closed', function()
+  physical.run(f, 60)
+  local file = f.native.events.files['settings.saved']
+  if file then
+    local loaded = versionedFile.parse(file, 'settings.saved', 1)
+    assert(loaded.kind == 'data', 'the file parses')
+    local entries = loaded.data.entries
+    expect.equal(entries['desktop/menu'], nil, 'it is not saved as open')
+    local memory = entries['desktop/placement-memory']
+    expect.falsy(memory and memory.placements and memory.placements.entries['desktop/menu'], 'nor is its place')
+  end
+end)
+
+test('another secondary click brings a moved list back to the cursor, where a click elsewhere closes it', function()
+  rightSpace()
+  physical.click(f, 2)
+  expectAtCursor()
+  leftSpace()
+  physical.click(f)
+  physical.step()
+  expect.falsy(shown(), 'the list closes')
 end)
 
 return test
