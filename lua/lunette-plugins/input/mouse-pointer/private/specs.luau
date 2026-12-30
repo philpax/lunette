@@ -80,7 +80,8 @@ function specs.list(runs: Runs): { bindings.Spec }
         inputs = { { kind = 'key', controls = { 'lshift', 'rshift' }, gestures = { 'hold' } } },
       },
     },
-    -- Over a panel the same gesture moves the panel, which direct grab binds.
+    -- Over a panel the wheel scrolls it, and with the lunette modifier moves it, which direct grab binds. The modifier
+    -- makes no difference over empty space.
     {
       name = 'reach',
       title = 'Cursor nearer or farther',
@@ -88,8 +89,8 @@ function specs.list(runs: Runs): { bindings.Spec }
         .. 'that it then points at.',
       context = 'always',
       keyboardMouse = {
-        label = 'Super+wheel over empty space',
-        inputs = { { kind = 'mouse', controls = { 'wheel' }, modifiers = { 'lunette' }, surfaces = { 'empty' } } },
+        label = 'Wheel over empty space',
+        inputs = { { kind = 'mouse', controls = { 'wheel' }, surfaces = { 'empty' } } },
       },
     },
     -- The plugin that carries a drag payload holds the payload context, and the wheel then moves the cursor.

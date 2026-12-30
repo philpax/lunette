@@ -252,10 +252,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     }
   )
 
-  -- Whether a wheel movement over empty space moves the cursor in depth: the lunette modifier alone is held.
+  -- Whether a wheel movement over empty space moves the cursor in depth: no modifier but the lunette modifier is held.
   local function reaching(): boolean
     local held = if bound:applies('reach', 'keyboardMouse') then bound:modifiers() else nil
-    if not held or not held[bound:modifier()] then
+    if not held then
       return false
     end
     for name, down in held do
