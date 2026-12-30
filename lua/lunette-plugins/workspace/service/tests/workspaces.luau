@@ -4,7 +4,6 @@ local contract = require '@lunette-contracts/workspaces'
 local panels = require '@lunette-contracts/panels'
 local history = require '@lunette-contracts/history'
 local ui = require '@lunette-contracts/ui-host'
-local menu = require '@lunette-contracts/menu'
 local tags = require '@lunette-contracts/tags'
 local files = require '@lunette-plugins/storage/versioned-file'
 local placement = require '@lunette-contracts/placement'
@@ -25,7 +24,6 @@ local function start(native: testing.Native?, config: entry.Config?, extra: { te
     'menu',
     'ui-host',
     { id = 'desktop/workspaces', definition = entry.definition, config = config or { names = { 'main', 'web' } } },
-    'desktop/workspace-menu',
   }
   for _, other in extra or {} do
     table.insert(entries, other)
@@ -51,29 +49,25 @@ local function present(ws: contract.Service, id: contract.Id): boolean
   return false
 end
 
-test('the menu switches workspaces without changing another owner’s visibility', function(): ()
+test('switching workspaces does not change another owner’s visibility', function(): ()
   local session = start()
   local native = session.native
   local ws = session:observe(contract.capability).service
   local registry = session:observe(panels.capability)
-  local menus = session:observe(menu.capability).service
   local first = registry.service:fromWindow(registry.context, native.newWindow(1))
   local second = registry.service:fromWindow(registry.context, native.newWindow(2))
   local hiding = first:setHidden(registry.context, true)
   local main, web = named(ws, 'main'), named(ws, 'web')
   expect.equal(ws:active().id, main, 'the first configured workspace starts active')
-  expect.equal(menus:invoke('desktop/workspace/' .. web).kind, 'invoked', 'the workspace action')
+  expect.truthy(ws:activate(web), 'activation succeeds')
   expect.truthy(first.hidden and second.hidden, 'the workspace left is hidden')
   local other = registry.service:fromWindow(registry.context, native.newWindow(3))
   expect.truthy(ws:memberships(other)[web] and not other.hidden, 'a new window joins the active workspace')
-  expect.equal(menus:invoke('desktop/workspace/' .. main).kind, 'invoked', 'the original workspace action')
+  expect.truthy(ws:activate(main), 'returning succeeds')
   expect.truthy(first.hidden and not second.hidden and other.hidden, 'visibility changes compose')
   session.instances['desktop/workspaces']:disable()
   expect.truthy(first.hidden and not other.hidden, 'unload releases only workspace visibility')
   hiding:dispose()
-  for _, row in menus:list() do
-    expect.falsy(row.group == 'Workspaces', 'workspace rows end with the provider')
-  end
   session:close()
 end)
 
@@ -109,6 +103,40 @@ test('membership and pin changes are undoable but workspace management is not', 
   expect.equal(timeline:redo().kind, 'applied', 'redo assignment')
   ws:assign(panel, nil)
   expect.truthy(next(ws:memberships(panel)) == nil and panel.hidden, 'an unassigned panel is hidden')
+  session:close()
+end)
+
+test('a grouped send to a new workspace undoes and redoes together without switching', function(): ()
+  local session = start()
+  local ws = session:observe(contract.capability).service
+  local registry = session:observe(panels.capability)
+  local timeline = session:observe(history.capability).service
+  local main = ws:active().id
+  local left = registry.service:fromWindow(registry.context, session.native.newWindow(31))
+  local right = registry.service:fromWindow(registry.context, session.native.newWindow(32))
+  local excluded =
+    registry.service:fromWindow(registry.context, session.native.newWindow(33), { workspaceExcluded = true })
+  expect.falsy(ws:assignMany({ left, excluded }, named(ws, 'web')), 'an excluded member refuses the whole operation')
+  expect.truthy(ws:memberships(left)[main], 'validation leaves the other member alone')
+  local destination = assert(ws:assignToNew { left, right, left })
+  expect.equal(ws:active().id, main, 'the send does not activate the destination')
+  expect.equal(#timeline:view().entries, 1, 'one entry records the move')
+  expect.equal(#timeline:view().entries[1].changes, 2, 'duplicate input does not record a duplicate change')
+  expect.equal(timeline:undo().kind, 'applied', 'an inactive workspace does not refuse its membership undo')
+  expect.truthy(ws:memberships(left)[main] and ws:memberships(right)[main], 'both panels return')
+  expect.falsy(present(ws, destination.id), 'the empty destination is collected')
+  expect.equal(timeline:redo().kind, 'applied', 'redo restores the group move')
+  expect.truthy(
+    ws:memberships(left)[destination.id] and ws:memberships(right)[destination.id],
+    'the original id returns with both members'
+  )
+  expect.truthy(ws:setPinnedMany({ left, right }, true), 'the group pins together')
+  expect.truthy(ws:isPinned(left) and ws:isPinned(right), 'both pins apply')
+  expect.equal(timeline:undo().kind, 'applied', 'pinning is one entry')
+  expect.truthy(
+    ws:memberships(left)[destination.id] and ws:memberships(right)[destination.id],
+    'both former memberships return'
+  )
   session:close()
 end)
 
@@ -212,6 +240,7 @@ test('toolkit opens move the existing surface and compose with independent hides
   expect.truthy(panel.hidden and not exempt.hidden, 'only the participating panel hides')
   panel:requestOpen()
   expect.truthy(not panel.dead and not panel.hidden and ws:memberships(surface)[web], 'the same panel moves and shows')
+  expect.equal(session:observe(history.capability).service:undo().kind, 'empty', 'reopening does not record an entry')
   panel:setVisible(false)
   panel:requestOpen()
   expect.truthy(panel.hidden, 'reopening does not override the owner’s hidden state')

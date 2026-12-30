@@ -42,7 +42,7 @@ The native capture chord is outside this order. The native layer recognises it b
 
 ### Focus that follows the mouse
 
-The interaction service answers what lies under a pointer through `under`: the surface, the panel that it stands for, and whether the point is on the panel's frame or on content. Every consumer that acts on what the mouse cursor is on reads this one answer. A surface tells its frame from its content through `frameAt`: a titlebar, a toolkit panel's header band, a resize frame, and a gizmo are frame. A hidden cursor answers with where it rests.
+The interaction service answers what lies under a pointer through `under`: the surface, the panel that it stands for, and whether the point is on the panel's frame or on content. Every consumer that acts on what the mouse cursor is on reads this one answer. A surface tells its frame from its content through `frameAt`: a titlebar, a toolkit panel's header band, a resize frame, and a gizmo are frame. A hidden cursor answers with where it rests. A fresh query asks the pointer to pick from current geometry before hover updates, such as after a workspace switch.
 
 `onMotion` reports that the user moved a pointer, once an update has found what lies under it. A surface that comes under a still pointer is not motion, and neither is a turn of the head. Motion during a held button or a session is reported once that ends.
 

@@ -7,9 +7,11 @@ local bindings = require '@lunette-contracts/bindings'
 local focusContract = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
+local lunette = require '@lunette'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local config = require '@self/config'
+local workspaces = require '@self/private/workspaces'
 
 type Surface = interaction.Surface
 type Pointer = interaction.Pointer
@@ -64,7 +66,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local pressing = false
 
   -- Answers whether the surface's content has keyboard focus afterwards.
-  local function give(pointer: Pointer, surface: Surface): boolean
+  local function give(pointer: Pointer?, surface: Surface, native: ((lunette.Sink) -> boolean)?): boolean
     if surface.dead or surface.hidden or surface.locked or service:pointingSuppressed(surface) then
       return false
     end
@@ -74,7 +76,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       local sinkOf, followFocus = surface.sink, surface.followFocus
       local sink = if sinkOf then sinkOf(surface) else nil
       if sink then
-        taken = pointer:followFocus(sink)
+        taken = if pointer then pointer:followFocus(sink) elseif native then native(sink) else false
       elseif followFocus then
         taken = followFocus(surface)
       end
@@ -214,6 +216,23 @@ local function init(context: plugin.Context, settings: Settings): ()
           given = focus:focused()
         end
       end
+    end,
+  })
+
+  workspaces.attach(context, service, {
+    reset = function(preservingFocus: boolean): ()
+      table.clear(trail)
+      moved = false
+      if not preservingFocus then
+        given, holding, entered, spared, opened = nil, nil, nil, nil, false
+      end
+    end,
+    give = function(mouse: Pointer?, surface: Surface, native: (lunette.Sink) -> boolean): boolean
+      if not give(mouse, surface, native) then
+        return false
+      end
+      table.insert(trail, surface)
+      return true
     end,
   })
 

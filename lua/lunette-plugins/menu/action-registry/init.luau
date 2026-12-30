@@ -169,6 +169,20 @@ local function create(context: plugin.Context): contract.Service
       local evaluation = evaluate(entry, surface)
       if evaluation then
         local action = entry.action
+        local check = entry.panel and entry.panel.trailing
+        local trailing: string? = nil
+        if check then
+          protected.call(label('menu trailing', entry), function(): ()
+            local answer = check(surface)
+            if answer ~= nil and (type(answer) ~= 'string' or answer == '') then
+              error('trailing is a non-empty string or nil, not ' .. tostring(answer), 0)
+            end
+            trailing = answer
+          end)
+        end
+        if not live(panels, entry) or surface.dead then
+          continue
+        end
         result[#result + 1] = {
           id = action.id,
           label = action.label,
@@ -176,6 +190,7 @@ local function create(context: plugin.Context): contract.Service
           icon = entry.icon,
           enabled = evaluation.enabled,
           disabledReason = evaluation.reason,
+          trailing = trailing,
           token = entry.token,
         }
       end
@@ -346,7 +361,14 @@ local function create(context: plugin.Context): contract.Service
       for _, item in listedItems do
         local made = token()
         items[made] = { entry = entry, run = item.run }
-        result[#result + 1] = { id = item.id, label = item.label, group = item.group, token = made }
+        result[#result + 1] = {
+          id = item.id,
+          label = item.label,
+          group = item.group,
+          order = item.order,
+          trailing = item.trailing,
+          token = made,
+        }
       end
       return result
     end,

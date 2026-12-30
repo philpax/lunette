@@ -156,21 +156,50 @@ local function define(): plugin.Definition<Config>
         end
       end
 
-      local function set(record: Record, value: Membership, label: string): (boolean, string?)
-        local before = record.value
-        if state.equal(before, value) then
-          return true, nil
+      local function recordFor(panel: Panel): Record?
+        local record = live[panel]
+        return if record and record.alive() then record else nil
+      end
+
+      local function recordsFor(items: contract.PanelList): ({ Record }?, string?)
+        local records: { Record } = {}
+        local seen: { [Record]: boolean } = {}
+        for _, panel in items do
+          local record = recordFor(panel)
+          if not record then
+            return nil, 'a panel does not participate in workspaces'
+          end
+          if not seen[record] then
+            seen[record] = true
+            table.insert(records, record)
+          end
         end
-        remember(record, value)
+        if #records == 0 then
+          return nil, 'no panels to change'
+        end
+        return records, nil
+      end
+
+      local function setMany(records: { Record }, value: Membership, label: string, pinnedOnly: boolean?): ()
+        local changes: { history.Change } = {}
+        for _, record in records do
+          local before = record.value
+          if (not pinnedOnly or before.pinned) and not state.equal(before, value) then
+            remember(record, value)
+            table.insert(
+              changes,
+              history.change(historyKind, { subject = record.subject, before = before, after = value })
+            )
+          end
+        end
+        if #changes == 0 then
+          return
+        end
         local connection = journal
         if connection then
-          connection.service:record(connection.owner, {
-            label = label,
-            changes = { history.change(historyKind, { subject = record.subject, before = before, after = value }) },
-          })
+          connection.service:record(connection.owner, { label = label, changes = changes })
         end
         settle()
-        return true, nil
       end
 
       local function add(surface: Panel, record: Record, value: Membership): ()
@@ -320,6 +349,15 @@ local function define(): plugin.Definition<Config>
         requires = { history.capability },
         init = function(child: plugin.Context, _settings: {}): ()
           local service = child:require(history.capability)
+          local applied = false
+          service:onChanged(child, {
+            run = function(): ()
+              if applied then
+                applied = false
+                settle()
+              end
+            end,
+          })
           service:handle(child, historyKind, {
             check = function(application: history.Application<Membership>): history.Readiness
               local record = bySubject[application.subject]
@@ -327,6 +365,15 @@ local function define(): plugin.Definition<Config>
                 return history.CLOSED
               end
               if not state.equal(record.value, application.from) then
+                local id = record.value.workspace
+                local workspace = if id and id ~= activeId() then current.workspaces[id] else nil
+                if workspace then
+                  return history.refused(
+                    if workspace.name
+                      then `the panel is in workspace '{workspace.name}'`
+                      else 'the panel is in an unnamed workspace'
+                  )
+                end
                 return history.refused 'the panel membership has changed'
               end
               local id = application.to.workspace
@@ -344,7 +391,7 @@ local function define(): plugin.Definition<Config>
                 dirty = true
               end
               remember(assert(bySubject[application.subject]), application.to)
-              settle()
+              applied = true
             end,
           })
           child:effect(function(): () -> ()
@@ -364,7 +411,11 @@ local function define(): plugin.Definition<Config>
         opened = function(surface: Panel): ()
           local record = live[surface]
           if record and record.alive() and not record.value.pinned then
-            set(record, state.member(activeId()), 'move panel to workspace')
+            local desired = state.member(activeId())
+            if not state.equal(record.value, desired) then
+              remember(record, desired)
+              settle()
+            end
           end
         end,
       })
@@ -408,9 +459,42 @@ local function define(): plugin.Definition<Config>
         return 'no workspace has id ' .. tostring(id)
       end
 
-      local function recordFor(panel: Panel): Record?
-        local record = live[panel]
-        return if record and record.alive() then record else nil
+      local function deletionTarget(id: Id): Workspace?
+        if not current.workspaces[id] or #current.recent <= 1 then
+          return nil
+        end
+        return current.workspaces[current.recent[if id == activeId() then #current.recent - 1 else #current.recent]]
+      end
+
+      local function assignMany(items: contract.PanelList, id: Id?): (boolean, string?)
+        if id ~= nil and not current.workspaces[id] then
+          return false, missing(id)
+        end
+        local records, reason = recordsFor(items)
+        if not records then
+          return false, reason
+        end
+        setMany(
+          records,
+          if id then state.member(id) else state.NONE,
+          if #records == 1 then 'move panel to workspace' else 'move panels to workspace'
+        )
+        return true, nil
+      end
+
+      local function pinMany(items: contract.PanelList, pinned: boolean): (boolean, string?)
+        local records, reason = recordsFor(items)
+        if not records then
+          return false, reason
+        end
+        local action = if pinned then 'pin' else 'unpin'
+        setMany(
+          records,
+          if pinned then PINNED else state.member(activeId()),
+          if #records == 1 then action .. ' panel' else action .. ' panels',
+          not pinned
+        )
+        return true, nil
       end
 
       local service: Service = {
@@ -461,14 +545,19 @@ local function define(): plugin.Definition<Config>
           settle()
           return true, nil
         end,
+        deletionTarget = function(_self: Service, id: Id): Workspace?
+          return deletionTarget(id)
+        end,
         delete = function(_self: Service, id: Id): (boolean, string?)
           if not current.workspaces[id] then
             return false, missing(id)
-          elseif #current.recent == 1 then
+          end
+          local destination = deletionTarget(id)
+          if not destination then
             return false, 'the last workspace cannot be deleted'
           end
           state.remove(current, id)
-          local target = state.member(activeId())
+          local target = state.member(destination.id)
           for _, record in live do
             if record.value.workspace == id then
               remember(record, target)
@@ -501,30 +590,37 @@ local function define(): plugin.Definition<Config>
           local record = recordFor(panel)
           return record ~= nil and record.value.pinned
         end,
+        canAssign = function(_self: Service, panel: Panel): boolean
+          return recordFor(panel) ~= nil
+        end,
         assign = function(_self: Service, panel: Panel, id: Id?): (boolean, string?)
-          local record = recordFor(panel)
-          if not record then
-            return false, 'the panel does not participate in workspaces'
-          elseif id ~= nil and not current.workspaces[id] then
-            return false, missing(id)
+          return assignMany({ panel }, id)
+        end,
+        assignMany = function(_self: Service, items: contract.PanelList, id: Id?): (boolean, string?)
+          return assignMany(items, id)
+        end,
+        assignToNew = function(_self: Service, items: contract.PanelList): (Workspace?, string?)
+          local records, reason = recordsFor(items)
+          if not records then
+            return nil, reason
           end
-          return set(record, if id then state.member(id) else state.NONE, 'move panel to workspace')
+          local workspace = state.add(current)
+          dirty = true
+          setMany(
+            records,
+            state.member(workspace.id),
+            if #records == 1 then 'move panel to workspace' else 'move panels to workspace'
+          )
+          return workspace, nil
+        end,
+        setPinnedMany = function(_self: Service, items: contract.PanelList, pinned: boolean): (boolean, string?)
+          return pinMany(items, pinned)
         end,
         pin = function(_self: Service, panel: Panel): (boolean, string?)
-          local record = recordFor(panel)
-          if not record then
-            return false, 'the panel does not participate in workspaces'
-          end
-          return set(record, PINNED, 'pin panel')
+          return pinMany({ panel }, true)
         end,
         unpin = function(_self: Service, panel: Panel): (boolean, string?)
-          local record = recordFor(panel)
-          if not record then
-            return false, 'the panel does not participate in workspaces'
-          elseif not record.value.pinned then
-            return true, nil
-          end
-          return set(record, state.member(activeId()), 'unpin panel')
+          return pinMany({ panel }, false)
         end,
         hold = function(_self: Service, owner: plugin.Owner, id: Id): plugin.Effect
           assert(current.workspaces[id], missing(id))

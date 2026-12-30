@@ -8,6 +8,7 @@ local plugin = require '@lunette-plugin'
 local panelsContract = require '@lunette-contracts/panels'
 local interaction = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
+local workspaces = require '@lunette-contracts/workspaces'
 local drops = require '@lunette-contracts/drops'
 local surfaces = require '@lunette-contracts/surfaces'
 local expect = testing.expect
@@ -25,13 +26,18 @@ type Environment = {
   windows: number,
 }
 
-local function start(): Environment
+local function start(withWorkspaces: boolean?): Environment
   local native = testing.native()
   local seat = lunette.newSeat { name = 'history-producer' }
   lunette.defaultSeat = function(): lunette.Seat
     return seat
   end
-  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'surfaces', 'interaction', 'history' }
+  local entries: { testing.Entry } = { 'theme', 'panels', 'drops', 'focus', 'surfaces', 'interaction', 'history' }
+  if withWorkspaces then
+    table.insert(entries, 'frame')
+    table.insert(entries, 'desktop/workspaces')
+  end
+  local session = testing.start(entries)
   local env: Environment = {
     session = session,
     native = native,
@@ -162,6 +168,23 @@ test('a commit records its changed components, and undo and redo apply as sessio
   expect.equal(values.pose, nil, 'and not the pose')
   expect.equal(entry.label, 'move Fixture window')
   expect.equal(env.history:view().entries[2].label, 'scale Fixture window')
+  env.session:close()
+end)
+
+test('manipulation undo and redo identify an inactive workspace', function(): ()
+  local env = start(true)
+  local ws = assert(env.session:observe(workspaces.capability).service)
+  local main = ws:active().id
+  local hidden = ws:create().id
+  local moved = panel(env)
+  move(env, moved :: any, 1)
+  ws:activate(main)
+  expect.equal(reason(env.history:undo()), 'the panel is in an unnamed workspace')
+  ws:activate(hidden)
+  expect.equal(env.history:undo().kind, 'applied')
+  ws:rename(hidden, 'Writing')
+  ws:activate(main)
+  expect.equal(reason(env.history:redo()), "the panel is in workspace 'Writing'")
   env.session:close()
 end)
 

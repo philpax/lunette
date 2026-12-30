@@ -1,6 +1,6 @@
--- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 and later poses are relative to
--- the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity, migrates them
--- unchanged.
+-- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 and later poses are
+-- relative to the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity,
+-- migrates them unchanged. Version 5 separates general tags from the tags that still need workspace migration.
 
 local vocabulary = require '@lunette-contracts/vocabulary'
 
@@ -20,6 +20,8 @@ export type Entry = {
   contentHeight: number?,
   density: number?,
   tags: { string },
+  -- The original tags of an entry that still needs workspace migration. An empty list marks an untagged legacy panel.
+  legacyTags: { string }?,
   -- A version 1 or 2 input lock, read only to migrate it into the properties store. Never written.
   locked: boolean?,
 }
@@ -90,6 +92,16 @@ function format.read(text: string): Loaded
   return { kind = 'arrangement', version = version, file = { entries = entries }, skipped = skipped }
 end
 
+-- Whether any entry still holds tags from before workspaces, which a workspace provider has yet to migrate.
+function format.pendingMigration(file: File): boolean
+  for _, entry in file.entries do
+    if entry.legacyTags then
+      return true
+    end
+  end
+  return false
+end
+
 function format.render(file: File): string
   local lines = {
     '-- The arrangement lunette last saved.',
@@ -111,6 +123,14 @@ quote = function(value: string | number): string
   end
   -- Seventeen significant digits preserve the exact double across restarts.
   return string.format('%.17g', value)
+end
+
+local function renderTags(names: { string }): string
+  local quoted: { string } = {}
+  for index, name in ipairs(names) do
+    quoted[index] = quote(name)
+  end
+  return '{ ' .. table.concat(quoted, ', ') .. ' }'
 end
 
 -- Fixed field order keeps unchanged arrangements byte-for-byte stable. An absent size stays absent.
@@ -136,16 +156,33 @@ renderEntry = function(entry: Entry): string
   if entry.density then
     fields[#fields + 1] = 'density = ' .. quote(entry.density)
   end
-  local tags: { string } = {}
-  for index, name in ipairs(entry.tags) do
-    tags[index] = quote(name)
+  fields[#fields + 1] = 'tags = ' .. renderTags(entry.tags)
+  if entry.legacyTags then
+    fields[#fields + 1] = 'legacyTags = ' .. renderTags(entry.legacyTags)
   end
-  fields[#fields + 1] = 'tags = { ' .. table.concat(tags, ', ') .. ' }'
   return '    { ' .. table.concat(fields, ', ') .. ' },'
 end
 
 local function size(value: unknown): boolean
   return value == nil or (type(value) == 'number' and value > 0 and value < math.huge)
+end
+
+local function readTags(value: unknown, label: string): ({ string }?, string?)
+  if type(value) ~= 'table' then
+    return nil, 'has no ' .. label .. ' list'
+  end
+  local list = value :: { unknown }
+  if not isList(list) then
+    return nil, 'has no dense ' .. label .. ' list'
+  end
+  local tags: { string } = {}
+  for index, name in ipairs(list) do
+    if type(name) ~= 'string' then
+      return nil, 'has a ' .. label .. ' ' .. index .. ' that is not a name'
+    end
+    tags[index] = name
+  end
+  return tags, nil
 end
 
 -- The parameter is `any` because narrowing `unknown` reaches `table` and no further.
@@ -187,15 +224,19 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'
   end
-  if type(stored.tags) ~= 'table' or not isList(stored.tags) then
-    return refuse 'has no tag list'
+  local tags, tagFailure = readTags(stored.tags, 'tag')
+  if not tags then
+    return refuse(assert(tagFailure))
   end
-  local tags: { string } = {}
-  for index, name in ipairs(stored.tags) do
-    if type(name) ~= 'string' then
-      return refuse('has a tag ' .. index .. ' that is not a name')
+  local legacyTags: { string }? = nil
+  if version < 5 then
+    legacyTags, tags = tags, {}
+  elseif stored.legacyTags ~= nil then
+    local names, legacyFailure = readTags(stored.legacyTags, 'legacy tag')
+    if not names then
+      return refuse(assert(legacyFailure))
     end
-    tags[index] = name
+    legacyTags = names
   end
   return {
     kind = kind,
@@ -208,6 +249,7 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     contentHeight = if current then stored.contentHeight else nil,
     density = if current then stored.density else nil,
     tags = tags,
+    legacyTags = legacyTags,
     -- Only the versions that had an input lock carry one for the migration.
     locked = if version < 3 then version >= 2 and stored.locked == true else nil,
   }

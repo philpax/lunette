@@ -14,6 +14,8 @@ local notifications = require '@lunette-contracts/notifications'
 local theme = require '@lunette-contracts/theme'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local uiHost = require '@lunette-contracts/ui-host'
+local components = require '@lunette-contracts/ui-components'
+local workspaces = require '@lunette-contracts/workspaces'
 local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local uiPanels = require '@testing/ui-panels'
 local vrUi = require '@testing/vr-ui'
@@ -159,6 +161,9 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
               notifications.capability,
               workspaceFrame.capability,
               theme.capability,
+              uiHost.capability,
+              components.capability,
+              workspaces.capability,
             },
             init = function(context: adapter.Context): ()
               f.owner = context

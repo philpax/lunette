@@ -10,6 +10,7 @@ local contracts = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
 local panelsContract = require '@lunette-contracts/panels'
 local surfacesContract = require '@lunette-contracts/surfaces'
+local workspaces = require '@lunette-contracts/workspaces'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local sessions = require './sessions'
 
@@ -73,6 +74,7 @@ type Connection = {
   read owner: plugin.Context,
   -- The surfaces service while one is connected.
   read surfaces: () -> plugin.Connection<surfacesContract.Service>?,
+  read workspaces: () -> plugin.Connection<workspaces.Service>?,
 }
 
 -- The stable identity of the panel a surface shows, or nil for a surface without one.
@@ -252,7 +254,12 @@ function manipulationHistory.new(host: Host): Producer
       known[subject] = nil
       return history.CLOSED
     elseif surface.hidden then
-      return history.refused 'the panel is hidden'
+      local active = current()
+      local workspace = if active then active.workspaces() else nil
+      return history.refused(
+        (if workspace then workspaces.otherWorkspaceReason(workspace.service, surface) else nil)
+          or 'the panel is hidden'
+      )
     elseif surface.transformLocked then
       return history.refused 'the panel is locked'
     end
@@ -303,6 +310,7 @@ function manipulationHistory.new(host: Host): Producer
     init = function(child: plugin.Context, _settings: {}): ()
       local service: history.Service = child:require(history.capability)
       local surfaces = plugin.connectOptional(child, 'interaction/history/surfaces', surfacesContract.capability)
+      local workspace = plugin.connectOptional(child, 'interaction/history/workspaces', workspaces.capability)
       service:handle(child, KIND, {
         check = check,
         apply = apply,
@@ -313,7 +321,8 @@ function manipulationHistory.new(host: Host): Producer
         end,
       })
       child:effect(function(): () -> ()
-        local connected: Connection = table.freeze { service = service, owner = child, surfaces = surfaces }
+        local connected: Connection =
+          table.freeze { service = service, owner = child, surfaces = surfaces, workspaces = workspace }
         connection = connected
         sweep()
         return function(): ()

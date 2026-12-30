@@ -22,6 +22,8 @@ A tag lives while any owner holds it. Membership requires an owner addition and 
 
 A workspace has a stable id and an optional name. A workspace listing carries no order or position. The service reports the workspaces of a panel as a set. A replacement provider can support multiple memberships. Pinning is independent of the membership query. The service operates on top-level surfaces from the native panel registry and from the toolkit host.
 
+A grouped assignment or pin operation validates all targets before changing any membership. It records one undo entry. A send to a new workspace creates the workspace and assigns its first members without activating it. The deletion destination query reports the workspace that receives the deleted workspace’s members.
+
 A hold belongs to its owner. It prevents automatic removal until disposal or owner teardown and does not prevent explicit deletion. Activation, membership changes, and changes to the workspace set or names notify listeners. The [shipped provider](../lunette-plugins/workspace/service/README.md) defines the desktop's membership and visibility policy.
 
 ## Rules and placement

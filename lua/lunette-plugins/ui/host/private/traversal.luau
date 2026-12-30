@@ -25,6 +25,8 @@ export type Traversal = {
   -- Edge state of the controller inputs, per hand.
   stick: { [string]: string? },
   buttons: { [string]: { [string]: boolean } },
+  -- A field that was focused when a visibility effect withdrew its panel.
+  withdrawn: { [records.Panel]: { nodeId: number, visible: boolean, wantsKeyboard: boolean } },
   -- The keyboard that the user types on, judged by how they last acted on a host panel. The mouse goes with the physical
   -- one, and a controller or a hand with the virtual one, which a text field then asks for.
   typing: focusContract.SourceKind,
@@ -43,6 +45,7 @@ function traversal.new(
     panels = panels,
     stick = {},
     buttons = {},
+    withdrawn = setmetatable({}, { __mode = 'k' }) :: any,
     typing = 'virtual',
   }
 end
@@ -194,6 +197,7 @@ function traversal.focusNode(state: Traversal, node: records.Node, visible: bool
   end
   local text = policy == 'text'
   local wantsKeyboard = text and (kept or state.typing == 'virtual')
+  state.withdrawn[panel] = nil
   focus.set(panel, node, visible)
   if panel.dead or node.dead or panel.focused ~= node then
     return false
@@ -255,14 +259,34 @@ function traversal.follow(state: Traversal, panel: records.Panel): boolean
       end
     end
   end
-  local handle: focusContract.TargetHandle? = waiting or session(state, panel, nil, false, false)
+  if waiting then
+    return waiting:follow()
+  end
+  local saved = state.withdrawn[panel]
+  local node = if saved then panel.nodes[saved.nodeId] else nil
+  state.withdrawn[panel] = nil
+  if saved and node and not node.dead and focus.policy(state.env, node) == 'text' then
+    focus.set(panel, node, saved.visible)
+    local handle = session(state, panel, node, true, saved.wantsKeyboard)
+    return handle ~= nil and handle:follow()
+  end
+  local handle = session(state, panel, nil, false, false)
   return handle ~= nil and handle:follow()
 end
 
 -- Ends the focus of a panel that no longer shows.
-function traversal.withdraw(state: Traversal, panel: records.Panel): ()
-  if panel.focused then
-    traversal.blurNode(state, panel.focused)
+function traversal.withdraw(state: Traversal, panel: records.Panel, remember: boolean?): ()
+  local node = panel.focused
+  if node then
+    local current = panel.session
+    if remember and current and current.text and focus.policy(state.env, node) == 'text' then
+      state.withdrawn[panel] = {
+        nodeId = node.id,
+        visible = node.host.focusVisible,
+        wantsKeyboard = current.wantsKeyboard,
+      }
+    end
+    traversal.blurNode(state, node)
   end
   local current = panel.session
   if current and not current.handle.dead then

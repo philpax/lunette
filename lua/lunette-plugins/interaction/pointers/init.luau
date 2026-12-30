@@ -43,7 +43,7 @@ type State = input.State & nativeFocus.State & {
   -- The input of the last update.
   aimed: contracts.Input?,
   pulse: ((contracts.Haptic) -> boolean)?,
-  resting: (() -> (Surface?, number?, number?))?,
+  resting: ((boolean?) -> (Surface?, number?, number?))?,
   -- Whether the user has moved the pointer since the motion observers last heard of it.
   moved: boolean,
 }
@@ -276,19 +276,20 @@ local function build(context: plugin.Context, settings: Settings): Service
   local motions = listeners.new<<(Pointer, contracts.Under?) -> ()>>(context)
 
   -- What lies under a pointer, from the surface that it hovers, or rests on without hovering.
-  local function underneath(state: State): contracts.Under?
+  local function underneath(state: State, fresh: boolean?): contracts.Under?
     local surface: Surface?, x: number?, y: number? = state.hovered, state.hitX, state.hitY
     local resting = state.resting
     local hit = state.suppressedHit
     if hit and pointingSuppressed(hit.surface) then
       surface, x, y = hit.surface, hit.x, hit.y
     end
-    if surface == nil and resting then
+    if resting and (fresh or surface == nil) then
+      surface, x, y = nil, nil, nil
       protected.call('interaction: resting pointer', function(): ()
-        surface, x, y = resting()
+        surface, x, y = resting(fresh)
       end)
     end
-    if surface == nil or surface.dead then
+    if surface == nil or surface.dead or surface.hidden then
       return nil
     end
     local found: Surface = surface
@@ -991,14 +992,14 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return false
     end,
-    under = function(_self: Service, kind: contracts.InteractorKind): contracts.Under?
+    under = function(_self: Service, kind: contracts.InteractorKind, fresh: boolean?): contracts.Under?
       if not KINDS[kind] then
         error('interaction: under takes a controller, hand, or mouse kind, not ' .. tostring(kind), 2)
       end
       for _, pointer in ipairs(pointers) do
         local state = states[pointer]
         if state and not state.dead and state.kind == kind then
-          local found = underneath(state)
+          local found = underneath(state, fresh)
           if found then
             return found
           end

@@ -33,7 +33,7 @@ function mouse.new(
   context: plugin.Context,
   seat: lunette.Seat,
   settings: config.Settings,
-  resting: () -> (interaction.Surface?, number?, number?)
+  resting: (boolean?) -> (interaction.Surface?, number?, number?)
 ): Mouse
   local interactionService: interaction.Service = context:require(interaction.capability)
   local pointer = interactionService:newPointer(context, {

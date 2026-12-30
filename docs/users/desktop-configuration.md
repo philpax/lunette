@@ -213,7 +213,7 @@ While the mouse drags a panel, holding E turns the panel where it is: the mouse 
 
 During a manipulation, every key goes to the manipulation, and Escape cancels it. A chord or gesture that cannot act, such as one on a panel under the transform lock, says why in a notification, and no application receives any part of it.
 
-With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of `follow`, only a click moves the keys. Titlebars, frames, and handles stay lunette's. The `bindings` entry's settings choose the leader and the modifier, and the [bindings reference](bindings/README.md) lists every default. In the desktop simulator without capture, the host desktop receives keys first and can take chords with Super for itself.
+With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of `follow`, a click moves the keys and mouse motion does not. Workspace switches still apply their own focus rule. Titlebars, frames, and handles stay lunette's. The `bindings` entry's settings choose the leader and the modifier, and the [bindings reference](bindings/README.md) lists every default. In the desktop simulator without capture, the host desktop receives keys first and can take chords with Super for itself.
 
 ### List of bindings
 
@@ -263,7 +263,15 @@ For testing from the command line, `lunette.exe --list-windows` lists available 
 
 Monitor capture may ask for screen-sharing permission. Monitor titlebars can restart or stop a mirror and, with portal capture, choose monitors again. The wrist menu's Monitors group turns each monitor's mirror on and off, and a mirror turned off or closed stays off in later runs until it is turned on again. A window's close button asks its application to close, as Super+Q over the window does. If the window is still open after three seconds, a notification says so and names another window of the application that it may be waiting for, such as an open file dialog. See the [monitor controls](../../lua/lunette-plugins/panels/monitors/README.md).
 
-The Workspaces group in the wrist menu switches between workspaces. A switch shows the active workspace and pinned panels. Hidden applications keep running. Tags group panels independently of workspaces.
+Point at or press Workspaces in the wrist menu to open the switcher. The list marks the active workspace. Type in the search field to filter by name, or select the field with a controller or hand to use the shared keyboard. Selecting a workspace switches to it. Pinned panels remain visible, and hidden applications keep running. Tags group panels independently of workspaces.
+
+Manage workspaces opens the workspace editor. New workspace creates an unnamed workspace and makes it active. Rename keeps the workspace even when it is empty; an unnamed workspace disappears when it is empty and no longer active. Move up and Move down change the saved order. Delete asks for confirmation and names the workspace that receives the deleted workspace's panels. The last workspace cannot be deleted.
+
+When switching workspaces, the content under the mouse cursor takes keyboard focus if it accepts keys. Otherwise the workspace's last focused panel takes focus if it is still visible and accepts keys. If neither applies, focus clears. A focused panel outside workspaces, such as the wrist menu, keeps its focus.
+
+The panel context menu marks the workspaces the panel belongs to and offers each workspace as a destination. It also offers pinning to all workspaces. An action on a selected panel applies to the whole selection. Sending or pinning several panels makes one undo entry. A membership change can be undone without switching workspaces. Undo of a transform on a hidden member names its workspace.
+
+The [bindings reference](bindings/README.md) lists the workspace shortcuts. The display order belongs to `desktop/workspace-menu`, which can be disabled independently of workspace membership. Next creates an unnamed workspace at the end of the list unless the last workspace is unnamed and empty. Previous stops at the start. The adjacent switch keys nudge depth instead while a panel is selected. Send shortcuts use the panel under the cursor and keep the active workspace. If Ctrl is configured as the lunette modifier, send shortcuts are unavailable and the panel context menu still offers the destinations. A wheel burst that starts over a panel does not switch workspaces when the cursor moves into empty space.
 
 The `desktop/workspaces` setting `names` creates the initial set. Later sessions use the saved workspaces and restore the active one. The [desktop example](../../examples/desktop/main.luau) configures the initial names.
 

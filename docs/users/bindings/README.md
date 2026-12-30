@@ -35,6 +35,7 @@ The contexts are listed from most to least specific, matching the [context order
 - [`desktop/mouse-pointer`](desktop/mouse-pointer.md)
 - [`desktop/simulator`](desktop/simulator.md)
 - [`desktop/snapping`](desktop/snapping.md)
+- [`desktop/workspace-menu`](desktop/workspace-menu.md)
 - [`history`](history.md)
 - [`interaction`](interaction.md)
 - [`laser`](laser.md)

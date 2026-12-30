@@ -29,7 +29,7 @@ desktop.run {
       },
     },
     ['desktop/persistence'] = { file = 'example.state' },
-    -- The first session starts with two workspaces. The wrist menu switches between them.
+    -- The first session starts with two workspaces. The wrist menu lists and manages them.
     ['desktop/workspaces'] = { names = { 'main', 'side' } },
   },
   patches = {

@@ -12,10 +12,18 @@ A curve preview, panel removal, or restore does not queue a save. Saves replace 
 
 ## Workspace migration
 
-Arrangement version 5 keeps placement and general tags. The workspace provider uses the migration contract to convert saved tags that match configured workspace names into membership. It also assigns untagged mirrors to the first workspace. The migration includes absent panels. The arrangement withholds legacy tags and refuses ordinary saves until migration completes. The bridge exposes the same native panel identities as the arrangement and properties store.
+The workspace provider uses the migration contract to convert saved tags from arrangement versions 1 to 4 into workspace membership when they match configured workspace names. It assigns untagged legacy mirrors to the first workspace. The migration includes absent panels and uses the same native panel identities as the arrangement and properties store.
 
-The arrangement migrates version 1 and 2 input locks to the properties store first. The workspace provider then saves `workspaces.saved`, and the arrangement replaces the legacy file with version 5. The replacement removes only the original workspace tag names. Versions 1 through 4 refuse to read or overwrite version 5. An unreadable arrangement, including one with invalid entries, or an arrangement from a newer version blocks migration and remains on disk.
+Placement saves continue when the workspace provider is absent or cannot write its store. Each entry then keeps its legacy tags separate from current general tags, even when a live panel replaces its saved placement. Legacy tags stay withheld until migration succeeds. New general tags save and restore normally and never take part in migration.
 
-If the workspace store saves but the arrangement write fails, keep both files. Correct the reported write error and restart lunette with the newer build. The provider reuses the saved workspace data and the original tag names when it retries. Do not start an older build before the retry succeeds: if the legacy file is still in place, an older build can write to it.
+The arrangement saves version 1 and 2 input locks to the properties store before replacing the old arrangement. After the workspace provider commits `workspaces.saved`, the arrangement drops the legacy tags from its entries and restores the legacy tags that did not become membership. An unreadable arrangement, including one with invalid entries, or a newer arrangement blocks migration and saves and remains on disk.
+
+| Arrangement version | Compatibility |
+| --- | --- |
+| 1 to 4 | The current reader loads placement and withholds legacy tags. Older builds can still write versions they recognise until this file is replaced. |
+| 5 | The file keeps placement and general tags. An entry that holds legacy tags still needs migration. Builds capped at version 4 or earlier refuse to read or overwrite it, so they cannot discard the legacy tags. |
+| 6 or later | The current build refuses to read or overwrite it. |
+
+If the workspace store saves but the arrangement write fails, keep both files. Correct the reported write error and restart lunette with the current build. The provider reuses the committed workspace data and the original tag names when it retries. Do not downgrade before the retry succeeds. Older builds can still change a version 1 to 4 file if it has not been replaced by a pending or completed save.
 
 The [arrangement format](private/format.luau) defines placement. Poses in versions 1 to 3 use runtime space and migrate unchanged with the default workspace frame. Those versions store size in metres only. Version 4 adds frame-relative poses and the saved content size and pixel density. The [properties store](private/properties.luau) defines its own version 1 file, `panel-properties.saved`.

@@ -306,7 +306,12 @@ test('a v2 input lock migrates into the store on first bind', function()
       expect.truthy(stored, 'the migration writes the store')
       expect.truthy(stored:find('inputLocked = true', 1, true), 'the true lock is stored')
       expect.truthy(stored:find('curveAxis = 0', 1, true), 'the migrated axis is zero')
-      expect.equal(binding:save(), false, 'ordinary saves cannot bypass workspace migration')
+      expect.equal(binding:save(), true, 'placement saves after the input lock is durable')
+      expect.equal(
+        format.pendingMigration(format.read(native.events.saved).file),
+        true,
+        'workspace migration remains pending'
+      )
       expect.equal(
         bridge:migrate({}, function(_entries: { migration.LegacyEntry }): (boolean, string?)
           return true, nil
@@ -346,7 +351,8 @@ test('a failed migration write leaves the v2 arrangement untouched', function()
         context:require(frameContract.capability),
         nil
       )
-      expect.equal(binding:save(), false, 'ordinary saves cannot bypass workspace migration')
+      native.events.saveFailure = 'the fixture refuses the properties write during save'
+      expect.equal(binding:save(), false, 'a placement save cannot discard an uncommitted input lock')
       native.events.saveFailure = 'the fixture refuses the store again'
       local saved, message = bridge:migrate({}, function(_entries: { migration.LegacyEntry }): (boolean, string?)
         error 'workspace callback must wait for input locks'

@@ -162,8 +162,12 @@ local function init(context: plugin.Context, settings: Settings): ()
   local wasArmed = false
   local comfort = plugin.connectOptional(context, 'desktop/mouse-pointer/accessibility', accessibility.capability)
 
-  -- The surface where a hidden cursor rests, and the point on it. The scene may have moved since the cursor hid.
-  local function resting(): (model.Surface?, number?, number?)
+  -- A visibility change can move a surface beneath a still cursor without sending a pointing update.
+  local function resting(fresh: boolean?): (model.Surface?, number?, number?)
+    if ray and fresh then
+      local hit, x, y = picking.pick(surfaceService:all(), ray.origin, ray.direction, math.huge)
+      return hit, x, y
+    end
     if not hidden then
       return nil, nil, nil
     end

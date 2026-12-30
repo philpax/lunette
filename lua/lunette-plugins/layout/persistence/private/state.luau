@@ -52,7 +52,7 @@ function state.new(file: string): State
     local loaded = format.read(text)
     if loaded.kind == 'arrangement' then
       arrangement = loaded.file
-      needsWorkspaceMigration = loaded.version < format.VERSION
+      needsWorkspaceMigration = format.pendingMigration(arrangement)
       if #loaded.skipped > 0 then
         declined = path .. ' has unreadable entries, so it is left alone: ' .. table.concat(loaded.skipped, '; ')
         report(declined)
@@ -66,7 +66,7 @@ function state.new(file: string): State
       declined = path
         .. ' was written by version '
         .. loaded.found
-        .. ', and this lunette writes version '
+        .. ', and this lunette reads through version '
         .. format.VERSION
         .. ', so it is left alone'
       report(declined)
@@ -106,8 +106,7 @@ function state.new(file: string): State
   end
   local function restore(context: plugin.Context, panels: panelsContract.Service, tags: tagsContract.Service): number
     local restored = applyingSaved(function(): number
-      local matched, stale =
-        capture.restore(held, context, panels, if needsWorkspaceMigration then nil else tags, arrangement)
+      local matched, stale = capture.restore(held, context, panels, tags, arrangement)
       for _, entry in ipairs(stale) do
         if not reportedStale[entry] then
           reportedStale[entry] = true
@@ -135,33 +134,22 @@ function state.new(file: string): State
         name = 'desktop.persist',
         precedence = vocabulary.PRECEDENCE.persisted,
         resolve = function(window: lunette.Window): rulesContract.Properties?
-          return capture.answer(capture.slotsFor(arrangement), held, window, not needsWorkspaceMigration)
+          return capture.answer(capture.slotsFor(arrangement), held, window)
         end,
       })
       restore(context, panels, tags)
       panels:onAdded(context, {
         run = function(target: panelsContract.Panel)
           applyingSaved(function(): number
-            capture.arrived(held, context, panels, if needsWorkspaceMigration then nil else tags, arrangement, target)
+            capture.arrived(held, context, panels, tags, arrangement, target)
             return 0
           end)
         end,
       })
       local pending = false
       local dropped: { [string]: format.Entry } = {}
-      local function save(): (boolean, string?)
-        pending = false
-        if declined then
-          return false, declined
-        end
-        if needsWorkspaceMigration then
-          return false, `{path} cannot be saved until its workspace tags are migrated`
-        end
-        local stored, storeMessage = store:save()
-        if not stored then
-          return false, storeMessage
-        end
-        -- A failed arrangement write leaves the latest capture available for restore and retry.
+      -- A failed arrangement write leaves the latest capture available for restore and retry.
+      local function capturePlacement(): ()
         if next(dropped) then
           local entries: { format.Entry } = {}
           for _, entry in dropped do
@@ -171,6 +159,17 @@ function state.new(file: string): State
           table.clear(dropped)
         end
         arrangement = capture.merge(arrangement, capture.capture(held, panels, tags))
+      end
+      local function save(): (boolean, string?)
+        pending = false
+        if declined then
+          return false, declined
+        end
+        local stored, storeMessage = store:save()
+        if not stored then
+          return false, storeMessage
+        end
+        capturePlacement()
         return writeFile(arrangement)
       end
       local function flush(): ()
@@ -204,7 +203,7 @@ function state.new(file: string): State
           elseif migrating then
             return false, 'arrangement migration: a migration is already in progress'
           end
-          local legacy, updated = capture.workspaceMigration(arrangement, workspaceTags)
+          local legacy = capture.legacyEntries(arrangement)
           local locksSaved, lockFailure = store:migrateLocks()
           if not locksSaved then
             return false, lockFailure
@@ -220,13 +219,22 @@ function state.new(file: string): State
           if not context:active() then
             return false, 'arrangement migration: the provider is inactive'
           end
+          -- A queued drop may outlive its panel. Merge it before removing legacy tags from the saved entries.
+          if pending or next(dropped) then
+            capturePlacement()
+          end
+          local updated = capture.workspaceMigration(arrangement, workspaceTags)
           local written, failure = writeFile(updated)
           if not written then
             return false, `{tostring(failure)}; keep both files and retry workspace migration with this lunette version`
           end
           arrangement = updated
           needsWorkspaceMigration = false
-          capture.restoreTags(held, context, panels, tags, arrangement)
+          pending = false
+          applyingSaved(function(): number
+            capture.restoreTags(held, context, panels, tags, arrangement)
+            return 0
+          end)
           return true, nil
         end,
         panelId = function(_service: migration.Service, panel: panelsContract.Panel): panelProperties.PanelId?

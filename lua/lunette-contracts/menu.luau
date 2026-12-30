@@ -46,6 +46,10 @@ export type Item = {
   read id: string,
   read label: string,
   read group: string?,
+  -- Where the item stands in its group, the lowest first. Items without an order follow, by label.
+  read order: number?,
+  -- A short status shown beside the label, separate from the text used to filter the item.
+  read trailing: string?,
   read run: (Origin) -> (),
 }
 
@@ -95,6 +99,8 @@ export type ItemDescriptor = {
   read id: string,
   read label: string,
   read group: string,
+  read order: number?,
+  read trailing: string?,
   read token: Token,
 }
 
@@ -109,6 +115,8 @@ export type PanelAction = {
   read offers: ((vocabulary.Surface) -> boolean)?,
   -- A reason disables the action for the surface, and nil leaves it enabled. A raised error disables it.
   read disabledReason: ((vocabulary.Surface) -> string?)?,
+  -- A short status beside the action label. A raised error omits the status.
+  read trailing: ((vocabulary.Surface) -> string?)?,
   -- Runs on the surface that the menu opened for.
   read run: (vocabulary.Surface) -> (),
 }
@@ -123,6 +131,7 @@ export type PanelDescriptor = {
   read icon: string?,
   read enabled: boolean,
   read disabledReason: string?,
+  read trailing: string?,
   read token: Token,
 }
 

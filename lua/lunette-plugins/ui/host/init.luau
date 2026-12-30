@@ -300,7 +300,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     record.suppressed = next(record.hiders) ~= nil or (hiders > 0 and not record.essential)
   end
 
-  local function visibilityChanged(): ()
+  local function visibilityChanged(rememberFocus: boolean?): ()
     local withdrawn: { records.Panel } = {}
     -- Parents are offered before their attachments. Publish the entire visibility change before invoking callbacks.
     for _, entry in live do
@@ -313,7 +313,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end
     for _, record in withdrawn do
       if not motion.shown(record) then
-        traversal.withdraw(traverse, record)
+        traversal.withdraw(traverse, record, rememberFocus)
         input.cancelContent(router, env, record, function(_node: records.Node): boolean
           return true
         end)
@@ -352,7 +352,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       record.sync()
     end,
     opened = opened,
-    visibilityChanged = visibilityChanged,
+    visibilityChanged = function(_record: records.Panel): ()
+      visibilityChanged()
+    end,
     resolve = function(handle: uiHost.Panel): records.Panel
       return assert(recordsOf[handle], 'ui: the panel was not made by this host')
     end,
@@ -781,7 +783,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end)
       record.hiders[owner] = effect
       suppress(record)
-      visibilityChanged()
+      visibilityChanged(true)
       return effect
     end,
     onPropertiesChanged = function(

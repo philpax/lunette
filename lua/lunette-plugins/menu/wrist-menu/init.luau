@@ -193,6 +193,12 @@ return plugin.consumer<<Config, Settings>> {
       list:setSize(size.width, size.height)
       settling = SETTLING
     end
+    local function showList(value: boolean): ()
+      if value ~= listShown then
+        listShown = value
+        list:setVisible(value)
+      end
+    end
     local function setOpened(value: boolean): ()
       if not live() then
         return
@@ -203,17 +209,12 @@ return plugin.consumer<<Config, Settings>> {
         list:setPlacementKey(nil)
         resize(1)
         layOut(expanded)
+        showList(false)
       end
       opened:set(value)
     end
     local function reachable(): boolean
       return tracked or detached
-    end
-    local function showList(value: boolean): ()
-      if value ~= listShown then
-        listShown = value
-        list:setVisible(value)
-      end
     end
     local function showMeters(value: boolean): ()
       if value ~= metersShown then

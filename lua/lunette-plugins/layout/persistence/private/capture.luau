@@ -33,8 +33,7 @@ end
 function arrangement.answer(
   available: { [string]: Entry },
   held: slots.Slots,
-  window: lunette.Window,
-  restoreTags: boolean
+  window: lunette.Window
 ): rulesContract.Properties?
   local identity = held:key { kind = 'window', source = window }
   local slot = identity and held:slotFor(window)
@@ -45,8 +44,9 @@ function arrangement.answer(
   if not entry then
     return nil
   end
-  local names = if restoreTags then entry.tags else nil
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
+  -- Withheld legacy tags do not override configured window tags.
+  local names = if entry.legacyTags and #entry.tags == 0 then nil else entry.tags
   if contentWidth and contentHeight and density then
     -- The panel asks the client for its saved content size, and the saved density determines its size in metres.
     return {
@@ -136,26 +136,41 @@ function arrangement.panelId(held: slots.Slots, panels: panelsContract.Service, 
   return { kind = 'monitor', key = key, slot = slot }
 end
 
-function arrangement.workspaceMigration(file: format.File, names: { string }): ({ migration.LegacyEntry }, format.File)
+function arrangement.legacyEntries(file: format.File): { migration.LegacyEntry }
+  local legacy: { migration.LegacyEntry } = {}
+  for _, entry in file.entries do
+    if entry.legacyTags then
+      table.insert(
+        legacy,
+        { kind = entry.kind, key = entry.key, slot = entry.slot, tags = table.clone(entry.legacyTags) }
+      )
+    end
+  end
+  return legacy
+end
+
+function arrangement.workspaceMigration(file: format.File, workspaceTags: { string }): format.File
   local stripped: { [string]: boolean } = {}
-  for _, name in names do
+  for _, name in workspaceTags do
     stripped[name] = true
   end
-  local legacy: { migration.LegacyEntry } = {}
   local entries: { Entry } = {}
   for index, entry in file.entries do
-    legacy[index] = { kind = entry.kind, key = entry.key, slot = entry.slot, tags = table.clone(entry.tags) }
+    local names = entry.legacyTags
     local updated = table.clone(entry)
-    updated.tags = {}
-    for _, name in entry.tags do
-      if not stripped[name] then
-        table.insert(updated.tags, name)
+    if names then
+      updated.tags = table.clone(entry.tags)
+      for _, name in names do
+        if not stripped[name] and not table.find(entry.tags, name) then
+          table.insert(updated.tags, name)
+        end
       end
+      updated.legacyTags = nil
     end
     updated.locked = nil
     entries[index] = updated
   end
-  return legacy, { entries = entries }
+  return { entries = entries }
 end
 
 local function applyTags(
@@ -185,13 +200,23 @@ function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, 
   return { entries = entries }
 end
 
--- The captured arrangement with every earlier entry that no live panel replaced, such as a monitor not mirrored yet
--- or an application that is closed, so a save does not forget what is absent.
+-- Live captures replace placement and general tags. Only migration can remove the held legacy tags.
 function arrangement.merge(previous: format.File, captured: format.File): format.File
-  local present = arrangement.slotsFor(captured)
-  local entries = table.clone(captured.entries)
-  for _, entry in ipairs(previous.entries) do
-    if not present[arrangement.slotKey(entry.kind, entry.key, entry.slot)] then
+  local saved = arrangement.slotsFor(previous)
+  local entries: { Entry } = {}
+  for index, entry in captured.entries do
+    local key = arrangement.slotKey(entry.kind, entry.key, entry.slot)
+    local earlier = saved[key]
+    if earlier and earlier.legacyTags then
+      local updated = table.clone(entry)
+      updated.legacyTags = earlier.legacyTags
+      entry = updated
+    end
+    entries[index] = entry
+    saved[key] = nil
+  end
+  for _, entry in previous.entries do
+    if saved[arrangement.slotKey(entry.kind, entry.key, entry.slot)] then
       entries[#entries + 1] = entry
     end
   end
@@ -205,7 +230,7 @@ end
 -- between runs keeps its size in metres.
 function arrangement.apply(
   context: plugin.Context,
-  tags: tagsContract.Service?,
+  tags: tagsContract.Service,
   target: panelsContract.Panel,
   entry: Entry
 ): ()
@@ -221,9 +246,7 @@ function arrangement.apply(
       target:setSize(entry.width, entry.height)
     end
   end
-  if tags then
-    applyTags(context, tags, target, entry)
-  end
+  applyTags(context, tags, target, entry)
 end
 
 -- Restores matching live panels and returns entries without a matching panel for caller-side reporting.
@@ -231,7 +254,7 @@ function arrangement.restore(
   held: slots.Slots,
   context: plugin.Context,
   panels: panelsContract.Service,
-  tags: tagsContract.Service?,
+  tags: tagsContract.Service,
   file: format.File
 ): ({ panelsContract.Panel }, { Entry })
   local available = arrangement.slotsFor(file)
@@ -260,7 +283,7 @@ function arrangement.restore(
   return restored, stale
 end
 
--- Legacy tags wait for migration, so no workspace tag is restored before the bridge can remove it.
+-- Apply migrated general tags without restoring placement over live moves.
 function arrangement.restoreTags(
   held: slots.Slots,
   context: plugin.Context,
@@ -286,7 +309,7 @@ function arrangement.arrived(
   held: slots.Slots,
   context: plugin.Context,
   panels: panelsContract.Service,
-  tags: tagsContract.Service?,
+  tags: tagsContract.Service,
   file: format.File,
   target: panelsContract.Panel
 ): ()

@@ -1,8 +1,8 @@
 # Workspaces
 
-The desktop assigns each participating panel to one workspace, pins it across all workspaces, or leaves it unassigned and hidden. A switch changes only the workspace owner's hide effects. Unpinning or explicitly reopening a toolkit panel moves it to the active workspace. A creator can exclude a panel from workspaces independently of the Hide panels action.
+The desktop assigns each participating panel to one workspace, pins it across all workspaces, or leaves it unassigned and hidden. A switch changes only the workspace owner's hide effects. Unpinning or explicitly reopening a toolkit panel moves it to the active workspace. Reopening does not record an undo entry. A creator can exclude a panel from workspaces independently of the Hide panels action.
 
-Creation selects an unnamed workspace. An inactive unnamed workspace disappears when its last member or hold ends. Pinned panels do not count as members. Deletion transfers members to the workspace active afterwards. Deleting the active workspace selects the most recently active survivor. If no other workspace has been active, the provider selects the earliest remaining workspace from the initial configuration. Assignment and pin changes enter history. Undo can restore an automatically removed workspace with the same id. Explicit deletion does not enter history.
+Creation selects an unnamed workspace. An inactive unnamed workspace disappears when its last member or hold ends. Pinned panels do not count as members. Deletion transfers members to the workspace active afterwards. Deleting the active workspace selects the most recently active survivor. If no other workspace has been active, the provider selects the earliest remaining workspace from the initial configuration. Assignment and pin changes enter history. A group operation records one entry. A send to a new workspace leaves the active workspace unchanged. Undo can restore an automatically removed workspace with the same id. Explicit deletion does not enter history.
 
 ## Persistence
 

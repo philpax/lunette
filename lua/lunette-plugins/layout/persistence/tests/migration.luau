@@ -33,10 +33,98 @@ local function saved(version: number): string
   )
 end
 
-local function start(text: string?): (testing.Session, testing.Native)
+local function start(text: string?, workspaceFile: string?): (testing.Session, testing.Native)
   local native = testing.native()
   native.events.saved = text
-  return testing.start { 'theme', 'frame', 'panels', 'tags', 'rules', 'drops', 'desktop/persistence' }, native
+  native.events.files['workspaces.saved'] = workspaceFile
+  local entries = { 'theme', 'frame', 'panels', 'tags', 'rules', 'drops', 'desktop/persistence' }
+  if workspaceFile then
+    table.insert(entries, 'desktop/workspaces')
+  end
+  return testing.boot(entries, { native = native }), native
+end
+
+local function savedEntry(text: string, key: string, slot: number): format.Entry
+  local loaded = format.read(text)
+  assert(loaded.kind == 'arrangement')
+  for _, entry in loaded.file.entries do
+    if entry.key == key and entry.slot == slot then
+      return entry
+    end
+  end
+  error(`no entry for {key} slot {slot}`)
+end
+
+for _, workspaceFile in { false, 'unreadable workspace store' } do
+  local condition = if workspaceFile then 'the workspace store is unreadable' else 'the workspace provider is absent'
+  test(`drops save placement and preserve held tags when {condition}`, function(): ()
+    local session, native = start(saved(4), if workspaceFile then workspaceFile else nil)
+    local observed = session:observe(panels.capability)
+    local panelService, owner = assert(observed.service), assert(observed.context)
+    local observedTags = session:observe(tags.capability)
+    local tagService, tagOwner = assert(observedTags.service), assert(observedTags.context)
+    panelService:fromWindow(owner, native.newWindow(1, 'terminal'))
+    local window = panelService:fromWindow(owner, native.newWindow(2, 'terminal'))
+    local mirror = panelService:fromMonitor(owner, native.newMonitor 'screen-a')
+    expect.equal(tagService:find 'main', nil, 'the saved workspace tags stay withheld')
+    expect.equal(tagService:find 'project', nil, 'the saved general tags also stay withheld')
+    tagService:hold(tagOwner, { name = 'live' }):add(tagOwner, mirror)
+    local windowPose = lovr.math.newMat4():translate(3, 2, -3)
+    local mirrorPose = lovr.math.newMat4():translate(4, 2, -3)
+    window:setPose(windowPose)
+    mirror:setPose(mirrorPose)
+    session:drop(window)
+    session:drop(mirror)
+    expect.truthy(mirror:destroy(owner), 'the mirror closes before the flush')
+    session:update()
+    expect.equal(native.events.writes, 1, 'both drops save in one flush')
+    expect.equal(native.events.files['workspaces.saved'], workspaceFile or nil, 'the workspace store is untouched')
+    local pending = assert(native.events.saved)
+    expect.equal(
+      format.pendingMigration(format.read(pending).file),
+      true,
+      'the saved moves do not mark migration complete'
+    )
+    expect.equal(savedEntry(pending, 'terminal', 2).pose, vocabulary.encodePose(windowPose), 'the live window moves')
+    expect.equal(savedEntry(pending, 'screen-a', 1).pose, vocabulary.encodePose(mirrorPose), 'the closed mirror moves')
+    session:close()
+
+    local restarted, recovered = start(pending)
+    local registry = restarted:observe(panels.capability)
+    local returning = registry.service:fromMonitor(registry.context, recovered.newMonitor 'screen-a')
+    local recoveredTags = assert(restarted:observe(tags.capability).service)
+    expect.equal(recoveredTags:find 'main', nil, 'a restart still withholds legacy tags')
+    expect.truthy(recoveredTags:find('live'):has(returning), 'new general tags persist independently of legacy tags')
+    local bridge = assert(restarted:observe(migration.capability).service)
+    expect.equal(
+      bridge:migrate({ 'main', 'side', 'live' }, function(entries: { migration.LegacyEntry }): (boolean, string?)
+        local byKey: { [string]: migration.LegacyEntry } = {}
+        for _, entry in entries do
+          byKey[entry.key] = entry
+        end
+        expect.equal(#entries, 3, 'only original legacy entries are passed to migration')
+        expect.equal(byKey.terminal.slot, 2, 'a new window slot is not imported')
+        expect.equal(
+          table.concat(byKey.terminal.tags, ','),
+          'side,project,main,group',
+          'the live window keeps its tags'
+        )
+        expect.equal(table.concat(byKey['screen-a'].tags, ','), 'main,project', 'the dropped mirror keeps its tags')
+        expect.equal(#byKey['screen-b'].tags, 0, 'the absent untagged mirror remains eligible for migration')
+        return true, nil
+      end),
+      true,
+      'the saved file can migrate after restart'
+    )
+    local migrated = assert(recovered.events.saved)
+    expect.equal(format.read(migrated).version, 5, 'the current format is written')
+    expect.equal(format.pendingMigration(format.read(migrated).file), false, 'migration is complete')
+    expect.equal(savedEntry(migrated, 'terminal', 2).pose, vocabulary.encodePose(windowPose), 'the moved pose survives')
+    expect.truthy(recoveredTags:find('project'):has(returning), 'held general tags restore after migration')
+    expect.truthy(recoveredTags:find('live'):has(returning), 'a new general tag does not turn into membership')
+    expect.equal(recoveredTags:find 'main', nil, 'workspace tags are never restored')
+    restarted:close()
+  end)
 end
 
 for version = 1, 4 do
@@ -45,11 +133,13 @@ for version = 1, 4 do
     local session, native = start(text)
     local bridge = assert(session:observe(migration.capability).service)
     local service = assert(session:observe(arrangement.capability).service)
-    expect.equal(service:save(), false, 'a normal save cannot skip the migration')
+    expect.equal(service:save(), true, 'a normal save writes the migration-pending format')
+    local pending = assert(native.events.saved)
+    expect.equal(format.pendingMigration(format.read(pending).file), true, 'the saved file still needs migration')
     local calls = 0
     local function persist(entries: { migration.LegacyEntry }): (boolean, string?)
       calls += 1
-      expect.equal(native.events.saved, text, 'the workspace store commits against the legacy arrangement')
+      expect.equal(native.events.saved, pending, 'the pending arrangement stays in place during the workspace write')
       expect.equal(#entries, 3, 'all saved entries are included without requiring live panels')
       expect.equal(entries[1].kind, 'window', 'the window kind')
       expect.equal(entries[1].key, 'terminal', 'the window key')
@@ -74,10 +164,34 @@ for version = 1, 4 do
     expect.equal(#loaded.file.entries[3].tags, 0, 'the other mirror remains untagged')
     expect.equal(bridge:migrate({ 'main', 'side' }, persist), true, 'a second request is a no-op')
     expect.equal(calls, 1, 'the workspace store is called once')
-    expect.equal(native.events.writes, 1, 'the arrangement is written once')
+    expect.equal(native.events.writes, 2, 'the ordinary save and the migration each write once')
     session:close()
   end)
 end
+
+test('migration includes a queued move even if the panel closes before the flush', function(): ()
+  local session, native = start(saved(4))
+  local registry = session:observe(panels.capability)
+  local mirror = registry.service:fromMonitor(registry.context, native.newMonitor 'screen-a')
+  local pose = lovr.math.newMat4():translate(5, 2, -3)
+  mirror:setPose(pose)
+  session:drop(mirror)
+  expect.truthy(mirror:destroy(registry.context), 'the mirror closes before migration')
+  local bridge = assert(session:observe(migration.capability).service)
+  expect.equal(
+    bridge:migrate({ 'main' }, function(_entries: { migration.LegacyEntry }): (boolean, string?)
+      return true, nil
+    end),
+    true,
+    'the migration commits ahead of the queued save'
+  )
+  session:update()
+  expect.equal(native.events.writes, 1, 'migration consumes the pending save')
+  local entry = savedEntry(assert(native.events.saved), 'screen-a', 1)
+  expect.equal(entry.pose, vocabulary.encodePose(pose), 'the saved pose includes the queued move')
+  expect.equal(table.concat(entry.tags, ','), 'project', 'the queued move keeps the migrated general tags')
+  session:close()
+end)
 
 test('a failed store write and an arrangement write failure both allow retry', function()
   local text = saved(4)
@@ -153,19 +267,35 @@ test('missing and already migrated arrangements do not call the workspace store'
   end
 end)
 
-test('a reader and writer capped at version four leave the migrated arrangement alone', function(): ()
-  local text = saved(5)
+test('older readers and writers leave a pending and a completed arrangement alone', function(): ()
+  local source, fixture = start(saved(4))
+  expect.equal(assert(source:observe(arrangement.capability).service):save(), true, 'the pending arrangement saves')
+  local pending = assert(fixture.events.saved)
+  local bridge = assert(source:observe(migration.capability).service)
+  expect.equal(
+    bridge:migrate({ 'main' }, function(_entries: { migration.LegacyEntry }): (boolean, string?)
+      return true, nil
+    end),
+    true,
+    'the completed arrangement saves'
+  )
+  local completed = assert(fixture.events.saved)
+  source:close()
+
   local version = format.VERSION
-  format.VERSION = 4
   local ok, failure = pcall(function(): ()
-    local loaded = format.read(text)
-    expect.equal(loaded.kind, 'fromTheFuture', 'the old reader rejects the new format')
-    local session, native = start(text)
-    local service = assert(session:observe(arrangement.capability).service)
-    expect.equal(service:save(), false, 'the old writer refuses to write over data it cannot read')
-    expect.equal(native.events.saved, text, 'the migrated bytes survive')
-    expect.equal(native.events.writes, 0, 'no save is attempted')
-    session:close()
+    for reader = 1, 4 do
+      format.VERSION = reader
+      for _, newer in { completed, pending } do
+        expect.equal(format.read(newer).kind, 'fromTheFuture', `the version {reader} reader rejects the file`)
+        local session, native = start(newer)
+        local service = assert(session:observe(arrangement.capability).service)
+        expect.equal(service:save(), false, `the version {reader} writer refuses to save`)
+        expect.equal(native.events.saved, newer, 'the original bytes survive')
+        expect.equal(native.events.writes, 0, 'no save is attempted')
+        session:close()
+      end
+    end
   end)
   format.VERSION = version
   if not ok then
@@ -174,7 +304,19 @@ test('a reader and writer capped at version four leave the migrated arrangement 
 end)
 
 test('unreadable arrangements and newer versions block migration and saves', function()
-  for _, text in { 'return {', 'return { version = 6, entries = {} }', 'return { version = 4, entries = { false } }' } do
+  for _, text in
+    {
+      'return {',
+      'return { version = 6, entries = {} }',
+      'return { version = 4, entries = { false } }',
+      string.format(
+        [[return { version = 5, entries = {
+        { kind = 'monitor', key = 'display', slot = 1, pose = %q, tags = {}, legacyTags = { true } },
+      } }]],
+        POSE
+      ),
+    }
+  do
     local session, native = start(text)
     local bridge = assert(session:observe(migration.capability).service)
     local service = assert(session:observe(arrangement.capability).service)

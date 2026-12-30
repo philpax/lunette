@@ -13,6 +13,7 @@ export type Workspace = {
   read name: string?,
 }
 
+export type PanelList = { read [number]: Panel }
 export type Memberships = { read [Id]: true }
 export type Listener = { read run: () -> () }
 
@@ -23,11 +24,19 @@ export type Service = {
   read activate: (Service, Id) -> (boolean, string?),
   read create: (Service) -> Workspace,
   read rename: (Service, Id, string) -> (boolean, string?),
+  -- The workspace that receives the deleted workspace's members, or nil if deletion is unavailable.
+  read deletionTarget: (Service, Id) -> Workspace?,
   read delete: (Service, Id) -> (boolean, string?),
   read members: (Service, Id) -> { Panel },
   read memberships: (Service, Panel) -> Memberships,
   read isPinned: (Service, Panel) -> boolean,
+  read canAssign: (Service, Panel) -> boolean,
   read assign: (Service, Panel, Id?) -> (boolean, string?),
+  -- Group operations validate all panels before making one undoable change.
+  read assignMany: (Service, PanelList, Id?) -> (boolean, string?),
+  -- Creates a workspace and assigns its first members without activating it.
+  read assignToNew: (Service, PanelList) -> (Workspace?, string?),
+  read setPinnedMany: (Service, PanelList, boolean) -> (boolean, string?),
   read pin: (Service, Panel) -> (boolean, string?),
   read unpin: (Service, Panel) -> (boolean, string?),
   -- Holds an existing workspace against automatic removal, not explicit deletion, for the owner's lifetime.
@@ -36,6 +45,35 @@ export type Service = {
 }
 
 export type Capability = plugin.Capability<Service>
-workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 1 }
+workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 2 }
+
+-- A refusal reason for a panel that belongs only to inactive workspaces.
+function workspaces.otherWorkspaceReason(service: Service, panel: Panel): string?
+  if service:isPinned(panel) then
+    return nil
+  end
+  local membership = service:memberships(panel)
+  if membership[service:active().id] then
+    return nil
+  end
+  local named: { string } = {}
+  local unnamed = false
+  for _, workspace in service:list() do
+    if membership[workspace.id] then
+      if workspace.name then
+        table.insert(named, workspace.name)
+      else
+        unnamed = true
+      end
+    end
+  end
+  table.sort(named)
+  if named[1] then
+    return `the panel is in workspace '{named[1]}'`
+  elseif unnamed then
+    return 'the panel is in an unnamed workspace'
+  end
+  return nil
+end
 
 return workspaces

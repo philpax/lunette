@@ -21,6 +21,7 @@ export type Metadata = {
 export type PanelCallbacks = {
   read offers: ((vocabulary.Surface) -> boolean)?,
   read disabledReason: ((vocabulary.Surface) -> string?)?,
+  read trailing: ((vocabulary.Surface) -> string?)?,
   read run: (vocabulary.Surface) -> (),
 }
 
@@ -28,6 +29,8 @@ export type Item = {
   read id: string,
   read label: string,
   read group: string,
+  read order: number?,
+  read trailing: string?,
   read run: (contract.Origin) -> (),
 }
 
@@ -35,8 +38,8 @@ type Raw = { [unknown]: unknown }
 
 local ACTION_KEYS: { string } =
   { 'id', 'label', 'group', 'order', 'icon', 'enabled', 'disabledReason', 'selected', 'run', 'submenu' }
-local ITEM_KEYS: { string } = { 'id', 'label', 'group', 'run' }
-local PANEL_ACTION_KEYS: { string } = { 'id', 'label', 'group', 'icon', 'offers', 'disabledReason', 'run' }
+local ITEM_KEYS: { string } = { 'id', 'label', 'group', 'order', 'trailing', 'run' }
+local PANEL_ACTION_KEYS: { string } = { 'id', 'label', 'group', 'icon', 'offers', 'disabledReason', 'trailing', 'run' }
 local STATE_KEYS: { string } = { 'enabled', 'disabledReason', 'selected', 'icon' }
 -- A panel action has no selected state, so an update that sets one is a mistake rather than a no-op.
 local PANEL_STATE_KEYS: { string } = { 'enabled', 'disabledReason', 'icon' }
@@ -130,6 +133,8 @@ function snapshot.items(value: unknown): { Item }
       id = id,
       label = label('listItems', item.label),
       group = group('listItems', item.group),
+      order = order('listItems', item.order),
+      trailing = if item.trailing == nil then nil else label('listItems', item.trailing),
       run = callback('listItems', 'run', item.run, false) :: (contract.Origin) -> (),
     }
   end
@@ -183,6 +188,7 @@ function snapshot.panelAction(value: unknown): (Metadata, PanelCallbacks)
   local icon = svg('registerPanelAction', raw.icon)
   local offers = callback('registerPanelAction', 'offers', raw.offers, true)
   local disabledReason = callback('registerPanelAction', 'disabledReason', raw.disabledReason, true)
+  local trailing = callback('registerPanelAction', 'trailing', raw.trailing, true)
   local run = callback('registerPanelAction', 'run', raw.run, false)
   return {
     id = id,
@@ -195,6 +201,7 @@ function snapshot.panelAction(value: unknown): (Metadata, PanelCallbacks)
   }, {
     offers = offers :: ((vocabulary.Surface) -> boolean)?,
     disabledReason = disabledReason :: ((vocabulary.Surface) -> string?)?,
+    trailing = trailing :: ((vocabulary.Surface) -> string?)?,
     run = run :: (vocabulary.Surface) -> (),
   }
 end

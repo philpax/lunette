@@ -45,13 +45,13 @@ export type Haptic = vocabulary.Haptic
 
 -- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller. `resting`
 -- answers the surface under a pointer that shows no hover, such as a mouse cursor hidden while it is idle, and the
--- point on the surface.
+-- point on the surface. A fresh query asks it to pick from current geometry even while the pointer shows hover.
 export type PointerOptions = {
   read kind: InteractorKind?,
   read seat: lunette.Seat?,
   read tuning: TuningOverride?,
   read vibrate: ((Haptic) -> boolean)?,
-  read resting: (() -> (Surface?, number?, number?))?,
+  read resting: ((fresh: boolean?) -> (Surface?, number?, number?))?,
 }
 
 local inspection = require '@lunette-contracts/inspection'
@@ -229,8 +229,8 @@ export type Service = {
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
   -- What lies under a live pointer of the kind, whether it hovers there or rests there hidden, the earliest made such
-  -- pointer first, or nil. A key binding that acts on the panel under the mouse cursor reads the mouse's.
-  read under: (Service, InteractorKind) -> Under?,
+  -- pointer first, or nil. A fresh query uses the pointer's own hit query where available instead of its cached hover.
+  read under: (Service, InteractorKind, fresh: boolean?) -> Under?,
   -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
   -- attaches the mouse's.
   read pointerOf: (Service, InteractorKind) -> Pointer?,
