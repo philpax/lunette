@@ -5,7 +5,7 @@ local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
 
-local MENU = 'desktop/menu-panel'
+local MENU = 'desktop/menu/list'
 
 local f = physical.boot()
 
@@ -57,7 +57,7 @@ test('a panel under the transform lock and a toolkit panel show where the keys g
   f.panels.window:setTransformLocked(f.owner :: any, false)
   physical.point(f, 'window')
   physical.chord(f, 'lgui', 'm')
-  physical.step()
+  physical.run(f, 6)
   local list = assert(f.ui:panel(MENU)):surface()
   expect.equal(physical.outline(f, list), 'typed', 'the menu that opened with focus')
   physical.point(f, 'other')

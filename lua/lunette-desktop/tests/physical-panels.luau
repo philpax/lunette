@@ -6,7 +6,7 @@ local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
 
-local MENU = 'desktop/menu-panel'
+local MENU = 'desktop/menu/list'
 local HIDE = 'desktop/panels/hide'
 local TITLEBAR = 'desktop/decorations/window/1'
 local FIELD = 'header/band/settings/popup/sections/'
@@ -36,6 +36,7 @@ test('the menu keeps the focus it opens with, and returns the keys to the window
     end
     physical.settle(f)
     physical.chord(f, 'lgui', 'm')
+    physical.run(f, 6)
     physical.move(f, 1, 0)
     physical.chord(f, 'down')
     physical.chord(f, 'up')
@@ -52,13 +53,12 @@ test('the menu keeps the focus it opens with, and returns the keys to the window
   end
 end)
 
-test('the menu panel hides the other panels and brings them back by mouse, and leaves the keys alone', function()
+test('the menu hides the other panels and brings them back by mouse, and leaves the keys alone', function()
   physical.focus(f, 'window')
+  physical.away(f)
+  physical.click(f, 2)
+  physical.run(f, 6)
   physical.settle(f)
-  if not f.ui:panel(MENU) then
-    f.menu:invoke(MENU)
-    physical.run(f, 4)
-  end
   local function hide(): uiHost.Node
     return assert(f.ui:node(MENU, 'actions/' .. uiHost.keyOf(HIDE)), 'the menu has the action')
   end
@@ -83,6 +83,9 @@ test('the menu panel hides the other panels and brings them back by mouse, and l
   physical.click(f)
   physical.run(f, 20)
   expect.truthy(f.ui:pressable 'desktop/bindings', 'the mouse brings them back')
+  f.ui:click(f.controls, MENU, 'header/band/close')
+  f.controls:tracked('right', false)
+  physical.run(f, 2)
 end)
 
 test('a half-typed field waits while the mouse is on a window, and takes up where it was', function()

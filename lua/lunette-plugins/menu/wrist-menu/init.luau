@@ -2,12 +2,13 @@
 -- the wrist with the shortcuts, the menu button, and the local time and date, and battery meters hang below it; the menu button opens the list beside it, as if
 -- expanded out of it. Grabbing the open list tears it off the wrist: it stays where it is released, as a world panel,
 -- until it is closed, when it returns beside the gauntlet. On the wrist, both fade as they turn away from the head.
--- A secondary click on empty space brings the list to the mouse cursor, where a primary click there closes it until it
--- is moved.
+-- A secondary click on empty space brings the list to the mouse cursor, and the menu binding brings it in front of the
+-- user. A primary click on empty space closes such a list until it is moved.
 local plugin = require '@lunette-plugin'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
+local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local ui = require '@lunette-plugins/ui/react'
@@ -86,6 +87,7 @@ return plugin.consumer<<Config, Settings>> {
   requires = {
     uiHost.capability,
     uiComponents.capability,
+    focus.capability,
     frame.capability,
     interaction.capability,
     menu.capability,
@@ -95,6 +97,7 @@ return plugin.consumer<<Config, Settings>> {
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
+    local focused: focus.Service = context:require(focus.capability)
     local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
     local shortcuts = renamed.current(settings.shortcuts) :: { string }
     local expanded, away = settings.expanded, settings.away
@@ -120,6 +123,8 @@ return plugin.consumer<<Config, Settings>> {
       height = expanded.height,
       grabbable = true,
       essential = true,
+      -- The mouse uses it without taking the keys from the window that the user types in.
+      passive = true,
       visible = false,
     })
     local meters = host:newPanel(context, {
@@ -140,6 +145,8 @@ return plugin.consumer<<Config, Settings>> {
     -- Set while a torn-off list is where a click brought it and nothing has moved it since. Such a list closes on a
     -- click elsewhere, and is neither saved as open nor keyed for placement memory.
     local summoned = false
+    -- Set from the menu binding until the list takes keyboard focus.
+    local focusing = false
     local gauntletShown, listShown, metersShown = false, false, false
     -- The pose the menu last placed the list at beside the gauntlet, which a grab changes.
     local placed: { number }? = nil
@@ -177,7 +184,7 @@ return plugin.consumer<<Config, Settings>> {
         return
       end
       if not value then
-        detached, summoned = false, false
+        detached, summoned, focusing = false, false, false
         placed = nil
         list:setPlacementKey(nil)
         resize(1)
@@ -324,6 +331,10 @@ return plugin.consumer<<Config, Settings>> {
           return
         end
         settling = math.max(settling - 1, 0)
+        if focusing and listShown then
+          local first = actionList.first(list, snapshot:get())
+          focusing = not (first and first:focus())
+        end
         remember()
         local now = os.date(TIME_FORMAT)
         if now ~= time:get() then
@@ -395,6 +406,22 @@ return plugin.consumer<<Config, Settings>> {
         if summoned then
           setOpened(false)
         end
+      end,
+      summon = function(): ()
+        local headset = lovr.headset
+        if listShown and focused:focusedSurface() == list:surface() then
+          setOpened(false)
+          return
+        elseif not headset or not headset.isTracked 'head' then
+          return
+        end
+        local x, y, z, angle, ax, ay, az = headset.getPose 'head'
+        local head = workspace:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az))
+        -- A list that the user can see stays where it is and takes the keys.
+        if not listShown or not cursorOpening.inView(head, list:pose()) then
+          openListAt(cursorOpening.ahead(head))
+        end
+        focusing = true
       end,
     })
   end,

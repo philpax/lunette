@@ -31,9 +31,9 @@ Patches target an existing entry by id or insert a local plugin's `definition`. 
 
 ## Menu and keyboard
 
-The wrist menu exposes actions, including configuration reload, recenter and the lying-down toggle beside it, undo and redo, starting and ending capture, the [runtime manager](runtime-manager.md), accessibility, default appearance, and workspaces. These actions need no key chords. The menu panel shows the same actions beside the [list of bindings](#list-of-bindings) for the mouse and the keyboard, as [Menu panel](#menu-panel) describes. Reload applies source edits without closing applications. [Recenter and lying down](#recenter-and-lying-down) describes recentering. The menu fades out as the wrist turns it away from the head, so it is not seen from behind or edge-on, and a faded menu takes no presses. Its `facing` option sets the angles. A [secondary click on empty space](bindings/desktop/menu.md) opens the menu's list at the mouse cursor, where a primary click on empty space closes it again; grabbing and moving it keeps it open there until its close button is used.
+The wrist menu exposes actions, including configuration reload, recenter and the lying-down toggle beside it, undo and redo, starting and ending capture, the [runtime manager](runtime-manager.md), accessibility, default appearance, and workspaces. These actions need no key chords. The most used come first, without a heading. [The menu by mouse and keyboard](#the-menu-by-mouse-and-keyboard) describes how to open the same menu without a wrist. Reload applies source edits without closing applications. [Recenter and lying down](#recenter-and-lying-down) describes recentering. The menu fades out as the wrist turns it away from the head, so it is not seen from behind or edge-on, and a faded menu takes no presses. Its `facing` option sets the angles.
 
-Applications, in the wrist menu and the menu panel, lists the host's desktop applications by category in a submenu to the right, which opens on pointing at the row or pressing it. Choosing one closes the menu and puts the application's first window where the menu was. An application that expects a terminal runs in the first installed terminal emulator, or in the command of the `desktop/launcher` entry's `terminal` setting, as the [launcher](../../lua/lunette-plugins/menu/launcher/README.md) describes.
+Applications, at the top of the menu, lists the host's desktop applications by category in a submenu to the right, which opens on pointing at the row or pressing it. Choosing one closes the menu and puts the application's first window where the menu was. An application that expects a terminal runs in the first installed terminal emulator, or in the command of the `desktop/launcher` entry's `terminal` setting, as the [launcher](../../lua/lunette-plugins/menu/launcher/README.md) describes.
 
 The hide panels binding hides every panel, and using it again shows them; the [bindings reference](bindings/desktop/actions.md) gives its input. It does nothing during a controller grab, where the same button holds the increment modifier and its double-tap cancels the grab. The wrist menu's Hide panels action does the same on every controller. The wrist menu stays available while panels are hidden.
 
@@ -192,7 +192,7 @@ These keys follow Super, or the leader:
 | Page Up, Page Down | Nudge the selected panel in depth |
 | Home | Bring the cursor to where the head faces |
 | F | Show where the cursor is: rings close in on it, and a trail leads to it while it is out of view |
-| M | Open the [menu panel](#menu-panel), where the arrow keys and Return work at once, or close it |
+| M | Open the [menu](#the-menu-by-mouse-and-keyboard) in front of the user, where the arrow keys and Return work at once, or close it |
 | P | Start relative mouse mode over the monitor mirror under the cursor |
 | / | Show or hide the [list of bindings](#list-of-bindings) |
 
@@ -210,9 +210,9 @@ A panel low in front of the user lists what the mouse and keyboard do. During a 
 
 The panel is open at the first start. Super+/, the Mouse and keyboard action in the wrist menu, and the panel's close button open and close it. A closed panel stays closed at the next start, and a moved one returns to where it was left. The `desktop/bindings` entry's `distance` and `drop` settings set where it first opens.
 
-### Menu panel
+### The menu by mouse and keyboard
 
-A panel to the right of the list of bindings holds every action of the wrist menu, so the mouse and keyboard reach all of them, such as showing hidden panels. A secondary click on empty space opens the wrist menu's list at the cursor instead. It is open at the first start. Super+M gives it the keys, opening it or bringing it in front of the user when it is closed or out of view, and Super+M again closes it. The Menu panel action and the panel's close button close it too. It stays closed or open at the next start, and a moved one returns to where it was left. The `desktop/menu-panel` entry's `distance`, `drop`, and `side` settings set where it first opens.
+A right click on empty space opens the wrist menu's list at the cursor, facing the user and as large to the eye at any distance. Super+M opens it in front of the user with the keys, and closes it while it has them. When the menu is already open and in view, Super+M gives it the keys where it is. A click on empty space closes it, and another right click moves it. Grabbing it makes it stay until its close button is pressed, and it is then there again at the next start. The `desktop/menu` entry's `away` setting sets the content size that it opens with, and `expanded` the one on the wrist.
 
 ### Mouse gestures
 

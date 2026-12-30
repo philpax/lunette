@@ -1,6 +1,5 @@
--- The registered menu actions as a list to press: a heading for each group, and a row for each action. The wrist menu and
--- the menu panel show the same list, so an action registered with the menu service reaches both. An action with a
--- submenu opens it in a flyout to the right of the menu.
+-- The registered menu actions as a list to press: a heading for each group, and a row for each action. An action
+-- with a submenu opens it in a flyout to the right of the menu.
 local ui = require '@lunette-plugins/ui/react'
 local plugin = require '@lunette-plugin'
 local menu = require '@lunette-contracts/menu'

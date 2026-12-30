@@ -35,8 +35,8 @@ test('with the click rule the keys stay where the last click put them, and frame
   physical.settle(f)
   physical.chord(f, 'lgui', 'm')
   expect.equal(physical.received(f), '', "and the chords are lunette's")
-  physical.step()
-  expect.falsy(assert(f.ui:panel 'desktop/menu-panel'):surface().hidden, 'so the menu panel opens')
+  physical.run(f, 6)
+  expect.falsy(assert(f.ui:panel 'desktop/menu/list'):surface().hidden, 'so the menu opens')
   physical.close(f)
 end)
 

@@ -1,5 +1,6 @@
--- Where and when a mouse click acts on the wrist menu's list: a secondary click on empty space brings it to the
--- cursor, and a primary click there puts a list that was brought so away.
+-- Where and when the mouse and the keyboard open the wrist menu's list, for a user without a wrist to look at: a
+-- secondary click on empty space brings it to the cursor, the menu binding brings it in front of the user, and a primary
+-- click on empty space puts a list that was brought so away.
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local frame = require '@lunette-contracts/frame'
@@ -19,6 +20,7 @@ export type Click = {
 export type Handlers = {
   read open: (Click) -> (),
   read dismiss: () -> (),
+  read summon: () -> (),
 }
 
 -- LÖVR's number for the secondary button.
@@ -32,21 +34,56 @@ local DEFAULT_DEPTH = 1.2
 local NEAREST, FARTHEST = 0.4, 8
 -- Metres of depth at which the list has a scale of one. It looks the same size at any depth.
 local UNSCALED_DEPTH = 1.6
+-- Metres ahead of the head at which the menu binding opens the list, before most panels.
+local AHEAD = 0.8
+-- The widest angle from the line of sight at which a list that stands somewhere counts as in view.
+local IN_VIEW = math.rad(35)
 -- The share of the cursor's depth at which the list opens, so it stands before panels at that depth.
 local BEFORE = 0.9
 
-local SPECS: { bindings.Spec } = {
-  {
-    name = 'open-at-cursor',
-    title = 'Open the menu here',
-    description = "Opens the wrist menu's list at the mouse cursor.",
-    context = 'always',
-    keyboardMouse = {
-      label = 'Secondary click on empty space',
-      inputs = { { kind = 'mouse', controls = { 'secondary' }, gestures = { 'tap' }, surfaces = { 'empty' } } },
+local function specs(summon: () -> ()): { bindings.Spec }
+  return {
+    {
+      name = 'open-at-cursor',
+      title = 'Open the menu here',
+      description = "Opens the wrist menu's list at the mouse cursor.",
+      context = 'always',
+      keyboardMouse = {
+        label = 'Secondary click on empty space',
+        inputs = { { kind = 'mouse', controls = { 'secondary' }, gestures = { 'tap' }, surfaces = { 'empty' } } },
+      },
     },
-  },
-}
+    {
+      name = 'summon',
+      title = 'Open the menu',
+      description = "Opens the wrist menu's list in front of the user with keyboard focus on its first action, and "
+        .. 'closes it while it has keyboard focus.',
+      context = 'always',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'm' }, modifiers = { 'lunette' } } } },
+      run = function(_press: bindings.Press): ()
+        summon()
+      end,
+    },
+  }
+end
+
+-- The pose and the scale of a list ahead of the head, upright and facing it. The head's pose and the answer are in the
+-- workspace frame.
+function cursorOpening.ahead(head: Mat4): (Mat4, number)
+  local x, y, z = head:mul(0, 0, -1, 0)
+  local sight = vector.normalize(vector.create(x, y, z))
+  local at = vector.create(head:getPosition()) + sight * AHEAD
+  local yaw, pitch = math.atan2(-sight.x, -sight.z), math.asin(math.clamp(sight.y, -1, 1))
+  local pose = lovr.math.newMat4():translate(at):rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0)
+  return pose, AHEAD / UNSCALED_DEPTH
+end
+
+-- Whether a list at the pose is near the head's line of sight.
+function cursorOpening.inView(head: Mat4, pose: Mat4): boolean
+  local x, y, z = head:mul(0, 0, -1, 0)
+  local toward = vector.create(pose:getPosition()) - vector.create(head:getPosition())
+  return vector.magnitude(toward) > 1e-6 and vector.angle(toward, vector.create(x, y, z)) <= IN_VIEW
+end
 
 -- The pose of a panel of this size, upright and facing the head, with its top-left corner at the given point. The
 -- points and the pose are in the workspace frame. Nearly straight above or below the head, where no upright panel does
@@ -65,7 +102,7 @@ function cursorOpening.pose(head: vector, corner: vector, width: number, height:
   return lovr.math.newMat4():translate(centre):rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0)
 end
 
--- Registers the binding and calls the handlers for the mouse's clicks on empty space. `open` runs at the release, in
+-- Registers the bindings and calls the handlers for the mouse's clicks on empty space. `open` runs at the release, in
 -- the scene phase before the handlers of a later order.
 function cursorOpening.watch(
   context: plugin.Context,
@@ -79,7 +116,7 @@ function cursorOpening.watch(
   local source: frame.InputSource = 'window'
   local travel, farthest = vector.zero, 0
 
-  local bound = registrations.connect(context, 'desktop/menu/bindings', SPECS)
+  local bound = registrations.connect(context, 'desktop/menu/bindings', specs(handlers.summon))
 
   -- A release can arrive before the update that finds the press over empty space, so both wait for the scene phase.
   frameService:onMouse(context, {

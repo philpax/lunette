@@ -27,6 +27,7 @@ test('Super+M opens the menu with focus on its first action, and the arrows and 
   end
   physical.focus(f, 'window')
   physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
   physical.chord(f, 'return')
   physical.chord(f, 'down')
   physical.chord(f, 'return')

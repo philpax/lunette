@@ -8,7 +8,7 @@ local wristMenu = require '@testing/wrist-menu'
 local expect = testing.expect
 local test = testing.suite()
 
-local MENU = 'desktop/menu-panel'
+local MENU = 'desktop/menu/list'
 local ROW = 'actions/' .. uiHost.keyOf 'desktop/launcher'
 local ITEMS = ROW .. '/submenu/items'
 local FIRST = ITEMS .. '/row-2/tool-01'
@@ -89,10 +89,8 @@ test('an application chosen from the submenu takes the place of the menu, whatev
   physical.step()
   close(editor)
 
-  if not f.ui:panel(MENU) then
-    f.menu:invoke(MENU)
-  end
-  physical.run(f, 4)
+  physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
   physical.over(f, node(ROW))
   physical.run(f, 15)
   expect.truthy(f.ui:node(MENU, FIRST), 'pointing at the row opens the submenu')
@@ -118,7 +116,7 @@ test('an application chosen from the submenu takes the place of the menu, whatev
   local spawned = f.native.events.spawned
   expect.equal(#spawned, 2, 'one process starts beside the shell that named the data directories')
   expect.equal(table.concat((spawned[2] :: any).argv, ' '), 'editor')
-  expect.equal(f.ui:panel(MENU), nil, 'the menu closes')
+  expect.truthy(assert(f.ui:panel(MENU)):surface().hidden, 'the menu closes')
 
   local first = f.native.newWindow(3, 'editor', spawned[2])
   open(first)
