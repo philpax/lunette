@@ -7,6 +7,7 @@ local expanded = schema.object {
   height = schema.default(positive)(0.4),
 }
 local away = schema.object {
+  scale = schema.default(positive)(1.25),
   width = schema.default(positive)(0.48),
   height = schema.default(positive)(0.6),
 }
@@ -26,7 +27,8 @@ local descriptor = schema.object {
   hand = schema.default(hand) 'left',
   size = schema.default(positive)(0.115),
   offset = schema.default(schema.vector())(vector.pack(-0.03, -0.01, 0.125)),
-  -- The list's content size on the wrist, and where a click opens it, in metres at a scale of one.
+  -- The list's content size on the wrist, and away from it, in metres at a scale of one. Away from the wrist the list
+  -- has the same scale wherever it opens, so its size in view shows how far away it is.
   expanded = schema.default(expanded)(expanded.parse {}),
   away = schema.default(away)(away.parse {}),
   -- Ids of menu actions shown as buttons above the menu button, left to right. An action that is not registered

@@ -11,6 +11,8 @@ local menu = require '@lunette-contracts/menu'
 local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
+local surfaces = require '@lunette-contracts/surfaces'
+local picking = require '@lunette-plugins/interaction/picking'
 local ui = require '@lunette-plugins/ui/react'
 local actionList = require '@lunette-plugins/menu/action-list'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
@@ -91,6 +93,7 @@ return plugin.consumer<<Config, Settings>> {
     frame.capability,
     interaction.capability,
     menu.capability,
+    surfaces.capability,
   },
   init = function(context: plugin.Context, settings: Settings): ()
     local host = context:require(uiHost.capability)
@@ -98,6 +101,7 @@ return plugin.consumer<<Config, Settings>> {
     local menuService: menu.Service = context:require(menu.capability)
     local frameService: frame.Service = context:require(frame.capability)
     local focused: focus.Service = context:require(focus.capability)
+    local offered: surfaces.Service = context:require(surfaces.capability)
     local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
     local shortcuts = renamed.current(settings.shortcuts) :: { string }
     local expanded, away = settings.expanded, settings.away
@@ -213,9 +217,9 @@ return plugin.consumer<<Config, Settings>> {
         gauntlet:setVisible(value)
       end
     end
-    -- Opens the list away from the wrist at a pose in the workspace frame and at a scale, or moves it there. A list
+    -- Opens the list away from the wrist at a pose in the workspace frame, or moves it there. A list
     -- that the user tore off stays theirs: it closes and is saved as before.
-    local function openListAt(pose: Mat4, factor: number): ()
+    local function openListAt(pose: Mat4): ()
       if not live() then
         return
       end
@@ -225,7 +229,7 @@ return plugin.consumer<<Config, Settings>> {
         list:setPlacementKey(nil)
       end
       setOpened(true)
-      resize(factor)
+      resize(away.scale)
       layOut(away)
       list:setPose(pose)
       placed = { pose:unpack(true) }
@@ -400,7 +404,7 @@ return plugin.consumer<<Config, Settings>> {
     cursorOpening.watch(context, context:require(interaction.capability), frameService, {
       open = function(click: cursorOpening.Click): ()
         local head, corner = workspace:pointToFrame(click.head), workspace:pointToFrame(click.point)
-        openListAt(cursorOpening.pose(head, corner, away.width * click.scale, away.height * click.scale), click.scale)
+        openListAt(cursorOpening.pose(head, corner, away.width * away.scale, away.height * away.scale))
       end,
       dismiss = function(): ()
         if summoned then
@@ -416,10 +420,13 @@ return plugin.consumer<<Config, Settings>> {
           return
         end
         local x, y, z, angle, ax, ay, az = headset.getPose 'head'
-        local head = workspace:toFrame(lovr.math.newMat4(x, y, z, angle, ax, ay, az))
+        local eyes = lovr.math.newMat4(x, y, z, angle, ax, ay, az)
+        local head = workspace:toFrame(eyes)
         -- A list that the user can see stays where it is and takes the keys.
         if not listShown or not cursorOpening.inView(head, list:pose()) then
-          openListAt(cursorOpening.ahead(head))
+          local origin = vector.create(x, y, z)
+          local _, _, _, distance = picking.pick(offered:all(), origin, cursorOpening.sight(eyes), math.huge)
+          openListAt(cursorOpening.ahead(head, distance))
         end
         focusing = true
       end,

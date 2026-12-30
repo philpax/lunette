@@ -13,8 +13,6 @@ local cursorOpening = {}
 export type Click = {
   read head: vector,
   read point: vector,
-  -- The factor by which a panel at the point is scaled to look the same size at any depth.
-  read scale: number,
 }
 
 export type Handlers = {
@@ -31,11 +29,9 @@ local SECONDARY = 2
 local CLICK_TRAVEL: { [frame.InputSource]: number } = { window = 8, capture = 80 }
 -- Metres of depth for a cursor that reports none, and the limits of the depth that a list opens at.
 local DEFAULT_DEPTH = 1.2
-local NEAREST, FARTHEST = 0.4, 8
--- Metres of depth at which the list has a scale of one. It looks the same size at any depth.
-local UNSCALED_DEPTH = 1.6
--- Metres ahead of the head at which the menu binding opens the list, before most panels.
-local AHEAD = 0.8
+local NEAREST, FARTHEST = 0.6, 8
+-- Metres ahead of the head at which the menu binding opens the list, or nearer where a panel stands before that.
+local AHEAD = 1.5
 -- The widest angle from the line of sight at which a list that stands somewhere counts as in view.
 local IN_VIEW = math.rad(35)
 -- The share of the cursor's depth at which the list opens, so it stands before panels at that depth.
@@ -67,22 +63,26 @@ local function specs(summon: () -> ()): { bindings.Spec }
   }
 end
 
--- The pose and the scale of a list ahead of the head, upright and facing it. The head's pose and the answer are in the
--- workspace frame.
-function cursorOpening.ahead(head: Mat4): (Mat4, number)
+-- The head's line of sight, in the frame of its pose.
+function cursorOpening.sight(head: Mat4): vector
   local x, y, z = head:mul(0, 0, -1, 0)
-  local sight = vector.normalize(vector.create(x, y, z))
-  local at = vector.create(head:getPosition()) + sight * AHEAD
+  return vector.normalize(vector.create(x, y, z))
+end
+
+-- The pose of a list ahead of the head, upright and facing it, before a panel at the distance `clear` on the line of
+-- sight. The head's pose and the answer are in the workspace frame.
+function cursorOpening.ahead(head: Mat4, clear: number?): Mat4
+  local sight = cursorOpening.sight(head)
+  local depth = math.clamp((clear or math.huge) * BEFORE, NEAREST, AHEAD)
+  local at = vector.create(head:getPosition()) + sight * depth
   local yaw, pitch = math.atan2(-sight.x, -sight.z), math.asin(math.clamp(sight.y, -1, 1))
-  local pose = lovr.math.newMat4():translate(at):rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0)
-  return pose, AHEAD / UNSCALED_DEPTH
+  return lovr.math.newMat4():translate(at):rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0)
 end
 
 -- Whether a list at the pose is near the head's line of sight.
 function cursorOpening.inView(head: Mat4, pose: Mat4): boolean
-  local x, y, z = head:mul(0, 0, -1, 0)
   local toward = vector.create(pose:getPosition()) - vector.create(head:getPosition())
-  return vector.magnitude(toward) > 1e-6 and vector.angle(toward, vector.create(x, y, z)) <= IN_VIEW
+  return vector.magnitude(toward) > 1e-6 and vector.angle(toward, cursorOpening.sight(head)) <= IN_VIEW
 end
 
 -- The pose of a panel of this size, upright and facing the head, with its top-left corner at the given point. The
@@ -142,8 +142,7 @@ function cursorOpening.watch(
       end
       if missed.secondary and bound:applies('open-at-cursor', 'keyboardMouse') then
         local depth = math.clamp((input.depth or DEFAULT_DEPTH) * BEFORE, NEAREST, FARTHEST)
-        pressed =
-          { head = input.origin, point = input.origin + input.direction * depth, scale = depth / UNSCALED_DEPTH }
+        pressed = { head = input.origin, point = input.origin + input.direction * depth }
       elseif missed.primary then
         handlers.dismiss()
       end
