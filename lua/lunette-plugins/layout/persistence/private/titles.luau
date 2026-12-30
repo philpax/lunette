@@ -67,10 +67,16 @@ local function hash(text: string, seed: number): number
   return value
 end
 
--- What the application shows in the window, without an unread count or a mark for unsaved changes.
+-- What the application shows in the window, without unread counts or a mark for unsaved changes. A count stands first or
+-- at the end of a part, as in `Inbox (5) - Mail`. A number inside a part, as in `report (1).pdf`, is part of the name.
 local function subject(text: string): string
-  local plain = string.gsub(text, '^%s*%(%d+%+?%)%s*', '')
+  local plain = string.gsub(text .. SEPARATORS[1], '^%s*%(%d+%+?%)%s*', '')
   plain = string.gsub(plain, '^%s*[%*●•]+%s*', '')
+  for _, separator in SEPARATORS do
+    local literal = string.gsub(separator, '%p', '%%%0')
+    plain = string.gsub(plain, '%s*%(%d+%+?%)(' .. literal .. ')', '%1')
+  end
+  plain = string.sub(plain, 1, -#SEPARATORS[1] - 1)
   plain = string.gsub(plain, '%s+', ' ')
   return (string.match(plain, '^%s*(.-)%s*$')) or ''
 end

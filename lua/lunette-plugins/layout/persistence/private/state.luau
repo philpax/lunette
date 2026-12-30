@@ -41,6 +41,10 @@ local function report(message: string): ()
   logging.report(message, 'warn')
 end
 
+-- Between the source that places a window in front of its application's others and the pose that the user gave it.
+local RETURNING = vocabulary.PRECEDENCE.persisted
+  + (vocabulary.PRECEDENCE.native - vocabulary.PRECEDENCE.persisted) * 0.75
+
 -- A recognised window that displaces another at its place moves it when they stand closer than this, in metres.
 local COINCIDENT = 0.01
 
@@ -86,22 +90,25 @@ function state.new(file: string, recognitionTime: number): State
     report(declined)
   end
   -- Held slots keep live windows on their slots across provider outages.
-  local held = slots.new()
+  local comeback: returning.Returning
+  local held = slots.new(function(window: lunette.Window, key: string, slot: number): boolean
+    return comeback:keeps(window, key, slot)
+  end)
+  comeback = returning.new(recognitionTime, held)
   local store = properties.new {
     loaded = loadedFile.entries,
     held = held,
     report = report,
   }
 
-  local comeback = returning.new(recognitionTime, held)
   for _, entry in arrangement.entries do
     if entry.kind == 'window' and entry.title then
       comeback:expect { entry = entry, properties = store:saved(windowId(entry)) }
     end
   end
   local function borrows(window: lunette.Window): boolean
-    local slot = held:held(window)
-    return slot ~= nil and comeback:borrows(window, slot)
+    local key, slot = held:last(window)
+    return key ~= nil and slot ~= nil and comeback:borrows(window, key, slot)
   end
 
   local function writeFile(wanted: format.File): (boolean, string?)
@@ -187,6 +194,20 @@ function state.new(file: string, recognitionTime: number): State
           return capture.answer(capture.slotsFor(arrangement), held, window)
         end,
       })
+      -- The place of the slot over the pose in front of the application's other windows: for the windows that an
+      -- application opens again, and for a window that a source reload places again.
+      rules:addSource(context, {
+        name = 'desktop.persist.returning',
+        precedence = RETURNING,
+        resolve = function(window: lunette.Window): rulesContract.Properties?
+          local key = held:key { kind = 'window', source = window }
+          if not key or not (held:kept(window) or comeback:reopens(window, key)) then
+            return nil
+          end
+          local answer = capture.answer(capture.slotsFor(arrangement), held, window)
+          return if answer then { pose = answer.pose } else nil
+        end,
+      })
       restore(context, panels, tags)
       panels:onAdded(context, {
         run = function(target: panelsContract.Panel)
@@ -209,7 +230,7 @@ function state.new(file: string, recognitionTime: number): State
           arrangement = capture.merge(arrangement, { entries = entries })
           table.clear(dropped)
         end
-        arrangement = capture.merge(arrangement, capture.capture(held, panels, tags, borrows))
+        arrangement = capture.merge(arrangement, capture.capture(held, panels, tags, arrangement, borrows))
       end
       local function save(): (boolean, string?)
         pending = false
@@ -255,18 +276,21 @@ function state.new(file: string, recognitionTime: number): State
           return
         end
         local displaced = held:move(window, entry.slot)
+        held:commit(window)
+        -- A save before the client answers the size request reads the sizes from here.
+        arrangement = capture.merge(arrangement, { entries = { entry } })
         capture.apply(context, tags, panel, entry)
         -- The saved pose is the window's own from here on, so a source reload keeps it over the arrangement's order.
         window:setProperty(vocabulary.POSE_PROPERTY, entry.pose)
         store:adopt(panel, match.absent.properties)
         local other = if displaced then panels:forSource(displaced) else nil
         if other and not other.dead and displaced then
+          local place = capture.slotsFor(arrangement)[capture.slotKey('window', entry.key, before)]
+          local apart = vector.create(other.pose:getPosition()) - vector.create(panel.pose:getPosition())
+          if place and (comeback:stands(displaced) or vector.magnitude(apart) < COINCIDENT) then
+            capture.lend(other, place)
+          end
           if comeback:waits(displaced) then
-            local place = capture.slotsFor(arrangement)[capture.slotKey('window', entry.key, before)]
-            local apart = vector.create(other.pose:getPosition()) - vector.create(panel.pose:getPosition())
-            if place and vector.magnitude(apart) < COINCIDENT then
-              capture.place(other, place)
-            end
             store:adopt(other, store:saved { kind = 'window', appId = entry.key, slot = before })
           else
             -- The user placed this window, so its properties move to its new slot with it.
@@ -296,7 +320,7 @@ function state.new(file: string, recognitionTime: number): State
             return
           end
           -- A window that closes this early leaves the slot to the window that saved it.
-          local borrowed = comeback:borrows(window, slot)
+          local borrowed = comeback:borrows(window, key, slot)
           comeback:settle(window)
           held:release(window)
           if borrowed then
@@ -319,7 +343,7 @@ function state.new(file: string, recognitionTime: number): State
           if #step.forgotten > 0 then
             arrangement = capture.forget(arrangement, step.forgotten)
           end
-          if #step.matches > 0 or #step.settled > 0 then
+          if #step.matches > 0 or #step.settled > 0 or step.finished then
             applyingSaved(function(): number
               for _, match in step.matches do
                 recognise(match)
@@ -329,6 +353,11 @@ function state.new(file: string, recognitionTime: number): State
               end
               return 0
             end)
+            for _, window in held:windows() do
+              if not comeback:waits(window) and not borrows(window) then
+                held:commit(window)
+              end
+            end
             pending = true
           end
         end,
@@ -424,14 +453,16 @@ function state.new(file: string, recognitionTime: number): State
             return
           end
           pending = true
-          if surface.kind == 'window' and comeback:waits(surface.source) then
+          if surface.kind == 'window' then
             comeback:settle(surface.source)
-            settle(surface.source)
           end
           -- Keep the drop pose if the panel closes before the next capture.
           if surface.kind == 'window' or surface.kind == 'monitor' then
             local panel = panels:forSource(surface.source)
-            local entry = if panel then capture.capturePanel(held, panels, tags, panel) else nil
+            -- A window that borrows a slot is saved once its application has opened its windows.
+            local entry = if panel and not (panel.kind == 'window' and borrows(panel.source))
+              then capture.capturePanel(held, panels, tags, panel, capture.slotsFor(arrangement))
+              else nil
             if entry then
               dropped[capture.slotKey(entry.kind, entry.key, entry.slot)] = entry
             end

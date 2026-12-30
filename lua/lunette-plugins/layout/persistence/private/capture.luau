@@ -63,11 +63,15 @@ function arrangement.answer(
   if not entry then
     return nil
   end
+  local width, height = footprint(entry, window)
+  if entry.title and held:fresh(window) then
+    -- The entry belongs to a window that can be recognised, and this one can be another. It takes the place and the size in
+    -- metres for now. Its client keeps its own content size, which the other window's would replace for good.
+    return { pose = entry.pose, width = width, height = height }
+  end
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
-  -- Withheld legacy tags do not override configured window tags. The tags of a window that can be recognised wait until a
-  -- new window turns out to be that window or to keep its slot.
-  local withheld = (entry.legacyTags and #entry.tags == 0) or (entry.title ~= nil and held:fresh(window))
-  local names = if withheld then nil else entry.tags
+  -- Withheld legacy tags do not override configured window tags.
+  local names = if entry.legacyTags and #entry.tags == 0 then nil else entry.tags
   if contentWidth and contentHeight and density then
     -- The panel asks the client for its saved content size, and the saved density determines its size in metres.
     return {
@@ -79,7 +83,6 @@ function arrangement.answer(
       tags = names,
     }
   end
-  local width, height = footprint(entry, window)
   return { pose = entry.pose, width = width, height = height, tags = names }
 end
 
@@ -109,26 +112,42 @@ function arrangement.slotOf(held: slots.Slots, panels: panelsContract.Service, t
   return nil
 end
 
--- Describes a panel, also one whose window closed, which keeps its last title and properties.
-local function describe(target: panelsContract.Panel, key: string, slot: number, names: { string }): Entry
-  -- A panel set to a density by resize or restore keeps its content size. Other panels keep their size in metres.
-  local density = target.density
-  local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
+-- Describes a panel, also one whose window closed, which keeps its last title and properties. `before` is the slot's
+-- earlier entry.
+local function describe(
+  target: panelsContract.Panel,
+  key: string,
+  slot: number,
+  names: { string },
+  before: Entry?
+): Entry
   local title: string?, workspace: string? = nil, nil
   if target.kind == 'window' then
     title = titles.fingerprint(target.source.title, key)
     local kept = if title then target.source:getProperty(vocabulary.WORKSPACE_PROPERTY) else nil
     workspace = if type(kept) == 'string' then kept else nil
   end
+  -- A panel set to a density by resize or restore keeps its content size, and so does a window that can be recognised,
+  -- because its entry applies to that window alone. Other panels keep their size in metres.
+  local width, height = target.width, target.height
+  local contentWidth, contentHeight = target.contentWidth, target.contentHeight
+  local density = target.density
+    or (if title and contentWidth and vocabulary.positiveSize(width) then contentWidth / width else nil)
+  if target.resizing and before and before.contentWidth then
+    -- The client has yet to answer, so the panel's sizes do not belong together. The slot's entry holds what was asked.
+    width, height = before.width or width, before.height or height
+    contentWidth, contentHeight, density = before.contentWidth, before.contentHeight, before.density
+  end
+  local atDensity = density ~= nil and contentWidth ~= nil and contentHeight ~= nil
   return {
     kind = target.kind,
     key = key,
     slot = slot,
     pose = vocabulary.encodePose(target.pose),
-    width = target.width,
-    height = target.height,
-    contentWidth = if atDensity then target.contentWidth else nil,
-    contentHeight = if atDensity then target.contentHeight else nil,
+    width = width,
+    height = height,
+    contentWidth = if atDensity then contentWidth else nil,
+    contentHeight = if atDensity then contentHeight else nil,
     density = if atDensity then density else nil,
     tags = names,
     title = title,
@@ -140,7 +159,8 @@ function arrangement.capturePanel(
   held: slots.Slots,
   panels: panelsContract.Service,
   tags: tagsContract.Service,
-  target: panelsContract.Panel
+  target: panelsContract.Panel,
+  available: { [string]: Entry }
 ): Entry?
   if target.dead then
     return nil
@@ -156,13 +176,13 @@ function arrangement.capturePanel(
       names[#names + 1] = existing.name
     end
   end
-  return describe(target, key, slot, names)
+  return describe(target, key, slot, names, available[arrangement.slotKey(target.kind, key, slot)])
 end
 
 -- The entry of a window that closed. Its panel has left its tags, so they come from the slot's last capture.
 function arrangement.closed(file: format.File, target: panelsContract.Panel, key: string, slot: number): Entry
   local before = arrangement.slotsFor(file)[arrangement.slotKey('window', key, slot)]
-  return describe(target, key, slot, if before then table.clone(before.tags) else {})
+  return describe(target, key, slot, if before then table.clone(before.tags) else {}, before)
 end
 
 -- Forgets what recognises the windows of the given entries. Their slots keep the placement.
@@ -245,12 +265,14 @@ function arrangement.capture(
   held: slots.Slots,
   panels: panelsContract.Service,
   tags: tagsContract.Service,
+  file: format.File,
   borrows: (lunette.Window) -> boolean
 ): format.File
+  local available = arrangement.slotsFor(file)
   local entries: { Entry } = {}
   for _, target in ipairs(panels:all()) do
     if not target.dead and not (target.kind == 'window' and borrows(target.source)) then
-      local entry = arrangement.capturePanel(held, panels, tags, target)
+      local entry = arrangement.capturePanel(held, panels, tags, target, available)
       if entry then
         entries[#entries + 1] = entry
       else
@@ -297,6 +319,10 @@ function arrangement.place(target: panelsContract.Panel, entry: Entry): ()
     setContentSize(target, contentWidth, contentHeight, contentWidth / density)
   elseif entry.width or entry.height then
     if target.kind == 'window' then
+      if target.density and entry.width and entry.height then
+        -- One dimension keeps a panel at a density. Both take it off, so that the content follows the saved size.
+        target:setSize(entry.width, entry.height)
+      end
       target:setSize(footprint(entry, target.source))
     elseif entry.width then
       target:setSize(entry.width, nil)
@@ -304,6 +330,17 @@ function arrangement.place(target: panelsContract.Panel, entry: Entry): ()
       target:setSize(nil, entry.height)
     end
   end
+end
+
+-- Moves an unrecognised window to the place of the slot that it now borrows, without what belongs to that slot's window.
+function arrangement.lend(target: panelsContract.Panel, entry: Entry): ()
+  if not entry.title then
+    arrangement.place(target, entry)
+    return
+  end
+  local provisional = table.clone(entry)
+  provisional.contentWidth, provisional.contentHeight, provisional.density = nil, nil, nil
+  arrangement.place(target, provisional)
 end
 
 function arrangement.apply(

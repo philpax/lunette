@@ -1,5 +1,6 @@
 -- Recognises the windows that an application opens again, by titles that tell them apart. An application often sets a
--- window's title after it opens the window, so a new window is compared until it has been open for a while.
+-- window's title after it opens the window, so a new window is compared until it has been open for a while. Until then it
+-- borrows the slot that it opened in, and the entry of an absent window in that slot stays as it was.
 
 local lunette = require '@lunette'
 local panelProperties = require '@lunette-contracts/panel-properties'
@@ -14,6 +15,9 @@ local returning = {}
 local QUITTING = 10
 -- How often windows that closed on their own are looked for, in seconds.
 local INTERVAL = 1
+-- How long an application opens no window before its last unrecognised window is taken for the last absent one, in
+-- seconds.
+local QUIET = 3
 
 -- When a window closed in this session, its process, and the newest window that was open then. An older window of the same
 -- application shows that the application still runs.
@@ -29,13 +33,22 @@ export type Match = { read window: lunette.Window, read absent: Absent }
 
 export type Step = {
   read matches: { Match },
-  -- The windows that keep the slot that they opened in.
+  -- The windows that keep the slot that they hold.
   read settled: { lunette.Window },
-  -- The entries of windows that do not come back.
+  -- The entries whose windows do not come back, or did not while their application opened its windows.
   read forgotten: { format.Entry },
+  -- Whether an application finished opening its windows, so no slot of it is borrowed any more.
+  read finished: boolean,
 }
 
-type Waiting = { read window: lunette.Window, read key: string, read launched: boolean, read since: number }
+type Waiting = {
+  read window: lunette.Window,
+  read key: string,
+  read launched: boolean,
+  -- Whether the window opened as its application started, when an application opens its windows again.
+  read early: boolean,
+  read since: number,
+}
 
 export type Returning = {
   read expect: (Returning, Absent) -> (),
@@ -48,8 +61,15 @@ export type Returning = {
   -- Stops comparing a window that the user placed.
   read settle: (Returning, lunette.Window) -> (),
   read waits: (Returning, lunette.Window) -> boolean,
-  -- Whether a window occupies the slot of an absent window that can still come back.
-  read borrows: (Returning, lunette.Window, slot: number) -> boolean,
+  -- Whether the window is, or on opening would be, among those that an application opens again, which stand at the places
+  -- of the slots that they borrow.
+  read reopens: (Returning, lunette.Window, key: string) -> boolean,
+  -- Whether a waiting window stands at the place of its slot.
+  read stands: (Returning, lunette.Window) -> boolean,
+  -- Whether a slot is kept for an absent window, so that the given new window takes another.
+  read keeps: (Returning, lunette.Window, key: string, slot: number) -> boolean,
+  -- Whether a window holds the slot of an absent window whose application still opens windows.
+  read borrows: (Returning, lunette.Window, key: string, slot: number) -> boolean,
   read step: (Returning, dt: number) -> Step,
 }
 
@@ -62,8 +82,13 @@ end
 function returning.new(limit: number, held: slots.Slots): Returning
   local absent: { [string]: { [number]: Absent } } = {}
   local waiting: { [number]: Waiting } = {}
-  -- When each application that opened one of its windows again last opened a window.
+  -- When the first window of each running application opened, by its identity and process.
+  local started: { [string]: number } = {}
+  -- When each application last opened a window, and when each that opened one of its windows again last did.
+  local latest: { [string]: number } = {}
   local returned: { [string]: number } = {}
+  -- The applications that still open windows.
+  local opening: { [string]: boolean } = {}
   local clock, swept = 0, 0
   -- The fingerprints of the titles seen while windows are compared, which happens every frame. False marks a title that
   -- does not tell a window apart.
@@ -108,37 +133,72 @@ function returning.new(limit: number, held: slots.Slots): Returning
     return closed == nil or not running(key, closed)
   end
 
+  local function expected(key: string): { Absent }
+    local result: { Absent } = {}
+    for _, candidate in absent[key] or {} do
+      if available(key, candidate) then
+        table.insert(result, candidate)
+      end
+    end
+    return result
+  end
+
   local function expect(candidate: Absent): ()
+    if limit <= 0 then
+      return
+    end
     local entry = candidate.entry
     local candidates = absent[entry.key] or {}
     absent[entry.key] = candidates
     candidates[entry.slot] = candidate
   end
 
-  -- The absent window with the title, unless another absent or open window has it too.
-  local function find(window: lunette.Window, key: string, candidates: { [number]: Absent }): Absent?
+  local function instance(window: lunette.Window, key: string): string
+    return key .. '\0' .. tostring(processOf(window))
+  end
+
+  local function starts(window: lunette.Window, key: string): boolean
+    if not companion(window, key) then
+      return true
+    end
+    local since = started[instance(window, key)]
+    return since ~= nil and clock - since < limit
+  end
+
+  local function occupied(key: string, slot: number): boolean
+    local candidate = if absent[key] then absent[key][slot] else nil
+    return candidate ~= nil and available(key, candidate)
+  end
+
+  -- The absent window with the title. Absent windows that share a title show the same page, so the lowest slot serves.
+  local function find(window: lunette.Window, key: string): Absent?
     local title = fingerprint(window, key)
     if not title then
       return nil
     end
     local found: Absent? = nil
-    for _, candidate in candidates do
-      if candidate.entry.title == title and available(key, candidate) then
-        if found then
-          return nil
-        end
+    for _, candidate in expected(key) do
+      if candidate.entry.title == title and (found == nil or candidate.entry.slot < found.entry.slot) then
         found = candidate
       end
     end
-    if not found then
+    return found
+  end
+
+  -- The last absent window, for the last window that nothing recognised once the application opens no more. The title of
+  -- such a window can have changed, or a browser can have put a new tab in front.
+  local function remaining(entry: Waiting): Absent?
+    local key = entry.key
+    if not entry.early or returned[key] == nil or clock - (latest[key] or clock) < QUIET then
       return nil
     end
-    for _, other in held:windows(key) do
-      if other.id ~= window.id and fingerprint(other, key) == title then
+    for _, other in waiting do
+      if other ~= entry and other.key == key then
         return nil
       end
     end
-    return found
+    local candidates = expected(key)
+    return if #candidates == 1 then candidates[1] else nil
   end
 
   return {
@@ -168,10 +228,13 @@ function returning.new(limit: number, held: slots.Slots): Returning
       end
     end,
     opened = function(_self: Returning, window: lunette.Window, key: string, launched: boolean): ()
-      waiting[window.id] = { window = window, key = key, launched = launched, since = clock }
-      if returned[key] then
-        returned[key] = clock
+      if not companion(window, key) then
+        started[instance(window, key)] = clock
       end
+      waiting[window.id] =
+        { window = window, key = key, launched = launched, early = starts(window, key), since = clock }
+      latest[key] = clock
+      opening[key] = true
     end,
     settle = function(_self: Returning, window: lunette.Window): ()
       waiting[window.id] = nil
@@ -179,10 +242,18 @@ function returning.new(limit: number, held: slots.Slots): Returning
     waits = function(_self: Returning, window: lunette.Window): boolean
       return waiting[window.id] ~= nil
     end,
-    borrows = function(_self: Returning, window: lunette.Window, slot: number): boolean
+    reopens = function(_self: Returning, window: lunette.Window, key: string): boolean
+      return starts(window, key) and #expected(key) > 0
+    end,
+    stands = function(_self: Returning, window: lunette.Window): boolean
       local entry = waiting[window.id]
-      local candidates = if entry then absent[entry.key] else nil
-      return candidates ~= nil and candidates[slot] ~= nil
+      return entry ~= nil and entry.early and not entry.launched
+    end,
+    keeps = function(_self: Returning, window: lunette.Window, key: string, slot: number): boolean
+      return occupied(key, slot) and not starts(window, key)
+    end,
+    borrows = function(_self: Returning, _window: lunette.Window, key: string, slot: number): boolean
+      return opening[key] == true and occupied(key, slot)
     end,
     step = function(_self: Returning, dt: number): Step
       clock += dt
@@ -199,23 +270,23 @@ function returning.new(limit: number, held: slots.Slots): Returning
       local busy: { [string]: boolean } = {}
       for _, id in ids do
         local entry = waiting[id]
-        local window, candidates = entry.window, absent[entry.key]
+        local window, key = entry.window, entry.key
         if window.dead then
           waiting[id] = nil
           continue
         end
-        local alone = entry.launched and not companion(window, entry.key)
-        local found = if candidates and not alone then find(window, entry.key, candidates) else nil
-        if found and candidates then
-          candidates[found.entry.slot] = nil
+        local alone = entry.launched and not companion(window, key)
+        local found = if alone then nil else find(window, key) or remaining(entry)
+        if found then
+          absent[key][found.entry.slot] = nil
           waiting[id] = nil
-          returned[entry.key] = clock
+          returned[key] = clock
           table.insert(matches, { window = window, absent = found })
         elseif clock - entry.since >= limit then
           waiting[id] = nil
           table.insert(settled, window)
         else
-          busy[entry.key] = true
+          busy[key] = true
         end
       end
 
@@ -223,20 +294,31 @@ function returning.new(limit: number, held: slots.Slots): Returning
       if sweep then
         swept = clock
       end
+      local finished = false
+      for key in opening do
+        -- An application can open its windows one after another, each recognised at once, so the end takes a while to show.
+        if busy[key] or clock - (latest[key] or clock) < limit then
+          continue
+        end
+        opening[key] = nil
+        finished = true
+        -- An application that opened some of its windows again does not open the others. One that opened none can still do
+        -- so when the user asks for them, so they stay in memory, but the next session does not expect them.
+        for _, candidate in expected(key) do
+          table.insert(forgotten, candidate.entry)
+          if returned[key] then
+            absent[key][candidate.entry.slot] = nil
+          end
+        end
+        returned[key] = nil
+      end
       for key, candidates in absent do
-        -- An application that opened some of its windows again, and opens no more, does not open the others.
-        local latest = returned[key]
-        local finished = latest ~= nil and not busy[key] and clock - latest >= limit
         for slot, candidate in candidates do
           local closed = candidate.closed
-          local alone = sweep and closed ~= nil and clock - closed.at >= QUITTING and running(key, closed)
-          if alone or (finished and available(key, candidate)) then
+          if sweep and closed and clock - closed.at >= QUITTING and running(key, closed) then
             candidates[slot] = nil
             table.insert(forgotten, candidate.entry)
           end
-        end
-        if finished then
-          returned[key] = nil
         end
         if next(candidates) == nil then
           absent[key] = nil
@@ -245,7 +327,7 @@ function returning.new(limit: number, held: slots.Slots): Returning
       if next(waiting) == nil then
         table.clear(known)
       end
-      return { matches = matches, settled = settled, forgotten = forgotten }
+      return { matches = matches, settled = settled, forgotten = forgotten, finished = finished }
     end,
   }
 end

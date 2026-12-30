@@ -43,6 +43,9 @@ test('counts, marks, and versions do not change a fingerprint, and other text do
   end
   expect.equal(firefox '(12) Chat', firefox 'Chat', 'an unread count')
   expect.equal(firefox '● Chat', firefox 'Chat', 'a mark')
+  expect.equal(firefox 'Inbox (5) - Mail', firefox 'Inbox (12) - Mail', 'a count at the end of a part')
+  expect.equal(firefox 'Inbox (5)', firefox 'Inbox', 'a count at the end')
+  expect.falsy(firefox 'report (1).pdf' == firefox 'report (2).pdf', 'a number inside a name')
   expect.falsy(firefox 'Chat' == firefox 'Chats', 'another page')
   expect.falsy(
     firefox 'Chat' == titles.fingerprint('Chat — Mozilla Firefox Private Browsing', 'firefox'),

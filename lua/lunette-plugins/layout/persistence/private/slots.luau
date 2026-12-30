@@ -1,4 +1,5 @@
--- Holds stable slots for live windows of each saved identity. A window property keeps the slot across source reloads.
+-- Holds stable slots for live windows of each saved identity. A window property keeps a committed slot across source
+-- reloads. A window that still borrows its slot commits none, so a reload compares the window again.
 local lunette = require '@lunette'
 
 local slots = {}
@@ -22,6 +23,10 @@ export type Slots = {
   read hold: (Slots, lunette.Window) -> number?,
   -- Whether the window neither holds a slot nor kept one.
   read fresh: (Slots, lunette.Window) -> boolean,
+  -- Whether the window kept a slot from before a source reload.
+  read kept: (Slots, lunette.Window) -> boolean,
+  -- Keeps the held slot for the rest of the window's life.
+  read commit: (Slots, lunette.Window) -> (),
   -- How a holding window came to its slot, the first time that this is asked, and nil afterwards.
   read arrival: (Slots, lunette.Window) -> Arrival?,
   -- The identity and slot that a window holds, also after it closed until it is released.
@@ -29,8 +34,8 @@ export type Slots = {
   read release: (Slots, lunette.Window) -> (),
   -- Releases the windows that closed while no provider was active.
   read prune: (Slots) -> (),
-  -- The live windows that hold a slot of an identity.
-  read windows: (Slots, key: string) -> { lunette.Window },
+  -- The live windows that hold a slot of an identity, or of any.
+  read windows: (Slots, key: string?) -> { lunette.Window },
   -- Gives a holding window another slot. A live window that held it takes the first window's slot and is returned.
   read move: (Slots, lunette.Window, number) -> lunette.Window?,
 }
@@ -53,8 +58,13 @@ local function key(target: Identified): string?
   return key
 end
 
-function slots.new(): Slots
+-- `reserved` tells whether a free slot is not for a new window.
+function slots.new(reserved: ((lunette.Window, key: string, slot: number) -> boolean)?): Slots
   local holds: { [number]: Held } = {}
+  local taken = reserved
+    or function(_window: lunette.Window, _key: string, _slot: number): boolean
+      return false
+    end
 
   local function windowKey(window: lunette.Window): string?
     return key { kind = 'window', source = window }
@@ -72,7 +82,7 @@ function slots.new(): Slots
     return if type(slot) == 'number' and slot >= 1 and slot % 1 == 0 then slot else nil
   end
 
-  local function lowestFree(identity: string): number
+  local function lowestFree(window: lunette.Window, identity: string): number
     local used: { [number]: boolean } = {}
     for _, entry in pairs(holds) do
       if entry.key == identity and not entry.window.dead then
@@ -80,7 +90,7 @@ function slots.new(): Slots
       end
     end
     local slot = 1
-    while used[slot] do
+    while used[slot] or taken(window, identity, slot) do
       slot += 1
     end
     return slot
@@ -112,7 +122,7 @@ function slots.new(): Slots
       if not identity then
         return nil
       end
-      return held(self, window) or kept(window, identity) or lowestFree(identity)
+      return held(self, window) or kept(window, identity) or lowestFree(window, identity)
     end,
     hold = function(self: Slots, window: lunette.Window): number?
       local identity = if window.dead then nil else windowKey(window)
@@ -124,13 +134,21 @@ function slots.new(): Slots
         return existing
       end
       local before = kept(window, identity)
-      local slot = before or lowestFree(identity)
+      local slot = before or lowestFree(window, identity)
       holds[window.id] = { window = window, key = identity, slot = slot, arrival = if before then 'kept' else 'new' }
-      window:setProperty(PROPERTY, slot)
       return slot
     end,
     fresh = function(self: Slots, window: lunette.Window): boolean
       return held(self, window) == nil and keptSlot(window) == nil
+    end,
+    kept = function(_self: Slots, window: lunette.Window): boolean
+      return keptSlot(window) ~= nil
+    end,
+    commit = function(self: Slots, window: lunette.Window): ()
+      local slot = held(self, window)
+      if slot and keptSlot(window) ~= slot then
+        window:setProperty(PROPERTY, slot)
+      end
     end,
     arrival = function(_self: Slots, window: lunette.Window): Arrival?
       local entry = live(holds[window.id])
@@ -158,10 +176,10 @@ function slots.new(): Slots
         end
       end
     end,
-    windows = function(_self: Slots, identity: string): { lunette.Window }
+    windows = function(_self: Slots, identity: string?): { lunette.Window }
       local result: { lunette.Window } = {}
       for _, entry in holds do
-        if entry.key == identity and not entry.window.dead then
+        if (identity == nil or entry.key == identity) and not entry.window.dead then
           table.insert(result, entry.window)
         end
       end
@@ -173,7 +191,9 @@ function slots.new(): Slots
       for _, other in holds do
         if other ~= entry and other.key == entry.key and other.slot == slot and live(other) then
           other.slot = entry.slot
-          other.window:setProperty(PROPERTY, other.slot)
+          if keptSlot(other.window) then
+            other.window:setProperty(PROPERTY, other.slot)
+          end
           displaced = other.window
         end
       end
