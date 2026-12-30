@@ -289,20 +289,52 @@ fn the_default_output_refuses_to_be_destroyed() {
     );
 }
 
+/// mpv keeps a scale factor of zero, and asks for a viewport of no size, when it
+/// hears that it is on an output before it hears its scale.
 #[test]
-fn a_surface_is_told_which_output_it_is_on() {
+fn a_surface_is_told_which_output_it_is_on_once_it_has_content() {
     let mut compositor = TestCompositor::new();
     let mut client = TestClient::connect(&mut compositor);
     let outputs = client.bind_outputs(&mut compositor);
     let output = outputs.first().expect("the default output was bound").id();
 
     client.open_toplevel(&mut compositor);
+    client.settle_quiet(&mut compositor);
     let surface = client
         .surface_id()
         .expect("opening a toplevel created a surface");
-    client.settle(&mut compositor, move |driver| {
-        driver.surface_outputs(&surface).contains(&output)
-    });
+    assert_eq!(
+        client.driver().surface_outputs(&surface),
+        [],
+        "a surface without content is on no output"
+    );
+
+    client.attach_buffer(&mut compositor, PixelSize::new(64, 64));
+    client.attach_buffer(&mut compositor, PixelSize::new(80, 64));
+    client.settle_quiet(&mut compositor);
+    assert_eq!(client.driver().surface_outputs(&surface), [output]);
+}
+
+#[test]
+fn an_output_bound_later_is_entered_by_a_surface_that_has_content_and_not_by_one_without() {
+    for content in [false, true] {
+        let mut compositor = TestCompositor::new();
+        let mut client = TestClient::connect(&mut compositor);
+        client.open_toplevel(&mut compositor);
+        if content {
+            client.attach_buffer(&mut compositor, PixelSize::new(64, 64));
+        }
+        let surface = client
+            .surface_id()
+            .expect("opening a toplevel created a surface");
+
+        let outputs = client.bind_outputs(&mut compositor);
+        client.settle_quiet(&mut compositor);
+
+        let output = outputs.first().expect("the default output was bound").id();
+        let entered = client.driver().surface_outputs(&surface).contains(&output);
+        assert_eq!(entered, content);
+    }
 }
 
 // Each client receives only its assigned output, or the default output when it

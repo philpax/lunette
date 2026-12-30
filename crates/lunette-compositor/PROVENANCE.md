@@ -38,4 +38,5 @@ These fixes must survive an upstream refresh:
 - Apply buffer transforms before computing logical size, source crops, and viewport bounds.
 - Use monotonic Wayland timestamps.
 - Report popup configuration failures without panicking the compositor.
+- Tell a client that a surface is on an output once the surface has content, not as it is created.
 - Create the single-pixel-buffer global before handling that buffer type.

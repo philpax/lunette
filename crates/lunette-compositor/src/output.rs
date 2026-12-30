@@ -99,8 +99,8 @@ impl OutputRegistry {
     }
 
     /// Sends leave events to bound clients before withdrawing the global, then
-    /// returns live surfaces for reassignment. Removing a global does not destroy
-    /// its bound `wl_output` objects.
+    /// returns live surfaces, and whether each has shown, for reassignment.
+    /// Removing a global does not destroy its bound `wl_output` objects.
     ///
     /// # Errors
     ///
@@ -109,7 +109,7 @@ impl OutputRegistry {
         &mut self,
         display: &DisplayHandle,
         id: OutputId,
-    ) -> Result<Vec<WlSurface>, OutputError> {
+    ) -> Result<Vec<PlacedSurface>, OutputError> {
         let index = self
             .outputs
             .iter()
@@ -121,7 +121,7 @@ impl OutputRegistry {
 
         let entry = self.outputs.remove(index);
         for instance in &entry.instances {
-            for surface in entry.live_surfaces() {
+            for surface in entry.shown_surfaces() {
                 // A shared output can hold resources from several clients. Pair
                 // each surface with an instance from the same client; a
                 // cross-client leave aborts the compositor thread in the
@@ -131,7 +131,16 @@ impl OutputRegistry {
                 }
             }
         }
-        let orphaned: Vec<WlSurface> = entry.live_surfaces().collect();
+        let orphaned = entry
+            .surfaces
+            .iter()
+            .filter_map(|held| {
+                Some(PlacedSurface {
+                    surface: held.surface.upgrade().ok()?,
+                    shown: held.shown,
+                })
+            })
+            .collect();
         display.remove_global::<Application>(entry.global);
         Ok(orphaned)
     }
@@ -178,7 +187,8 @@ impl OutputRegistry {
             .collect()
     }
 
-    /// Sends configuration and existing surfaces' enter events for this client.
+    /// Sends configuration and the enter events of this client's surfaces that
+    /// have shown.
     pub(crate) fn bind(&mut self, id: OutputId, instance: &WlOutput) {
         let Ok(entry) = self.entry_mut(id) else {
             warn!(%id, "a client bound an output that no longer exists");
@@ -186,9 +196,9 @@ impl OutputRegistry {
         };
 
         send_configuration(entry, instance, OutputName::Unsent);
-        // A client may create a surface before binding the output, so replay its
+        // A client may show a surface before binding the output, so replay its
         // enter event when the output is bound.
-        for surface in entry.live_surfaces() {
+        for surface in entry.shown_surfaces() {
             if surface.client().as_ref() == instance.client().as_ref() {
                 surface.enter(instance);
             }
@@ -203,25 +213,45 @@ impl OutputRegistry {
         entry.instances.retain(|held| held != instance);
     }
 
-    /// Records the surface on its assigned output and sends an enter event to
-    /// instances belonging to the same client. An unknown output is logged and
-    /// ignored.
-    pub(crate) fn enter(&mut self, surface: &WlSurface, id: OutputId) {
+    /// Records the surface on its assigned output, whose scale it then takes. The
+    /// client hears that the surface entered the output once `show` says that it
+    /// has content. An unknown output is logged and ignored.
+    pub(crate) fn place(&mut self, surface: &WlSurface, id: OutputId) {
         let Ok(entry) = self.entry_mut(id) else {
             warn!(%id, "a surface was placed on an output that does not exist");
             return;
         };
 
-        entry.surfaces.retain(|held| held.is_alive());
+        entry.surfaces.retain(|held| held.surface.is_alive());
         let weak = surface.downgrade();
-        if entry.surfaces.contains(&weak) {
+        if entry.surfaces.iter().any(|held| held.surface == weak) {
             return;
         }
-        entry.surfaces.push(weak);
+        entry.surfaces.push(HeldSurface {
+            surface: weak,
+            shown: false,
+        });
+    }
 
-        for instance in &entry.instances {
-            if instance.client().as_ref() == surface.client().as_ref() {
-                surface.enter(instance);
+    /// Sends the surface's enter event to its client's instances of its output
+    /// when it first has content. A surface without content is on no output, and
+    /// mpv keeps a scale factor of zero when it hears otherwise before it hears
+    /// its scale. A surface that has shown stays on its output while unmapped.
+    pub(crate) fn show(&mut self, surface: &WlSurface) {
+        let weak = surface.downgrade();
+        for entry in &mut self.outputs {
+            let Some(held) = entry.surfaces.iter_mut().find(|held| held.surface == weak) else {
+                continue;
+            };
+            if held.shown {
+                continue;
+            }
+            held.shown = true;
+
+            for instance in &entry.instances {
+                if instance.client().as_ref() == surface.client().as_ref() {
+                    surface.enter(instance);
+                }
             }
         }
     }
@@ -229,12 +259,20 @@ impl OutputRegistry {
     pub(crate) fn leave(&mut self, surface: &WlSurface) {
         let weak = surface.downgrade();
         for entry in &mut self.outputs {
-            if !entry.surfaces.iter().any(|held| held == &weak) {
+            let Some(shown) = entry
+                .surfaces
+                .iter()
+                .find(|held| held.surface == weak)
+                .map(|held| held.shown)
+            else {
                 continue;
-            }
+            };
             entry
                 .surfaces
-                .retain(|held| held != &weak && held.is_alive());
+                .retain(|held| held.surface != weak && held.surface.is_alive());
+            if !shown {
+                continue;
+            }
 
             for instance in &entry.instances {
                 if instance.client().as_ref() == surface.client().as_ref() {
@@ -255,6 +293,22 @@ impl OutputRegistry {
     }
 }
 
+/// A surface on an output, and whether it has had content, from when its client
+/// knows that it is there. The reference is weak, because the registry does not
+/// keep client-owned surfaces alive.
+#[derive(Debug)]
+struct HeldSurface {
+    surface: Weak<WlSurface>,
+    shown: bool,
+}
+
+/// A live surface of a withdrawn output, which another output takes over.
+#[derive(Debug)]
+pub(crate) struct PlacedSurface {
+    surface: WlSurface,
+    shown: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct OutputEntry {
     id: OutputId,
@@ -263,8 +317,7 @@ pub(crate) struct OutputEntry {
     mode: OutputMode,
     global: GlobalId,
     instances: Vec<WlOutput>,
-    /// Weak references; the registry does not keep client-owned surfaces alive.
-    surfaces: Vec<Weak<WlSurface>>,
+    surfaces: Vec<HeldSurface>,
 }
 
 impl OutputEntry {
@@ -281,7 +334,16 @@ impl OutputEntry {
     }
 
     fn live_surfaces(&self) -> impl Iterator<Item = WlSurface> + '_ {
-        self.surfaces.iter().filter_map(|held| held.upgrade().ok())
+        self.surfaces
+            .iter()
+            .filter_map(|held| held.surface.upgrade().ok())
+    }
+
+    fn shown_surfaces(&self) -> impl Iterator<Item = WlSurface> + '_ {
+        self.surfaces
+            .iter()
+            .filter(|held| held.shown)
+            .filter_map(|held| held.surface.upgrade().ok())
     }
 }
 
@@ -379,7 +441,7 @@ impl Application {
     /// Reassigns clients, surfaces, and windows from a withdrawn output to the
     /// default. The default global is re-advertised when client assignments
     /// change, so clients that already read the registry can see it.
-    fn adopt_orphans(&mut self, withdrawn: OutputId, orphaned: &[WlSurface]) {
+    fn adopt_orphans(&mut self, withdrawn: OutputId, orphaned: &[PlacedSurface]) {
         self.assignments
             .retain(|_, assigned| *assigned != withdrawn);
 
@@ -405,9 +467,12 @@ impl Application {
             reassigned = true;
         }
 
-        for surface in orphaned {
+        for PlacedSurface { surface, shown } in orphaned {
             let output = self.output_of(surface);
-            self.outputs.enter(surface, output);
+            self.outputs.place(surface, output);
+            if *shown {
+                self.outputs.show(surface);
+            }
         }
         self.windows.move_to_output(withdrawn, DEFAULT_OUTPUT);
 

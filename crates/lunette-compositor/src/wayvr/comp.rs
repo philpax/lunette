@@ -228,7 +228,7 @@ impl Application {
     }
 
     fn send_initial_surface_state(&mut self, surface: &WlSurface) {
-        self.outputs.enter(surface, self.output_of(surface));
+        self.outputs.place(surface, self.output_of(surface));
 
         self.send_surface_scale(surface);
     }
@@ -488,6 +488,8 @@ impl compositor::CompositorHandler for Application {
         }
         if unmapped {
             self.unmap_surface(id);
+        } else if changed {
+            self.outputs.show(surface);
         }
 
         self.remember_content_type(id, content_type);
