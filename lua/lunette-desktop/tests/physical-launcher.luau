@@ -181,4 +181,57 @@ test('a controller ray opens the submenu on the wrist list, scrolls it, and choo
   expect.equal(physical.notices(f), 'no such program', 'a failed start is reported')
 end)
 
+-- Starts the application through the menu, and answers its process.
+local function start(): any
+  physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
+  physical.over(f, node(ROW))
+  physical.run(f, 15)
+  physical.over(f, node(FIRST))
+  physical.click(f)
+  physical.run(f, 20)
+  physical.notices(f)
+  return f.native.events.spawned[#f.native.events.spawned]
+end
+
+local function ends(process: any, code: number): ()
+  f.native.emit('onProcessExited', { process = process, outcome = 'exited', code = code })
+end
+
+local function wait(seconds: number): string
+  for _ = 1, seconds * 10 do
+    physical.step(0.1)
+  end
+  return physical.notices(f)
+end
+
+test('an application that ends without a window is reported, with the status that it ended with', function()
+  f.controls:tracked('left', false)
+  f.controls:tracked('right', false)
+  ends(start(), 1)
+  expect.equal(wait(3), "It ended with status 1. What it printed is in lunette's log.", 'a failure is reported soon')
+  ends(start(), 0)
+  expect.equal(wait(3), '', 'one that ended well may have handed over')
+  expect.equal(
+    wait(7),
+    "It may already be open on the host desktop. What it printed is in lunette's log.",
+    'and is reported when no window comes'
+  )
+end)
+
+test('an application that had a window, or handed over to one, is not reported', function()
+  local process = start()
+  local window = f.native.newWindow(20, 'tool', process)
+  open(window)
+  close(window)
+  ends(process, 1)
+  expect.equal(wait(10), '', 'it had a window')
+  ends(start(), 0)
+  physical.step()
+  local other = f.native.newWindow(21, 'tool')
+  open(other)
+  expect.equal(wait(10), '', 'another process opened one')
+  close(other)
+end)
+
 return test

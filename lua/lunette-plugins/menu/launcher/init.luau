@@ -21,6 +21,8 @@ local NAME = 'desktop/launcher'
 -- A launch takes the place of the menu, whatever the arrangement, the saved poses, or the configuration say.
 local PRECEDENCE = vocabulary.PRECEDENCE.native + 100
 local NONE_FOUND = 'No applications were found.'
+local HANDED_OVER = 'It may already be open on the host desktop.'
+local IN_LOG = "What it printed is in lunette's log."
 
 local function init(context: plugin.Context, settings: Settings): ()
   local menus: menu.Service = context:require(menu.capability)
@@ -29,6 +31,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local installed: applications.Service = context:require(applications.capability)
   local notified = plugin.connectOptional(context, NAME .. '/notifications', notifications.capability)
   local pending: launches.Launches = {}
+  local ended: { launches.Ended } = {}
 
   local function warn(title: string, body: string?): ()
     local connection = notified()
@@ -93,9 +96,22 @@ local function init(context: plugin.Context, settings: Settings): ()
     event = lunette.onProcessExited,
     run = function(event: lunette.ProcessExitedEvent): ()
       local launched = launches.forget(pending, event.process.id)
-      if launched and event.outcome == 'spawnFailed' then
+      if not launched then
+        return
+      elseif event.outcome == 'spawnFailed' then
         warn(`Could not start {launched.name}`, event.message)
+      elseif event.outcome == 'signalled' then
+        launches.finish(ended, launched, `Signal {event.signal} ended it.`)
+      else
+        local failed = event.code ~= nil and event.code ~= 0
+        launches.finish(ended, launched, if failed then `It ended with status {event.code}.` else nil)
       end
+    end,
+  }
+  context:on {
+    event = lunette.onWindowOpened,
+    run = function(_event: lunette.WindowOpenedEvent): ()
+      launches.opened(ended)
     end,
   }
 
@@ -108,6 +124,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     phase = 'scene',
     run = function(dt: number): ()
       launches.age(pending, dt)
+      for _, launch in launches.overdue(ended, dt) do
+        warn(`{launch.name} closed without opening a window`, `{launch.reason or HANDED_OVER} {IN_LOG}`)
+      end
     end,
   })
 end
