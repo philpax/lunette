@@ -14,9 +14,9 @@ export type Mouse = {
 -- The wheel reaches the pointer as a rate over the frame, so the scroll scale converts a wheel unit to pixels and the push
 -- scale converts it to a change of distance, with no dead zone.
 --
--- The mouse and the keyboard use the default seat. Chromium, and so every Electron application, binds only the first seat
--- that the compositor advertises, which is the default one, and it receives nothing from any other. The host clipboard is
--- bridged to that seat as well. The controllers have seats of their own, so their hover and focus stay apart.
+-- The mouse and the keyboard use the default seat. Chromium, and so every Electron application, binds only that one, and
+-- the host clipboard is bridged to it. The controllers have seats of their own, so their hover and focus stay apart, and
+-- the compositor lends them the default seat over a client that knows no other.
 --
 -- Answers nil while the compositor has no seat yet.
 function mouse.new(

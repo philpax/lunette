@@ -123,6 +123,7 @@ impl Application {
         }
         // A window the drain dropped may be the one a drag started from.
         self.cancel_orphaned_drags();
+        self.return_unneeded_loans();
     }
 
     /// Registers a new toplevel as a window and sends its initial configure.

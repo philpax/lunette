@@ -67,6 +67,9 @@ fn a_press_by_another_seat_closes_the_popup_only_from_outside_it() {
     let sink = only_window(&compositor).sink;
     let popup = client.open_grabbing_popup(&mut compositor, ORIGIN, SIZE);
     let mouse = mouse(&mut compositor);
+    // A client that does not know the seat hears it through the one it grabbed.
+    client.settle_quiet(&mut compositor);
+    client.open_pointer_for(&mut compositor, "mouse");
 
     click(&mut compositor, &mut client, mouse, sink, ON_THE_POPUP);
     assert!(
