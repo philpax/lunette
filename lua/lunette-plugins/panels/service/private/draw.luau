@@ -417,11 +417,15 @@ function draw.selection(target: Drawable, pass: Pass, paint: appearance.Paint, c
   local header = headerOf(target)
   local style = paint.style
   local radius = if target.granted then 0 else silhouette.radius(target, style)
+  -- A header that the border does not join, such as a curved panel's, stands apart with square corners. The outline
+  -- goes around it all the same.
+  local attachment = target.frame
+  local apart = if header == nil and attachment and attachment.live then attachment.style else nil
   local bounds, profile = contourOf(
     target.width,
     target.height,
     radius,
-    if header then header.headerHeight else 0,
+    if header then header.headerHeight elseif apart then apart.headerHeight + (apart.headerGap or 0) else 0,
     if header then header.headerRadius else 0
   )
   target.selectionOutline = panelOutline.draw(

@@ -176,6 +176,7 @@ return plugin.consumer<<Config, Settings>> {
           local attachment = if target.attachFrame
             then target:attachFrame(context, {
               headerHeight = height,
+              headerGap = theme.spacing.sm,
               headerRadius = theme.radii.panel,
               borderThickness = theme.sizes.headerRule,
               borderDepth = theme.elevation.panelDepth,

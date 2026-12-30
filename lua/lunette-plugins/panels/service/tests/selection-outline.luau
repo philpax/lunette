@@ -5,7 +5,7 @@ local theme = require '@lunette-contracts/theme'
 local expect = testing.expect
 local test = testing.suite()
 
-test('native selection follows the joined frame and the curve and releases its meshes', function()
+test('native selection goes around the header, joined or apart, follows the curve, and releases its meshes', function()
   local session = testing.boot { 'frame', 'drops', 'focus', 'bindings', 'interaction', 'theme', 'panels', 'selection' }
   local native = session.native
   local registered = session:observe(panels.capability)
@@ -33,6 +33,7 @@ test('native selection follows the joined frame and the curve and releases its m
   expect.falsy(accentOf(window), 'an unselected window without chrome draws no outline')
   window:attachFrame(registered.context, {
     headerHeight = 0.1,
+    headerGap = 0.02,
     headerRadius = 0.02,
     borderThickness = 0.001,
     borderDepth = 0.01,
@@ -62,7 +63,7 @@ test('native selection follows the joined frame and the curve and releases its m
     depth, bentBottom = math.min(depth, vertex[3]), math.min(bentBottom, vertex[2])
   end
   expect.truthy(depth < -0.02, 'the outline bends away along the tilted cylinder')
-  expect.truthy(bentBottom > -0.35, 'an unjoined frame does not extend the outline')
+  expect.truthy(bentBottom < -0.355, 'and still surrounds the header, which stands apart from a curved panel')
   selected:clear()
   expect.falsy(accentOf(window), 'clearing selection removes the accent')
   expect.falsy(accentOf(mirror), 'clearing selection removes the monitor accent')

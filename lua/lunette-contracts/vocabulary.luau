@@ -321,6 +321,8 @@ export type Pointer = {
 export type FrameColor = { read [number]: number }
 export type FrameStyle = {
   read headerHeight: number,
+  -- The space that the owner leaves between the panel and its header while the border does not join them, or none.
+  read headerGap: number?,
   read headerRadius: number,
   read borderThickness: number,
   read borderDepth: number,
