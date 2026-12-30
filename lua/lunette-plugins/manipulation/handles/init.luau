@@ -590,7 +590,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     pass:setColor(color[1], color[2], color[3], color[4])
     for _, line in built.lines do
       for index = 1, #line - 1 do
-        pass:capsule(line[index], line[index + 1], shape.band / 4)
+        pass:capsule(line[index], line[index + 1], shape.band * geometry.LINE)
       end
     end
   end

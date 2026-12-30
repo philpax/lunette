@@ -18,6 +18,8 @@ local HALF_HEIGHT = EYE * math.tan(math.rad(20))
 local HALF_WIDTH = HALF_HEIGHT * WIDTH / HEIGHT
 -- The frame's thickness one metre from the head, where the head is placed.
 local BAND = math.tan(math.rad(1))
+-- How far the middle of the drawn outline lies from the panel's edge.
+local OUTLINE = BAND / 8
 
 -- The pixel at which a point in the panel's plane lies.
 local function pixel(x: number, y: number): (number, number)
@@ -85,10 +87,10 @@ test("a frame draws around a panel only while a session shapes it, outside the p
   ui.snapshot('handles-frame', shaped)
 
   local edges = {
-    { name = 'right', x = 0.1 + BAND / 2, y = 0 },
-    { name = 'left', x = -0.1 - BAND / 2, y = 0 },
-    { name = 'top', x = 0, y = 0.06 + BAND / 2 },
-    { name = 'bottom', x = 0, y = -0.06 - BAND / 2 },
+    { name = 'right', x = 0.1 + OUTLINE, y = 0 },
+    { name = 'left', x = -0.1 - OUTLINE, y = 0 },
+    { name = 'top', x = 0, y = 0.06 + OUTLINE },
+    { name = 'bottom', x = 0, y = -0.06 - OUTLINE },
   }
   for _, edge in edges do
     local before, after = brightest(plain, edge.x, edge.y), brightest(shaped, edge.x, edge.y)

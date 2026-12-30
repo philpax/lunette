@@ -47,6 +47,9 @@ export type Built = {
 -- The scale handle's diameter in frame thicknesses, a little more than the frame's own, which a hit and the drawing
 -- share.
 local SCALE_DIAMETER = 1.25
+-- The radius of the drawn outline in frame thicknesses. The frame takes hits over its whole thickness, and draws a thin
+-- line against the panel's edge.
+geometry.LINE = 1 / 8
 -- How far around the frame a pointer still counts as on its way to a handle, in frame thicknesses.
 local NEARBY = 2
 
@@ -164,11 +167,11 @@ function geometry.scale(shape: Shape, from: vector, to: vector): number?
 end
 
 -- The points of the frame's edges in panel coordinates, as lines from one point to the next, which a curved panel
--- divides into `segments` pieces along its arc. The lines run along the middle of the frame's thickness.
+-- divides into `segments` pieces along its arc. The lines lie against the panel's edges, at their own radius from them.
 function geometry.outline(shape: Shape, segments: number): { { vector } }
-  local half = shape.band / 2
-  local left, right = -half, shape.width + half
-  local top, low = -half, bottom(shape) + half
+  local out = shape.band * geometry.LINE
+  local left, right = -out, shape.width + out
+  local top, low = -out, bottom(shape) + out
   local function line(fromU: number, fromV: number, toU: number, toV: number): { vector }
     local points: { vector } = {}
     local count = if shape.curve == 0 then 1 else segments

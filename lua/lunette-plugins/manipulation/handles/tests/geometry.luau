@@ -46,6 +46,16 @@ test('the scale handle lies beyond the bottom-right corner, and is all that a fi
   expect.equal(#geometry.outline(shape(), 4), 4, 'a resizable panel draws its four edges')
 end)
 
+test('the outline lies against the edge of the panel, with no gap and without covering it', function()
+  local frame = shape()
+  local radius = frame.band * geometry.LINE
+  local top, right, bottom, left = unpack(geometry.outline(frame, 4))
+  expect.near(top[1].y, -radius, 1e-6, 'above the top edge by its own radius')
+  expect.near(right[1].x, 1 + radius, 1e-6, 'right of the right edge')
+  expect.near(bottom[1].y, 0.5 + radius, 1e-6, 'below the bottom edge')
+  expect.near(left[1].x, -radius, 1e-6, 'left of the left edge')
+end)
+
 test('a drag changes the content by twice its travel, about the centre, and a corner changes both', function()
   local content = { width = 800, height = 600 }
   local from = vector.create(1.01, 0.25, 0)
