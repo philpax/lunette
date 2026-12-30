@@ -29,8 +29,6 @@ test('each chord starts its operation on the selected panel with the mouse attac
   local panel = env:window(1)
   local mouse = env:mouse()
   env:point(mouse, vector.pack(2, 0, -1))
-  env:chord 'g'
-  expect.equal(fixture.sessionOf(env, panel), nil, 'with nothing selected and nothing hovered nothing starts')
   env:select(panel)
   for _, key in { 'g', 'r', 's' } :: { KeyCode } do
     env:chord(key)
@@ -208,6 +206,58 @@ test('modal chords translate, rotate, and scale the group instead of the hovered
   expect.near(left.width, 0.8, 1e-4, 'Escape restores the left width')
   expect.near(right.width, 0.8, 1e-4, 'Escape restores the right width')
   near(position(other.pose), vector.pack(0, 0.8, -1), 'the hovered panel does not move')
+  env:close()
+end)
+
+test('empty-space chords move every eligible panel and rotate and scale about the head', function()
+  local env = fixture.new()
+  local a = env:window(1, lovr.math.newMat4():translate(0.5, 0, -1))
+  local b = env:window(2, lovr.math.newMat4():translate(-0.5, 0, -2))
+  local locked = env:window(3, lovr.math.newMat4():translate(0, 0, -1))
+  locked.transformLocked = true
+  local mouse = env:mouse()
+  env:point(mouse, vector.pack(3, 0, -1))
+
+  env:chord 'g'
+  local session = assert(fixture.sessionOf(env, a), 'empty space starts a session without selection')
+  expect.equal(fixture.sessionOf(env, b), session, 'both panels share a session')
+  expect.equal(fixture.sessionOf(env, locked), nil, 'the locked panel does not join')
+  env:type 'x0.5'
+  env:press { 'return' }
+  near(position(a.pose), vector.pack(1, 0, -1), 'the first panel moves by half a metre')
+  near(position(b.pose), vector.pack(0, 0, -2), 'the second panel moves by half a metre')
+
+  env:chord 'r'
+  env:type 'y90'
+  env:press { 'return' }
+  near(position(a.pose), vector.pack(-1, 0, -1), 'the first panel orbits the head')
+  near(position(b.pose), vector.pack(-2, 0, 0), 'the second panel orbits the head')
+
+  env:chord 's'
+  env:type '2'
+  env:press { 'return' }
+  near(position(a.pose), vector.pack(-2, 0, -2), 'scale doubles the first distance from the head')
+  near(position(b.pose), vector.pack(-4, 0, 0), 'scale doubles the second distance from the head')
+  expect.near(a.width, 1.6, 1e-4, 'scale doubles the panel width')
+  near(position(locked.pose), vector.pack(0, 0, -1), 'the locked panel stays in place')
+  expect.equal(#env.selection:targets(), 0, 'the transient group never selects panels')
+  expect.equal(#env.history:view().entries, 3, 'each operation records one history entry')
+  env:close()
+end)
+
+test('mouse travel drives an empty-space scale about the head with only one panel', function()
+  local env = fixture.new()
+  local a = env:window(1)
+  local mouse = env:mouse()
+  env:point(mouse, vector.pack(0.5, 0, -1))
+  env:chord 's'
+  assert(fixture.sessionOf(env, a), 'one panel can scale about the head')
+  env:point(mouse, vector.pack(0.5, 0, -1))
+  env:point(mouse, vector.pack(1, 0, -1))
+  near(position(a.pose), vector.pack(0, 0, -2), 'twice the cursor offset doubles the distance from the head')
+  expect.near(a.width, 1.6, 1e-4, 'the width also doubles')
+  env:press { 'escape' }
+  near(position(a.pose), vector.pack(0, 0, -1), 'Escape restores the panel')
   env:close()
 end)
 

@@ -65,7 +65,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   -- Answers whether the surface's content has keyboard focus afterwards.
   local function give(pointer: Pointer, surface: Surface): boolean
-    if surface.dead or surface.hidden or surface.locked then
+    if surface.dead or surface.hidden or surface.locked or service:pointingSuppressed(surface) then
       return false
     end
     giving = true
@@ -88,7 +88,10 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function onMirror(): boolean
     local under = service:under 'mouse'
-    return under ~= nil and under.part == 'content' and mirrors(under.surface)
+    return under ~= nil
+      and under.part == 'content'
+      and not service:pointingSuppressed(under.surface)
+      and mirrors(under.surface)
   end
 
   -- Whether the keys go to the host desktop because the mouse gave a mirror focus, by moving onto it or by a press.
@@ -227,7 +230,12 @@ local function init(context: plugin.Context, settings: Settings): ()
       mouse = function(): bindings.Claim?
         local pointer = service:pointerOf 'mouse'
         local under = if pointer and pointer.session == nil then service:under 'mouse' else nil
-        return if under and under.part == 'content' and mirrors(under.surface) then 'host' else nil
+        return if under
+            and under.part == 'content'
+            and not service:pointingSuppressed(under.surface)
+            and mirrors(under.surface)
+          then 'host'
+          else nil
       end,
     },
   })

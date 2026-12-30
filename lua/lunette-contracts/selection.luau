@@ -8,6 +8,7 @@ local selection = {}
 
 export type Owner = plugin.Owner
 export type Target = vocabulary.Target
+export type Surface = vocabulary.Surface
 
 -- Runs after the set changes.
 export type Listener = { read run: () -> () }
@@ -30,11 +31,23 @@ export type Service = {
   read replace: (Service, { read [number]: Target }) -> boolean,
   -- Empties the set, as the done action does.
   read clear: (Service) -> (),
+  -- Resolves an eligible panel, including an owning panel a titlebar or frame stands for.
+  read forSurface: (Service, Surface) -> Target?,
+  -- Visible, movable, unlocked panels in enumeration order. Selection does not affect the result.
+  read allTargets: (Service) -> { read [number]: Target },
+  read selectAll: (Service) -> boolean,
+  read toggle: (Service, Target) -> boolean,
+  read toggleReason: (Service, Target) -> string?,
+  -- Completes a mouse tap. Nil clears the selection unless the tap is additive.
+  read click: (Service, Surface?, boolean) -> (),
+  read mode: (Service) -> boolean,
+  read setMode: (Service, boolean) -> (),
+  read onModeChanged: (Service, Owner, Listener) -> plugin.Effect,
   read onChanged: (Service, Owner, Listener) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
 
-selection.capability = plugin.capability<<Service>> { name = 'lunette/selection', version = 2 }
+selection.capability = plugin.capability<<Service>> { name = 'lunette/selection', version = 3 }
 
 return selection

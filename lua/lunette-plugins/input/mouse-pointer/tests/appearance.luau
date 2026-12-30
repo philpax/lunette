@@ -203,6 +203,7 @@ test('a manipulation shows the lunette cursor over a window whose client hides i
   native.captureKey('lgui', 'press', { super = true })
   native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
   scene.frame(state)
+  scene.move(state, 20, 0, 'capture')
   scene.frame(state)
   expect.equal(#scene.spheres(state), 2, 'the client does not follow the grab, so the lunette cursor shows')
   native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }

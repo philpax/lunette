@@ -16,11 +16,10 @@ export type Ray = {
   read direction: vector,
 }
 
--- What a manipulation acts along, from the target's state at its start and the view from the head through the
--- target's position, its pivot. A move follows the ray's point on its line or plane, or on the view plane without a
--- constraint, a turn the angle that the ray's point on the view plane sweeps about the pivot, and a scale the distance
--- of that point from the pivot. `along` is the direction that a typed move goes along, and `axis` the axis that a turn
--- turns about. `line` and `plane` are an axis move's line and a plane move's normal.
+-- What a manipulation acts along, from the target's state at its start and the view through the target's centre.
+-- The view sets the mouse's track, which stays at the centre even when a group rotates or scales about the head.
+-- `along` is the direction of a typed move, and `axis` is the axis of a rotation. `line` and `plane` are an axis
+-- move's line and a plane move's normal.
 export type Geometry = {
   read mode: modal.Mode,
   read start: TargetState,
@@ -216,7 +215,7 @@ function motion.propose(geometry: Geometry, drag: Drag, point: vector, least: nu
   local travel = point - drag.from
   local line = geometry.line
   local amount = if line then vector.dot(travel, line) else vector.magnitude(travel)
-  return { pose = facing.place(pivot + travel, facing.orientation(pose), facing.scale(pose)) }, amount
+  return { pose = facing.place(facing.position(pose) + travel, facing.orientation(pose), facing.scale(pose)) }, amount
 end
 
 -- The proposal that a typed value makes, from the target's state at the start, and its amount: a move of the value in
@@ -236,7 +235,7 @@ function motion.typed(geometry: Geometry, value: number, least: number): (Target
     return { pose = facing.turn(pose, geometry.axis, math.rad(value)) }, value
   end
   return {
-    pose = facing.place(geometry.view.pivot + geometry.along * value, facing.orientation(pose), facing.scale(pose)),
+    pose = facing.place(facing.position(pose) + geometry.along * value, facing.orientation(pose), facing.scale(pose)),
   },
     value
 end

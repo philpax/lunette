@@ -20,6 +20,8 @@ export type Surface = {
   dead: boolean,
   hidden: boolean?,
   grabbable: boolean?,
+  selectable: boolean?,
+  placementKey: string?,
   transformLocked: boolean?,
   name: string,
   pose: Mat4,

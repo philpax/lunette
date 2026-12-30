@@ -101,6 +101,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local relative = false
   local diverged = false
   -- The manipulation that the mouse drives, and where in the workspace frame the cursor's ray starts until it ends.
+  local keepReleasedDepth = false
   local steadied: { read session: interaction.Session, read start: vector }? = nil
   -- The latest manipulation that the mouse drove while Shift was up.
   local released: interaction.Session? = nil
@@ -144,6 +145,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local start = here
     if before then
+      keepReleasedDepth = session == nil
       model.reseat(cursor, scene(frames:pointToRuntime(before.start)), scene(here))
     elseif ray then
       -- The update that began the manipulation gave it this ray.
@@ -254,14 +256,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     }
   )
 
-  -- Whether a wheel movement over empty space moves the cursor in depth: no modifier but the lunette modifier is held.
+  -- The unmodified wheel changes the cursor depth over empty space.
   local function reaching(): boolean
     local held = if bound:applies('reach', 'keyboardMouse') then bound:modifiers() else nil
     if not held then
       return false
     end
-    for name, down in held do
-      if down and name ~= bound:modifier() then
+    for _, down in held do
+      if down then
         return false
       end
     end
@@ -516,9 +518,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     local outward = point - origin
     local direction = if vector.magnitude(outward) > 1e-9 then vector.normalize(outward) else forwardOf(head)
     local offered = surfaceService:all()
+    if moved or wheelX ~= 0 or wheelY ~= 0 then
+      keepReleasedDepth = false
+    end
     if not holding then
       local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
-      model.reanchor(cursor, here, direction, hit, distance, buttons.holding(held))
+      if not keepReleasedDepth or buttons.holding(held) then
+        model.reanchor(cursor, here, direction, hit, distance, buttons.holding(held))
+      end
       -- The wheel goes no further, so it is not a refused gesture on a missing panel.
       if not hit and wheelY ~= 0 and reaching() then
         push(wheelY)
@@ -563,6 +570,11 @@ local function init(context: plugin.Context, settings: Settings): ()
       dt = dt,
       moved = wasMoved,
     }, offered)
+    if not holding and driving() then
+      -- The sample that crosses the grab dead zone can move its panel before the next update.
+      model.aim(cursor, here, direction)
+      model.setDepth(cursor, vector.magnitude(point - origin))
+    end
     holdRelative(view)
   end
   frameService:onUpdate(context, { phase = 'pointing', run = update })

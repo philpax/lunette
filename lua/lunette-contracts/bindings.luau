@@ -21,6 +21,7 @@ export type Context =
   | 'session'
   | 'grab'
   | 'payload'
+  | 'selecting-panels'
   | 'selection'
   | 'focused-control'
   | 'always'
@@ -60,6 +61,11 @@ bindings.CONTEXTS = table.freeze {
     name = 'payload',
     title = 'While carrying a drag payload',
     description = 'While the mouse cursor carries a drag payload, such as an application pulled from the launcher.',
+  },
+  table.freeze {
+    name = 'selecting-panels',
+    title = 'While selecting panels',
+    description = 'While Select panels mode is on.',
   },
   table.freeze {
     name = 'selection',
@@ -328,6 +334,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 8 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 9 }
 
 return bindings

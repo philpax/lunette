@@ -80,8 +80,6 @@ function specs.list(runs: Runs): { bindings.Spec }
         inputs = { { kind = 'key', controls = { 'lshift', 'rshift' }, gestures = { 'hold' } } },
       },
     },
-    -- Over a panel the wheel scrolls it, and with the lunette modifier moves it, which direct grab binds. The modifier
-    -- makes no difference over empty space.
     {
       name = 'reach',
       title = 'Cursor nearer or farther',

@@ -1,4 +1,4 @@
--- Owns the selected members and the rigid target for precise tools. It contributes the Adjust action and binding.
+-- Owns the selected members, their tool target, and selection input policy.
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local contract = require '@lunette-contracts/selection'
@@ -6,6 +6,9 @@ local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
+local panels = require '@lunette-contracts/panels'
+local surfaces = require '@lunette-contracts/surfaces'
+local focus = require '@lunette-contracts/focus'
 local uiComponents = require '@lunette-contracts/ui-components'
 local listeners = require '@lunette-plugins/registration/listeners'
 local registrations = require '@lunette-plugins/input/binding-registrations'
@@ -14,7 +17,7 @@ type Target = contract.Target
 type Surface = interaction.Surface
 
 -- The child activation that contributes the adjust action while a menu provider runs.
-local function adjustAction(service: interaction.Service, select: (Target) -> boolean): plugin.Definition<{}>
+local function panelActions(selection: contract.Service): plugin.Definition<{}>
   return plugin.consumer<<{}, {}>>({
     name = 'selection/menu',
     requires = { menu.capability },
@@ -26,16 +29,50 @@ local function adjustAction(service: interaction.Service, select: (Target) -> bo
         label = 'Adjust',
         group = 'Transform',
         offers = function(surface: Surface): boolean
-          return service:targetFor(surface) ~= nil
+          return selection:forSurface(surface) ~= nil
         end,
         run = function(surface: Surface): ()
-          local target = service:targetFor(surface)
-          if target and child:active() and select(target) then
+          local target = selection:forSurface(surface)
+          if target and child:active() and selection:select(target) then
             local settings = components()
             if settings then
-              settings.service:openSettings(surface)
+              settings.service:openSettings(target.surface or surface)
             end
           end
+        end,
+      })
+      for _, row in
+        {
+          { id = 'selection/add', label = 'Add to selection', selected = false },
+          { id = 'selection/remove', label = 'Remove from selection', selected = true },
+        }
+      do
+        menus:registerPanelAction(child, {
+          id = row.id,
+          label = row.label,
+          group = 'Selection',
+          offers = function(surface: Surface): boolean
+            local target = selection:forSurface(surface)
+            return target ~= nil and selection:selected(target) == row.selected
+          end,
+          disabledReason = function(surface: Surface): string?
+            local target = selection:forSurface(surface)
+            return if target then selection:toggleReason(target) else 'This panel cannot be selected.'
+          end,
+          run = function(surface: Surface): ()
+            local target = selection:forSurface(surface)
+            if target then
+              selection:toggle(target)
+            end
+          end,
+        })
+      end
+      menus:registerPanelAction(child, {
+        id = 'selection/all',
+        label = 'Select all',
+        group = 'Selection',
+        run = function(_surface: Surface): ()
+          selection:selectAll()
         end,
       })
     end,
@@ -45,10 +82,16 @@ end
 local function build(context: plugin.Context): contract.Service
   local service: interaction.Service = context:require(interaction.capability)
   local frames: frame.Service = context:require(frame.capability)
+  local offered = plugin.connectOptional(context, 'selection/surfaces', surfaces.capability)
+  local nativePanels = plugin.connectOptional(context, 'selection/panels', panels.capability)
+  local focused = plugin.connectOptional(context, 'selection/focus', focus.capability)
   local members: { Target } = {}
   table.freeze(members)
   local tool: Target? = nil
   local changed = listeners.new<<() -> ()>>(context)
+  local modeChanged = listeners.new<<() -> ()>>(context)
+  local mode = false
+  local modeRevision = 0
   local bound: registrations.Set
 
   -- The selection context applies to every input method while the set holds a target, so the bindings that act on
@@ -112,38 +155,280 @@ local function build(context: plugin.Context): contract.Service
     replace {}
   end
 
-  -- The existing adjust binding toggles the panel under the cursor.
-  local function adjust(target: Target): boolean
+  local function isPanel(surface: Surface): boolean
+    return surface.kind ~= nil or surface.selectable == true
+  end
+
+  local function forSurface(surface: Surface): Target?
+    local redirect = surface.grabTarget
+    local owner = if redirect then redirect(surface) else nil
+    local panel = owner or surface
+    if surface.dead or panel.dead or panel.hidden or not isPanel(panel) then
+      return nil
+    end
+    return service:targetFor(panel)
+  end
+
+  -- This is the enumeration policy shared by Select all and transient, empty-space transforms.
+  local function allTargets(): { Target }
+    local result: { Target } = {}
+    local seen: { [Surface]: boolean } = {}
+    local function consider(surface: Surface): ()
+      if isPanel(surface) and not seen[surface] and not surface.transformLocked then
+        local target = forSurface(surface)
+        if target and target.supports.pose then
+          seen[surface] = true
+          result[#result + 1] = target
+        end
+      end
+    end
+    local native = nativePanels()
+    if native then
+      for _, surface in native.service:all() do
+        consider(surface)
+      end
+    end
+    local listing = offered()
+    if listing then
+      for _, surface in listing.service:all() do
+        consider(surface)
+      end
+    end
+    return result
+  end
+
+  local function selectAll(): boolean
+    return replace(allTargets())
+  end
+
+  local function add(target: Target): boolean
     if selected(target) then
-      clear()
+      return true
+    end
+    local nextMembers = table.clone(members)
+    nextMembers[#nextMembers + 1] = target
+    return replace(nextMembers)
+  end
+
+  local function remove(target: Target): boolean
+    local index = table.find(members, target)
+    if index == nil then
       return false
     end
-    return select(target)
+    local nextMembers: { Target } = {}
+    for position, member in members do
+      if position ~= index and eligible(member, #members > 1) then
+        nextMembers[#nextMembers + 1] = member
+      end
+    end
+    return replace(nextMembers)
+  end
+
+  local function toggle(target: Target): boolean
+    return if selected(target) then remove(target) else add(target)
+  end
+
+  local function toggleReason(target: Target): string?
+    if selected(target) then
+      return nil
+    elseif not eligible(target, false) then
+      return 'This panel cannot be selected.'
+    elseif #members > 0 then
+      if target.transformLocked then
+        return 'The transform lock is on.'
+      end
+      for _, member in members do
+        if member.transformLocked then
+          return 'A selected panel is transform-locked.'
+        end
+      end
+    end
+    return nil
+  end
+
+  local function click(surface: Surface?, additive: boolean): ()
+    if
+      not context:active() or not bound:applies(if additive then 'toggle-panel' else 'select-panel', 'keyboardMouse')
+    then
+      return
+    end
+    if surface then
+      local target = forSurface(surface)
+      if target then
+        if additive or mode then
+          toggle(target)
+        else
+          select(target)
+        end
+      end
+    elseif not additive then
+      clear()
+    end
+  end
+
+  local function setMode(enabled: boolean): ()
+    assert(type(enabled) == 'boolean', 'selection: setMode takes a boolean')
+    if not context:active() or mode == enabled then
+      return
+    end
+    mode = enabled
+    modeRevision += 1
+    bound:hold('selecting-panels', if mode then bindings.METHODS else {})
+    modeChanged:each('selection: mode listener', function(run: () -> ()): ()
+      run()
+    end)
   end
 
   bound = registrations.connect(context, 'selection/bindings', {
     {
-      name = 'adjust',
-      title = 'Adjust precisely',
-      description = 'Selects the panel, or clears the selection when the panel is already selected.',
+      name = 'select-panel',
+      title = 'Select panel',
+      description = 'Selects the panel under the cursor, or clears the selection over empty space.',
       context = 'always',
       subject = 'panel',
       keyboardMouse = {
-        label = 'Super+A over a panel',
-        inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette' } } },
+        inputs = { { kind = 'mouse', controls = { 'primary' }, modifiers = { 'lunette' }, gestures = { 'tap' } } },
       },
-      run = function(): ()
-        local under = if context:active() then service:under 'mouse' else nil
-        local target = if under then service:targetFor(under.panel) else nil
-        if target then
-          adjust(target)
-        elseif context:active() then
-          service:refused(context, { action = 'adjust' })
-        end
+    },
+    {
+      name = 'toggle-panel',
+      title = 'Toggle panel selection',
+      description = 'Adds or removes the panel under the cursor.',
+      context = 'always',
+      subject = 'panel',
+      keyboardMouse = {
+        inputs = {
+          { kind = 'mouse', controls = { 'primary' }, modifiers = { 'lunette', 'shift' }, gestures = { 'tap' } },
+        },
+      },
+    },
+    {
+      name = 'mode-press',
+      title = 'Toggle panel selection',
+      description = 'Adds or removes the panel under the pointer without delivering input to it.',
+      context = 'selecting-panels',
+      subject = 'panel',
+      keyboardMouse = {
+        label = 'Primary click',
+        inputs = {
+          {
+            kind = 'mouse',
+            controls = { 'primary' },
+            gestures = { 'tap' },
+            surfaces = { 'content', 'titlebar', 'frame-edge' },
+          },
+        },
+      },
+      controllers = {
+        label = 'Trigger on a panel',
+        inputs = {
+          {
+            kind = 'controller',
+            controls = { 'trigger' },
+            gestures = { 'tap' },
+            surfaces = { 'content', 'titlebar', 'frame-edge' },
+          },
+        },
+      },
+      hands = {
+        label = 'Pinch on a panel',
+        inputs = {
+          {
+            kind = 'hand',
+            controls = { 'pinch' },
+            gestures = { 'tap' },
+            surfaces = { 'content', 'titlebar', 'frame-edge' },
+          },
+        },
+      },
+    },
+    {
+      name = 'all',
+      title = 'Select all',
+      description = 'Selects every visible movable panel that is not transform-locked.',
+      context = 'always',
+      subject = 'session',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette' } } } },
+      run = function(_press: bindings.Press): ()
+        selectAll()
+      end,
+    },
+    {
+      name = 'none',
+      title = 'Select none',
+      description = 'Clears the selection.',
+      context = 'always',
+      subject = 'session',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette', 'shift' } } } },
+      run = function(_press: bindings.Press): ()
+        clear()
       end,
     },
   })
-  context:child(adjustAction(service, select))
+
+  service:suppressPointing(context, function(surface: Surface): boolean
+    return mode and forSurface(surface) ~= nil
+  end)
+  service:onEdge(context, {
+    run = function(pointer: interaction.Pointer, _input: interaction.Input, edge: interaction.Edge): ()
+      if not mode or edge.grip or not edge.primary then
+        return
+      end
+      local target = forSurface(edge.surface)
+      if target == nil then
+        return
+      end
+      -- Super-primary still uses the grab dead zone, including in Select panels mode.
+      if pointer.kind == 'mouse' then
+        local held = bound:modifiers()
+        if (held and held[bound:modifier()]) or (not held and (frames:isKeyDown 'lgui' or frames:isKeyDown 'rgui')) then
+          return
+        end
+      end
+      local method: bindings.Method = if pointer.kind == 'mouse'
+        then 'keyboardMouse'
+        elseif pointer.kind == 'hand' then 'hands'
+        else 'controllers'
+      if not bound:applies('mode-press', method) then
+        return
+      end
+      local revision = modeRevision
+      edge.trackPrimary(function(sample: interaction.Input): boolean
+        if not mode or modeRevision ~= revision then
+          return false
+        elseif sample.buttons.left then
+          return true
+        end
+        if forSurface(edge.surface) == target then
+          toggle(target)
+        end
+        return false
+      end)
+    end,
+  })
+
+  local function blockKeys(): boolean?
+    local connection = if mode then focused() else nil
+    if connection == nil then
+      return nil
+    end
+    local surface = connection.service:focusedSurface()
+    if surface then
+      return if forSurface(surface) then true else nil
+    end
+    local sink = connection.service:focusedSink()
+    local native = if sink then nativePanels() else nil
+    if native then
+      for _, panel in native.service:all() do
+        if not panel.dead and not panel.hidden and panel:sink() == sink then
+          return true
+        end
+      end
+    end
+    return nil
+  end
+  frames:onKey(context, { phase = 'delivery', order = -100, run = blockKeys })
+  frames:onText(context, { phase = 'delivery', order = -100, run = blockKeys })
 
   frames:onUpdate(context, {
     phase = 'scene',
@@ -161,7 +446,7 @@ local function build(context: plugin.Context): contract.Service
     end,
   })
 
-  return {
+  local published: contract.Service = {
     inspect = function(_self: contract.Service): inspection.Snapshot
       return inspection.snapshot(changed:inspect 'selection.onChanged', { selected = #members }, {
         'selected targets are not retained as inspection ids',
@@ -179,27 +464,44 @@ local function build(context: plugin.Context): contract.Service
     select = function(_self: contract.Service, target: Target): boolean
       return select(checked(target, 'select'))
     end,
-    add = function(_self: contract.Service, given: Target): boolean
-      local target = checked(given, 'add')
-      if selected(target) then
-        return true
-      end
-      local nextMembers = table.clone(members)
-      nextMembers[#nextMembers + 1] = target
-      return replace(nextMembers)
+    add = function(_self: contract.Service, target: Target): boolean
+      return add(checked(target, 'add'))
     end,
-    remove = function(_self: contract.Service, given: Target): boolean
-      local index = table.find(members, checked(given, 'remove'))
-      if index == nil then
-        return false
-      end
-      local nextMembers: { Target } = {}
-      for position, target in members do
-        if position ~= index and eligible(target, #members > 1) then
-          nextMembers[#nextMembers + 1] = target
-        end
-      end
-      return replace(nextMembers)
+    remove = function(_self: contract.Service, target: Target): boolean
+      return remove(checked(target, 'remove'))
+    end,
+    forSurface = function(_self: contract.Service, surface: Surface): Target?
+      return forSurface(surface)
+    end,
+    allTargets = function(_self: contract.Service): { read [number]: Target }
+      return table.freeze(allTargets())
+    end,
+    selectAll = function(_self: contract.Service): boolean
+      return selectAll()
+    end,
+    toggle = function(_self: contract.Service, target: Target): boolean
+      return toggle(checked(target, 'toggle'))
+    end,
+    toggleReason = function(_self: contract.Service, target: Target): string?
+      return toggleReason(checked(target, 'toggleReason'))
+    end,
+    click = function(_self: contract.Service, surface: Surface?, additive: boolean): ()
+      click(surface, additive)
+    end,
+    mode = function(_self: contract.Service): boolean
+      return context:active() and mode
+    end,
+    setMode = function(_self: contract.Service, enabled: boolean): ()
+      setMode(enabled)
+    end,
+    onModeChanged = function(
+      _self: contract.Service,
+      owner: contract.Owner,
+      listener: contract.Listener
+    ): plugin.Effect
+      context:checkOwner(owner)
+      listeners.check('selection onModeChanged', listener)
+      return modeChanged:add(owner, listener.run)
     end,
     replace = function(_self: contract.Service, given: { read [number]: Target }): boolean
       if type(given) ~= 'table' then
@@ -225,6 +527,8 @@ local function build(context: plugin.Context): contract.Service
       return changed:add(owner, listener.run)
     end,
   }
+  context:child(panelActions(published))
+  return published
 end
 
 export type Config = {}

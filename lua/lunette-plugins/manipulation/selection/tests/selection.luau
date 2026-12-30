@@ -3,6 +3,7 @@ local testing = require '@testing'
 local lunette = require '@lunette'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
+local surfacesContract = require '@lunette-contracts/surfaces'
 local selection = require '@lunette-contracts/selection'
 local focus = require '@lunette-contracts/focus'
 local bindings = require '@lunette-contracts/bindings'
@@ -12,6 +13,8 @@ local test = testing.suite()
 
 type Surface = {
   dead: boolean,
+  selectable: boolean?,
+  onPointer: ((Surface, interaction.PointerEvent) -> ())?,
   hidden: boolean?,
   transformLocked: boolean?,
   pose: Mat4,
@@ -41,7 +44,7 @@ local function start(): Environment
     return seat
   end
   local session = testing.boot(
-    { 'frame', 'drops', 'focus', 'bindings', 'interaction', 'menu', 'selection' },
+    { 'frame', 'drops', 'focus', 'bindings', 'interaction', 'surfaces', 'menu', 'selection' },
     { native = native }
   )
   local observed = session:observe(selection.capability)
@@ -72,6 +75,7 @@ end
 local function surface(x: number?): Surface
   local result: Surface = {
     dead = false,
+    selectable = true,
     pose = lovr.math.newMat4():translate(x or 0, 0, -2),
     width = 1,
     height = 1,
@@ -94,12 +98,19 @@ local function target(env: Environment, given: Surface): interaction.Target
 end
 
 -- Moves the mouse cursor's ray to x, onto whichever of the surfaces it hits.
-local function hover(env: Environment, pointer: interaction.Pointer, surfaces: { Surface }, x: number): ()
+local function drive(
+  pointer: interaction.Pointer,
+  surfaces: { Surface },
+  x: number,
+  held: boolean?,
+  scroll: number?
+): ()
   pointer:update({
     origin = vector.pack(x, 0, 0),
     direction = vector.pack(0, 0, -1),
     pose = lovr.math.newMat4():translate(x, 0, 0),
-    buttons = {},
+    buttons = { left = held },
+    scrollY = scroll,
     grip = false,
     dt = 0.016,
   }, surfaces :: any)
@@ -253,27 +264,94 @@ test('the Adjust action replaces the selection with its panel, including when al
   env.close()
 end)
 
-test('the adjust binding selects the panel under the mouse cursor, through its titlebar too', function()
+test('Select all and Select none use the same enumeration regardless of the cursor', function()
   local env = start()
-  local panel, other = surface(0), surface(2)
-  local titlebar = surface(4)
-  titlebar.setPose = nil
-  titlebar.grabTarget = function(_self: Surface): Surface?
-    return other
+  local first, second, locked, hidden, essential = surface(0), surface(1), surface(2), surface(3), surface(4)
+  locked.transformLocked, hidden.hidden, essential.selectable = true, true, false
+  local bar = surface(5)
+  bar.selectable = false
+  bar.grabTarget = function(_self: Surface): Surface?
+    return second
   end
-  local all = { panel, other, titlebar }
-  local mouse = env.interaction:newPointer(env.pointers, { kind = 'mouse' })
+  local listed = env.session:observe(surfacesContract.capability)
+  assert(listed.service):offer(assert(listed.context), {
+    name = 'selection-test-panels',
+    list = function(): { surfacesContract.Surface }
+      return { first, second, locked, hidden, essential, bar, first } :: any
+    end,
+  })
   press(env, { 'lgui', 'a' })
-  expect.equal(#env.service:targets(), 0, 'with no panel under the cursor the binding selects nothing')
-  hover(env, mouse, all, 0)
-  expect.equal(assert(env.interaction:under 'mouse').surface, panel :: any, 'the cursor hovers the panel')
-  press(env, { 'lgui', 'a' })
-  expect.truthy(env.service:selected(target(env, panel)), 'the binding selects the panel under the cursor')
-  press(env, { 'lgui', 'a' })
-  expect.equal(#env.service:targets(), 0, 'and clears the selection over the selected panel')
-  hover(env, mouse, all, 4)
-  press(env, { 'lgui', 'a' })
-  expect.truthy(env.service:selected(target(env, other)), "over a titlebar it selects the titlebar's panel")
+  expect.equal(#env.service:targets(), 2)
+  expect.equal(env.service:targets()[1], target(env, first))
+  expect.equal(env.service:forSurface(bar :: any), target(env, second), 'a titlebar stands for its panel')
+  expect.equal(env.changes[1], 1, 'Select all changes selection once')
+  expect.truthy(env.service:toggleReason(target(env, locked)), 'a locked target cannot join the selection')
+  press(env, { 'lgui', 'lshift', 'a' })
+  expect.equal(#env.service:targets(), 0)
+  expect.equal(env.changes[1], 2)
+  env.close()
+end)
+
+for _, kind in { 'controller', 'hand', 'mouse' } do
+  test(`Select panels intercepts {kind} input until release and leaves essential panels alone`, function()
+    local env = start()
+    local panel, essential = surface(0), surface(2)
+    essential.selectable = false
+    local events: { string } = {}
+    panel.onPointer = function(_self: Surface, event: interaction.PointerEvent): ()
+      events[#events + 1] = 'panel ' .. event.kind
+    end
+    essential.onPointer = function(_self: Surface, event: interaction.PointerEvent): ()
+      events[#events + 1] = 'essential ' .. event.kind
+    end
+    local pointer = env.interaction:newPointer(env.pointers, { kind = kind :: interaction.InteractorKind })
+    local modeChanges = 0
+    env.service:onModeChanged(env.owner, {
+      run = function(): ()
+        modeChanges += 1
+      end,
+    })
+    env.service:setMode(true)
+    drive(pointer, { panel, essential }, 0, true, 1)
+    expect.equal(#env.service:targets(), 0, 'a press alone does not select')
+    drive(pointer, { panel, essential }, 0, false)
+    expect.equal(env.service:toolTarget(), target(env, panel))
+    drive(pointer, { panel, essential }, 0, false, 1)
+    expect.equal(#events, 0, 'no hover, press, release, or scroll reaches content')
+    drive(pointer, { panel, essential }, 2, true)
+    drive(pointer, { panel, essential }, 2, false)
+    expect.truthy(table.find(events, 'essential press'))
+    expect.truthy(table.find(events, 'essential release'))
+    env.service:setMode(false)
+    expect.equal(modeChanges, 2)
+    expect.equal(env.service:toolTarget(), target(env, panel), 'leaving the mode keeps selection')
+    env.close()
+  end)
+end
+
+test('stopping selection during a tracked press restores delivery without leaking that press', function()
+  local env = start()
+  local panel = surface(0)
+  local presses = 0
+  panel.onPointer = function(_self: Surface, event: interaction.PointerEvent): ()
+    if event.kind == 'press' then
+      presses += 1
+    end
+  end
+  local pointer = env.interaction:newPointer(env.pointers, { kind = 'hand' })
+  env.service:setMode(true)
+  drive(pointer, { panel }, 0, true)
+  assert(env.session.instances.selection):disable()
+  env.session.runtime:drain()
+  expect.falsy(env.interaction:pointingSuppressed(panel :: any))
+  drive(pointer, { panel }, 0, true)
+  drive(pointer, { panel }, 0, false)
+  expect.equal(presses, 0, 'no part of the old press reaches content')
+  drive(pointer, { panel }, 0, true)
+  expect.equal(presses, 1, 'the next press reaches content normally')
+  assert(env.session.instances.selection):enable()
+  env.session.runtime:drain()
+  expect.falsy(assert(env.session:observe(selection.capability).service):mode(), 'the mode is not retained')
   env.close()
 end)
 

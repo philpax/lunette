@@ -50,8 +50,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     {
       name = 'move',
       title = 'Move',
-      description = 'Starts a keyboard move of the selected panel, or of the panel under the cursor when nothing is '
-        .. 'selected.',
+      description = 'Moves the selection, the panel under the cursor, or every movable panel over empty space.',
       context = 'always',
       subject = 'panel',
       keyboardMouse = { label = 'Super+G', inputs = chord 'g' },
@@ -60,8 +59,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     {
       name = 'rotate',
       title = 'Rotate',
-      description = 'Starts a keyboard rotation of the selected panel, or of the panel under the cursor when nothing '
-        .. 'is selected.',
+      description = 'Rotates the selection or the panel under the cursor. Over empty space without a selection, rotates every movable panel about the head.',
       context = 'always',
       subject = 'panel',
       keyboardMouse = { label = 'Super+R', inputs = chord 'r' },
@@ -70,8 +68,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     {
       name = 'scale',
       title = 'Scale',
-      description = 'Starts a keyboard scale of the selected panel, or of the panel under the cursor when nothing is '
-        .. 'selected.',
+      description = 'Scales the selection or the panel under the cursor. Over empty space without a selection, scales every movable panel about the head.',
       context = 'always',
       subject = 'panel',
       keyboardMouse = { label = 'Super+S', inputs = chord 's' },
