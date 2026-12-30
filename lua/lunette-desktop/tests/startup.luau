@@ -42,7 +42,7 @@ test('the shipped configuration starts on load and reloads into another configur
   expect.truthy(#events.input > before, 'a key reaches the focused window')
   lovr.keyreleased('q', 0)
 
-  local startupProcesses = #events.spawned
+  local startupProcesses = generations.programs(events.spawned)
   testing.host.useConfiguration 'lua/lunette-desktop/tests/support/vr-reload'
   local loaded, failure = require('@lunette').reload()
   expect.truthy(loaded, tostring(failure))

@@ -9,8 +9,6 @@
 )]
 
 #[cfg(target_os = "linux")]
-mod applications;
-#[cfg(target_os = "linux")]
 mod audio;
 mod capture;
 mod children;

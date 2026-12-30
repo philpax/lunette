@@ -30,8 +30,6 @@ mod text;
 pub mod values;
 mod window;
 
-#[cfg(target_os = "linux")]
-use std::cell::OnceCell;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::{
@@ -65,7 +63,6 @@ pub use crate::lua::{
     window::Window,
 };
 use crate::{
-    applications::Application,
     audio::AudioRegistry,
     callback_error::{self, TracedError},
     capture::{CaptureControl, CaptureSession, desktop_keys::desktop_key},
@@ -144,7 +141,7 @@ pub fn install<T: LuaTexture>(lua: &Lua, session: &Rc<Session<T>>) -> mlua::Resu
 }
 
 #[cfg(target_os = "linux")]
-use crate::{applications::ApplicationCatalog, keymaps::KeymapCache};
+use crate::keymaps::KeymapCache;
 
 /// Holds session state shared by Lua handles and the frame loop.
 ///
@@ -177,9 +174,6 @@ pub struct Session<T> {
     /// Host input capture as the main state sees it. It outlives Lua states,
     /// so a reload keeps capture.
     capture: CaptureSession,
-    /// The host's applications, where an entry point attached a scanner. It outlives Lua states.
-    #[cfg(target_os = "linux")]
-    applications: OnceCell<ApplicationCatalog>,
     /// Each seat's published layout, compiled on this thread; [`crate::keymaps`] states why.
     #[cfg(target_os = "linux")]
     keymaps: RefCell<KeymapCache>,
@@ -235,8 +229,6 @@ impl<T> Session<T> {
             host,
             audio,
             capture: CaptureSession::new(capture),
-            #[cfg(target_os = "linux")]
-            applications: OnceCell::new(),
             #[cfg(target_os = "linux")]
             keymaps: RefCell::new(KeymapCache::default()),
             seat_names: RefCell::new(seat::SeatNames::default()),
@@ -295,22 +287,6 @@ impl<T> Session<T> {
 
     pub fn audio(&self) -> &dyn AudioRegistry {
         self.audio.as_ref()
-    }
-
-    /// Gives the session the scanner that `lunette.applications()` reads. A session keeps the first.
-    #[cfg(target_os = "linux")]
-    pub fn attach_applications(&self, catalog: ApplicationCatalog) {
-        // A refused catalog is dropped here, which stops its thread.
-        let _ = self.applications.set(catalog);
-    }
-
-    /// The latest finished scan of the host's desktop entries, empty without a scanner.
-    fn applications(&self) -> Vec<Application> {
-        #[cfg(target_os = "linux")]
-        if let Some(catalog) = self.applications.get() {
-            return catalog.latest();
-        }
-        Vec::new()
     }
 
     /// Resolves layer claims at the frame boundary.
@@ -755,9 +731,6 @@ module! {
     fn stopCaptureWindow(_lua, session, id: u64) -> bool {
         Ok(capture_window::stop(session, id))
     }
-
-    /// The applications that the host's desktop entries describe, sorted by name. Reads the latest finished scan and never waits, so the list is empty until the first scan finishes. A call that finds the scan old starts another, which a later call reads. The list is empty on a host without desktop entries.
-    fn applications(_lua, session) -> Vec<Application> { Ok(session.applications()) }
 
     /// Every registered process, including adopted clients, as of this frame's snapshot.
     fn processes(_lua, session) -> Vec<Process<T>> {

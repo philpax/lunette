@@ -3,6 +3,7 @@
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local applications = require '@lunette-contracts/applications'
 local frame = require '@lunette-contracts/frame'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
@@ -19,14 +20,13 @@ export type Settings = config.Settings
 local NAME = 'desktop/launcher'
 -- A launch takes the place of the menu, whatever the arrangement, the saved poses, or the configuration say.
 local PRECEDENCE = vocabulary.PRECEDENCE.native + 100
--- Seconds between looks for applications while none are listed, as before the first scan finishes.
-local RETRY = 1
 local NONE_FOUND = 'No applications were found.'
 
 local function init(context: plugin.Context, settings: Settings): ()
   local menus: menu.Service = context:require(menu.capability)
   local ruleService: rules.Service = context:require(rules.capability)
   local frames: frame.Service = context:require(frame.capability)
+  local installed: applications.Service = context:require(applications.capability)
   local notified = plugin.connectOptional(context, NAME .. '/notifications', notifications.capability)
   local pending: launches.Launches = {}
 
@@ -39,8 +39,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  local function launch(application: lunette.Application, origin: menu.Origin): ()
-    local command = catalog.command(application, lunette.applications(), settings.terminal)
+  local function launch(application: applications.Application, origin: menu.Origin): ()
+    local command = catalog.command(application, installed:list(), settings.terminal)
     if not command then
       warn(`Could not start {application.name}`, 'It runs in a terminal, and no terminal emulator was found.')
       return
@@ -52,7 +52,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function items(): { menu.Item }
     local result: { menu.Item } = {}
-    for _, application in lunette.applications() do
+    for _, application in installed:list() do
       result[#result + 1] = {
         id = application.id,
         label = application.name,
@@ -62,15 +62,19 @@ local function init(context: plugin.Context, settings: Settings): ()
         end,
       }
     end
+    -- What was installed since then shows the next time.
+    installed:refresh()
     return result
   end
 
-  local found = #lunette.applications() > 0
+  local function reason(): string?
+    return if #installed:list() > 0 then nil else NONE_FOUND
+  end
   local registration = menus:register(context, {
     id = NAME,
     label = 'Applications',
     group = 'Session',
-    disabledReason = if found then nil else NONE_FOUND,
+    disabledReason = reason(),
     submenu = items,
   })
 
@@ -94,22 +98,15 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   }
 
-  local waited = 0
+  installed:onChanged(context, {
+    run = function(): ()
+      registration:update { disabledReason = reason() or false }
+    end,
+  })
   frames:onUpdate(context, {
     phase = 'scene',
     run = function(dt: number): ()
       launches.age(pending, dt)
-      if found then
-        return
-      end
-      waited += dt
-      if waited >= RETRY then
-        waited = 0
-        if #lunette.applications() > 0 then
-          found = true
-          registration:update { disabledReason = false }
-        end
-      end
     end,
   })
 end
@@ -117,6 +114,6 @@ end
 return plugin.consumer<<Config, Settings>> {
   name = NAME,
   schema = config.schema,
-  requires = { frame.capability, menu.capability, rules.capability },
+  requires = { applications.capability, frame.capability, menu.capability, rules.capability },
   init = init,
 }

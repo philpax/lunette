@@ -14,7 +14,6 @@ use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
 use clap::Parser;
 use lunette::{
-    applications::{self, ApplicationCatalog},
     audio::{AudioRegistry, NativeAudioRegistry, NoAudioRegistry},
     capture::{self, CaptureConfig},
     control::{self, ControlSwitch},
@@ -276,13 +275,6 @@ pub(super) fn run() -> ExitCode {
         audio,
         Rc::new(input_capture),
     );
-    match ApplicationCatalog::start(&applications_environment()) {
-        Ok(catalog) => session.attach_applications(catalog),
-        Err(error) => warn!(
-            %error,
-            "applications: the scanner could not start, so the application list stays empty"
-        ),
-    }
     boot::run(
         SessionPaths {
             config: config_directory,
@@ -299,20 +291,6 @@ pub(super) fn run() -> ExitCode {
         },
         Some(&runtimes),
     )
-}
-
-/// What the list of applications reads from the environment.
-fn applications_environment() -> applications::Environment {
-    applications::Environment {
-        data_home: env::var_os("XDG_DATA_HOME"),
-        home: env::var_os("HOME"),
-        data_dirs: env::var_os("XDG_DATA_DIRS"),
-        lc_all: env::var_os("LC_ALL"),
-        lc_messages: env::var_os("LC_MESSAGES"),
-        lang: env::var_os("LANG"),
-        current_desktop: env::var_os("XDG_CURRENT_DESKTOP"),
-        path: env::var_os("PATH"),
-    }
 }
 
 /// How the OpenXR loader finds its runtime, or `None` where its search cannot be reproduced.

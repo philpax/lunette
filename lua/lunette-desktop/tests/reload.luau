@@ -19,7 +19,7 @@ test('the reload action withdraws the previous desktop and the next one still ta
   end
   lovr.update(0.016)
 
-  local startupProcesses = #events.spawned
+  local startupProcesses = generations.programs(events.spawned)
   local fixture = vrUi.attach(native)
   fixture:pose('left', lovr.math.newMat4():translate(0, 1.2, -0.5))
   fixture:tracked('left', true)

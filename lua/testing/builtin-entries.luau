@@ -32,6 +32,7 @@ local modules: { [string]: string } = {
   errors = '@lunette-plugins/diagnostics/error-stream',
   pacing = '@lunette-plugins/pacing/service',
   scale = '@lunette-plugins/scale/service',
+  applications = '@lunette-plugins/session/desktop-entries',
   audio = '@lunette-plugins/audio/capture',
   ['audio-analysis'] = '@lunette-plugins/audio/analysis',
   ['desktop/render'] = '@lunette-plugins/panels/renderer',

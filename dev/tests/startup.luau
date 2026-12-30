@@ -17,13 +17,21 @@ test('the development configuration starts on load and survives a source reload'
 
   require 'main'
   lovr.load()
-  expect.equal(#events.spawned, 0, 'development startup starts no application')
+  local function started(): string
+    local programs: { string } = {}
+    for _, process in events.spawned do
+      table.insert(programs, (process :: any).argv[1])
+    end
+    return table.concat(programs, ' ')
+  end
+  expect.equal(started(), 'sh', 'development startup starts no application')
+  local subscribed = native.subscriptionCount 'onProcessExited'
   expect.equal(events.reads, 1, 'the desktop reads its saved arrangement')
 
   local loaded, failure = require('@lunette').reload()
   expect.truthy(loaded, tostring(failure))
-  expect.equal(#events.spawned, 0, 'nor does the reload')
-  expect.equal(native.subscriptionCount 'onProcessExited', 1, 'the reload leaves one process exit subscription')
+  expect.equal(started(), 'sh sh', 'nor does the reload')
+  expect.equal(native.subscriptionCount 'onProcessExited', subscribed, 'the reload leaves no old subscription')
   lovr.update(0.016)
   expect.equal(lovr.draw(events.pass), false, 'the reloaded desktop draws')
 

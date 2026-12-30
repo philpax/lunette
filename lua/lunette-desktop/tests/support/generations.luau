@@ -14,11 +14,22 @@ local function live(list: { read [number]: { read dead: boolean } }): number
   return count
 end
 
--- Expects that the reload spawned nothing past `processes`, closed no window, and left each native subscription held
+-- The processes started so far other than the shell in which each generation reads the host's environment.
+function generations.programs(list: { any }): number
+  local count = 0
+  for _, process in list do
+    if process.argv[1] ~= 'sh' then
+      count += 1
+    end
+  end
+  return count
+end
+
+-- Expects that the reload spawned no program past `processes`, closed no window, and left each native subscription held
 -- by its one provider. The error stream and the recovery plugin each subscribe to native errors.
 function generations.expectReleased(native: testing.Native, processes: number, label: string)
   local events = native.events
-  expect.equal(#events.spawned, processes, label .. ' spawns nothing')
+  expect.equal(generations.programs(events.spawned), processes, label .. ' spawns no program')
   expect.truthy(events.closed == 0 and live(events.windows) == #events.windows, label .. ' closes no window')
   for name, count in { onWindowOpened = 1, onMonitorAdded = 1, onError = 2 } do
     expect.equal(native.subscriptionCount(name), count, label .. ' leaves the expected ' .. name .. ' subscriptions')

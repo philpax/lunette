@@ -1,6 +1,6 @@
 # Application launcher
 
-Entry `desktop/launcher` adds Applications to the [menu](../README.md). Pointing at the row, or pressing it, opens a submenu of the host's desktop applications, grouped by their first freedesktop main category. Choosing one starts it and closes the menu, and its first window takes the menu's place and orientation, at the panel's usual size. That place takes precedence over a saved placement and the layout. Later windows follow the ordinary rules.
+Entry `desktop/launcher` adds Applications to the [menu](../README.md), from the provider of the [applications contract](../../../lunette-contracts/applications.luau), which is the [desktop entries](../../session/desktop-entries/README.md) as shipped. Pointing at the row, or pressing it, opens a submenu of the host's desktop applications, grouped by their first freedesktop main category. Choosing one starts it and closes the menu, and its first window takes the menu's place and orientation, at the panel's usual size. That place takes precedence over a saved placement and the layout. Later windows follow the ordinary rules.
 
 A window is matched to its launch by the process that lunette attributes it to. A launch stops waiting when that process exits or after 60 seconds, so an application that hands its window to an instance already running, or to a detached child, is placed by the ordinary rules. A start that fails raises a warning notification.
 

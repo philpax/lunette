@@ -321,6 +321,8 @@ export type Events = {
   writes: number,
   -- Save files other than the arrangement, by path.
   files: { [string]: string },
+  -- Files of the host by absolute path, which `lovr.filesystem.mount` reaches.
+  hostFiles: { [string]: string },
   -- How many times each save file other than the arrangement was written.
   fileWrites: { [string]: number },
   -- Set to a message to make the next `lunette.saveFile` raise it.
@@ -340,8 +342,6 @@ export type Events = {
   unmirrored: number?,
   monitorSelections: number?,
   monitorSelection: lunette.MonitorSelection?,
-  -- What `lunette.applications` answers: empty until a test sets it.
-  applications: { lunette.Application }?,
   dt: number?,
   haptics: number?,
   haptic: { device: string, strength: number, duration: number }?,
@@ -381,8 +381,15 @@ local installAudio: (Fake, Events) -> ()
 
 local SINK_METHODS =
   { 'key', 'setModifiers', 'pointer', 'motion', 'button', 'scroll', 'enter', 'leave', 'moveRelative' }
-local SUBSCRIPTIONS =
-  { 'onWindowOpened', 'onWindowClosed', 'onProcessExited', 'onMonitorAdded', 'onError', 'onInputCaptureChanged' }
+local SUBSCRIPTIONS = {
+  'onWindowOpened',
+  'onWindowClosed',
+  'onProcessExited',
+  'onProcessOutput',
+  'onMonitorAdded',
+  'onError',
+  'onInputCaptureChanged',
+}
 
 -- The native bindings the shipped `conf.luau` and safe mode report.
 local function nativeBindings(): { lunette.NativeBinding }
@@ -454,6 +461,7 @@ function native.new(): Fake
     reads = 0,
     writes = 0,
     files = {},
+    hostFiles = {},
     fileWrites = {},
     enumerations = 0,
     closed = 0,
@@ -818,9 +826,6 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   end
   lunette.captureWindow = function(_id: number): boolean
     return false
-  end
-  lunette.applications = function(): { lunette.Application }
-    return table.clone(events.applications or {})
   end
   lunette.monitors = function(): { [number | string]: Monitor }
     return events.monitors
@@ -1407,13 +1412,60 @@ installLovr = function(events: Events)
       return true
     end,
   }
+  local mounts: { [string]: string } = {}
+  -- The host path that a mounted path names, or nil outside every mount.
+  local function hostPath(path: string): string?
+    for real, point in mounts do
+      if path == point or string.sub(path, 1, #point + 1) == point .. '/' then
+        return real .. string.sub(path, #point + 1)
+      end
+    end
+    return nil
+  end
+  local function children(real: string): { string }
+    local names: { string } = {}
+    for file in events.hostFiles do
+      local name = if string.sub(file, 1, #real + 1) == real .. '/'
+        then string.match(file, '^[^/]+', #real + 2)
+        else nil
+      if name and not table.find(names, name) then
+        table.insert(names, name)
+      end
+    end
+    table.sort(names)
+    return names
+  end
   lovr.filesystem = {
+    mount = function(path: string, point: string): boolean
+      if mounts[path] or #children(path) == 0 then
+        return false
+      end
+      mounts[path] = point
+      return true
+    end,
+    unmount = function(path: string): boolean
+      local mounted = mounts[path] ~= nil
+      mounts[path] = nil
+      return mounted
+    end,
+    isDirectory = function(path: string): boolean
+      local real = hostPath(path)
+      return real ~= nil and #children(real) > 0
+    end,
+    getDirectoryItems = function(path: string): { string }
+      local real = hostPath(path)
+      return if real then children(real) else {}
+    end,
     -- Alias paths name files in the mounted module roots, as LÖVR's filesystem serves them. A `.state` file is the
     -- arrangement stream that tests count and replace; other save files, such as accessibility settings, are kept
     -- per path in `events.files`.
     read = function(path: string?): string?
       if type(path) == 'string' and string.sub(path, 1, 1) == '@' then
         return host.readFile(path)
+      end
+      local real = if type(path) == 'string' then hostPath(path) else nil
+      if real then
+        return events.hostFiles[real]
       end
       if type(path) == 'string' and string.sub(path, -6) ~= '.state' then
         return events.files[path]

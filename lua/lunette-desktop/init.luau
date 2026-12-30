@@ -51,6 +51,7 @@ local keyboardFocus = require '@lunette-plugins/input/keyboard-focus'
 local keyboardDisplay = require '@lunette-plugins/input/keyboard-display'
 local bindingsPanel = require '@lunette-plugins/input/bindings-panel'
 local hostCapture = require '@lunette-plugins/input/host-capture'
+local desktopEntries = require '@lunette-plugins/session/desktop-entries'
 local menuPanel = require '@lunette-plugins/menu/menu-panel'
 local launcher = require '@lunette-plugins/menu/launcher'
 local wristMenu = require '@lunette-plugins/menu/wrist-menu'
@@ -107,6 +108,7 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'errors', definition = errorStream.definition },
   { id = 'pacing', definition = pacingProvider.definition },
   { id = 'scale', definition = scaleProvider.definition },
+  { id = 'applications', definition = desktopEntries.definition },
   { id = 'audio', definition = audio.definition },
   { id = 'audio-analysis', definition = audioAnalysis.definition },
   { id = 'desktop/render', definition = render.definition },

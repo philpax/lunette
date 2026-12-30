@@ -1,11 +1,11 @@
 local testing = require '@testing'
-local lunette = require '@lunette'
+local contract = require '@lunette-contracts/applications'
 local catalog = require '../private/catalog'
 local launches = require '../private/launches'
 local expect = testing.expect
 local test = testing.suite()
 
-local function application(id: string, categories: { string }, terminal: boolean?): lunette.Application
+local function application(id: string, categories: { string }, terminal: boolean?): contract.Application
   return { id = id, name = id, argv = { id, '--new' }, categories = categories, terminal = terminal == true }
 end
 

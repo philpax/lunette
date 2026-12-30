@@ -1,6 +1,6 @@
 -- Sorts applications into the launcher's categories and works out the command that starts one.
 
-local lunette = require '@lunette'
+local contract = require '@lunette-contracts/applications'
 
 local catalog = {}
 
@@ -38,20 +38,20 @@ end
 
 -- The command that starts an application, or nil when it expects a terminal and there is none.
 function catalog.command(
-  application: lunette.Application,
-  applications: { read [number]: lunette.Application },
+  application: contract.Application,
+  applications: { read [number]: contract.Application },
   terminal: { read [number]: string }?
 ): { string }?
   if not application.terminal then
-    return table.clone(application.argv)
+    return table.clone(application.argv :: { string })
   end
   local command: { string }? = nil
   if terminal then
     command = table.clone(terminal) :: { string }
   else
     for _, candidate in applications do
-      if not candidate.terminal and table.find(candidate.categories, TERMINAL_CATEGORY) then
-        local found = table.clone(candidate.argv)
+      if not candidate.terminal and table.find(candidate.categories :: { string }, TERMINAL_CATEGORY) then
+        local found = table.clone(candidate.argv :: { string })
         table.insert(found, TERMINAL_FLAG)
         command = found
         break
@@ -59,7 +59,7 @@ function catalog.command(
     end
   end
   if command then
-    table.move(application.argv, 1, #application.argv, #command + 1, command)
+    table.move(application.argv :: { string }, 1, #application.argv, #command + 1, command)
   end
   return command
 end

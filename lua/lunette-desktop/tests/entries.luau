@@ -34,6 +34,7 @@ local ENTRIES = {
   'errors',
   'pacing',
   'scale',
+  'applications',
   'audio',
   'audio-analysis',
   'desktop/render',

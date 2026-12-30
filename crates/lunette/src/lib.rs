@@ -4,7 +4,6 @@
 //! that the binary coordinates and the tests exercise directly.
 
 pub mod aliases;
-pub mod applications;
 pub mod audio;
 pub mod callback_error;
 pub mod capture;

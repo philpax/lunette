@@ -1,7 +1,6 @@
 -- The launcher on the shipped desktop by mouse: pointing at Applications opens its submenu, and the application chosen
 -- there starts where the menu stood.
 local testing = require '@testing'
-local lunette = require '@lunette'
 local panels = require '@lunette-contracts/panels'
 local uiHost = require '@lunette-contracts/ui-host'
 local physical = require './support/physical'
@@ -17,16 +16,24 @@ local LAST = ITEMS .. '/row-32/editor'
 
 local f = physical.boot()
 
-local function applications(): { lunette.Application }
-  local result: { lunette.Application } = {}
+-- What the shell and the files of a host with these applications answer.
+local function install(): ()
+  local events = f.native.events
   local function add(id: string, name: string): ()
-    table.insert(result, { id = id, name = name, argv = { id }, categories = { 'Utility' }, terminal = false })
+    events.hostFiles[`/data/applications/{id}.desktop`] =
+      `[Desktop Entry]\nType=Application\nName={name}\nExec={id}\nCategories=Utility;\n`
   end
   for index = 1, 30 do
     add(string.format('tool-%02d', index), string.format('Tool %02d', index))
   end
   add('editor', 'Writer')
-  return result
+  f.native.emit(
+    'onProcessOutput',
+    { process = events.spawned[1], stream = 'stdout', text = '/home/u\n\n/data\n\n\n\n\n' }
+  )
+  for _ = 1, 20 do
+    physical.step()
+  end
 end
 
 local function node(path: string): uiHost.Node
@@ -69,9 +76,7 @@ test('an application chosen from the submenu takes the place of the menu, whatev
     return furthest
   end
 
-  f.native.events.applications = applications()
-  physical.step(1.1)
-  physical.step()
+  install()
 
   -- A drop saves the arrangement, which holds the editor's place to the left.
   local editor = f.native.events.windows[2]
@@ -111,16 +116,16 @@ test('an application chosen from the submenu takes the place of the menu, whatev
   physical.run(f, 20)
 
   local spawned = f.native.events.spawned
-  expect.equal(#spawned, 1, 'one process starts')
-  expect.equal(table.concat((spawned[1] :: any).argv, ' '), 'editor')
+  expect.equal(#spawned, 2, 'one process starts beside the shell that named the data directories')
+  expect.equal(table.concat((spawned[2] :: any).argv, ' '), 'editor')
   expect.equal(f.ui:panel(MENU), nil, 'the menu closes')
 
-  local first = f.native.newWindow(3, 'editor', spawned[1])
+  local first = f.native.newWindow(3, 'editor', spawned[2])
   open(first)
   expect.truthy(apart(pose(first), menuPose) < 1e-3, 'the window stands where the menu was')
 
   close(first)
-  local later = f.native.newWindow(4, 'editor', spawned[1])
+  local later = f.native.newWindow(4, 'editor', spawned[2])
   open(later)
   expect.truthy(apart(pose(later), saved) < 1e-3, 'a later window returns to the saved place')
 end)

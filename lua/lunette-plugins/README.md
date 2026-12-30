@@ -18,7 +18,7 @@ The shipped tree contains independent plugin leaves in responsibility categories
 - [Panels](panels/README.md): Panel creation, rendering, decorations, and monitor mirrors.
 - [Registration](registration/README.md): Caller-owned listeners and named values.
 - [Scale](scale/README.md): Output-scale recommendations and application.
-- [Session](session/README.md): Frame dispatch, the workspace frame, the undo [history](session/history/README.md), entry `history`, session actions, and runtime management.
+- [Session](session/README.md): Frame dispatch, the workspace frame, the undo [history](session/history/README.md), entry `history`, session actions, the host's [desktop entries](session/desktop-entries/README.md), entry `applications`, and runtime management.
 - [Storage](storage/README.md): Saved settings and versioned files.
 - [UI](ui/README.md): The UI host, standard kinds, components, notifications, and accessibility.
 - [Window](window/README.md): Rules, placement, and adoption.
