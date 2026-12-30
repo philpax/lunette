@@ -462,7 +462,7 @@ function native.new(): Fake
     modes = {},
     pauses = {},
     capture = {
-      status = { state = 'inactive', unavailable = {} },
+      status = { state = 'inactive', unavailable = {}, listening = false },
       requests = {},
       bindings = nativeBindings(),
       relative = { available = true },

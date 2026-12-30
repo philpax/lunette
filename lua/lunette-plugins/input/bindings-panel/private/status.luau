@@ -13,14 +13,16 @@ local WAITING: { [string]: string } = {
   barrier = 'Move the host pointer past the right screen edge to start capture',
 }
 
--- `chord` is the input that ends capture, or nil when no binding names it.
+-- `chord` is the input that ends capture, and starts it too while lunette listens, or nil when no binding names it.
 function status.capture(state: lunette.InputCaptureStatus, chord: string?): string
   if state.state == 'active' then
-    return if chord then `Captured: {chord} gives them back to the host` else 'Captured: the wrist menu ends it'
+    return if chord then `Captured: {chord} gives them back to the host` else 'Captured: Capture above ends it'
   elseif state.state == 'pending' then
     return WAITING[(state.waiting :: Waiting) or 'opening'] or WAITING.opening
   end
-  return 'Not captured: start it from the wrist menu'
+  return if chord and state.listening
+    then `Not captured: {chord} or Capture above starts it`
+    else 'Not captured: Capture above starts it'
 end
 
 -- What holds keyboard focus: a window with its name, the host desktop, or one of lunette's own panels.

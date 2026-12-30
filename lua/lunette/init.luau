@@ -675,6 +675,9 @@ export type InputCaptureStatus = {
   -- Why each source could not capture, when that refused the last start. Empty
   -- otherwise.
   unavailable: { InputCaptureUnavailable },
+  -- Whether `conf.luau` keeps a source open while capture is off, so that the
+  -- capture chord starts capture too where the source reads the keyboard.
+  listening: boolean,
 }
 
 -- A controller button held on both hands together.

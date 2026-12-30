@@ -449,6 +449,10 @@ fn the_configured_chord_and_listening_reach_capture_and_the_native_bindings() {
         "native/capture native/capture.chord always lctrl+f12 -; \
          native/safe-mode native/safe-mode.reload safe-mode f5 trigger 2"
     );
+    run::<()>(
+        &harness.lua,
+        "assert(require('@lunette').inputCapture().listening == true)",
+    );
 }
 
 #[test]
@@ -461,6 +465,10 @@ fn a_malformed_chord_keeps_the_default_emergency_release_and_does_not_listen() {
 
     assert_eq!(*capture.settings.borrow(), [CaptureSettings::default()]);
     assert!(bindings(&harness).contains("always escape+lshift+lgui"));
+    run::<()>(
+        &harness.lua,
+        "assert(require('@lunette').inputCapture().listening == false)",
+    );
 }
 
 #[test]

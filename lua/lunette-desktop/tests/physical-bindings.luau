@@ -1,6 +1,7 @@
 -- The shipped desktop's list of mouse and keyboard bindings, from the input that changes it to the text on the panel.
 local testing = require '@testing'
 local bindings = require '@lunette-contracts/bindings'
+local uiHost = require '@lunette-contracts/ui-host'
 local versionedFile = require '@lunette-plugins/storage/versioned-file'
 local physical = require './support/physical'
 local expect = testing.expect
@@ -123,9 +124,41 @@ test('the status line names what the keys go to and whether the devices are capt
   expect.equal(text 'body/status/capture', 'Captured: Super+Shift+Esc gives them back to the host')
   f.native.changeCapture { change = 'ended', state = 'inactive', reason = 'chord' }
   wait(0.2)
-  expect.equal(text 'body/status/capture', 'Not captured: start it from the wrist menu')
+  expect.equal(text 'body/status/capture', 'Not captured: Capture above starts it')
+  f.native.events.capture.status.listening = true
+  wait(0.2)
+  expect.equal(
+    text 'body/status/capture',
+    'Not captured: Super+Shift+Esc or Capture above starts it',
+    'the chord starts capture where lunette listens'
+  )
   f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
   physical.step()
+end)
+
+test('the Capture button in the header ends capture with the mouse, and starts it with a controller', function()
+  local requests = f.native.events.capture.requests
+  local function button(): uiHost.Node
+    return assert(f.ui:node(PANEL, 'header/band/capture'), 'the header has the button')
+  end
+  table.clear(requests)
+  physical.focus(f, 'window')
+  wait(0.2)
+  expect.equal(button().props.active, true, 'it is lit while capture is active')
+  physical.over(f, button())
+  physical.click(f)
+  expect.equal(table.concat(requests, ' '), 'stop', 'the mouse hands itself back')
+  f.native.changeCapture { change = 'ended', state = 'inactive', reason = 'request' }
+  wait(0.2)
+  expect.equal(button().props.active, false, 'it is not lit then')
+  f.ui:click(f.controls, PANEL, 'header/band/capture')
+  expect.equal(table.concat(requests, ' '), 'stop start', 'a controller starts capture')
+  f.controls:tracked('right', false)
+  f.native.changeCapture { change = 'pending', state = 'pending', reason = 'held' }
+  wait(0.2)
+  expect.equal(button().props.active, true, 'a start that waits lights it')
+  f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }
+  wait(0.2)
 end)
 
 test('Super+/ and the wrist menu close and open the list, and the desktop saves which it is', function()

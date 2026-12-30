@@ -129,7 +129,7 @@ The physical mouse and keyboard reach lunette in two ways. The lunette desktop w
 
 ### Capture
 
-Capture is off until it is asked for, and until then lunette reads no input device. The capture action in the wrist menu starts and ends it, and so does `lunctl 'lunette.startInputCapture()'` for a start from the host desktop. The recommended way to start capture from the keyboard is a key binding of the host compositor that runs that command, because lunette then reads nothing beforehand. For niri:
+Capture is off until it is asked for, and until then lunette reads no input device. The Capture button on the [list of bindings](#list-of-bindings) and the capture action in the wrist menu start and end it, and so does `lunctl 'lunette.startInputCapture()'` for a start from the host desktop. The recommended way to start capture from the keyboard is a key binding of the host compositor that runs that command, because lunette then reads nothing beforehand. For niri:
 
 ```kdl
 Mod+Shift+Escape { spawn "lunctl" "lunette.startInputCapture()"; }

@@ -56,7 +56,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local turning: { read to: content.View, column: number }? = nil
   local height = ui.store(content.height(general))
   local size = ui.store(themes:current().type.value.size)
-  local lines = ui.store({ capture = '', keys = '' } :: view.Status)
+  local lines = ui.store({ capture = '', keys = '', capturing = false } :: view.Status)
   local panel: uiHost.Panel? = nil
   local control: toggle.Toggle
 
@@ -142,10 +142,10 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function refreshStatus(): ()
     local state = lunette.inputCapture()
     local before = lines:get()
-    local capture = status.capture(state, if state.state == 'active' then chord() else nil)
+    local capture = status.capture(state, if state.state ~= 'pending' then chord() else nil)
     local keys = status.keys(entered 'key-routing', service:claimed 'keys', holder())
     if capture ~= before.capture or keys ~= before.keys then
-      lines:set { capture = capture, keys = keys }
+      lines:set { capture = capture, keys = keys, capturing = state.state ~= 'inactive' }
     end
   end
 
@@ -201,6 +201,14 @@ local function init(context: plugin.Context, settings: Settings): ()
           status = lines,
           height = height,
           size = size,
+          toggleCapture = function(): ()
+            -- The native state decides, because the chord and the automatic releases change it too.
+            if lunette.inputCapture().state == 'inactive' then
+              lunette.startInputCapture()
+            else
+              lunette.stopInputCapture()
+            end
+          end,
           close = function(): ()
             control:set(false)
           end,

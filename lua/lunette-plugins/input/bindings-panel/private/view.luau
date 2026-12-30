@@ -11,7 +11,8 @@ local view = {}
 local COLUMN = 21.5
 local INPUT = 10.4
 
-export type Status = { read capture: string, read keys: string }
+-- `capturing` is whether capture is on or a start waits.
+export type Status = { read capture: string, read keys: string, read capturing: boolean }
 
 export type Props = {
   -- What the bindings shown are for, beside the title.
@@ -22,6 +23,8 @@ export type Props = {
   read height: vocabulary.Store<number>,
   -- The theme's text size in metres.
   read size: vocabulary.Store<number>,
+  -- Starts host input capture while it is off, and ends it or a waiting start otherwise.
+  read toggleCapture: () -> (),
   read close: () -> (),
 }
 
@@ -66,6 +69,19 @@ local StatusLine = ui.component('BindingsStatus', function(props: { read status:
   }
 end)
 
+type CaptureProps = { read status: vocabulary.Store<Status>, read toggle: () -> () }
+
+local CaptureButton = ui.component('BindingsCapture', function(props: CaptureProps): ui.Child
+  local c = ui.useComponents()
+  local status = ui.useStore(props.status)
+  return c.Button {
+    label = 'Capture',
+    variant = 'band',
+    active = status.capturing,
+    onActivate = props.toggle,
+  }
+end)
+
 view.Panel = ui.component('BindingsPanel', function(props: Props): ui.Child
   local c = ui.useComponents()
   local detail = ui.useStore(props.detail)
@@ -79,6 +95,9 @@ view.Panel = ui.component('BindingsPanel', function(props: Props): ui.Child
     title = 'Mouse and keyboard',
     detail = if detail ~= '' then detail else nil,
     onClose = props.close,
+    c.HeaderActions {
+      CaptureButton { key = 'capture', status = props.status, toggle = props.toggleCapture },
+    },
     c.Body {
       key = 'body',
       c.Row { key = 'columns', gap = 'xl', align = 'start', columns },
