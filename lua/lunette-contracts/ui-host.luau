@@ -401,8 +401,9 @@ export type Contribution = {
 }
 
 -- A place relative to the head: metres ahead of it along the ground, and metres below eye level. The panel leans back or
--- forward to face the head.
-export type Opening = { read distance: number, read drop: number }
+-- forward to face the head. `side` then moves it that many metres to the right within its own plane, so panels that open
+-- at one distance and drop stand beside each other.
+export type Opening = { read distance: number, read drop: number, read side: number? }
 
 export type PanelOptions = {
   read name: string,
@@ -561,7 +562,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 4 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 5 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

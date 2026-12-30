@@ -31,7 +31,7 @@ Patches target an existing entry by id or insert a local plugin's `definition`. 
 
 ## Menu and keyboard
 
-The wrist menu exposes actions, including configuration reload, recenter and the lying-down toggle beside it, undo and redo, starting and ending capture, the [runtime manager](runtime-manager.md), accessibility, default appearance, and workspaces. These actions need no key chords, and the menu binding opens the same actions in front of the user from the keyboard. Reload applies source edits without closing applications. [Recenter and lying down](#recenter-and-lying-down) describes recentering. The menu fades out as the wrist turns it away from the head, so it is not seen from behind or edge-on, and a faded menu takes no presses. Its `facing` option sets the angles.
+The wrist menu exposes actions, including configuration reload, recenter and the lying-down toggle beside it, undo and redo, starting and ending capture, the [runtime manager](runtime-manager.md), accessibility, default appearance, and workspaces. These actions need no key chords. The menu panel shows the same actions beside the [list of bindings](#list-of-bindings) for the mouse and the keyboard, as [Menu panel](#menu-panel) describes. Reload applies source edits without closing applications. [Recenter and lying down](#recenter-and-lying-down) describes recentering. The menu fades out as the wrist turns it away from the head, so it is not seen from behind or edge-on, and a faded menu takes no presses. Its `facing` option sets the angles.
 
 The hide panels binding hides every panel, and using it again shows them; the [bindings reference](bindings/desktop/actions.md) gives its input. It does nothing during a controller grab, where the same button holds the increment modifier and its double-tap cancels the grab. The wrist menu's Hide panels action does the same on every controller. The wrist menu stays available while panels are hidden.
 
@@ -185,7 +185,7 @@ These keys follow Super, or the leader:
 | Arrow keys | Nudge the selected panel within its plane |
 | Page Up, Page Down | Nudge the selected panel in depth |
 | Home | Bring the cursor to where the head faces |
-| M | Open the menu, where the arrow keys and Return work at once |
+| M | Open the [menu panel](#menu-panel), where the arrow keys and Return work at once, or close it |
 | P | Start relative mouse mode over the monitor mirror under the cursor |
 | / | Show or hide the [list of bindings](#list-of-bindings) |
 
@@ -200,6 +200,10 @@ With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of 
 A panel low in front of the user lists what the mouse and keyboard do. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
 
 The panel is open at the first start. Super+/, the Mouse and keyboard action in the wrist menu, and the panel's close button open and close it. A closed panel stays closed at the next start, and a moved one returns to where it was left. The `desktop/bindings` entry's `distance` and `drop` settings set where it first opens.
+
+### Menu panel
+
+A panel to the right of the list of bindings holds every action of the wrist menu, so the mouse and keyboard reach all of them, such as showing hidden panels. It is open at the first start. Super+M gives it the keys, opening it or bringing it in front of the user when it is closed or out of view, and Super+M again closes it. The Menu panel action and the panel's close button close it too. It stays closed or open at the next start, and a moved one returns to where it was left. The `desktop/menu-panel` entry's `distance`, `drop`, and `side` settings set where it first opens.
 
 ### Mouse gestures
 

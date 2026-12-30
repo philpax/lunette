@@ -1,10 +1,11 @@
 -- The outlines on the shipped desktop, which show where the keys go: around the panel that has them, and on the frame that
 -- the mouse cursor is on instead.
 local testing = require '@testing'
-local wristMenu = require '@testing/wrist-menu'
 local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
+
+local MENU = 'desktop/menu-panel'
 
 local f = physical.boot()
 
@@ -57,7 +58,7 @@ test('a panel under the transform lock and a toolkit panel show where the keys g
   physical.point(f, 'window')
   physical.chord(f, 'lgui', 'm')
   physical.step()
-  local list = assert(f.ui:panel(wristMenu.LIST)):surface()
+  local list = assert(f.ui:panel(MENU)):surface()
   expect.equal(physical.outline(f, list), 'typed', 'the menu that opened with focus')
   physical.point(f, 'other')
   physical.step()

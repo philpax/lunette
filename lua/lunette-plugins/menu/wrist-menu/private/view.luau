@@ -5,8 +5,8 @@ local ui = require '@lunette-plugins/ui/react'
 local uiHost = require '@lunette-contracts/ui-host'
 local menu = require '@lunette-contracts/menu'
 local battery = require './battery'
+local actionList = require '@lunette-plugins/menu/action-list'
 local kinds = require './kinds'
-local rows = require './rows'
 
 local view = {}
 
@@ -15,7 +15,7 @@ local BUTTON_HEIGHT = 0.03
 
 export type GauntletProps = {
   read opened: ui.Store<boolean>,
-  read snapshot: ui.Store<rows.Snapshot>,
+  read snapshot: ui.Store<actionList.Snapshot>,
   -- The local time of day, as hh:mm:ss.
   read time: ui.Store<string>,
   -- The local date, as a short weekday, day, and month.
@@ -39,7 +39,7 @@ export type BatteriesProps = {
 }
 
 export type ListProps = {
-  read snapshot: ui.Store<rows.Snapshot>,
+  read snapshot: ui.Store<actionList.Snapshot>,
   read time: ui.Store<string>,
   read width: number,
   read height: number,
@@ -48,7 +48,7 @@ export type ListProps = {
 }
 
 -- The registered actions among the shortcut ids, in their order.
-local function shortcutActions(ids: { read [number]: string }, snapshot: rows.Snapshot): { menu.Descriptor }
+local function shortcutActions(ids: { read [number]: string }, snapshot: actionList.Snapshot): { menu.Descriptor }
   local found: { menu.Descriptor } = {}
   for _, id in ids do
     for _, descriptor in snapshot do
@@ -137,51 +137,14 @@ end)
 
 view.List = ui.component('WristMenuList', function(props: ListProps): ui.Child
   local c = ui.useComponents()
-  local snapshot = ui.useStore(props.snapshot)
   local time = ui.useStore(props.time)
-  local list = rows.rows(snapshot)
   return c.Panel {
     width = props.width,
     height = props.height,
     title = 'Menu',
     detail = time,
     onClose = props.close,
-    -- The scroll box sits directly in the panel, so it shrinks to the space below the header rather than growing
-    -- the panel to fit every row.
-    c.ScrollView {
-      grow = 1,
-      c.Column {
-        padding = 'md',
-        if #list == 0
-          then c.Text { key = 'empty', text = 'No actions are registered.', style = 'caption', color = 'muted' }
-          else c.List {
-            key = 'actions',
-            ui.map(list, function(row: rows.Row): ui.Child
-              if row.kind == 'group' then
-                return c.Text {
-                  key = row.key,
-                  text = string.upper(row.title),
-                  style = 'section',
-                  color = 'muted',
-                }
-              end
-              local descriptor = row.descriptor
-              return c.ListRow {
-                key = row.key,
-                title = row.title,
-                trailing = row.trailing,
-                selected = descriptor.selected,
-                disabledReason = descriptor.disabledReason,
-                onActivate = if descriptor.enabled
-                  then function(): ()
-                    props.invoke(descriptor)
-                  end
-                  else nil,
-              }
-            end),
-          },
-      },
-    },
+    actionList.List { snapshot = props.snapshot, invoke = props.invoke },
   }
 end)
 

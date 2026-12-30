@@ -199,6 +199,7 @@ function scene.prepareEpoch(stable: any): any
     ['notifications'] = true,
     ['desktop/menu'] = true,
     ['desktop/bindings'] = true,
+    ['desktop/menu-panel'] = true,
     ['Accessibility'] = true,
     ['desktop/manager'] = true,
     ['desktop/backdrop/controls'] = true,

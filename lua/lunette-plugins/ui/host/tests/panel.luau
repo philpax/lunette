@@ -527,6 +527,9 @@ test('a panel with an opening place opens there facing the head, and one without
   local at, front = opened { distance = 0.6, drop = 0.7 }
   expect.near(vector.magnitude(at - vector.create(1, 0.8, -0.6)), 0, 1e-5, '0.6 m ahead and 0.7 m below the eyes')
   expect.near(vector.dot(front, vector.normalize(eyes - at)), 1, 1e-5, 'its front points at the head')
+  local beside, parallel = opened { distance = 0.6, drop = 0.7, side = 0.3 }
+  expect.near(vector.magnitude(beside - at - vector.create(0.3, 0, 0)), 0, 1e-5, 'a side moves it to the right')
+  expect.near(vector.dot(parallel, front), 1, 1e-5, 'in the same plane')
   local ahead, level = opened(nil)
   expect.near(ahead.y, 1.45, 1e-5, 'without one, just below eye level')
   expect.near(level.y, 0, 1e-6, 'and upright')
@@ -543,6 +546,7 @@ test('a panel opens at a pose or at a place relative to the head, not both', fun
   expect.raises(make { opens = { distance = 0.6, drop = 0.7 }, pose = lovr.math.newMat4() }, 'a pose or relative')
   expect.raises(make { opens = { distance = 0, drop = 0.7 } }, 'opening distance is a positive length')
   expect.raises(make { opens = { distance = 0.6, drop = 0 / 0 } }, 'an opening drop is a finite length')
+  expect.raises(make { opens = { distance = 0.6, drop = 0, side = math.huge } }, 'an opening side is a finite length')
 end)
 
 return test

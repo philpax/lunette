@@ -73,10 +73,14 @@ function panel.new(
   if opens ~= nil then
     assert(type(opens) == 'table' and options.pose == nil, 'ui: a panel opens at a pose or relative to the head')
     positive(opens.distance, 'opening distance')
-    local drop = opens.drop
+    local drop, side = opens.drop, opens.side or 0
     assert(
       type(drop) == 'number' and drop == drop and math.abs(drop) < math.huge,
       'ui: an opening drop is a finite length'
+    )
+    assert(
+      type(side) == 'number' and side == side and math.abs(side) < math.huge,
+      'ui: an opening side is a finite length'
     )
   end
   local sizing = options.size or (if options.width and options.height then 'fixed' else 'content')

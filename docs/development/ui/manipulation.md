@@ -247,7 +247,7 @@ With a selection, the nudge bindings move the selected target by one increment w
 
 ### Use
 
-The cursor gives coarse use by moving between panels and fine use by pointing in pixels on a panel. The menu binding opens the wrist menu's action list in front of the user and gives it keyboard focus on its first action, so every action that the wrist menu offers is reachable from the keyboard alone. The [bindings panel](../../../lua/lunette-plugins/input/bindings-panel/README.md) lists the bindings that apply at the time, because the keyboard shows none of them itself and a user in a headset cannot read a manual beside it. Text reaches the focused route from the physical keyboard.
+The cursor gives coarse use by moving between panels and fine use by pointing in pixels on a panel. The [menu panel](../../../lua/lunette-plugins/menu/menu-panel/README.md) shows every action that the wrist menu offers, because a mouse and a keyboard have no wrist to open that menu on. It is a panel of its own rather than part of the bindings panel, so either can close, and both menus read one registry, so an action never has to be added twice. The menu binding gives the panel keyboard focus on its first action, so every action is reachable from the keyboard alone. The [bindings panel](../../../lua/lunette-plugins/input/bindings-panel/README.md) lists the bindings that apply at the time, because the keyboard shows none of them itself and a user in a headset cannot read a manual beside it. Text reaches the focused route from the physical keyboard.
 
 ## Bindings
 

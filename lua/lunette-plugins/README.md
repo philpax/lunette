@@ -13,7 +13,7 @@ The shipped tree contains independent plugin leaves in responsibility categories
 - [Layout](layout/README.md): Layout registration, arrangement, and persistence.
 - [Lifecycle](lifecycle/README.md): Failure-complete cleanup operations.
 - [Manipulation](manipulation/README.md): Direct grab, keyboard chords, selection, the gizmo, the inspector, snapping, and frame handles.
-- [Menu](menu/README.md): Action registration and wrist-menu presentation.
+- [Menu](menu/README.md): Action registration, the wrist menu, and the [menu panel](menu/menu-panel/README.md), entry `desktop/menu-panel`.
 - [Pacing](pacing/README.md): Window-rate recommendations and application.
 - [Panels](panels/README.md): Panel creation, rendering, decorations, and monitor mirrors.
 - [Registration](registration/README.md): Caller-owned listeners and named values.

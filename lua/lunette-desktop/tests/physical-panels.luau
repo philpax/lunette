@@ -2,11 +2,12 @@
 -- the mouse leaves half typed.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
-local wristMenu = require '@testing/wrist-menu'
 local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
 
+local MENU = 'desktop/menu-panel'
+local HIDE = 'desktop/panels/hide'
 local TITLEBAR = 'desktop/decorations/window/1'
 local FIELD = 'header/band/settings/popup/sections/'
   .. uiHost.keyOf 'desktop/inspector/section'
@@ -39,7 +40,7 @@ test('the menu keeps the focus it opens with, and returns the keys to the window
     physical.chord(f, 'return')
     expect.equal(table.concat(ran, ' '), 'first', 'the arrows and Return use the menu, opened over the ' .. place)
     expect.equal(physical.received(f), '', 'and the window receives none of it')
-    f.ui:click(f.controls, wristMenu.LIST, 'header/band/close')
+    f.ui:click(f.controls, MENU, 'header/band/close')
     f.controls:tracked('right', false)
     physical.run(f, 20)
     if place == 'content' then
@@ -47,6 +48,39 @@ test('the menu keeps the focus it opens with, and returns the keys to the window
       expect.equal(physical.received(f), 'window +a, window -a', 'the user types on in the window')
     end
   end
+end)
+
+test('the menu panel hides the other panels and brings them back by mouse, and leaves the keys alone', function()
+  physical.focus(f, 'window')
+  physical.settle(f)
+  if not f.ui:panel(MENU) then
+    f.menu:invoke(MENU)
+    physical.run(f, 4)
+  end
+  local function hide(): uiHost.Node
+    return assert(f.ui:node(MENU, 'actions/' .. uiHost.keyOf(HIDE)), 'the menu has the action')
+  end
+  -- The wheel scrolls the action into the list's space, as the user would.
+  physical.over(f, assert(f.ui:node(MENU, 'actions/' .. uiHost.keyOf 'testing/first')))
+  local band = assert(f.ui:node(MENU, 'header')):panelBounds()
+  for _ = 1, 60 do
+    local row = hide():panelBounds()
+    if row.y + row.height <= band.y then
+      break
+    end
+    physical.wheel(f, -1)
+  end
+  physical.over(f, hide())
+  physical.type(f, 'a')
+  expect.equal(physical.received(f), 'window +a, window -a', 'the window still has the keys')
+  physical.click(f)
+  physical.run(f, 20)
+  expect.falsy(f.ui:pressable 'desktop/bindings', 'the other panels are hidden')
+  expect.truthy(f.ui:pressable(MENU), 'and the menu stays')
+  physical.over(f, hide())
+  physical.click(f)
+  physical.run(f, 20)
+  expect.truthy(f.ui:pressable 'desktop/bindings', 'the mouse brings them back')
 end)
 
 test('a half-typed field waits while the mouse is on a window, and takes up where it was', function()

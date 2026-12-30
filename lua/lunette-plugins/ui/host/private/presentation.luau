@@ -89,7 +89,7 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
       local opens = if record.options then record.options.opens else nil
       record.pose:set(
         if opens
-          then leaning(ahead(head, opens.distance, opens.drop), head.position)
+          then leaning(ahead(head, opens.distance, opens.drop), head.position):translate(opens.side or 0, 0, 0)
           else facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
       )
     end
