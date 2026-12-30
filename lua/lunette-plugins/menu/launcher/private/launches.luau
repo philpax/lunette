@@ -7,6 +7,8 @@ launches.EXPIRY = 60
 
 export type Launch = {
   read name: string,
+  -- The application ids, in lower case, that tell its window when another process connects for it.
+  read ids: { string },
   read pose: Mat4,
   age: number,
   -- The window that took the place, which keeps it when its properties are resolved again.
@@ -23,13 +25,33 @@ launches.HANDOVER, launches.FAILURE = 8, 1
 -- A launch that ended without a window.
 export type Ended = { read name: string, read reason: string?, left: number }
 
-function launches.add(pending: Launches, process: number, name: string, pose: Mat4): ()
-  pending[process] = { name = name, pose = pose, age = 0 }
+export type Started = { read name: string, read ids: { string }, read pose: Mat4 }
+
+function launches.add(pending: Launches, process: number, started: Started): ()
+  pending[process] = { name = started.name, ids = started.ids, pose = started.pose, age = 0 }
 end
 
--- The pose for a window of a process, which only the first window of a launch takes.
-function launches.claim(pending: Launches, process: number, window: number): Mat4?
-  local launch = pending[process]
+-- The launch that a window belongs to: that of its process, or the newest that expects its application id. An X11
+-- window belongs to the process of the X11 bridge, whatever program opened it.
+local function launchOf(pending: Launches, process: number?, appId: string?, window: number): Launch?
+  local launch = if process then pending[process] else nil
+  if launch or not appId then
+    return launch
+  end
+  local id = string.lower(appId)
+  for _, candidate in pending do
+    if candidate.window == window then
+      return candidate
+    elseif candidate.window == nil and table.find(candidate.ids, id) and (not launch or candidate.age < launch.age) then
+      launch = candidate
+    end
+  end
+  return launch
+end
+
+-- The pose for a window, which only the first window of a launch takes.
+function launches.claim(pending: Launches, process: number?, appId: string?, window: number): Mat4?
+  local launch = launchOf(pending, process, appId, window)
   if not launch then
     return nil
   end

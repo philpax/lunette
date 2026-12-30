@@ -49,7 +49,12 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     local process = lunette.spawn { argv = command, cwd = application.directory }
-    launches.add(pending, process.id, application.name, origin.pose)
+    local program = string.match(application.argv[1] or '', '[^/]*$') or ''
+    launches.add(pending, process.id, {
+      name = application.name,
+      ids = { string.lower(application.id), string.lower(program) },
+      pose = origin.pose,
+    })
     origin.close()
   end
 
@@ -87,7 +92,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     precedence = PRECEDENCE,
     resolve = function(window: lunette.Window): rules.Properties?
       local process = window.process
-      local pose = if process then launches.claim(pending, process.id, window.id) else nil
+      local pose = launches.claim(pending, if process then process.id else nil, window.appId, window.id)
       return if pose then { pose = pose } else nil
     end,
   })

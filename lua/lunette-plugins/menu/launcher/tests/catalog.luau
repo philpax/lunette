@@ -30,16 +30,33 @@ test('a terminal application runs inside the configured or the first listed term
   expect.equal(table.concat(assert(catalog.command(applications[1], applications, nil)), ' '), 'editor --new')
 end)
 
+local function started(name: string, x: number): launches.Started
+  return { name = name, ids = { string.lower(name) }, pose = lovr.math.newMat4():translate(x, 0, 0) }
+end
+
 test('only the first window of a launch takes its place, and a launch expires', function()
   local pending: launches.Launches = {}
-  local pose = lovr.math.newMat4():translate(1, 0, 0)
-  launches.add(pending, 7, 'Editor', pose)
-  expect.equal(launches.claim(pending, 7, 1), pose)
-  expect.equal(launches.claim(pending, 7, 1), pose, 'the same window resolves again')
-  expect.equal(launches.claim(pending, 7, 2), nil, 'a later window')
-  launches.add(pending, 8, 'Other', pose)
+  local editor = started('Editor', 1)
+  launches.add(pending, 7, editor)
+  expect.equal(launches.claim(pending, 7, nil, 1), editor.pose)
+  expect.equal(launches.claim(pending, 7, nil, 1), editor.pose, 'the same window resolves again')
+  expect.equal(launches.claim(pending, 7, 'editor', 2), nil, 'a later window')
+  launches.add(pending, 8, started('Other', 1))
   launches.age(pending, launches.EXPIRY)
-  expect.equal(launches.claim(pending, 8, 3), nil, 'no window in time')
+  expect.equal(launches.claim(pending, 8, nil, 3), nil, 'no window in time')
+end)
+
+test('a window that another process connects for is matched by its application id', function()
+  local pending: launches.Launches = {}
+  local first, second = started('VLC', 1), started('VLC', 2)
+  launches.add(pending, 7, first)
+  launches.age(pending, 1)
+  launches.add(pending, 8, second)
+  expect.equal(launches.claim(pending, 99, 'firefox', 1), nil, 'another application')
+  expect.equal(launches.claim(pending, nil, 'vlc', 2), second.pose, 'the newest launch')
+  expect.equal(launches.claim(pending, nil, 'vlc', 3), first.pose, 'then the one before it')
+  expect.equal(launches.claim(pending, nil, 'vlc', 2), second.pose, 'each window keeps its launch')
+  expect.equal(launches.claim(pending, nil, 'vlc', 4), nil, 'and a further one has none')
 end)
 
 return test
