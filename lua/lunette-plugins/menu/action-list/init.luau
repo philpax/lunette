@@ -180,7 +180,13 @@ actionList.List = ui.component('MenuActionList', function(props: Props): ui.Chil
           renderItem = function(index: number): uiHost.Child
             local entry = shown.rows[index]
             if entry.kind == 'group' then
-              return c.Text { key = entry.key, text = string.upper(entry.title), style = 'section', color = 'muted' }
+              -- Every row has one height, so a heading stands at the foot of its row, next to what it heads.
+              return c.Column {
+                key = entry.key,
+                height = ITEM_HEIGHT,
+                justify = 'end',
+                c.Text { key = 'heading', text = string.upper(entry.title), style = 'section', color = 'muted' },
+              }
             end
             local item = entry.item
             return c.ListRow {

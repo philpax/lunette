@@ -12,6 +12,7 @@ local MENU = 'desktop/menu/list'
 local ROW = 'actions/' .. uiHost.keyOf 'desktop/launcher'
 local ITEMS = ROW .. '/submenu/items'
 local FIRST = ITEMS .. '/row-2/tool-01'
+local HEADING = ITEMS .. '/row-1/%00Utilities/heading'
 local LAST = ITEMS .. '/row-32/editor'
 
 local f = physical.boot()
@@ -101,6 +102,14 @@ test('an application chosen from the submenu takes the place of the menu, whatev
   local menuPose = lovr.math.newMat4(assert(f.ui:panel(MENU)):pose())
   local left = node(FIRST):pose():getPosition()
   expect.truthy(left > (menuPose:getPosition()), 'the submenu is to the right of the menu')
+  local surface = assert(f.ui:panel(MENU)):surface() :: any
+  local scale = surface.width / surface.contentWidth
+  local bounds = node(ITEMS):panelBounds()
+  local centre = node(ITEMS):pose():getPosition()
+  local edge = centre - (bounds.x + bounds.width / 2) * scale
+  expect.truthy(edge - menuPose:getPosition() - surface.width / 2 > 0.02, 'clear of the outline around the menu')
+  local heading, first = node(HEADING):panelBounds(), node(FIRST):panelBounds()
+  expect.truthy(first.y - heading.y - heading.height < heading.height / 2, 'a heading stands next to its first item')
 
   for _ = 1, 80 do
     if inside(LAST, ITEMS) then

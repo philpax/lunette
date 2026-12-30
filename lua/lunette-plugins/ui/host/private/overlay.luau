@@ -13,6 +13,8 @@ local shape = require './shape'
 local overlay = {}
 
 local GAP = 0.002
+-- The gap to a panel that an overlay stands beside, which leaves room for the outline drawn around that panel.
+local BESIDE_GAP = 0.024
 
 -- The node an overlay is positioned against: the portal's parent, or the portal itself at the root.
 function overlay.anchor(portal: records.Node): records.Node
@@ -97,7 +99,7 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
   -- 'beside' stands clear of the whole opener, level with the anchor, as a submenu does. Other overlays stay within the
   -- opener's width where they fit, sliding along the edge rather than overhanging it.
   if placement == 'beside' then
-    left, top = opener.width + GAP, anchor.y
+    left, top = opener.width + BESIDE_GAP, anchor.y
   elseif left + width > opener.width and width <= opener.width then
     left = opener.width - width
   end
