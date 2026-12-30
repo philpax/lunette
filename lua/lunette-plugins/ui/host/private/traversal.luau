@@ -52,6 +52,12 @@ function traversal.pressed(state: Traversal, method: vocabulary.InteractorKind):
   state.typing = if method == 'mouse' then 'physical' else 'virtual'
 end
 
+-- Notes that the user types on a physical keyboard, whatever takes the key. A binding can give a field the keys before any
+-- key reaches a panel.
+function traversal.typed(state: Traversal): ()
+  state.typing = 'physical'
+end
+
 -- Closes the innermost open overlay opened from the panel, or from an overlay of it.
 local function dismiss(state: Traversal, panel: records.Panel): boolean
   local innermost: records.Panel? = nil

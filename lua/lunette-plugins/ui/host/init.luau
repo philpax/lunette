@@ -481,6 +481,15 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
   })
 
+  frameService:onKey(context, {
+    phase = 'binding',
+    order = -1000000,
+    run = function(_event: frame.HostKeyEvent): boolean?
+      traversal.typed(traverse)
+      return nil
+    end,
+  })
+
   if settings.touch then
     frameService:onUpdate(context, {
       phase = 'pointing',
