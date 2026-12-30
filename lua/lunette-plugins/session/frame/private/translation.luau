@@ -122,6 +122,12 @@ local fromLovr: { [string]: number } = {
 }
 translation.FROM_LOVR = table.freeze(fromLovr)
 
+-- The evdev code of a key, or nil for a LÖVR key with no evdev name. Capture names a key that LÖVR has no name for by its
+-- code, as `evdev:99`.
+function translation.codeOf(key: string): number?
+  return fromLovr[key] or tonumber((string.match(key, '^evdev:(%d+)$')))
+end
+
 type PolledModifier = {
   read keys: { KeyCode },
   read modifier: lunette.ModifierName,

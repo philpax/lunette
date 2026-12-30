@@ -10,6 +10,7 @@
 
 pub(crate) mod bindings;
 pub mod conf;
+pub(crate) mod desktop_keys;
 mod keys;
 pub(crate) mod translate;
 

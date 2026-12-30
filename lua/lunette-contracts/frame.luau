@@ -19,6 +19,7 @@ export type InputSource = 'window' | 'capture'
 -- What lovr.keypressed reports, translated once for every handler. `isRepeat` is LÖVR's isrepeat, renamed because
 -- `repeat` is reserved.
 export type HostKeyEvent = {
+  -- LÖVR's name for the key. A captured key that LÖVR does not name has its evdev code instead, as `evdev:99`.
   read key: KeyCode,
   read scancode: number,
   read isRepeat: boolean,

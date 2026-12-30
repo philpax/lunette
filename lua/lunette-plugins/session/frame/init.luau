@@ -226,7 +226,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
 
   local function release(key: KeyCode, source: contract.InputSource, ended: boolean): ()
     local event: contract.HostKeyRelease =
-      table.freeze { key = key, code = translation.FROM_LOVR[key], source = source, ended = ended }
+      table.freeze { key = key, code = translation.codeOf(key), source = source, ended = ended }
     dispatch('lovr.keyreleased', releases, function(run: (contract.HostKeyRelease) -> ()): boolean?
       run(event)
       return nil
@@ -276,7 +276,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
           key = key,
           scancode = scancode,
           isRepeat = isRepeat,
-          code = translation.FROM_LOVR[key],
+          code = translation.codeOf(key),
           modifiers = table.freeze(
             if snapshot ~= nil then translation.fromHost(snapshot, down) else translation.held(down)
           ),
@@ -298,7 +298,7 @@ local function create(context: plugin.Context): (contract.Service, Dispatcher)
       end
       beforeKey()
       -- The key counts as held before its event is translated, because a captured event's modifiers include its own key.
-      local press = held:press(source, key, translation.FROM_LOVR[key])
+      local press = held:press(source, key, translation.codeOf(key))
       local event = translate()
       press.event = event
       local taker = dispatch('lovr.keypressed', keys, function(run: (contract.HostKeyEvent) -> boolean?): boolean?

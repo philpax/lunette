@@ -6,24 +6,24 @@
 //! modifiers capture shows held, and a command chord produces no text, as a
 //! toolkit's text input produces none.
 
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 use lunette_capture::input_capture::{ButtonCode, CapturedEvent, KeyAction, KeyCode, Locks};
 use lunette_protocol::{KeyModifier, ModifierState};
 
-use crate::capture::keys::{lovr_name, scancode};
+use crate::capture::keys::{captured_name, scancode};
 
 /// One LÖVR callback, ready to be called with its source.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CapturedInput {
     KeyPressed {
-        key: &'static str,
+        key: Cow<'static, str>,
         scancode: u32,
         repeat: bool,
         modifiers: Modifiers,
     },
     KeyReleased {
-        key: &'static str,
+        key: Cow<'static, str>,
         scancode: u32,
         modifiers: Modifiers,
     },
@@ -157,7 +157,7 @@ impl CaptureKeyboard {
         }
         let modifiers = self.modifiers();
         let mut inputs = Vec::new();
-        if let Some(name) = lovr_name(key) {
+        if let Some(name) = captured_name(key) {
             let scancode = scancode(key);
             inputs.push(match action {
                 KeyAction::Press | KeyAction::Repeat => CapturedInput::KeyPressed {
@@ -173,8 +173,6 @@ impl CaptureKeyboard {
                 },
             });
         }
-        // A key LÖVR does not name, such as the extra key of an ISO keyboard,
-        // still types its character.
         if action != KeyAction::Release && !self.chord() {
             let produced = text(key, &self.modifier_state()).unwrap_or_default();
             inputs.extend(

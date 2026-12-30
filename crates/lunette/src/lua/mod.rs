@@ -42,6 +42,7 @@ use std::{
     sync::Arc,
 };
 
+use lunette_capture::input_capture::{CapturedEvent, KeyAction};
 use lunette_lovr::raw::{_luax_pushtype, ObjectType_T_Texture};
 use lunette_protocol::{
     ADOPTED_PROCESS_ID_MIN, Argv, Command, DEFAULT_OUTPUT, DEFAULT_SEAT, OutputId, PixelSize,
@@ -64,7 +65,7 @@ pub use crate::lua::{
 use crate::{
     audio::AudioRegistry,
     callback_error::{self, TracedError},
-    capture::{CaptureControl, CaptureSession},
+    capture::{CaptureControl, CaptureSession, desktop_keys::desktop_key},
     events::{
         CAPTURED_INPUT, ERROR, EventName, EventQueue, EventSink, LuaEvent, install_dispatchers,
         subscription_functions,
@@ -344,6 +345,8 @@ impl<T> Session<T> {
         let mut ended = false;
         for delivery in self.capture.pump(presence) {
             match delivery {
+                lunette_capture::input_capture::Delivery::Input(event)
+                    if self.forward_desktop_key(&event) => {}
                 lunette_capture::input_capture::Delivery::Input(event) => {
                     let queued = self
                         .capture
@@ -375,6 +378,28 @@ impl<T> Session<T> {
             self.host.capture_end_applied();
         }
         ended
+    }
+
+    /// Sends a captured key that acts on the whole desktop to the host, and
+    /// answers whether the event was one. The host repeats a held key itself.
+    /// While injected input would return to capture, the key goes nowhere.
+    fn forward_desktop_key(&self, event: &CapturedEvent) -> bool {
+        let CapturedEvent::Key { key, action } = event else {
+            return false;
+        };
+        let Some(key) = desktop_key(*key) else {
+            return false;
+        };
+        match action {
+            KeyAction::Press if !self.capture.blocks_host_injection() => {
+                self.host.key(key, true);
+            }
+            KeyAction::Release => {
+                self.host.key(key, false);
+            }
+            KeyAction::Press | KeyAction::Repeat => {}
+        }
+        true
     }
 
     /// What a captured key types under the default seat's keymap.

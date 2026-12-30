@@ -59,7 +59,7 @@ fn a_letter_reports_its_key_and_its_text() {
         press(&mut keyboard, A),
         [
             CapturedInput::KeyPressed {
-                key: "a",
+                key: "a".into(),
                 scancode: scancode(A),
                 repeat: false,
                 modifiers: Modifiers::default(),
@@ -74,7 +74,7 @@ fn a_letter_reports_its_key_and_its_text() {
     assert_eq!(
         release(&mut keyboard, A),
         [CapturedInput::KeyReleased {
-            key: "a",
+            key: "a".into(),
             scancode: scancode(A),
             modifiers: Modifiers::default(),
         }]

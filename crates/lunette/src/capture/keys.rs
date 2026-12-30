@@ -4,7 +4,9 @@
 //! physical positions, so captured keys use the same names and the frame
 //! dispatch translates both sources the same way.
 
-use lunette_capture::input_capture::KeyCode;
+use std::borrow::Cow;
+
+use lunette_capture::{hid::VirtualKey, input_capture::KeyCode};
 
 /// LÖVR's name for a key, or `None` for a key LÖVR does not name, which the
 /// desktop window does not report either.
@@ -14,6 +16,27 @@ pub(crate) fn lovr_name(key: KeyCode) -> Option<&'static str> {
         .find(|(code, _)| *code == key.get())
         .map(|(_, name)| *name)
 }
+
+/// The name a captured key has in LÖVR's callbacks: LÖVR's own, or the evdev
+/// code of a key LÖVR does not name, such as Print Screen or the extra key of
+/// an ISO keyboard, as `evdev:99`. The frame dispatch reads the code back.
+///
+/// `None` keeps a power key from Lua, because the focus can be on a mirror,
+/// which would hand the key to the host's power handling.
+pub(crate) fn captured_name(key: KeyCode) -> Option<Cow<'static, str>> {
+    if let Some(name) = lovr_name(key) {
+        return Some(Cow::Borrowed(name));
+    }
+    let power = VirtualKey::from_evdev(key.get()).is_some_and(|key| POWER_KEYS.contains(&key));
+    (!power).then(|| Cow::Owned(format!("evdev:{}", key.get())))
+}
+
+const POWER_KEYS: [VirtualKey; 4] = [
+    VirtualKey::Power,
+    VirtualKey::Sleep,
+    VirtualKey::Suspend,
+    VirtualKey::WakeUp,
+];
 
 /// The evdev key a LÖVR name stands for.
 pub(crate) fn from_lovr_name(name: &str) -> Option<KeyCode> {
