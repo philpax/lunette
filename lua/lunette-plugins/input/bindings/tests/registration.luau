@@ -373,4 +373,42 @@ test('a listener hears when the listing changes and when a context becomes activ
   session:close()
 end)
 
+test('a binding is offered while its owner says so and nothing shadows it', function()
+  local answer, asked = false, 0
+  local quiet, faulty = chord('quiet', 'b'), chord('faulty', 'c')
+  quiet = table.clone(quiet) :: any
+  faulty = table.clone(faulty) :: any
+  (quiet :: any).offered = function(): boolean
+    return answer
+  end
+  (faulty :: any).offered = function(): boolean
+    asked += 1
+    error 'a fault'
+  end
+  local into = seen()
+  local session = testing.boot { 'frame', 'bindings' }
+  session:use(registrant('test-offered', { chord('plain', 'a'), quiet, faulty, chord('general', 'd') }, into))
+  session:use(registrant('test-shadow', { chord('special', 'd', 'selection') }))
+  local service, owner = assert(into.service), assert(into.owner)
+  local function offered(id: string): boolean
+    return service:offered(id, 'keyboardMouse')
+  end
+  expect.equal(offered 'test-offered.plain', true, 'a binding without an answer always is')
+  expect.equal(offered 'test-offered.quiet', false, 'one whose owner has nothing to do is not')
+  answer = true
+  expect.equal(offered 'test-offered.quiet', true, 'until it has')
+  expect.equal(offered 'test-offered.faulty', true, 'a fault offers it')
+  offered 'test-offered.faulty'
+  expect.equal(asked, 1, 'and is reported once')
+  expect.equal(#session.native.events.reported, 1, 'one report')
+  table.clear(session.native.events.reported)
+  expect.equal(offered 'test-offered.missing', false, 'an unknown binding is not')
+  expect.equal(offered 'test-offered.general', true, 'a chord outside a selection')
+  local held = service:enter(owner, 'selection', { 'keyboardMouse' })
+  expect.equal(offered 'test-offered.general', false, 'a more specific context takes it')
+  held:dispose()
+  expect.equal(offered 'test-offered.general', true, 'and gives it back')
+  session:close()
+end)
+
 return test

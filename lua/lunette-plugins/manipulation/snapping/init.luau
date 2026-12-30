@@ -65,7 +65,15 @@ local function init(context: plugin.Context, settings: Settings): ()
   local offered: surfaces.Service = context:require(surfaces.capability)
   local themes: theme.Service = context:require(theme.capability)
   local lasers = plugin.connectOptional(context, 'desktop/snapping/laser', laser.capability)
-  local bound = registrations.connect(context, 'desktop/snapping/bindings', specs)
+  local bound = registrations.connect(
+    context,
+    'desktop/snapping/bindings',
+    specs.list(function(): boolean
+      local pointer = service:pointerOf 'mouse'
+      local session = if pointer then pointer.session else nil
+      return session ~= nil and session.target.supports.pose == true
+    end)
+  )
   local frame = workspaceFrame.follow(context, 'desktop/snapping/workspace-frame')
   local steps: increment.Steps = {
     distance = settings.increment.distance,

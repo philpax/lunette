@@ -290,7 +290,10 @@ local function build(context: plugin.Context): contract.Service
   bound = registrations.connect(context, 'selection/bindings', {
     {
       name = 'select-panel',
-      title = 'Select panel',
+      title = 'Select',
+      offered = function(): boolean
+        return service:under 'mouse' ~= nil
+      end,
       description = 'Selects the panel under the cursor, or clears the selection over empty space.',
       context = 'always',
       subject = 'panel',
@@ -300,7 +303,10 @@ local function build(context: plugin.Context): contract.Service
     },
     {
       name = 'toggle-panel',
-      title = 'Toggle panel selection',
+      title = 'Toggle in the selection',
+      offered = function(): boolean
+        return #members > 0 and service:under 'mouse' ~= nil
+      end,
       description = 'Adds or removes the panel under the cursor.',
       context = 'always',
       subject = 'panel',
@@ -312,7 +318,7 @@ local function build(context: plugin.Context): contract.Service
     },
     {
       name = 'mode-press',
-      title = 'Toggle panel selection',
+      title = 'Select or deselect',
       description = 'Adds or removes the panel under the pointer without delivering input to it.',
       context = 'selecting-panels',
       subject = 'panel',
@@ -355,7 +361,11 @@ local function build(context: plugin.Context): contract.Service
       title = 'Select all',
       description = 'Selects every visible movable panel that is not transform-locked.',
       context = 'always',
-      subject = 'session',
+      subject = 'panel',
+      -- Over a panel with nothing selected, the user is working on that panel.
+      offered = function(): boolean
+        return #members > 0 or service:under 'mouse' == nil
+      end,
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette' } } } },
       run = function(_press: bindings.Press): ()
         selectAll()
@@ -366,7 +376,10 @@ local function build(context: plugin.Context): contract.Service
       title = 'Select none',
       description = 'Clears the selection.',
       context = 'always',
-      subject = 'session',
+      subject = 'panel',
+      offered = function(): boolean
+        return #members > 0
+      end,
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'a' }, modifiers = { 'lunette', 'shift' } } } },
       run = function(_press: bindings.Press): ()
         clear()

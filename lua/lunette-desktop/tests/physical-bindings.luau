@@ -2,6 +2,7 @@
 local testing = require '@testing'
 local bindings = require '@lunette-contracts/bindings'
 local uiHost = require '@lunette-contracts/ui-host'
+local workspaces = require '@lunette-contracts/workspaces'
 local versionedFile = require '@lunette-plugins/storage/versioned-file'
 local physical = require './support/physical'
 local expect = testing.expect
@@ -9,7 +10,9 @@ local test = testing.suite()
 
 local PANEL = 'desktop/bindings'
 local SESSION = 'CURSOR AND SESSION'
-local MOVE = 'Move: Super+drag, Super+Shift+drag, Drag titlebar, Super+G'
+local HERE = 'THIS PANEL'
+local MOVE = 'Move: Super+drag, Super+G'
+local MOVE_FROM_TITLEBAR = 'Move: Super+drag, Drag titlebar, Super+G'
 local f = physical.boot()
 
 local function text(path: string): string?
@@ -51,21 +54,22 @@ local function visible(): boolean
   return f.ui:panel(PANEL) ~= nil and not (f.ui:panel(PANEL) :: any).dead
 end
 
-test('the list is open at the first start and shows what the mouse and keyboard do outside a manipulation', function()
+-- Long enough for the list to follow the cursor.
+local function settle(): ()
+  wait(0.6)
+end
+
+test('the list is open at the first start and shows what works on the panel under the cursor', function()
   physical.focus(f, 'window')
-  wait(0.2)
+  settle()
   expect.truthy(visible(), 'the panel is open')
-  expect.truthy(has('PANELS', MOVE), 'one action has all of its inputs')
-  expect.equal(shown()['PANELS'][1], MOVE, 'and those with the most inputs come first')
-  expect.truthy(has('PANELS', 'Scale: Super+Shift+wheel, Drag corner dot, Super+S'), 'the mouse before the keys')
-  expect.truthy(has('PANELS', 'Fit more or less: Shift+drag dot'), 'the same drag with Shift')
-  expect.truthy(has('PANELS', 'Nudge the selection: Super+Arrows'), 'a chord that needs a selection')
-  expect.truthy(has('PANELS', 'Select panel: Super+click'), 'the mouse selection gesture')
-  expect.truthy(has('PANELS', 'Toggle panel selection: Super+Shift+click'), 'the additive mouse gesture')
-  expect.truthy(has(SESSION, 'Select all: Super+A'), 'the Select all chord')
-  expect.truthy(has(SESSION, 'Select none: Super+Shift+A'), 'the Select none chord')
-  expect.truthy(has(SESSION, 'Open the menu: Right click in space, Super+M'), 'an action on the session')
-  expect.truthy(has(SESSION, 'Start or end capture: Super+Shift+Esc'), 'the native capture chord')
+  expect.equal(shown()[HERE][1], MOVE, 'the action with the most ways to do it comes first, without its variants')
+  expect.truthy(has(HERE, 'Scale: Super+Shift+wheel, Super+S'), 'the mouse before the keys')
+  expect.truthy(has(HERE, 'Select: Super+click'), 'the way to start a selection')
+  expect.truthy(
+    has(SESSION, 'Open the menu: Super+M'),
+    'an action on the session, without the way that needs empty space'
+  )
   local count = 0
   for _, rows in shown() do
     for _, row in rows do
@@ -74,7 +78,7 @@ test('the list is open at the first start and shows what the mouse and keyboard 
       expect.falsy(string.find(row, 'Look around', 1, true), 'a simulator binding is left out')
     end
   end
-  expect.truthy(count >= 18, 'the panel lists the bindings')
+  expect.truthy(count >= 12, 'the panel lists the bindings')
   for column = 1, 2 do
     for line = 1, 40 do
       for _, part in { 'title', 'input' } do
@@ -88,13 +92,126 @@ test('the list is open at the first start and shows what the mouse and keyboard 
   end
 end)
 
-test('a titlebar drag shows only the keys that act on a drag, and its end brings the list back', function()
-  local width, height = assert(f.ui:panel(PANEL)):size()
+test('the list follows what the cursor is on', function()
+  physical.away(f)
+  settle()
+  local rows = shown()
+  expect.truthy(rows['EVERYTHING HERE'], 'empty space acts on every panel')
+  expect.truthy(has('EVERYTHING HERE', 'Select all: Super+A'), 'and selects every panel')
+  expect.falsy(has('EVERYTHING HERE', 'Close: Super+Q'), 'nothing there closes')
+  expect.truthy(has(SESSION, 'Open the menu: Right click in space, Super+M'), 'the click that opens the menu there')
   physical.titlebar(f, 'window')
+  settle()
+  expect.truthy(has(HERE, MOVE_FROM_TITLEBAR), 'a titlebar can be dragged')
+  expect.truthy(has(HERE, "Open the panel's menu: Right click titlebar"), 'and has a menu')
+  physical.point(f, 'window')
+  settle()
+  expect.truthy(has(HERE, MOVE), 'which the content of the window cannot')
+  expect.falsy(has(SESSION, 'Lock mouse to a mirror: Super+P'), 'a window locks no mouse')
+  physical.point(f, 'mirror')
+  settle()
+  expect.truthy(has(SESSION, 'Lock mouse to a mirror: Super+P'), 'a mirror does')
+  expect.truthy(has(SESSION, 'Give lunette the next key: Super+Space'), 'and needs the leader first')
+  physical.point(f, 'window')
+  settle()
+  expect.falsy(has(SESSION, 'Give lunette the next key: Super+Space'), 'which a window does not')
+end)
+
+test('the selection shows its actions only while there is one', function()
+  local function mentions(word: string): boolean
+    for _, rows in shown() do
+      for _, row in rows do
+        if string.find(row, word, 1, true) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  physical.point(f, 'window')
+  settle()
+  for _, word in { 'selection', 'Select all', 'Select none' } do
+    expect.falsy(mentions(word), `'{word}' needs a selection`)
+  end
+  assert(f.selection:replace {
+    assert(f.interaction:targetFor(f.panels.window)),
+    assert(f.interaction:targetFor(f.panels.other)),
+  })
+  settle()
+  expect.truthy(has('THE SELECTION', 'Nudge the selection: Super+Arrows, Super+PgUp/Dn'), 'the keys that move it')
+  expect.truthy(has('THE SELECTION', 'Toggle in the selection: Super+Shift+click'), 'the click that changes it')
+  expect.truthy(has('THE SELECTION', 'Select none: Super+Shift+A'), 'and the way out')
+  expect.falsy(mentions 'Switch workspace: Super+PgUp/Dn', 'a key that nudges does not switch')
+  physical.point(f, 'mirror')
+  settle()
+  expect.truthy(shown()[HERE], 'a panel outside the selection is its own subject')
+  f.selection:clear()
+  settle()
+  expect.falsy(mentions 'Select none', 'and the rows go with the selection')
+end)
+
+test('undo, redo, and a name for the workspace show while there is something to do', function()
+  local ws = f.owner:require(workspaces.capability)
+  physical.point(f, 'window')
+  settle()
+  expect.falsy(has(SESSION, 'Redo: Super+Shift+Z'), 'nothing is undone')
+  physical.chord(f, 'lgui', 'g')
+  physical.type(f, '0.1')
+  physical.chord(f, 'return')
+  settle()
+  expect.truthy(has(SESSION, 'Undo: Super+Z'), 'a move can be undone')
+  physical.chord(f, 'lgui', 'z')
+  settle()
+  expect.truthy(has(SESSION, 'Redo: Super+Shift+Z'), 'and then done again')
+  expect.falsy(has(SESSION, 'Name workspace: Super+N'), 'the workspace has a name')
+  local main = ws:active().id
+  ws:create()
+  settle()
+  expect.truthy(has(SESSION, 'Name workspace: Super+N'), 'an unnamed one takes a name')
+  ws:activate(main)
+  settle()
+end)
+
+test('the open cube shows its own keys and no others', function()
+  physical.point(f, 'window')
+  physical.chord(f, 'lgui', 'o')
+  wait(1)
+  local rows = shown()
+  expect.equal(
+    table.concat(rows.PRESS, '; '),
+    'Cancel: Esc; Move the cube cursor: Arrows PgUp/Dn; Choose the tile: Enter'
+  )
+  expect.equal(#rows.HOLD, 0, 'nothing that only a moving panel takes')
+  physical.chord(f, 'escape')
+  settle()
+  physical.chord(f, 'lgui', 'g')
+  wait(0.4)
+  expect.falsy(has('PRESS', 'Choose the tile: Enter'), 'and a move shows none of them')
+  physical.chord(f, 'escape')
+  settle()
+end)
+
+test('the list keeps still while the cursor crosses something or a button is held', function()
+  physical.point(f, 'window')
+  settle()
+  local _, height = assert(f.ui:panel(PANEL)):size()
+  physical.away(f)
+  physical.point(f, 'window')
+  expect.truthy(shown()[HERE], 'a crossing leaves it as it is')
+  settle()
+  expect.truthy(has(HERE, MOVE), 'the same rows')
+  local _, after = assert(f.ui:panel(PANEL)):size()
+  expect.near(after, height, 1e-6, 'and the panel its size')
+end)
+
+test('a titlebar drag shows only the keys that act on a drag, and its end brings the list back', function()
+  physical.titlebar(f, 'window')
+  settle()
+  local width, height = assert(f.ui:panel(PANEL)):size()
   physical.button(f, 1, true)
   wait(0.15)
   physical.step(0.01)
-  expect.truthy(has('PANELS', MOVE), 'a press shorter than a drag changes nothing')
+  expect.truthy(has(HERE, MOVE_FROM_TITLEBAR), 'a press shorter than a drag changes nothing')
   physical.move(f, 10, 0)
   wait(0.4)
   expect.truthy(has('HOLD', 'Slow down: Shift'), 'a held modifier')
@@ -106,8 +223,8 @@ test('a titlebar drag shows only the keys that act on a drag, and its end brings
   expect.near(after, width, 1e-6, 'the panel keeps its width')
   expect.near(tall, height, 1e-6, 'and its height')
   physical.button(f, 1, false)
-  wait(0.2)
-  expect.truthy(has('PANELS', MOVE), 'the list is back')
+  settle()
+  expect.truthy(has(HERE, MOVE_FROM_TITLEBAR), 'the list is back')
 end)
 
 test('a keyboard move shows the axis and value keys', function()
@@ -120,17 +237,18 @@ test('a keyboard move shows the axis and value keys', function()
   expect.equal(text 'body/status/keys', 'Keys go to lunette', 'the move takes every key from the focused window')
   physical.press(f, 'escape')
   physical.release(f, 'escape')
-  wait(0.2)
-  expect.truthy(has('PANELS', MOVE), 'the list is back')
+  settle()
+  expect.truthy(has(HERE, MOVE), 'the list is back')
 end)
 
 test('a wheel notch that moves a panel leaves the list as it is', function()
   physical.focus(f, 'window')
+  settle()
   physical.press(f, 'lgui')
   physical.wheel(f, 1)
   for _ = 1, 20 do
     physical.step(0.05)
-    expect.truthy(has('PANELS', MOVE), 'the list stays')
+    expect.truthy(has(HERE, MOVE), 'the list stays')
   end
   physical.release(f, 'lgui')
 end)
@@ -198,7 +316,8 @@ test('Super+/ and the wrist menu close and open the list, and the desktop saves 
   wait(0.2)
   expect.truthy(visible(), 'the action opens it')
   expect.equal(saved(), nil, 'and saves that it is open, as configured')
-  expect.truthy(has('PANELS', MOVE), 'with its content')
+  settle()
+  expect.truthy(has(HERE, MOVE), 'with its content')
 end)
 
 -- The lines whose input lights, as `title: input`, and the titles that light without an input of their own.
@@ -240,10 +359,10 @@ test('an action and its input light up while the user uses it, and for a moment 
   expect.equal(lit(), '', 'and then goes')
   physical.wheel(f, 1)
   physical.run(f, 3)
-  expect.equal(lit(), 'Scroll: Wheel', 'the wheel over a window')
+  expect.equal(lit(), '', 'a plain scroll, which the list leaves out')
   wait(0.8)
   physical.titlebar(f, 'window')
-  wait(0.1)
+  settle()
   physical.button(f, 1, true)
   physical.run(f, 3)
   expect.equal(lit(), '', 'a press on a titlebar is no drag yet')

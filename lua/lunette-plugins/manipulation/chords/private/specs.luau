@@ -165,7 +165,7 @@ function specs.list(runs: Runs): { bindings.Spec }
     },
     {
       name = 'nudge-depth',
-      title = 'Nudge selection in depth',
+      title = 'Nudge the selection',
       description = 'Moves the selected panel by one increment in depth.',
       context = 'selection',
       subject = 'panel',

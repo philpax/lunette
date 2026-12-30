@@ -50,7 +50,7 @@ local SPECS: { bindings.Spec } = {
   },
 }
 
-local function closeSpec(run: () -> ()): bindings.Spec
+local function closeSpec(run: () -> (), offered: () -> boolean): bindings.Spec
   return {
     name = 'close',
     title = 'Close',
@@ -65,6 +65,7 @@ local function closeSpec(run: () -> ()): bindings.Spec
     run = function(_press: bindings.Press): ()
       run()
     end,
+    offered = offered,
   }
 end
 
@@ -247,10 +248,13 @@ return plugin.consumer<<Config, Settings>> {
           end
           return nil
         end
+        local function closing(): vocabulary.Surface?
+          local under = service:under 'mouse'
+          return if under then under.panel else focused()
+        end
         registrations.connect(child, 'desktop/decorations/close/bindings', {
           closeSpec(function(): ()
-            local under = service:under 'mouse'
-            local target = if under then under.panel else focused()
+            local target = closing()
             local requestClose = if target and not target.dead then target.requestClose else nil
             if target and requestClose and requestClose(target) then
               for _, panel in registry:all() do
@@ -259,6 +263,10 @@ return plugin.consumer<<Config, Settings>> {
                 end
               end
             end
+          end, function(): boolean
+            -- Over empty space the binding closes the focused panel, which a list cannot tell the user in a word.
+            local under = service:under 'mouse'
+            return under ~= nil and not under.panel.dead and under.panel.requestClose ~= nil
           end),
         })
       end,

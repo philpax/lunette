@@ -9,6 +9,9 @@ export type Runs = {
   read recenter: (bindings.Press) -> (),
   read find: (bindings.Press) -> (),
   read startRelative: (bindings.Press) -> (),
+  -- Whether the cursor is on a monitor mirror, and whether the mouse drives a manipulation.
+  read onMirror: () -> boolean,
+  read driving: () -> boolean,
 }
 
 function specs.list(runs: Runs): { bindings.Spec }
@@ -67,11 +70,13 @@ function specs.list(runs: Runs): { bindings.Spec }
         inputs = { { kind = 'key', controls = { 'p' }, modifiers = { 'lunette' } } },
       },
       run = runs.startRelative,
+      offered = runs.onMirror,
     },
     -- A session that the mouse drives holds key routing, so the modifier reaches the session rather than the broker,
     -- and the plugin reads it from the frame's key state.
     {
       name = 'precision',
+      offered = runs.driving,
       title = 'Slow down',
       description = "Reduces the cursor's gain during any manipulation that the mouse drives, while held.",
       context = 'session',

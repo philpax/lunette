@@ -19,18 +19,22 @@ type Pointer = interaction.Pointer
 export type Config = config.Config
 export type Settings = config.Settings
 
-local SPECS: { bindings.Spec } = {
-  {
-    name = 'clear-focus',
-    title = 'Clear keyboard focus',
-    description = 'Ends the keyboard focus that the mouse gave a panel.',
-    context = 'always',
-    keyboardMouse = {
-      label = 'Primary click on empty space',
-      inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
+-- `focused` is whether anything has the keys.
+local function specs(focused: () -> boolean): { bindings.Spec }
+  return {
+    {
+      name = 'clear-focus',
+      title = 'Clear keyboard focus',
+      description = 'Ends the keyboard focus that the mouse gave a panel.',
+      context = 'always',
+      offered = focused,
+      keyboardMouse = {
+        label = 'Primary click on empty space',
+        inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
+      },
     },
-  },
-}
+  }
+end
 
 -- Whether the surface is a monitor mirror whose content sends input to the host desktop.
 local function mirrors(surface: Surface): boolean
@@ -236,28 +240,35 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  local bound = registrations.connect(context, 'desktop/keyboard-focus/bindings', SPECS, {
-    claims = {
-      keys = function(): bindings.Claim?
-        if entered and frameUnder() == entered then
-          return 'lunette'
-        end
-        -- A mirror that a click focused keeps the typing under the click rule, and its chords end with its content.
-        local sink = focus:focusedSink()
-        return if sink and sink.domain == 'host' and (onMirror() or not lent()) then 'host' else nil
-      end,
-      mouse = function(): bindings.Claim?
-        local pointer = service:pointerOf 'mouse'
-        local under = if pointer and pointer.session == nil then service:under 'mouse' else nil
-        return if under
-            and under.part == 'content'
-            and not service:pointingSuppressed(under.surface)
-            and mirrors(under.surface)
-          then 'host'
-          else nil
-      end,
-    },
-  })
+  local bound = registrations.connect(
+    context,
+    'desktop/keyboard-focus/bindings',
+    specs(function(): boolean
+      return focus:focused() ~= nil
+    end),
+    {
+      claims = {
+        keys = function(): bindings.Claim?
+          if entered and frameUnder() == entered then
+            return 'lunette'
+          end
+          -- A mirror that a click focused keeps the typing under the click rule, and its chords end with its content.
+          local sink = focus:focusedSink()
+          return if sink and sink.domain == 'host' and (onMirror() or not lent()) then 'host' else nil
+        end,
+        mouse = function(): bindings.Claim?
+          local pointer = service:pointerOf 'mouse'
+          local under = if pointer and pointer.session == nil then service:under 'mouse' else nil
+          return if under
+              and under.part == 'content'
+              and not service:pointingSuppressed(under.surface)
+              and mirrors(under.surface)
+            then 'host'
+            else nil
+        end,
+      },
+    }
+  )
 
   local function pressed(): ()
     pressing, opened, spared = true, false, nil

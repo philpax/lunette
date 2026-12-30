@@ -45,6 +45,8 @@ type Record = {
   read candidate: resolution.Candidate,
   read run: ((contract.Press) -> ())?,
   read repeats: boolean,
+  -- Nil once it has raised, so a fault is reported once.
+  offered: (() -> boolean)?,
   refused: string?,
 }
 
@@ -152,6 +154,7 @@ local function build(context: plugin.Context, settings: Settings): Service
   end
 
   local order: { Record } = {}
+  local byId: { [string]: Record } = {}
   local candidates: { resolution.Candidate } = {}
   local outcomes: { string | false } = {}
   local registry: plugin.Ordered<Record>
@@ -167,6 +170,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     end
     local decided = resolution.resolve(list, reserved)
     order, candidates, outcomes = records, list, decided
+    table.clear(byId)
+    for _, record in records do
+      byId[record.id] = record
+    end
     for index, record in records do
       local outcome = decided[index]
       local reason: string? = if outcome then outcome else nil
@@ -380,6 +387,31 @@ local function build(context: plugin.Context, settings: Settings): Service
         bindings = table.freeze(listed()),
       }
     end,
+    offered = function(_self: Service, id: string, method: contract.Method): boolean
+      local record = byId[id]
+      if not record then
+        for _, item in natives do
+          if item.binding.entry .. '.' .. item.binding.name == id then
+            return true
+          end
+        end
+        return false
+      end
+      local index = table.find(order, record)
+      if index and resolution.shadowed(candidates, outcomes, index, method, current) then
+        return false
+      end
+      local ask, answer = record.offered, true
+      if ask then
+        local ok = protected.call('bindings: offered ' .. id, function(): ()
+          answer = ask() == true
+        end)
+        if not ok then
+          record.offered, answer = nil, true
+        end
+      end
+      return answer
+    end,
     register = function(_self: Service, owner: contract.Owner, spec: contract.Spec): contract.Registration
       if type(spec) ~= 'table' then
         error('bindings register: a binding is a table of fields, not a ' .. type(spec), 2)
@@ -438,6 +470,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         },
         run = spec.run,
         repeats = spec.repeats == true,
+        offered = spec.offered,
         refused = nil,
       }
       local effect = registry:add(owner, record)
@@ -633,6 +666,10 @@ local function build(context: plugin.Context, settings: Settings): Service
     context = 'always',
     keyboardMouse = { inputs = { leaderInput } },
     recovery = true,
+    -- While the host desktop has neither the keys nor the mouse, the modifier alone does the same.
+    offered = function(): boolean
+      return claimed 'keys' == 'host' or claimed 'mouse' == 'host'
+    end,
   })
   return service
 end

@@ -258,7 +258,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  bound = registrations.connect(context, NAME .. '/bindings', specs.list(toggle))
+  bound = registrations.connect(
+    context,
+    NAME .. '/bindings',
+    specs.list(toggle, function(): boolean
+      return open ~= nil
+    end)
+  )
 
   surface = {
     kind = nil,

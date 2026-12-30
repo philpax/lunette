@@ -143,7 +143,7 @@ A frame change, or a change of the runtime origin made outside lunette, cancels 
 
 A binding is an input that triggers an action without a visible control, including the generic press of a pointer on content. Pressing a visible control, such as a button, a menu item, or the menu control, is not a binding, because the control shows its own action.
 
-A plugin registers every binding it acts on with the bindings service, whatever the input method. A registration carries a stable id, a title of a few words, a description, whether the binding acts on a panel or on the session, the context the binding applies in, and the input that triggers it for each input method that has one: mouse and keyboard, motion controllers, and hands.
+A plugin registers every binding it acts on with the bindings service, whatever the input method. A registration carries a stable id, a title of a few words, a description, whether the binding acts on a panel or on the session, the context the binding applies in, and the input that triggers it for each input method that has one: mouse and keyboard, motion controllers, and hands. It can also answer whether the binding would do something now, such as an undo while there is a change to undo. A list that shows the user what to press leaves out a binding that its owner does not offer or that a more specific context shadows. The answer changes neither when the binding applies nor what it does.
 
 A plugin registers its bindings when it activates, independent of runtime state such as the first mouse movement or a connected device. The headless run that generates the bindings reference has no input devices, so a binding registered later is missing from the reference.
 

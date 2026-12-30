@@ -17,6 +17,7 @@ spec.FIELDS = {
   'run',
   'repeats',
   'recovery',
+  'offered',
 }
 
 -- The names of the binding contexts.
@@ -60,6 +61,9 @@ function spec.problem(raw: { [unknown]: unknown }): string?
   end
   if raw.run ~= nil and type(raw.run) ~= 'function' then
     return 'run is a function, not a ' .. type(raw.run)
+  end
+  if raw.offered ~= nil and type(raw.offered) ~= 'function' then
+    return 'offered is a function, not a ' .. type(raw.offered)
   end
   if raw.repeats ~= nil and type(raw.repeats) ~= 'boolean' then
     return 'repeats is a boolean, not a ' .. type(raw.repeats)

@@ -217,7 +217,7 @@ With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of 
 
 ### List of bindings
 
-A panel low in front of the user lists what the mouse and keyboard do, each action once with every input that does it. An action and its input light up while they are in use. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
+A panel low in front of the user lists what the mouse and keyboard do now, each action once with every input that does it. The list follows the cursor: over a panel it shows what acts on that panel, and over empty space what acts on every panel. The actions on a selection show while there is one. An action and its input light up while they are in use. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. Over a mirror's picture the header names the leader, because the host desktop takes every other input. The [bindings reference](bindings/README.md) lists every binding. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
 
 The panel is open at the first start. Super+/, the Mouse and keyboard action in the wrist menu, and the panel's close button open and close it. A closed panel stays closed at the next start, and a moved one returns to where it was left. The `desktop/bindings` entry's `distance` and `drop` settings set where it first opens.
 

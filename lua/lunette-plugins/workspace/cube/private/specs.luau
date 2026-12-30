@@ -4,11 +4,12 @@ local bindings = require '@lunette-contracts/bindings'
 
 local specs = {}
 
-function specs.list(toggle: () -> ()): { bindings.Spec }
+-- `open` is whether the switcher is open.
+function specs.list(toggle: () -> (), open: () -> boolean): { bindings.Spec }
   return {
     {
       name = 'toggle',
-      title = 'Open the workspace cube',
+      title = 'Workspace cube',
       description = 'Opens the cube switcher in front of the user, or closes it without a change.',
       context = 'always',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'o' }, modifiers = { 'lunette' } } } },
@@ -19,6 +20,7 @@ function specs.list(toggle: () -> ()): { bindings.Spec }
     -- The open switcher holds key routing, so it receives these keys itself.
     {
       name = 'step',
+      offered = open,
       title = 'Move the cube cursor',
       description = 'Moves the cursor of the open cube switcher one tile. Page Up moves it farther away, and Page Down '
         .. 'nearer.',
@@ -32,7 +34,8 @@ function specs.list(toggle: () -> ()): { bindings.Spec }
     },
     {
       name = 'choose',
-      title = 'Choose the tile at the cube cursor',
+      offered = open,
+      title = 'Choose the tile',
       description = 'Switches to the workspace at the cursor of the open cube switcher, or creates one in an empty tile.',
       context = 'key-routing',
       keyboardMouse = {

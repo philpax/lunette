@@ -238,6 +238,14 @@ local function init(context: plugin.Context, settings: Settings): ()
           relativeMouse:start(if under then under.panel else nil, current.pointer)
         end
       end,
+      onMirror = function(): boolean
+        local under = interactionService:under 'mouse'
+        return under ~= nil and under.panel.kind == 'monitor'
+      end,
+      driving = function(): boolean
+        local current = mouse
+        return current ~= nil and current.pointer.session ~= nil
+      end,
     },
     {
       claims = {

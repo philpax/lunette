@@ -74,10 +74,19 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     end
   end
 
+  local function several(): boolean
+    return #hooks.ordered() > 1
+  end
+  local function sendable(): boolean
+    local under = hooks.interaction:under 'mouse'
+    return under ~= nil and service:canAssign(under.panel)
+  end
+
   local specs: { bindings.Spec } = {
     {
       name = 'switch-by-position',
-      title = 'Switch workspace by position',
+      title = 'Switch workspace',
+      offered = several,
       description = 'Switches to one of the first nine workspaces in the list.',
       context = 'always',
       keyboardMouse = {
@@ -90,7 +99,7 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'switch-adjacent',
-      title = 'Switch to an adjacent workspace',
+      title = 'Switch workspace',
       description = 'Switches to the previous or next workspace in the list.',
       context = 'always',
       keyboardMouse = {
@@ -105,7 +114,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     -- with a held panel needs bindings there.
     {
       name = 'carry-by-position',
-      title = 'Carry to workspace by position',
+      title = 'Take to workspace',
+      offered = several,
       description = 'Switches to one of the first nine workspaces in the list and takes the held panels along.',
       context = 'grab',
       keyboardMouse = {
@@ -118,7 +128,7 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'carry-adjacent',
-      title = 'Carry to an adjacent workspace',
+      title = 'Take to workspace',
       description = 'Switches to the previous or next workspace in the list and takes the held panels along.',
       context = 'grab',
       keyboardMouse = {
@@ -131,7 +141,10 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'send-by-position',
-      title = 'Send panel to workspace by position',
+      title = 'Send to workspace',
+      offered = function(): boolean
+        return several() and sendable()
+      end,
       description = 'Sends the panel under the cursor or its selected group without switching workspaces.',
       context = 'always',
       subject = 'panel',
@@ -145,7 +158,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'send-adjacent',
-      title = 'Send panel to an adjacent workspace',
+      title = 'Send to workspace',
+      offered = sendable,
       description = 'Sends the panel under the cursor or its selected group without switching workspaces.',
       context = 'always',
       subject = 'panel',
@@ -159,7 +173,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'reorder',
-      title = 'Reorder active workspace',
+      title = 'Reorder workspace',
+      offered = several,
       description = 'Moves the active workspace one position earlier or later in the list.',
       context = 'always',
       keyboardMouse = {
@@ -172,7 +187,11 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'name',
-      title = 'Name active workspace',
+      title = 'Name workspace',
+      -- A name is what keeps an unnamed workspace.
+      offered = function(): boolean
+        return service:active().name == nil
+      end,
       description = 'Opens the name field for the active workspace.',
       context = 'always',
       keyboardMouse = {
@@ -184,7 +203,7 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     },
     {
       name = 'switch-wheel',
-      title = 'Switch to an adjacent workspace',
+      title = 'Switch workspace',
       description = 'Switches to the previous or next workspace when a wheel gesture starts over empty space.',
       context = 'always',
       keyboardMouse = {
