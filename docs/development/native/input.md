@@ -14,7 +14,7 @@ Each seat reports the cursor that the client under its pointer set: hidden, the 
 
 Source reload holds plugin-created seats while the replacement loads. A named seat can be reclaimed once, preserving its identifier and bound Wayland objects. Handover cancels its drag, releases keys and buttons on their original clients, clears modifiers and focus, and installs the replacement layout. Unclaimed seats are destroyed even if loading fails.
 
-The hold avoids withdrawing and readvertising globals that clients have failed to follow. It belongs in native code because old plugin owners close before the new configuration exists. Instance reload and hard restart do not hold plugin seats. Multi-seat popup and drag behavior needs toolkit validation.
+The hold avoids withdrawing and readvertising globals that clients have failed to follow. It belongs in native code because old plugin owners close before the new configuration exists. Instance reload and hard restart do not hold plugin seats. A toolkit grabs for a popup on a seat of its own choice, GTK on the first one, so the compositor closes a grabbed popup when any other seat presses outside every popup. Multi-seat drag behavior needs toolkit validation.
 
 ## Clipboard
 

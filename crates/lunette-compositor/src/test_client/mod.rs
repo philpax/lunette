@@ -478,7 +478,36 @@ impl TestClient {
             .xdg_surface
             .clone()
             .expect("a toplevel was opened first");
-        self.open_buffered_popup(compositor, &parent, origin, size)
+        self.open_buffered_popup(compositor, &parent, origin, size, None)
+    }
+
+    /// Opens a popup as [`Self::open_popup`] does, with a grab on the first
+    /// seat the compositor advertises and no serial, as GTK opens a menu
+    /// whichever seat asked for it.
+    pub fn open_grabbing_popup(
+        &mut self,
+        compositor: &mut TestCompositor,
+        origin: (i32, i32),
+        size: PixelSize,
+    ) -> WlSurface {
+        let parent = self
+            .xdg_surface
+            .clone()
+            .expect("a toplevel was opened first");
+        let seat = self
+            .bind_seats(compositor)
+            .first()
+            .cloned()
+            .expect("the compositor advertised at least one seat");
+        self.open_buffered_popup(compositor, &parent, origin, size, Some(&seat))
+    }
+
+    /// Whether the compositor has closed the popup on this surface.
+    #[must_use]
+    pub fn popup_closed(&self, surface: &WlSurface) -> bool {
+        self.popups.iter().any(|(popup, _, held)| {
+            held == surface && self.driver.popups_done.contains(&popup.id())
+        })
     }
 
     /// Opens an `xdg_popup` whose parent is the popup on `parent`, commits a
@@ -497,7 +526,7 @@ impl TestClient {
             .find(|(_, _, surface)| surface == parent)
             .map(|(_, xdg_surface, _)| xdg_surface.clone())
             .expect("the parent popup was opened by this client");
-        self.open_buffered_popup(compositor, &parent, origin, size)
+        self.open_buffered_popup(compositor, &parent, origin, size, None)
     }
 
     /// Opens a popup whose configure is acknowledged and whose only content is
@@ -514,7 +543,7 @@ impl TestClient {
             .xdg_surface
             .clone()
             .expect("a toplevel was opened first");
-        let (surface, xdg_surface) = self.create_popup(compositor, &parent, origin, size);
+        let (surface, xdg_surface) = self.create_popup(compositor, &parent, origin, size, None);
         self.acknowledge_configure(&xdg_surface);
         self.set_input_region(compositor, &surface, rects);
         surface
@@ -533,7 +562,7 @@ impl TestClient {
             .clone()
             .expect("a toplevel was opened first");
         let (width, height) = protocol_size(size);
-        let (surface, _) = self.create_popup(compositor, &parent, origin, size);
+        let (surface, _) = self.create_popup(compositor, &parent, origin, size, None);
         self.set_input_region(compositor, &surface, &[(0, 0, width, height)]);
         surface
     }
@@ -595,8 +624,9 @@ impl TestClient {
         parent: &XdgSurface,
         origin: (i32, i32),
         size: PixelSize,
+        grab: Option<&WlSeat>,
     ) -> WlSurface {
-        let (surface, xdg_surface) = self.create_popup(compositor, parent, origin, size);
+        let (surface, xdg_surface) = self.create_popup(compositor, parent, origin, size, grab);
         self.acknowledge_configure(&xdg_surface);
 
         let (width, height) = protocol_size(size);
@@ -614,6 +644,7 @@ impl TestClient {
         parent: &XdgSurface,
         origin: (i32, i32),
         size: PixelSize,
+        grab: Option<&WlSeat>,
     ) -> (WlSurface, XdgSurface) {
         let handle = self.queue.handle();
         let wl_compositor = self.bind::<WlCompositor>(6);
@@ -630,6 +661,9 @@ impl TestClient {
         let xdg_surface = wm_base.get_xdg_surface(&surface, &handle, ());
         let popup = xdg_surface.get_popup(Some(parent), &positioner, &handle, ());
         positioner.destroy();
+        if let Some(seat) = grab {
+            popup.grab(seat, 0);
+        }
         surface.commit();
 
         self.settle(compositor, |driver| {

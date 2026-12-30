@@ -124,7 +124,9 @@ No ending path delivers a release to Lua of a key or button that is still held, 
 
 The evdev source captures only devices that report keyboard keys or relative pointer axes. It never captures power buttons, lid switches, tablets, or game controllers, so the host keeps handling power and lid events. Gamepads and tablets as XR controls are out of scope.
 
-A grab takes a whole device, so a power, sleep, or wake key that a keyboard reports on the same interface as its typing keys is captured with that keyboard: while capture is active, it reaches lunette rather than the host's power handling. Power buttons on a device of their own, such as the ACPI power button or a keyboard's separate system-control interface, stay with the host.
+A grab takes a whole device, so a power, sleep, or wake key that a keyboard reports on the same interface as its typing keys is captured with that keyboard: while capture is active, it reaches neither lunette nor the host's power handling, because the keyboard can be on a monitor mirror, which would hand the key to the host. Power buttons on a device of their own, such as the ACPI power button or a keyboard's separate system-control interface, stay with the host.
+
+Volume, playback, brightness, radio, and launcher keys act on the whole desktop, so the native layer sends them to the host desktop, whatever has the keyboard. Every other key reaches Lua. A key that LÖVR has no name for, such as Print Screen, arrives under its evdev code, as [Frame dispatch](../../../lua/lunette-contracts/docs/input.md#frame-dispatch) states.
 
 Capture delivers keys and the mouse buttons from `BTN_LEFT` through `BTN_TASK`. A captured device's other button codes, such as the touch and tool reports of a mouse with a touch surface or the buttons an MMO mouse reports past `BTN_TASK`, are withheld from the host while capture is active and do not reach lunette. They never count as held, so a finger resting on a touch surface does not block a start.
 

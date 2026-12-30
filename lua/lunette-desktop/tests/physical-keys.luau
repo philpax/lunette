@@ -23,6 +23,15 @@ test('typing presses and releases each key on the focused window or mirror, and 
   end
 end)
 
+test('a key that LÖVR does not name goes wherever the keyboard is', function()
+  for _, name: physical.Name in { 'window', 'mirror' } :: { physical.Name } do
+    physical.focus(f, name)
+    physical.press(f, 'evdev:99' :: any, 'evdev:119' :: any)
+    physical.release(f, 'evdev:99' :: any, 'evdev:119' :: any)
+    expect.equal(physical.received(f), on(name, '+99, +119, -99, -119'), 'two at once on the ' .. name)
+  end
+end)
+
 test('a held key stays down until its release, whatever its repeats', function()
   physical.focus(f, 'window')
   physical.press(f, 'w')

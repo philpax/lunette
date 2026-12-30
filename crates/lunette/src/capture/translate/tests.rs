@@ -124,17 +124,42 @@ fn control_characters_are_not_text() {
 }
 
 #[test]
-fn a_key_lovr_does_not_name_still_types() {
+fn a_key_lovr_does_not_name_reports_its_code_and_types() {
     let mut keyboard = CaptureKeyboard::default();
 
     assert_eq!(
         press(&mut keyboard, ISO_EXTRA),
-        [CapturedInput::Text {
-            text: "<".to_owned(),
-            code: u32::from('<'),
+        [
+            CapturedInput::KeyPressed {
+                key: "evdev:86".into(),
+                scancode: scancode(ISO_EXTRA),
+                repeat: false,
+                modifiers: Modifiers::default(),
+            },
+            CapturedInput::Text {
+                text: "<".to_owned(),
+                code: u32::from('<'),
+                modifiers: Modifiers::default(),
+            }
+        ]
+    );
+    assert_eq!(
+        release(&mut keyboard, ISO_EXTRA),
+        [CapturedInput::KeyReleased {
+            key: "evdev:86".into(),
+            scancode: scancode(ISO_EXTRA),
             modifiers: Modifiers::default(),
         }]
     );
+}
+
+#[test]
+fn a_power_key_reaches_nothing() {
+    const POWER: KeyCode = KeyCode::new(116);
+    let mut keyboard = CaptureKeyboard::default();
+
+    assert_eq!(press(&mut keyboard, POWER), []);
+    assert_eq!(release(&mut keyboard, POWER), []);
 }
 
 #[test]

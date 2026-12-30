@@ -30,6 +30,12 @@ test('LÖVR keys translate to named evdev codes, not platform scancodes', functi
   expect.equal(translation.FROM_LOVR.ralt, 100, 'right Alt is distinct from left Alt')
 end)
 
+test('a captured key that LÖVR does not name carries its evdev code in its name', function()
+  expect.equal(translation.codeOf 'evdev:99', 99, 'Print Screen')
+  expect.equal(translation.codeOf 'a', 30, 'a named key')
+  expect.equal(translation.codeOf 'nonsense', nil, 'neither')
+end)
+
 test('polled modifiers include Shift and distinguish right Alt from command Alt', function()
   local held: { [string]: boolean } = { lshift = true, ralt = true }
   local function query(name: string): boolean

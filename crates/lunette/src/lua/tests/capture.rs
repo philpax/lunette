@@ -897,6 +897,44 @@ impl Mirroring {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_volume_key_goes_to_the_host_and_not_to_lua() {
+    const VOLUME_UP: u16 = 115;
+    let mirroring = Mirroring::started();
+    run::<()>(
+        &mirroring.harness.lua,
+        "lovr.keypressed = function(key) sent[key] = true end",
+    );
+    for action in [KeyAction::Press, KeyAction::Repeat, KeyAction::Release] {
+        mirroring.capture(CapturedEvent::Key {
+            key: KeyCode::new(VOLUME_UP),
+            action,
+        });
+    }
+    // The key after it shows that Lua has seen everything before it.
+    mirroring.press(17);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !run::<bool>(&mirroring.harness.lua, "return sent.w == true") {
+        assert!(Instant::now() < deadline, "the W never arrived");
+        mirroring.harness.frame(Presence::Simulator);
+    }
+
+    let key = VirtualKey::VolumeUp;
+    assert_eq!(
+        mirroring.sent(),
+        [
+            HidEvent::Key { key, down: true },
+            HidEvent::Key { key, down: false }
+        ]
+    );
+    let seen: Vec<String> = run(
+        &mirroring.harness.lua,
+        "local names = {} for name in sent do table.insert(names, name) end return names",
+    );
+    assert_eq!(seen, ["w"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_stalled_frame_leaves_nothing_held_on_the_host_and_presses_nothing_late() {
     const fn host_key(key: VirtualKey, down: bool) -> HidEvent {
         HidEvent::Key { key, down }

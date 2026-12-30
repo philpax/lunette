@@ -175,6 +175,8 @@ What lies under the mouse cursor decides where the keyboard goes, without a clic
 - A half-typed text field waits while the mouse is elsewhere.
 - A click on empty space takes the keys from every panel until the mouse moves onto one.
 
+Volume, playback, brightness, and launcher keys always act on the host desktop.
+
 The panel that has the keys shows an outline. While they are lunette's, the frame under the cursor lights instead, and a key that goes nowhere shows the line `Keys go to lunette here`.
 
 These keys follow Super, or the leader:
