@@ -51,6 +51,8 @@ type Hand = {
   partner: Pointer?,
   direction: vector?,
   turned: Mat4?,
+  -- The pose that a turn in place has reached, before any rounding, while the turn lasts.
+  free: Mat4?,
 }
 
 -- A grab's control, which only this plugin holds, and how each of its interactors holds the target. Reach is decided
@@ -208,6 +210,54 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
+  -- The mouse's motion during a turn in place, in counts since the last update.
+  local turnX, turnY = 0, 0
+
+  local function turning(): boolean
+    if not bound:applies('turn', 'keyboardMouse') or not frames:isKeyDown 'e' then
+      return false
+    end
+    for _, grab in grabs do
+      if grab.kind == 'mouse' and not grab.rotate then
+        return true
+      end
+    end
+    return false
+  end
+
+  -- Turns the target about its own centre where the user sees it, so a position that an assist snapped stays.
+  local function turnInPlace(grab: Grab, hand: Hand): ()
+    local before = hand.free
+    local pose = before or grab.control.session.target:state().pose
+    local x, y = turnX, turnY
+    turnX, turnY = 0, 0
+    if not pose then
+      return
+    end
+    local free = if before then mouse.turn(pose, x, y, UP, settings.turnGain) else pose
+    hand.free = free
+    local snaps = frames:isKeyDown 'lshift' or frames:isKeyDown 'rshift'
+    local shown = if snaps then mouse.square(free, math.rad(settings.turnStep)) else free
+    grab.pose = shown
+    grab.control:propose { pose = shown }
+  end
+
+  -- Turns the held target to face the user, from where the user sees it.
+  local function faceUser(grab: Grab, pointer: Pointer, hand: Hand): ()
+    local pose, eyes = grab.control.session.target:state().pose, head()
+    local faced = if pose and eyes then face.pose(pose, eyes, UP) else nil
+    if not faced then
+      return
+    end
+    grab.pose = faced
+    grab.control:propose { pose = faced }
+    if hand.free then
+      hand.free = faced
+    else
+      rebase(grab, pointer, hand, 'facing', hand.pose)
+    end
+  end
+
   local function rotateDrag(grab: Grab, hand: Hand): ()
     local direction = forward(hand.pose)
     local before = hand.direction
@@ -288,7 +338,13 @@ local function init(context: plugin.Context, settings: Settings): ()
       rotateDrag(grab, hand)
     elseif start then
       together(grab, pointer, hand, start)
+    elseif pointer.kind == 'mouse' and turning() then
+      turnInPlace(grab, hand)
     else
+      if hand.free then
+        hand.free = nil
+        rebase(grab, pointer, hand, 'facing', pose)
+      end
       carry(grab, pointer, hand, input, previous)
     end
   end
@@ -334,6 +390,20 @@ local function init(context: plugin.Context, settings: Settings): ()
       target = given.target,
       interactor = pointer,
       onInput = onInput,
+      onKey = function(control: Control, event: frameContract.HostKeyEvent): ()
+        local grab = grabs[control.session]
+        local hand = if grab then grab.hands[pointer] else nil
+        if
+          grab
+          and hand
+          and not grab.rotate
+          and event.key == 'f'
+          and not event.isRepeat
+          and bound:applies('face', 'keyboardMouse')
+        then
+          faceUser(grab, pointer, hand)
+        end
+      end,
       onDetached = function(ended: Control, lost: Pointer): ()
         local current = grabs[ended.session]
         if current then
@@ -423,6 +493,19 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     return nil
   end
+
+  -- The cursor stays where it is during a turn in place, so the turn takes the mouse's motion before the cursor does.
+  frames:onMouse(context, {
+    phase = 'binding',
+    run = function(event: frameContract.HostMouseEvent): boolean?
+      if event.kind ~= 'move' or not turning() then
+        return nil
+      end
+      turnX += event.dx
+      turnY += event.dy
+      return true
+    end,
+  })
 
   local wheelStep = wheel.new {
     service = service,

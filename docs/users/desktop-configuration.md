@@ -194,6 +194,8 @@ These keys follow Super, or the leader:
 
 The leader, Super+Space, is lunette's everywhere, also over a mirror's picture. The next key or mouse gesture then counts as if Super were held, so the leader then R rotates the mirror. The line `Super+...` shows at the cursor while lunette waits, and a trail leads to a cursor that is out of view, also over a mirror. Escape or an unbound key ends the wait, a nudge extends it by a second, and holding the leader keeps it open. The leader pressed twice sends Super+Space itself.
 
+While the mouse drags a panel, holding E turns the panel where it is: the mouse then rotates it instead of moving it. Shift with E rounds its angles to multiples of 45 degrees. F turns the dragged panel to face the user. The `desktop/grab` entry's `turnGain` and `turnStep` settings set how far the mouse turns a panel and the step.
+
 During a manipulation, every key goes to the manipulation, and Escape cancels it. A chord or gesture that cannot act, such as one on a panel under the transform lock, says why in a notification, and no application receives any part of it.
 
 With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of `follow`, only a click moves the keys. Titlebars, frames, and handles stay lunette's. The `bindings` entry's settings choose the leader and the modifier, and the [bindings reference](bindings/README.md) lists every default. In the desktop simulator without capture, the host desktop receives keys first and can take chords with Super for itself.

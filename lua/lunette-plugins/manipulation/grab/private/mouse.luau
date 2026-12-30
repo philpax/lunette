@@ -64,6 +64,27 @@ function mouse.rotate(pose: Mat4, before: vector, after: vector, up: vector, gai
   return facing.turn(turned, vector.normalize(vector.pack(rx, ry, rz)), -pitch * gain)
 end
 
+-- Turns a pose by mouse motion in counts, rightward and downward, as `rotate` turns it by the cursor's: the front follows
+-- the mouse. The gain is in radians for each count.
+function mouse.turn(pose: Mat4, x: number, y: number, up: vector, gain: number): Mat4
+  local turned = facing.turn(pose, up, x * gain)
+  local rx, ry, rz = turned:mul(1, 0, 0, 0)
+  return facing.turn(turned, vector.normalize(vector.pack(rx, ry, rz)), y * gain)
+end
+
+-- The pose with its yaw, pitch, and roll in the workspace frame each rounded to a multiple of the step in radians.
+function mouse.square(pose: Mat4, step: number): Mat4
+  local yaw, pitch, roll = facing.angles(facing.orientation(pose))
+  local function round(angle: number): number
+    return math.round(angle / step) * step
+  end
+  return facing.place(
+    facing.position(pose),
+    facing.fromAngles(round(yaw), round(pitch), round(roll)),
+    facing.scale(pose)
+  )
+end
+
 -- Moves a pose nearer or farther along the line from the ray's origin through its position, by wheel steps at a speed
 -- proportional to its distance and within the reach limits. Answers nil when the pose does not move.
 function mouse.depth(pose: Mat4, origin: vector, steps: number, tuning: vocabulary.Tuning): Mat4?

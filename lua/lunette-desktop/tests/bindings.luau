@@ -27,6 +27,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/decorations.context-menu'] = { 'Secondary button on a titlebar', 'None', 'None' },
   ['desktop/grab.depth'] = { 'Super+wheel over a panel', 'None', 'None' },
   ['desktop/grab.depth-axis'] = { 'Wheel', 'Thumbstick up and down', 'None' },
+  ['desktop/grab.face'] = { 'F', 'None', 'None' },
   ['desktop/grab.grab'] = { 'Super+primary drag anywhere on a panel', 'Grip on a grabbable surface', 'None' },
   ['desktop/grab.rigid-follow'] = { 'None', 'Hold the trigger during a grip grab', 'None' },
   ['desktop/grab.rotate'] = { 'Super+secondary drag over a panel', 'None', 'None' },
@@ -36,6 +37,8 @@ local LABELS: { [string]: { string } } = {
     'Trigger on a titlebar outside its buttons',
     'Pinch on a titlebar outside its buttons',
   },
+  ['desktop/grab.turn'] = { 'Hold E', 'None', 'None' },
+  ['desktop/grab.turn-snap'] = { 'Hold E and Shift', 'None', 'None' },
   ['desktop/grab.two-handed-scale'] = {
     'None',
     'Grip the same panel with the other controller',

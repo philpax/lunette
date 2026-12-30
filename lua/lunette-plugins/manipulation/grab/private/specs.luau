@@ -107,6 +107,36 @@ local specs: { bindings.Spec } = {
     },
   },
   {
+    name = 'turn',
+    title = 'Rotate in place',
+    description = 'Turns the held panel with the mouse while it stays where it is.',
+    context = 'grab',
+    subject = 'panel',
+    keyboardMouse = {
+      label = 'Hold E',
+      inputs = { { kind = 'key', controls = { 'e' }, gestures = { 'hold' } } },
+    },
+  },
+  {
+    name = 'turn-snap',
+    title = 'Rotate to even angles',
+    description = 'Rounds the angles of a rotation in place to fixed steps in the workspace frame.',
+    context = 'grab',
+    subject = 'panel',
+    keyboardMouse = {
+      label = 'Hold E and Shift',
+      inputs = { { kind = 'key', controls = { 'e' }, modifiers = { 'shift' }, gestures = { 'hold' } } },
+    },
+  },
+  {
+    name = 'face',
+    title = 'Face the user',
+    description = 'Turns the held panel to face the user.',
+    context = 'grab',
+    subject = 'panel',
+    keyboardMouse = { inputs = { { kind = 'key', controls = { 'f' } } } },
+  },
+  {
     name = 'rigid-follow',
     title = 'Turn freely with the hand',
     description = "Makes the held panel follow the controller's full pose while held.",
