@@ -132,7 +132,11 @@ local function mouse(input: bindings.MouseInput, modifiers: string): string
       else 'click'
     text = BUTTONS[controls[1]] .. verb
   end
-  return if modifiers == '' then capitalised(text) .. where else modifiers .. text .. where
+  if modifiers == '' then
+    return capitalised(text) .. where
+  end
+  -- A modifier leaves no room in the column for the longer words.
+  return modifiers .. text .. (if where == WHERE.empty then ' in space' else where)
 end
 
 local function describe(input: bindings.Input, modifier: lunette.ModifierName): string?

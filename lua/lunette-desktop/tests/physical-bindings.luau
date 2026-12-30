@@ -65,6 +65,15 @@ test('the list is open at the first start and shows what the mouse and keyboard 
     end
   end
   expect.truthy(count >= 20, 'the panel lists the bindings')
+  for column = 1, 3 do
+    for row = 1, 40 do
+      local at = `body/columns/{column}/rows/{row}/input`
+      local space, input = f.ui:node(PANEL, at), f.ui:node(PANEL, at .. '/text')
+      if space and input then
+        expect.truthy(input.bounds.width <= space.bounds.width, `'{input.props.text}' fits beside its title`)
+      end
+    end
+  end
 end)
 
 test('a titlebar drag shows only the keys that act on a drag, and its end brings the list back', function()
@@ -124,12 +133,12 @@ test('the status line names what the keys go to and whether the devices are capt
   expect.equal(text 'body/status/capture', 'Captured: Super+Shift+Esc gives them back to the host')
   f.native.changeCapture { change = 'ended', state = 'inactive', reason = 'chord' }
   wait(0.2)
-  expect.equal(text 'body/status/capture', 'Not captured: Capture above starts it')
+  expect.equal(text 'body/status/capture', 'Not captured: the Capture button starts it')
   f.native.events.capture.status.listening = true
   wait(0.2)
   expect.equal(
     text 'body/status/capture',
-    'Not captured: Super+Shift+Esc or Capture above starts it',
+    'Not captured: Super+Shift+Esc or the Capture button starts it',
     'the chord starts capture where lunette listens'
   )
   f.native.changeCapture { change = 'started', state = 'active', source = 'evdev' }

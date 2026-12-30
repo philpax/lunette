@@ -37,6 +37,7 @@ local CASES: { { read wanted: string, read inputs: { bindings.Input } } } = {
   { wanted = 'Drag titlebar', inputs = { mouse('primary', 'drag', nil, { 'titlebar' }) } },
   { wanted = 'Right click titlebar', inputs = { mouse('secondary', 'tap', nil, { 'titlebar' }) } },
   { wanted = 'Click empty space', inputs = { mouse('primary', 'tap', nil, { 'empty' }) } },
+  { wanted = 'Super+wheel in space', inputs = { mouse('wheel', 'tap', { 'lunette' }, { 'empty' }) } },
   { wanted = 'Super+right drag', inputs = { mouse('secondary', 'drag', { 'lunette' }, { 'content', 'titlebar' }) } },
   { wanted = 'Super+Shift+wheel', inputs = { mouse('wheel', 'tap', { 'lunette', 'shift' }) } },
   { wanted = 'Any button', inputs = { { kind = 'mouse', controls = { 'primary', 'secondary', 'middle' } } } },

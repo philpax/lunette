@@ -16,13 +16,13 @@ local WAITING: { [string]: string } = {
 -- `chord` is the input that ends capture, and starts it too while lunette listens, or nil when no binding names it.
 function status.capture(state: lunette.InputCaptureStatus, chord: string?): string
   if state.state == 'active' then
-    return if chord then `Captured: {chord} gives them back to the host` else 'Captured: Capture above ends it'
+    return if chord then `Captured: {chord} gives them back to the host` else 'Captured: the Capture button ends it'
   elseif state.state == 'pending' then
     return WAITING[(state.waiting :: Waiting) or 'opening'] or WAITING.opening
   end
   return if chord and state.listening
-    then `Not captured: {chord} or Capture above starts it`
-    else 'Not captured: Capture above starts it'
+    then `Not captured: {chord} or the Capture button starts it`
+    else 'Not captured: the Capture button starts it'
 end
 
 -- What holds keyboard focus: a window with its name, the host desktop, or one of lunette's own panels.
