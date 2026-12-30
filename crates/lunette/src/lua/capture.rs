@@ -117,7 +117,7 @@ record! {
         source: Option<CaptureSourceName>,
         /// Why each source could not capture, when that refused the last start. Empty otherwise.
         unavailable: Vec<InputCaptureUnavailable>,
-        /// Whether `conf.luau` keeps a source open while capture is off, so that the capture chord starts capture too where the source reads the keyboard.
+        /// Whether lunette reads the keyboard while capture is off, so that the capture chord starts capture too. `conf.luau` asks for it, and it needs a source that reads the keyboard then, which the portal does not. No event reports a change.
         listening: bool,
     }
 }
@@ -145,7 +145,7 @@ pub(crate) fn input_capture_status<T>(session: &Session<T>) -> InputCaptureStatu
                 reason: unavailable.reason,
             })
             .collect(),
-        listening: session.capture().settings().listen,
+        listening: status.listening,
     }
 }
 

@@ -55,7 +55,7 @@ test('the list is open at the first start and shows what the mouse and keyboard 
   expect.truthy(has('PANELS', 'Super+G: Move'), 'a chord that acts on a panel')
   expect.truthy(has('PANELS', 'Super+Arrows: Nudge the selection'), 'a chord that needs a selection')
   expect.truthy(has('SESSION', 'Super+M: Open the menu'), 'a chord that acts on the session')
-  expect.truthy(has('SESSION', 'Super+Shift+Esc: End capture'), 'the native capture chord')
+  expect.truthy(has('SESSION', 'Super+Shift+Esc: Start or end capture'), 'the native capture chord')
   local count = 0
   for _, rows in shown() do
     for _, row in rows do

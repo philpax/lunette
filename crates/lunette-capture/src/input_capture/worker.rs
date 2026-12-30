@@ -111,6 +111,7 @@ pub struct CaptureHandle {
 #[derive(Debug, Default)]
 struct Told {
     state: CaptureState,
+    listening: bool,
     /// Whether the worker's inbox closed. A drain then ends capture, once
     /// what the worker delivered before it died has been applied.
     worker_died: bool,
@@ -121,22 +122,30 @@ const WORKER_DIED: &str = "the capture worker stopped";
 
 impl Told {
     const fn apply(&mut self, delivery: &Delivery) {
-        if let Delivery::Changed(change) = delivery {
-            self.state = change.state();
+        match delivery {
+            Delivery::Changed(change) => self.state = change.state(),
+            Delivery::Listening(listening) => self.listening = *listening,
+            Delivery::Input(_) => {}
         }
     }
 
-    /// The change that ends capture for a worker that died, once: it leaves the
-    /// state inactive, which nothing changes afterwards.
-    fn end_for_dead_worker(&mut self) -> Option<Delivery> {
-        if !self.worker_died || self.state == CaptureState::Inactive {
-            return None;
+    /// What ends capture and listening for a worker that died, once: it leaves
+    /// both off, which nothing changes afterwards.
+    fn end_for_dead_worker(&mut self) -> Vec<Delivery> {
+        let mut ends = Vec::new();
+        if !self.worker_died {
+            return ends;
         }
-        self.state = CaptureState::Inactive;
-        Some(Delivery::Changed(CaptureChange::Ended {
-            reason: EndReason::Failed,
-            detail: Some(WORKER_DIED.to_owned()),
-        }))
+        if std::mem::take(&mut self.state) != CaptureState::Inactive {
+            ends.push(Delivery::Changed(CaptureChange::Ended {
+                reason: EndReason::Failed,
+                detail: Some(WORKER_DIED.to_owned()),
+            }));
+        }
+        if std::mem::take(&mut self.listening) {
+            ends.push(Delivery::Listening(false));
+        }
+        ends
     }
 }
 
@@ -517,7 +526,7 @@ impl DeliveryQueue {
             return true;
         }
         let essential = match &delivery {
-            Delivery::Changed(_) => true,
+            Delivery::Changed(_) | Delivery::Listening(_) => true,
             Delivery::Input(event) => event.is_release(),
         };
         if !essential && items.len() >= self.capacity {

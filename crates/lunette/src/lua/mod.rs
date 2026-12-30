@@ -361,6 +361,9 @@ impl<T> Session<T> {
                     }
                     self.push_event(LuaEvent::InputCaptureChanged(change));
                 }
+                lunette_capture::input_capture::Delivery::Listening(listening) => {
+                    self.capture.note_listening(listening);
+                }
             }
         }
         if ended {

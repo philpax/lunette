@@ -449,10 +449,28 @@ fn the_configured_chord_and_listening_reach_capture_and_the_native_bindings() {
         "native/capture native/capture.chord always lctrl+f12 -; \
          native/safe-mode native/safe-mode.reload safe-mode f5 trigger 2"
     );
-    run::<()>(
-        &harness.lua,
-        "assert(require('@lunette').inputCapture().listening == true)",
+}
+
+#[test]
+fn the_status_says_whether_the_chord_starts_capture_rather_than_what_the_settings_ask() {
+    let capture = Rc::new(ScriptedCapture::default());
+    let harness = Harness::configured(
+        Rc::clone(&capture) as Rc<_>,
+        Some("return { lunette = { capture = { listen = true } } }"),
     );
+    let listening = || run::<bool>(&harness.lua, "return lunette.inputCapture().listening");
+    assert!(!listening(), "no source has opened");
+
+    for (delivery, expected) in [
+        (Delivery::Listening(true), true),
+        (started(SourceKind::Evdev), true),
+        (ended(EndReason::Chord), true),
+        (Delivery::Listening(false), false),
+    ] {
+        capture.deliver(delivery);
+        harness.frame(Presence::Visible);
+        assert_eq!(listening(), expected);
+    }
 }
 
 #[test]
@@ -465,10 +483,6 @@ fn a_malformed_chord_keeps_the_default_emergency_release_and_does_not_listen() {
 
     assert_eq!(*capture.settings.borrow(), [CaptureSettings::default()]);
     assert!(bindings(&harness).contains("always escape+lshift+lgui"));
-    run::<()>(
-        &harness.lua,
-        "assert(require('@lunette').inputCapture().listening == false)",
-    );
 }
 
 #[test]

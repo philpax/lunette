@@ -207,7 +207,7 @@ test('a listed binding carries its title and what it acts on, the session unless
   local fold, toggle = find(service, 'hotkeys.fold'), find(service, 'hotkeys.toggle')
   expect.equal(fold.title .. ', ' .. fold.subject, 'Fold a panel, panel')
   expect.equal(toggle.subject, 'session', 'the default subject')
-  expect.equal(find(service, 'native/capture.chord').title, 'End capture', 'a native binding has a title')
+  expect.equal(find(service, 'native/capture.chord').title, 'Start or end capture', 'a native binding has a title')
   for wanted, spec: { [string]: unknown } in
     {
       ['title is a few words'] = { subject = 'panel' },

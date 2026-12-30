@@ -113,6 +113,9 @@ pub(crate) struct Status {
     pub source: Option<SourceKind>,
     /// Why each source could not capture, when that refused the last start.
     pub unavailable: Vec<Unavailable>,
+    /// Whether a source reads the keyboard while capture is off, so that the
+    /// chord starts capture.
+    pub listening: bool,
 }
 
 impl CaptureSession {
@@ -237,6 +240,11 @@ impl CaptureSession {
         count
     }
 
+    /// Records whether the chord starts capture now.
+    pub(crate) fn note_listening(&self, listening: bool) {
+        self.view.borrow_mut().status.listening = listening;
+    }
+
     /// Records a change, and answers whether it ended active capture.
     pub(crate) fn apply(&self, change: &CaptureChange) -> bool {
         if matches!(change, CaptureChange::Unchanged(_)) {
@@ -245,6 +253,7 @@ impl CaptureSession {
         let mut view = self.view.borrow_mut();
         let mut status = Status {
             state: change.state(),
+            listening: view.status.listening,
             ..Status::default()
         };
         match change {

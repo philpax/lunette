@@ -28,7 +28,10 @@ pub enum Purpose {
     /// A start waits for the source, so a host that would refuse the start
     /// refuses before any device opens.
     Start,
-    /// The configuration keeps the source open while capture is off.
+    /// The configuration keeps a source open while capture is off, to read the
+    /// chord. A source that a barrier activates reads no keys then, and its
+    /// barrier would start capture whenever the pointer crossed it, so it does
+    /// not listen.
     Listen,
 }
 

@@ -39,7 +39,7 @@ struct Harness {
 }
 
 impl Harness {
-    /// A controller whose frame has reported a presence, with the shipped
+    /// A controller whose frame has reported a presence, with the default
     /// settings, so nothing is open.
     fn new(presence: Presence) -> Self {
         let now = Instant::now();
@@ -51,8 +51,9 @@ impl Harness {
         harness
     }
 
-    /// A controller that listens through `source`, with capture off.
-    fn listening(source: SourceInfo) -> Self {
+    /// A controller that asked for a source to listen through, with capture
+    /// off.
+    fn asked_to_listen() -> Self {
         let mut harness = Self::new(Presence::Visible);
         harness.step(Input::Configure(CaptureSettings {
             listen: true,
@@ -62,7 +63,13 @@ impl Harness {
             harness.step(Input::Frame(Presence::Visible)),
             [Effect::Open(Purpose::Listen)]
         );
-        assert_eq!(harness.open(source), []);
+        harness
+    }
+
+    /// A controller that listens through evdev, with capture off.
+    fn listening() -> Self {
+        let mut harness = Self::asked_to_listen();
+        assert_eq!(harness.open(EVDEV), [listening(true)]);
         harness
     }
 
@@ -115,6 +122,10 @@ impl Harness {
 
 fn changed(change: CaptureChange) -> Effect {
     Effect::Deliver(Delivery::Changed(change))
+}
+
+fn listening(on: bool) -> Effect {
+    Effect::Deliver(Delivery::Listening(on))
 }
 
 fn pending(waiting: Waiting) -> Effect {
@@ -322,7 +333,7 @@ fn a_configured_chord_replaces_the_default() {
 #[test]
 fn a_start_while_the_host_is_locked_or_inactive_is_refused_for_as_long_as_it_holds() {
     for (condition, reason) in [(LOCKED, Refusal::Locked), (INACTIVE, Refusal::Inactive)] {
-        let mut harness = Harness::listening(EVDEV);
+        let mut harness = Harness::listening();
         harness.step(Input::Host(HostReport::Condition(condition)));
         for _ in 0..2 {
             assert_eq!(harness.step(Input::Start), [refused(reason)]);
@@ -354,7 +365,7 @@ fn a_host_that_was_locked_before_the_source_opened_refuses_the_start() {
 
 #[test]
 fn the_chord_does_not_start_capture_on_a_locked_host() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.step(Input::Host(HostReport::Condition(LOCKED)));
     harness.observed(press(SUPER));
     harness.observed(press(SHIFT));
@@ -387,7 +398,7 @@ fn a_host_lock_session_switch_or_sleep_each_release_with_their_reason() {
 #[test]
 fn a_lock_request_does_not_refuse_a_later_start() {
     // The locker that answers the request may never say that it unlocked.
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     assert_eq!(harness.step(Input::Host(HostReport::LockRequested)), []);
     assert_eq!(
         harness.step(Input::Start),
@@ -461,7 +472,7 @@ fn a_request_for_the_state_capture_is_in_is_answered_unchanged() {
 
 #[test]
 fn listening_keeps_the_source_open_and_the_chord_starts_and_ends_capture() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.observed(press(SUPER));
     harness.observed(press(SHIFT));
     assert_eq!(harness.observed(press(ESCAPE)), [pending(Waiting::Held)]);
@@ -487,18 +498,18 @@ fn listening_keeps_the_source_open_and_the_chord_starts_and_ends_capture() {
 
 #[test]
 fn listening_is_tried_once_and_ends_with_the_setting() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     assert_eq!(harness.step(Input::Frame(Presence::Visible)), []);
     assert_eq!(
         harness.step(Input::Configure(CaptureSettings::default())),
-        [Effect::Close]
+        [Effect::Close, listening(false)]
     );
     assert_eq!(harness.step(Input::Frame(Presence::Visible)), []);
 }
 
 #[test]
 fn a_source_that_failed_closes_even_while_listening() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.step(Input::Start);
 
     assert_eq!(
@@ -511,7 +522,36 @@ fn a_source_that_failed_closes_even_while_listening() {
                 detail: Some("no keyboard or mouse is connected".to_owned()),
             }),
             Effect::Close,
+            listening(false),
         ]
+    );
+}
+
+#[test]
+fn a_new_configuration_is_told_again_whether_capture_listens() {
+    let mut harness = Harness::listening();
+    let settings = harness.controller.settings.clone();
+    assert_eq!(harness.step(Input::Configure(settings)), [listening(true)]);
+    assert_eq!(
+        harness.step(Input::Host(HostReport::Condition(HostCondition::default()))),
+        []
+    );
+}
+
+#[test]
+fn a_start_that_opens_a_source_listens_through_it_afterwards() {
+    let mut harness = Harness::asked_to_listen();
+    // Nothing could listen at first, such as before a keyboard was connected.
+    assert_eq!(
+        harness.step(Input::Opened(Err(Refused::unavailable(Vec::new())))),
+        []
+    );
+    harness.step(Input::Start);
+    assert_eq!(harness.open(EVDEV).last(), Some(&listening(true)));
+    harness.step(Input::Grabbed(Ok(GRABBED)));
+    assert_eq!(
+        harness.step(Input::Stop).last(),
+        Some(&ended(EndReason::Request))
     );
 }
 
@@ -521,7 +561,7 @@ fn a_start_waits_until_no_key_or_button_is_held() {
         button: ButtonCode::LEFT,
         pressed,
     };
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.observed(press(A));
     harness.observed(left(true));
 
@@ -624,7 +664,7 @@ fn a_captured_release_or_repeat_without_a_delivered_press_goes_no_further() {
 
 #[test]
 fn captured_input_after_a_release_is_not_delivered_and_its_releases_count() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.start();
     harness.captured(press(A));
     harness.step(Input::Stop);
@@ -638,7 +678,7 @@ fn captured_input_after_a_release_is_not_delivered_and_its_releases_count() {
 
 #[test]
 fn a_key_held_on_a_device_left_to_the_host_still_delays_the_next_start() {
-    let mut harness = Harness::listening(EVDEV);
+    let mut harness = Harness::listening();
     harness.start();
     harness.observed(press(B));
     harness.captured(press(A));
@@ -746,34 +786,55 @@ fn a_stop_disarms_a_barrier_that_nothing_crossed() {
 }
 
 #[test]
-fn listening_through_the_portal_keeps_the_barrier_armed() {
-    let mut harness = Harness::listening(PORTAL);
+fn the_portal_never_listens_and_its_barrier_is_disarmed_when_capture_ends() {
+    let mut harness = Harness::asked_to_listen();
+    assert_eq!(
+        harness.step(Input::Opened(Err(Refused::unavailable(Vec::new())))),
+        []
+    );
     for _ in 0..2 {
+        assert_eq!(
+            harness.step(Input::Start),
+            [pending(Waiting::Opening), Effect::Open(Purpose::Start)]
+        );
+        assert_eq!(harness.open(PORTAL), [pending(Waiting::Barrier)]);
         assert_eq!(
             harness.step(Input::Source(SourceReport::Activated)),
             [Effect::Inhibit(true), started(SourceKind::Portal)]
         );
-        assert_eq!(
-            harness.step(Input::Stop).last(),
-            Some(&ended(EndReason::Request))
-        );
+        assert_eq!(harness.step(Input::Stop).last(), Some(&Effect::Close));
     }
-    // A request cannot start it, so it tells the user what does.
-    assert_eq!(harness.step(Input::Start), [pending(Waiting::Barrier)]);
+
+    // Nor does one that answers a request to listen stay open.
+    assert_eq!(Harness::asked_to_listen().open(PORTAL), [Effect::Close]);
 }
 
 #[test]
-fn a_portal_activation_while_hidden_or_locked_is_released_and_refused() {
-    let mut hidden = Harness::listening(PORTAL);
-    hidden.step(Input::Frame(Presence::Hidden));
-    let mut locked = Harness::listening(PORTAL);
-    locked.step(Input::Host(HostReport::Condition(LOCKED)));
-    for (mut harness, reason) in [(hidden, Refusal::Hidden), (locked, Refusal::Locked)] {
-        assert_eq!(
-            harness.step(Input::Source(SourceReport::Activated)),
-            [Effect::Release, refused(reason)]
-        );
+fn a_session_that_hides_or_locks_disarms_the_barrier() {
+    for (input, reason) in [
+        (Input::Frame(Presence::Hidden), EndReason::Hidden),
+        (
+            Input::Host(HostReport::Condition(LOCKED)),
+            EndReason::Locked,
+        ),
+    ] {
+        let mut harness = Harness::new(Presence::Visible);
+        harness.step(Input::Start);
+        harness.open(PORTAL);
+        assert_eq!(harness.step(input), [ended(reason), Effect::Close]);
     }
+}
+
+#[test]
+fn a_portal_activation_while_hidden_is_released_and_refused() {
+    let mut harness = Harness::new(Presence::Visible);
+    harness.step(Input::Start);
+    harness.open(PORTAL);
+    harness.step(Input::Frame(Presence::Hidden));
+    assert_eq!(
+        harness.step(Input::Source(SourceReport::Activated)),
+        [Effect::Release, refused(Refusal::Hidden)]
+    );
 }
 
 #[test]
@@ -801,10 +862,10 @@ fn a_source_that_fails_ends_a_waiting_start_and_makes_way_for_another() {
     }
 
     // Nothing waits, so nothing is reported, but the dead source goes.
-    let mut listening = Harness::listening(PORTAL);
-    assert_eq!(listening.step(failure()), [Effect::Close]);
+    let mut idle = Harness::listening();
+    assert_eq!(idle.step(failure()), [Effect::Close, listening(false)]);
     assert_eq!(
-        listening.step(Input::Start).last(),
+        idle.step(Input::Start).last(),
         Some(&Effect::Open(Purpose::Start))
     );
 }
@@ -812,7 +873,7 @@ fn a_source_that_fails_ends_a_waiting_start_and_makes_way_for_another() {
 #[test]
 fn a_source_ending_while_capture_is_off_is_ignored() {
     assert_eq!(
-        Harness::listening(EVDEV).step(Input::Source(SourceReport::Ended {
+        Harness::listening().step(Input::Source(SourceReport::Ended {
             reason: EndReason::HookRemoved,
             detail: None,
         })),

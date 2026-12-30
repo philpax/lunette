@@ -119,9 +119,10 @@ pub enum Presence {
 pub struct CaptureSettings {
     /// The keys that end capture, and start it while the source is open.
     pub chord: Chord,
-    /// Keeps the source open while capture is off, so the chord, or the
-    /// portal's barrier, also starts capture. Off by default, when nothing
-    /// opens before a start is requested.
+    /// Keeps a source that reads the keyboard open while capture is off, so
+    /// the chord also starts capture. Off by default, when nothing opens before
+    /// a start is requested, so a configuration that says nothing or fails to
+    /// load never makes lunette read the host's keyboard.
     pub listen: bool,
 }
 
@@ -201,6 +202,9 @@ impl CaptureChange {
 pub enum Delivery {
     Input(CapturedEvent),
     Changed(CaptureChange),
+    /// Whether a source that the settings keep open reads the keyboard now, so
+    /// that the chord starts capture.
+    Listening(bool),
 }
 
 /// Why one source cannot capture on this host.

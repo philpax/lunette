@@ -675,8 +675,10 @@ export type InputCaptureStatus = {
   -- Why each source could not capture, when that refused the last start. Empty
   -- otherwise.
   unavailable: { InputCaptureUnavailable },
-  -- Whether `conf.luau` keeps a source open while capture is off, so that the
-  -- capture chord starts capture too where the source reads the keyboard.
+  -- Whether lunette reads the keyboard while capture is off, so that the
+  -- capture chord starts capture too. `conf.luau` asks for it, and it needs a
+  -- source that reads the keyboard then, which the portal does not. No event
+  -- reports a change.
   listening: boolean,
 }
 

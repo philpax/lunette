@@ -103,7 +103,7 @@ impl Harness {
             .into_iter()
             .filter_map(|delivery| match delivery {
                 Delivery::Changed(change) => Some(change),
-                Delivery::Input(_) => None,
+                Delivery::Input(_) | Delivery::Listening(_) => None,
             })
             .collect()
     }
@@ -502,7 +502,7 @@ impl CaptureSource for DyingSource {
 }
 
 #[test]
-fn a_worker_that_dies_still_ends_capture() {
+fn a_worker_that_dies_still_ends_capture_and_listening() {
     let (hand_over, reporter) = mpsc::channel();
     let handle = spawn(opening(move |reporter| {
         let _ = hand_over.send(reporter);
@@ -515,16 +515,24 @@ fn a_worker_that_dies_still_ends_capture() {
     let reporter = reporter.recv_timeout(PATIENCE).expect("an open source");
     assert!(reporter.source(SourceReport::Captured(A_PRESS)));
     wait_for(&handle, |seen| seen.contains(&Delivery::Input(A_PRESS)));
+    handle.configure(CaptureSettings {
+        listen: true,
+        ..CaptureSettings::default()
+    });
+    wait_for(&handle, |seen| seen.contains(&Delivery::Listening(true)));
 
     // The release kills the worker before it delivers anything.
     handle.request_stop();
     let seen = wait_for(&handle, |seen| !seen.is_empty());
     assert_eq!(
         seen,
-        [Delivery::Changed(CaptureChange::Ended {
-            reason: EndReason::Failed,
-            detail: Some("the capture worker stopped".to_owned()),
-        })]
+        [
+            Delivery::Changed(CaptureChange::Ended {
+                reason: EndReason::Failed,
+                detail: Some("the capture worker stopped".to_owned()),
+            }),
+            Delivery::Listening(false),
+        ]
     );
     handle.frame(Presence::Simulator);
     assert_eq!(handle.drain(), [], "the end is delivered once");

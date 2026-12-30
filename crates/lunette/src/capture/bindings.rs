@@ -57,7 +57,8 @@ pub(crate) fn native_bindings(settings: &CaptureSettings) -> [NativeBinding; 2] 
                 "End capture"
             },
             description: if settings.listen {
-                "Starts or ends host input capture, and releases capture in an emergency."
+                "Ends host input capture, whatever else is held, and starts it where lunette can read \
+                 the keyboard."
             } else {
                 "Ends host input capture, whatever else is held."
             },

@@ -102,6 +102,9 @@ pub(crate) struct Controller {
     /// Whether the source was opened for these settings' `listen`, which is
     /// tried once: a source that fails opens again only for a start.
     listened: bool,
+    /// What the frame thread was last told of [`Self::listening`], or `None`
+    /// when it is to be told again.
+    told_listening: Option<bool>,
     source: Source,
     phase: Phase,
     host: HostCondition,
@@ -122,6 +125,7 @@ impl Controller {
         Self {
             settings: CaptureSettings::default(),
             listened: false,
+            told_listening: Some(false),
             source: Source::Closed,
             phase: Phase::Inactive,
             host: HostCondition::default(),
@@ -164,12 +168,34 @@ impl Controller {
             Input::Configure(settings) => {
                 self.settings = settings;
                 self.listened = false;
+                // A new Lua state configures capture and knows nothing yet.
+                self.told_listening = None;
                 if self.phase == Phase::Inactive {
                     self.settle(false, &mut effects);
                 }
             }
         }
+        let listening = self.listening();
+        if self.told_listening != Some(listening) {
+            self.told_listening = Some(listening);
+            effects.push(Effect::Deliver(Delivery::Listening(listening)));
+        }
         effects
+    }
+
+    /// Whether the settings keep the open source open while capture is off,
+    /// where it reads the keyboard for the chord. A source that a barrier
+    /// activates reads no keys then, and its armed barrier would start capture
+    /// whenever the pointer crossed it.
+    const fn listening(&self) -> bool {
+        self.settings.listen
+            && matches!(
+                self.source,
+                Source::Open(SourceInfo {
+                    activation: Activation::Request,
+                    ..
+                })
+            )
     }
 
     fn frame(&mut self, presence: Presence, now: Instant, effects: &mut Vec<Effect>) {
@@ -418,11 +444,10 @@ impl Controller {
         self.settle(reason == EndReason::Failed, effects);
     }
 
-    /// Closes the source once capture is off, unless the settings keep it
-    /// open to listen. A source that failed closes either way, so the next
-    /// start opens a fresh one.
+    /// Closes the source once capture is off, unless it listens. A source that
+    /// failed closes either way, so the next start opens a fresh one.
     fn settle(&mut self, failed: bool, effects: &mut Vec<Effect>) {
-        if matches!(self.source, Source::Open(_)) && (failed || !self.settings.listen) {
+        if matches!(self.source, Source::Open(_)) && (failed || !self.listening()) {
             self.source = Source::Closed;
             self.host = HostCondition::default();
             self.observed.clear();
