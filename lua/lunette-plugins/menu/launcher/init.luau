@@ -5,13 +5,18 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local applications = require '@lunette-contracts/applications'
 local frame = require '@lunette-contracts/frame'
+local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
 local rules = require '@lunette-contracts/rules'
+local surfaces = require '@lunette-contracts/surfaces'
+local uiComponents = require '@lunette-contracts/ui-components'
+local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local catalog = require '@self/private/catalog'
 local launches = require '@self/private/launches'
+local panel = require '@self/private/panel'
 local config = require '@self/config'
 
 export type Config = config.Config
@@ -86,6 +91,22 @@ local function init(context: plugin.Context, settings: Settings): ()
     disabledReason = reason(),
     submenu = items,
   })
+
+  -- The panel needs the toolkit, without which the menu still lists the applications for another presenter.
+  context:child(plugin.consumer<<{}, {}>>({
+    name = NAME .. '/panel',
+    requires = {
+      frame.capability,
+      interaction.capability,
+      menu.capability,
+      surfaces.capability,
+      uiHost.capability,
+      uiComponents.capability,
+    },
+    init = function(child: plugin.Context, _settings: {}): ()
+      panel.attach(child, NAME)
+    end,
+  }).definition)
 
   ruleService:addSource(context, {
     name = NAME,

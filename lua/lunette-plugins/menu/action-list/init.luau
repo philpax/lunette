@@ -4,14 +4,22 @@ local ui = require '@lunette-plugins/ui/react'
 local plugin = require '@lunette-plugin'
 local menu = require '@lunette-contracts/menu'
 local frame = require '@lunette-contracts/frame'
-local keys = require '@lunette-contracts/keys'
 local uiHost = require '@lunette-contracts/ui-host'
 local rows = require '@self/private/rows'
 local flyout = require '@self/private/flyout'
+local search = require '@self/private/search'
 
 local actionList = {}
 
 export type Snapshot = rows.Snapshot
+export type ItemRow = rows.ItemRow
+export type Typing = search.Typing
+
+-- The list of a submenu on its own, for a panel that shows one: the items as rows, the rows under a text field that
+-- filters them, and the rule that sends typing to the field.
+actionList.itemRows = rows.items
+actionList.Search = search.List
+actionList.typing = search.typing
 
 export type Opened = {
   -- The action whose submenu is open.
@@ -54,8 +62,6 @@ export type Props = {
 
 -- The flyout's width as a share of the menu's.
 local FLYOUT_WIDTH = 0.8
--- Metres of each row of a submenu, headings included, because the scroll view materialises rows of one height.
-local ITEM_HEIGHT = 0.038
 
 function actionList.submenus(context: plugin.Context, options: SubmenuOptions): Submenus
   local opened = ui.store(nil :: Opened?)
@@ -64,8 +70,7 @@ function actionList.submenus(context: plugin.Context, options: SubmenuOptions): 
   local probe: (() -> flyout.Pointing)? = nil
   local query = ui.store ''
   local field: uiHost.Ref? = nil
-  -- Set while what the user types waits for the field to show.
-  local waiting = false
+  local typing: search.Typing
 
   local function apply(nextState: flyout.State): ()
     state = nextState
@@ -76,7 +81,7 @@ function actionList.submenus(context: plugin.Context, options: SubmenuOptions): 
     shown = id
     field = nil
     if not id then
-      waiting = false
+      typing.forget()
       query:set ''
     end
     local panel = options.panel()
@@ -108,39 +113,21 @@ function actionList.submenus(context: plugin.Context, options: SubmenuOptions): 
     return nil
   end
 
-  -- Typing goes to the open submenu's field, whatever had the keys, or opens the submenu of a menu that has them. Both
-  -- handlers run just before the keys are delivered, so the key that begins it reaches the field too.
-  options.frames:onKey(context, {
-    phase = 'delivery',
-    order = -100,
-    run = function(event: frame.HostKeyEvent): boolean?
-      if #event.key ~= 1 or event.isRepeat or keys.commandChord(event.modifiers) then
-        return nil
-      end
-      local node = fieldNode()
-      if shown and node then
-        if node.state.focused ~= true then
-          node:focus()
-        end
-      elseif shown or options.hasKeys() then
-        local id = shown or first()
-        if id then
-          waiting = true
-          apply(flyout.press(id))
-        end
-      end
-      return nil
+  -- Typing goes to the open submenu's field, whatever had the keys, or opens the submenu of a menu that has them.
+  typing = search.typing(context, {
+    frames = options.frames,
+    query = query,
+    takes = function(): boolean
+      return shown ~= nil or (options.hasKeys() and first() ~= nil)
     end,
-  })
-  options.frames:onText(context, {
-    phase = 'delivery',
-    order = -100,
-    run = function(event: frame.HostTextEvent): boolean?
-      if not waiting then
-        return nil
+    field = function(): uiHost.Node?
+      return if shown then fieldNode() else nil
+    end,
+    begin = function(): ()
+      local id = shown or first()
+      if id then
+        apply(flyout.press(id))
       end
-      query:set(query:get() .. event.text)
-      return true
     end,
   })
 
@@ -148,10 +135,6 @@ function actionList.submenus(context: plugin.Context, options: SubmenuOptions): 
     phase = 'scene',
     order = 2,
     run = function(dt: number): ()
-      local node = if waiting then fieldNode() else nil
-      if node and node:focus() then
-        waiting = false
-      end
       if probe then
         apply(flyout.step(state, probe(), dt))
       end
@@ -242,8 +225,6 @@ actionList.List = ui.component('MenuActionList', function(props: Props): ui.Chil
 
   local function submenu(shown: Opened): uiHost.Element
     submenus.field(field)
-    local found = rows.matching(shown.rows, query)
-    local top = found[1]
     return uiHost.element('lunette/portal', {
       key = 'submenu',
       placement = 'beside',
@@ -254,60 +235,16 @@ actionList.List = ui.component('MenuActionList', function(props: Props): ui.Chil
         width = shown.width,
         height = shown.height,
         padding = 'sm',
-        gap = 'sm',
-        c.TextField {
-          key = 'filter',
-          ref = field,
-          value = query,
-          placeholder = 'Type to search',
-          onChange = function(text: string): ()
-            submenus.query:set(text)
-            local view = scroll.current
-            if view and not view.dead then
-              view:scrollTo(0)
-            end
+        search.List {
+          rows = shown.rows,
+          query = submenus.query,
+          field = field,
+          scroll = scroll,
+          face = function(index: number): uiHost.Ref
+            return refFor(itemFaces, index)
           end,
-          onSubmit = function(_text: string): ()
-            if query ~= '' and top and top.kind == 'item' then
-              submenus.choose(top.item)
-            end
-          end,
-          onCancel = function(_text: string): ()
-            submenus.dismiss()
-          end,
-        },
-        if #found == 0
-          then c.Text { key = 'nothing', text = 'Nothing matches.', style = 'caption', color = 'muted' }
-          else nil,
-        c.ScrollView {
-          key = 'items',
-          ref = scroll,
-          grow = 1,
-          count = #found,
-          rowHeight = ITEM_HEIGHT,
-          renderItem = function(index: number): uiHost.Child
-            local entry = found[index]
-            if entry.kind == 'group' then
-              -- Every row has one height, so a heading stands at the foot of its row, next to what it heads.
-              return c.Column {
-                key = entry.key,
-                height = ITEM_HEIGHT,
-                justify = 'end',
-                c.Text { key = 'heading', text = string.upper(entry.title), style = 'section', color = 'muted' },
-              }
-            end
-            local item = entry.item
-            return c.ListRow {
-              key = entry.key,
-              ref = refFor(itemFaces, index),
-              title = entry.title,
-              -- What Enter chooses.
-              selected = query ~= '' and index == 1,
-              onActivate = function(): ()
-                submenus.choose(item)
-              end,
-            }
-          end,
+          choose = submenus.choose,
+          cancel = submenus.dismiss,
         },
       },
     })

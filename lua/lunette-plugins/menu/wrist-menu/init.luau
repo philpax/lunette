@@ -15,6 +15,7 @@ local surfaces = require '@lunette-contracts/surfaces'
 local picking = require '@lunette-plugins/interaction/picking'
 local ui = require '@lunette-plugins/ui/react'
 local actionList = require '@lunette-plugins/menu/action-list'
+local summoning = require '@lunette-plugins/menu/summoning'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local view = require '@self/private/view'
@@ -150,8 +151,6 @@ return plugin.consumer<<Config, Settings>> {
     local summoned = false
     -- Set once the user has moved a summoned list, which a click elsewhere then leaves open.
     local settled = false
-    -- Metres from the head to the top-left corner of a summoned list as it was brought.
-    local cornerDepth = 0
     -- Set from the menu binding until the list takes keyboard focus.
     local focusing = false
     local gauntletShown, listShown, metersShown = false, false, false
@@ -237,7 +236,10 @@ return plugin.consumer<<Config, Settings>> {
       list:setPose(pose)
       placed = { pose:unpack(true) }
       local x, y, z = pose:mul(-away.width * away.scale / 2, away.height * away.scale / 2, 0)
-      cornerDepth = vector.magnitude(vector.create(x, y, z) - head)
+      local surface = list:surface()
+      if surface then
+        summoning.stands(surface, if summoned then vector.magnitude(vector.create(x, y, z) - head) else nil)
+      end
       list:setOpacity(1)
       showList(settling == 0)
     end
@@ -359,8 +361,12 @@ return plugin.consumer<<Config, Settings>> {
         end
         -- A grab tears a list off the wrist, and makes a summoned one stay.
         if placed and opened:get() and moved(list, placed) then
+          local surface = list:surface()
           if summoned then
             settled = true
+            if surface then
+              summoning.stands(surface, nil)
+            end
           elseif not detached then
             detached = true
             -- Keyed as it is torn off, so its drop is saved without moving it out of hand.
@@ -423,15 +429,12 @@ return plugin.consumer<<Config, Settings>> {
     cursorOpening.watch(context, context:require(interaction.capability), frameService, {
       open = function(click: cursorOpening.Click): ()
         local head, corner = workspace:pointToFrame(click.head), workspace:pointToFrame(click.point)
-        openListAt(cursorOpening.pose(head, corner, away.width * away.scale, away.height * away.scale), head)
+        openListAt(summoning.pose(head, corner, away.width * away.scale, away.height * away.scale), head)
       end,
       dismiss = function(): ()
         if summoned and not settled then
           setOpened(false)
         end
-      end,
-      cornerDepth = function(surface: interaction.Surface): number?
-        return if surface == list:surface() and summoned and not settled then cornerDepth else nil
       end,
       summon = function(): ()
         local headset = lovr.headset
@@ -445,10 +448,10 @@ return plugin.consumer<<Config, Settings>> {
         local eyes = lovr.math.newMat4(x, y, z, angle, ax, ay, az)
         local head = workspace:toFrame(eyes)
         -- A list that the user can see stays where it is and takes the keys.
-        if not listShown or not cursorOpening.inView(head, list:pose()) then
+        if not listShown or not summoning.inView(head, vector.create(list:pose():getPosition())) then
           local origin = vector.create(x, y, z)
-          local _, _, _, distance = picking.pick(offered:all(), origin, cursorOpening.sight(eyes), math.huge)
-          openListAt(cursorOpening.ahead(head, distance), vector.create(head:getPosition()))
+          local _, _, _, distance = picking.pick(offered:all(), origin, summoning.sight(eyes), math.huge)
+          openListAt(summoning.ahead(head, distance), vector.create(head:getPosition()))
         end
         focusing = true
       end,

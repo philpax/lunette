@@ -47,6 +47,7 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/grab.yaw-axis'] = { 'None', 'Thumbstick left and right', 'None' },
   ['desktop/handles.scale'] = { 'Drag the corner dot', 'None', 'None' },
+  ['desktop/launcher.open'] = { 'Super+D', 'None', 'None' },
   ['desktop/menu.summon'] = { 'Super+M', 'None', 'None' },
   ['desktop/menu.open-at-cursor'] = { 'Secondary click on empty space', 'None', 'None' },
   ['desktop/keyboard-focus.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },

@@ -36,6 +36,8 @@ type State = input.State & nativeFocus.State & {
   session: contracts.Session?,
   pointer: Pointer?,
   gripped: boolean,
+  -- The input of the last update.
+  aimed: contracts.Input?,
   pulse: ((contracts.Haptic) -> boolean)?,
   resting: (() -> (Surface?, number?, number?))?,
   -- Whether the user has moved the pointer since the motion observers last heard of it.
@@ -813,6 +815,7 @@ local function build(context: plugin.Context, settings: Settings): Service
           state.generation += 1
           input.observe(state, frame.buttons)
           state.moved = state.moved or frame.moved == true
+          state.aimed = frame
           local driving = state.session ~= nil
           settings.drive(self, frame, surfaces, defaultDrive)
           -- An update that a session took picked nothing, so what the pointer hovers is older than the motion.
@@ -949,6 +952,14 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end
       return nil
+    end,
+    aimOf = function(self: Service, kind: contracts.InteractorKind): contracts.Aim?
+      local pointer = self:pointerOf(kind)
+      local state = if pointer then states[pointer] else nil
+      local aimed = if state then state.aimed else nil
+      return if aimed
+        then table.freeze { origin = aimed.origin, direction = aimed.direction, depth = aimed.depth }
+        else nil
     end,
     inspect = function(_self: Service): inspection.Snapshot
       local result: { inspection.Registration } = {}

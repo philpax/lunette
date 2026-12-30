@@ -29,6 +29,7 @@ The contexts are listed from most to least specific, matching the [context order
 - [`desktop/grab`](desktop/grab.md)
 - [`desktop/handles`](desktop/handles.md)
 - [`desktop/keyboard-focus`](desktop/keyboard-focus.md)
+- [`desktop/launcher`](desktop/launcher.md)
 - [`desktop/menu`](desktop/menu.md)
 - [`desktop/mouse-pointer`](desktop/mouse-pointer.md)
 - [`desktop/simulator`](desktop/simulator.md)

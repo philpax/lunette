@@ -62,6 +62,9 @@ export type Hand = 'left' | 'right'
 -- window's client. An overlay closes on an outside press through it.
 export type PressObserver = { read run: (Surface?) -> () }
 
+-- A pointer's ray in runtime space, and the depth of its cursor along it where it has one.
+export type Aim = { read origin: vector, read direction: vector, read depth: number? }
+
 -- What lies under a pointer: the surface, the panel that it stands for, which is another surface where a titlebar, a
 -- frame, or a gizmo directs its grab to its panel, and whether the point is on the panel's frame or on content.
 export type Under = {
@@ -221,6 +224,9 @@ export type Service = {
   -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
   -- attaches the mouse's.
   read pointerOf: (Service, InteractorKind) -> Pointer?,
+  -- Where that pointer aimed at its last update, or nil before it has one. A key binding that opens something at the
+  -- mouse cursor reads the mouse's.
+  read aimOf: (Service, InteractorKind) -> Aim?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
   read onMotion: (Service, Owner, MotionObserver) -> plugin.Effect,
@@ -244,7 +250,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 20 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 21 }
 
 interaction.capability = capability
 
