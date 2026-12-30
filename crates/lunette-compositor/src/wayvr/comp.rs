@@ -77,6 +77,7 @@ use smithay::{
 };
 use std::collections::{HashMap, HashSet};
 use std::os::fd::OwnedFd;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing as log;
@@ -585,6 +586,8 @@ pub struct ClientState {
     /// which receives client data without compositor state. `None` means the
     /// default output. lunette's accessors are in `crate::output`.
     pub output: Mutex<Option<OutputId>>,
+    /// Set for the X11 bridge. lunette's accessors are in `crate::output`.
+    pub unscaled: AtomicBool,
 }
 
 impl ClientData for ClientState {

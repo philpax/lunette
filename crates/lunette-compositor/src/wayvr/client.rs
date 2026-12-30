@@ -120,6 +120,11 @@ impl comp::Application {
             log::warn!("a client connected with an impossible process id; not attributing it");
             return Ok(client);
         };
+        if self.satellite.pid() == Some(pid)
+            && let Some(state) = client.get_data::<ClientState>()
+        {
+            state.hold_at_scale_one();
+        }
 
         // Find suitable auth key from the process list
         let found = find_by_pid(&self.processes, pid, self.inspector.as_ref())

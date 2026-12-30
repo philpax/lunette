@@ -208,3 +208,32 @@ fn a_client_on_another_output_is_unaffected_by_a_reconfigure() {
         "the client is on the other output, and its scale did not move"
     );
 }
+
+#[test]
+fn the_x11_bridge_is_shown_a_scale_of_one_whatever_the_output_has() {
+    let mut compositor = TestCompositor::with_own_bridge();
+    compositor.send(Command::ReconfigureOutput {
+        output: DEFAULT_OUTPUT,
+        mode: mode(2560, 1440, 1.5),
+    });
+    compositor.step();
+    let mut client = TestClient::connect(&mut compositor);
+    client.open_toplevel(&mut compositor);
+    let surface = client.surface().expect("a toplevel was opened").clone();
+    let fractional = client.request_fractional_scale(&surface);
+    client.settle(&mut compositor, |driver| {
+        !driver.preferred_scales(&fractional).is_empty()
+    });
+
+    compositor.send(Command::ReconfigureOutput {
+        output: DEFAULT_OUTPUT,
+        mode: mode(2560, 1440, 2.0),
+    });
+    client.settle_quiet(&mut compositor);
+
+    let surface_id = client.surface_id().expect("a toplevel was opened");
+    let scales = client.driver().preferred_scales(&fractional);
+    assert!(scales.iter().all(|scale| *scale == 120), "{scales:?}");
+    let buffers = client.driver().buffer_scales(&surface_id);
+    assert!(buffers.iter().all(|scale| *scale == 1), "{buffers:?}");
+}

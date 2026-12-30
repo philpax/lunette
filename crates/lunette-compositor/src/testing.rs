@@ -42,6 +42,7 @@ use crate::{
         Command, Event, ImageHandle, ImportedImage, OutputId, Pid, PixelSize, ProcessInstance,
         ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, Snapshot, Stream,
     },
+    satellite::XwaylandSatellite,
     spawn::{
         AUTH_VARIABLE, AdoptedIds, ChildProcess, Liveness, ProcessInspector, ProcessSpawner,
         SpawnError, SpawnPlan, add_external_process, find_environment_value, snapshot,
@@ -51,7 +52,7 @@ use crate::{
         COMMAND_CAPACITY, CommandSender, CompositorHandle, CompositorLoop, EVENT_CAPACITY,
         EventReceiver, EventSender, Ingredients, LoopData, SnapshotReader, build, snapshot_channel,
     },
-    wayvr::comp::ClientState,
+    wayvr::{WaylandEnv, comp::ClientState},
 };
 
 /// Registers adopted processes through the production allocator and returns their snapshots.
@@ -147,13 +148,32 @@ impl TestCompositor {
         Self::with_config(CompositorConfig::default())
     }
 
+    /// Runs the X11 bridge as this process, so that the clients a test connects
+    /// are the bridge's.
+    #[must_use]
+    pub fn with_own_bridge() -> Self {
+        let spawns = SpawnLog::default();
+        spawns.with(|state| state.next_is_this_process = true);
+        Self::with_spawns(
+            CompositorConfig {
+                display: Some(WaylandEnv { display_num: 20 }),
+                satellite: Some(XwaylandSatellite::resolve(None)),
+                ..CompositorConfig::default()
+            },
+            spawns,
+        )
+    }
+
     #[must_use]
     pub fn with_config(config: CompositorConfig) -> Self {
+        Self::with_spawns(config, SpawnLog::default())
+    }
+
+    fn with_spawns(config: CompositorConfig, spawns: SpawnLog) -> Self {
         let (commands, command_channel) = calloop::channel::sync_channel(COMMAND_CAPACITY);
         let (event_sender, events) = mpsc::sync_channel(EVENT_CAPACITY);
         let (snapshots, reader) = snapshot_channel();
         let imports = ImportLog::default();
-        let spawns = SpawnLog::default();
         let proc = FakeInspector::default();
 
         let (event_loop, data) = build(Ingredients {
@@ -492,6 +512,8 @@ struct SpawnLogState {
     children: Vec<Arc<Mutex<FakeChildState>>>,
     refusal: Option<String>,
     next_pid: i32,
+    /// Gives the next child the test's own process id.
+    next_is_this_process: bool,
 }
 
 impl SpawnLog {
@@ -565,8 +587,12 @@ impl ProcessSpawner for FakeSpawner {
             }
 
             state.next_pid += 1;
-            let pid = Pid::new(10_000 + state.next_pid)
-                .unwrap_or_else(|| unreachable!("the counter starts above zero"));
+            let raw = if std::mem::take(&mut state.next_is_this_process) {
+                std::process::id().cast_signed()
+            } else {
+                10_000 + state.next_pid
+            };
+            let pid = Pid::new(raw).unwrap_or_else(|| unreachable!("both are above zero"));
             let child = Arc::new(Mutex::new(FakeChildState {
                 pid,
                 outcome: None,

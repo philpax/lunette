@@ -17,7 +17,7 @@ use std::{
 use tracing::{debug, info, warn};
 
 use crate::{
-    protocol::Argv,
+    protocol::{Argv, Pid},
     spawn::{ChildProcess, ProcessSpawner, SpawnPlan},
     wayvr::{WaylandEnv, client::bundled_executable},
 };
@@ -107,11 +107,19 @@ impl Satellite {
         }
     }
 
+    /// The bridge's process id, by which its connection is recognised.
+    pub(crate) fn pid(&self) -> Option<Pid> {
+        self.child.as_ref().map(|child| child.pid())
+    }
+
     pub(crate) fn is_running(&self) -> bool {
         self.child.is_some()
     }
 
-    /// Polls the unregistered bridge and drops its handle after it exits.
+    /// Reads the unregistered bridge's output, and drops its handle after it exits.
+    ///
+    /// The bridge logs as it runs. Its output is a pipe, and a full pipe would
+    /// block the bridge and with it every X11 application.
     ///
     /// The process table does not wait for this child or report its outcome to
     /// Lua. Polling here reaps it and removes the handle so its exit is logged
@@ -120,6 +128,9 @@ impl Satellite {
         let Some(child) = self.child.as_mut() else {
             return;
         };
+        for (_, bytes) in child.read_output() {
+            debug!(output = %String::from_utf8_lossy(&bytes).trim_end(), "xwayland-satellite wrote");
+        }
         if let Some(outcome) = child.poll() {
             warn!(
                 ?outcome,
@@ -144,7 +155,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{spawn::SpawnError, testing::FakeSpawner};
+    use crate::{protocol::Stream, spawn::SpawnError, testing::FakeSpawner};
 
     #[derive(Clone, Default)]
     struct Events(Arc<Mutex<Vec<Level>>>);
@@ -272,5 +283,19 @@ mod tests {
 
         assert!(spawner.log.requested().is_empty());
         assert!(bridge.child.is_none());
+    }
+
+    #[test]
+    fn a_poll_reads_what_the_bridge_wrote() {
+        let mut spawner = FakeSpawner::default();
+        let satellite = XwaylandSatellite::resolve(None);
+        let mut bridge = Satellite::start(&mut spawner, Some(&satellite), display());
+        spawner.log.write(0, Stream::Stderr, b"INFO started\n");
+
+        bridge.poll();
+
+        assert!(bridge.is_running());
+        let left = bridge.child.as_mut().map(|child| child.read_output());
+        assert_eq!(left, Some(Vec::new()));
     }
 }

@@ -38,7 +38,7 @@ Closing the source window, destroying the source or seat, and source-reload hand
 
 ## XWayland
 
-The optional `xwayland-satellite` bridge maps X11 clients to Wayland; lunette has no X11 window-management implementation. A missing executable leaves X11 unavailable. Other spawn failures and bridge exit produce warnings. Compatibility is limited by satellite's xdg-shell translation.
+The optional `xwayland-satellite` bridge maps X11 clients to Wayland; lunette has no X11 window-management implementation. A missing executable leaves X11 unavailable. Other spawn failures and bridge exit produce warnings. Compatibility is limited by satellite's xdg-shell translation. lunette shows the bridge every output and surface at a scale of one, so an X11 window does not become sharper as it comes near. X11 has no scale that changes while a window is open: the bridge would change the display's density, and programs such as those that use Qt 5 then draw at another size into a window that keeps its own.
 
 ## Processes
 

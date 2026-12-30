@@ -14,7 +14,7 @@
 //! The output commands on [`Application`] propagate an output's mode and scale
 //! to the clients that see it: the surface scales and the toplevel configures.
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::atomic::Ordering};
 
 use smithay::{
     reexports::wayland_server::{
@@ -494,17 +494,15 @@ impl Application {
     /// Smithay stores fractional-scale state in thread-affine surface data, so this
     /// method runs on the compositor thread alone.
     pub(crate) fn send_surface_scale(&self, surface: &WlSurface) {
-        let mode = self.mode_of(self.output_of(surface));
+        let scale = shown_scale(
+            surface.client().as_ref(),
+            self.mode_of(self.output_of(surface)).scale,
+        );
 
         with_states(surface, |states| {
-            send_surface_state(
-                surface,
-                states,
-                integer_scale(mode.scale),
-                Transform::Normal,
-            );
+            send_surface_state(surface, states, integer_scale(scale), Transform::Normal);
             with_fractional_scale(states, |fractional| {
-                fractional.set_preferred_scale(mode.scale.get());
+                fractional.set_preferred_scale(scale.get());
             });
         });
     }
@@ -536,6 +534,17 @@ impl ClientState {
         }
     }
 
+    /// Shows this client every output and surface at a scale of one, whatever the
+    /// output's scale.
+    ///
+    /// The X11 bridge needs this. X11 has no scale that changes while a window
+    /// is open: the bridge changes the display's density instead, and a program
+    /// such as one that uses Qt 5 then draws at another size into a window that
+    /// keeps its own, which crops it.
+    pub(crate) fn hold_at_scale_one(&self) {
+        self.unscaled.store(true, Ordering::Relaxed);
+    }
+
     /// Whether this client may see and bind an output's global.
     ///
     /// An assigned client sees exactly its assigned output. An unassigned client
@@ -553,6 +562,14 @@ pub(crate) fn logical_size(size: PixelSize) -> Size<i32, Logical> {
         reason = "a size beyond two billion pixels is not a mode any hardware or protocol carries"
     )]
     Size::new(size.width as i32, size.height as i32)
+}
+
+/// The scale that a client is told of an output or a surface with this scale.
+fn shown_scale(client: Option<&Client>, scale: OutputScale) -> OutputScale {
+    let unscaled = client
+        .and_then(|client| client.get_data::<ClientState>())
+        .is_some_and(|state| state.unscaled.load(Ordering::Relaxed));
+    if unscaled { OutputScale::ONE } else { scale }
 }
 
 fn assigned_output(surface: &WlSurface) -> Option<OutputId> {
@@ -578,7 +595,8 @@ enum OutputName {
 /// followed by `done` when supported. A bound resource receives its name only
 /// once; later configurations resend the other properties.
 fn send_configuration(entry: &OutputEntry, instance: &WlOutput, name: OutputName) {
-    let physical = physical_size(entry.mode.size, entry.mode.scale.get());
+    let scale = shown_scale(instance.client().as_ref(), entry.mode.scale);
+    let physical = physical_size(entry.mode.size, scale.get());
     instance.geometry(
         0,
         0,
@@ -604,7 +622,7 @@ fn send_configuration(entry: &OutputEntry, instance: &WlOutput, name: OutputName
     );
 
     if instance.version() >= 2 {
-        instance.scale(integer_scale(entry.mode.scale));
+        instance.scale(integer_scale(scale));
     }
     if instance.version() >= 4 {
         if name == OutputName::Unsent {
