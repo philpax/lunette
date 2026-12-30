@@ -1,5 +1,5 @@
--- Covers the cursor's bindings: the recenter binding, the wheel's depth while a drag payload is carried, and the
--- precision modifier during a manipulation that the mouse drives.
+-- Covers the cursor's bindings: the recenter binding, the wheel's depth over empty space and while a drag payload is
+-- carried, and the precision modifier during a manipulation that the mouse drives.
 local testing = require '@testing'
 local scene = require './support/scene'
 local expect = testing.expect
@@ -32,6 +32,47 @@ test('the recenter binding moves the cursor to the direction the head faces', fu
   scene.frame(state)
   expect.near(yawOf(scene.cursor(state)), -0.5, 1e-6, 'the cursor is ahead of the turned head')
   expect.near(vector.magnitude(assert(scene.cursor(state))), 1.5, 1e-6, 'at the depth it had')
+  scene.close(state)
+end)
+
+test('over empty space the lunette modifier with the wheel moves the cursor nearer and farther', function()
+  local state = scene.boot()
+  local panel = scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2) })
+  start(state)
+  scene.move(state, 1500, 0, 'capture')
+  scene.frame(state)
+  local function depth(): number
+    return vector.magnitude(assert(scene.cursor(state)))
+  end
+  local function wheel(notches: number): ()
+    state.native.captureMouse { kind = 'wheel', dx = 0, dy = notches }
+    scene.frame(state)
+  end
+  local left, turned = depth(), yawOf(scene.cursor(state))
+  wheel(2)
+  expect.near(depth(), left, 1e-6, 'the wheel alone leaves the cursor')
+  state.native.captureKey('lgui', 'press', { super = true })
+  wheel(2)
+  expect.near(depth(), left * math.exp(0.2), 1e-5, 'two notches push it away')
+  expect.near(yawOf(scene.cursor(state)), turned, 1e-6, 'in the same direction')
+  wheel(-1)
+  expect.near(depth(), left * math.exp(0.1), 1e-5, 'and one brings it back halfway')
+  expect.equal(#state.notified, 0, 'no notification says that a panel is missing')
+  state.native.captureKey('lshift', 'press', { super = true, shift = true })
+  wheel(1)
+  expect.near(depth(), left * math.exp(0.1), 1e-5, 'another modifier makes it another gesture')
+  state.native.captureKey('lshift', 'release', { super = true })
+  wheel(-60)
+  expect.near(depth(), 0.2, 1e-5, 'no nearer than the reach minimum')
+  state.native.captureKey('lgui', 'release')
+  state.native.captureKey('lgui', 'press', { super = true })
+  state.native.captureKey('home', 'press', { super = true })
+  state.native.captureKey('home', 'release', { super = true })
+  state.native.captureKey('lgui', 'release')
+  scene.move(state, 0, 0, 'capture')
+  scene.frame(state)
+  expect.near(depth(), 2, 1e-3, 'a panel under the cursor sets the depth')
+  expect.falsy(table.find(panel.events, 'scroll'), 'the panel never scrolled')
   scene.close(state)
 end)
 

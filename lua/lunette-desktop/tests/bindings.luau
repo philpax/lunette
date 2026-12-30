@@ -47,6 +47,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/mouse-pointer.depth'] = { 'Wheel', 'None', 'None' },
   ['desktop/mouse-pointer.precision'] = { 'Hold Shift', 'None', 'None' },
   ['desktop/mouse-pointer.press'] = { 'Primary, secondary, or middle button on content', 'None', 'None' },
+  ['desktop/mouse-pointer.reach'] = { 'Super+wheel over empty space', 'None', 'None' },
   ['desktop/mouse-pointer.recenter'] = { 'Super+Home', 'None', 'None' },
   ['desktop/mouse-pointer.relative-mode'] = { 'Super+P over a monitor mirror', 'None', 'None' },
   ['desktop/mouse-pointer.scroll'] = { 'Wheel on content', 'None', 'None' },

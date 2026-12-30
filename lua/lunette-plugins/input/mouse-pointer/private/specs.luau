@@ -71,6 +71,18 @@ function specs.list(runs: Runs): { bindings.Spec }
         inputs = { { kind = 'key', controls = { 'lshift', 'rshift' }, gestures = { 'hold' } } },
       },
     },
+    -- Over a panel the same gesture moves the panel, which direct grab binds.
+    {
+      name = 'reach',
+      title = 'Cursor nearer or farther',
+      description = 'Moves the cursor nearer or farther while it points at empty space. It takes the depth of a panel '
+        .. 'that it then points at.',
+      context = 'always',
+      keyboardMouse = {
+        label = 'Super+wheel over empty space',
+        inputs = { { kind = 'mouse', controls = { 'wheel' }, modifiers = { 'lunette' }, surfaces = { 'empty' } } },
+      },
+    },
     -- The plugin that carries a drag payload holds the payload context, and the wheel then moves the cursor.
     {
       name = 'depth',

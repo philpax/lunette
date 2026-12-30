@@ -198,6 +198,20 @@ local function init(context: plugin.Context, settings: Settings): ()
     }
   )
 
+  -- Whether a wheel movement over empty space moves the cursor in depth: the lunette modifier alone is held.
+  local function reaching(): boolean
+    local held = if bound:applies('reach', 'keyboardMouse') then bound:modifiers() else nil
+    if not held or not held[bound:modifier()] then
+      return false
+    end
+    for name, down in held do
+      if down and name ~= bound:modifier() then
+        return false
+      end
+    end
+    return true
+  end
+
   -- The fraction of the cursor's gains that applies now: the precision fraction while the modifier is held during a
   -- manipulation that the mouse drives, and full gain otherwise.
   local function gain(): number
@@ -433,10 +447,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     model.move(cursor, pendingX, pendingY, { pixel = settings.pixelGain, angular = settings.angularGain }, here)
     pendingX, pendingY = 0, 0
-    if depthSteps ~= 0 then
+    local function push(steps: number): ()
       local tuning = current.pointer.tuning
-      local wanted = cursor.depth * math.exp(depthSteps * settings.pushScale)
+      local wanted = cursor.depth * math.exp(steps * settings.pushScale)
       model.setDepth(cursor, math.clamp(wanted, tuning.reachMinimum, tuning.reachMaximum))
+    end
+    if depthSteps ~= 0 then
+      push(depthSteps)
       depthSteps = 0
     end
     local point = model.point(cursor, here)
@@ -446,6 +463,11 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not holding then
       local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
       model.reanchor(cursor, here, direction, hit, distance)
+      -- The wheel goes no further, so it is not a refused gesture on a missing panel.
+      if not hit and wheelY ~= 0 and reaching() then
+        push(wheelY)
+        wheelX, wheelY = 0, 0
+      end
       point = model.point(cursor, here)
     end
     ray = { origin = origin, direction = direction, point = point, scene = here }

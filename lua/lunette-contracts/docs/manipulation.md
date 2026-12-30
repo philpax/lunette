@@ -59,7 +59,7 @@ A mechanism can request key routing when it starts a session. Every session that
 
 A gesture or a chord that a mechanism takes belongs to lunette even when it does nothing, because the target is under the transform lock, another session holds it, or there is no target. The content receives no part of it. A mechanism claims the edge of a gesture that it cannot act on, and a later observer, such as a handle under the cursor, can still take it. Until the button of a taken press is released, the pointer hovers and delivers no motion, button, or scroll to the content. A keyboard manipulation that does not start withholds the keys that would have driven it, and the button press that would have ended it, until a second passes without one, until Return, Escape, or a button would have ended it, or until a key that no manipulation takes.
 
-The mechanism reports the refusal to the interaction service, which reads the reason from the target and shows it in one notification. Further refusals within a few seconds show none.
+The mechanism reports the refusal to the interaction service, which reads the reason from the target and shows it in one notification. A refusal for the same reason within a few seconds of the last shows none, so a user who keeps trying sees one notification.
 
 ### Hover and drop phases
 

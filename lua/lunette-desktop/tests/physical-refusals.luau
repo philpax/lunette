@@ -140,9 +140,6 @@ test('over empty space a gesture and a chord say that there is no panel, and kee
       physical.click(f)
     end,
     function(): ()
-      physical.wheel(f, 1)
-    end,
-    function(): ()
       physical.chord(f, 'g')
       physical.type(f, '1')
       physical.chord(f, 'return')
@@ -160,6 +157,26 @@ test('over empty space a gesture and a chord say that there is no panel, and kee
   end
   physical.type(f, 'q')
   expect.equal(physical.received(f), 'mirror +q, mirror -q', 'the mirror still has the keyboard')
+end)
+
+test('trying again for the same reason shows no further notification, and another reason shows', function()
+  physical.focus(f, 'mirror')
+  physical.away(f)
+  later()
+  for attempt = 1, 4 do
+    leader()
+    physical.click(f)
+    expect.equal(physical.notices(f), if attempt == 1 then MISSING else '', `attempt {attempt}`)
+    -- Longer in all than the time in which a refusal shows none, and shorter each.
+    physical.step(1)
+    physical.step(1)
+  end
+  physical.focus(f, 'mirror')
+  lock('mirror', true)
+  leader()
+  physical.click(f)
+  expect.equal(physical.notices(f), LOCKED, 'the lock is news')
+  lock('mirror', false)
   physical.close(f)
 end)
 

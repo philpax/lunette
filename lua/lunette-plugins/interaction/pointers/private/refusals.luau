@@ -1,13 +1,13 @@
 -- Tells the user why a gesture or a chord that lunette took did nothing. The reason comes from the target's own state, so
--- every mechanism gives the same one. One notification shows at a time, and a refusal soon after another shows none,
--- because a user who tries again already knows the reason.
+-- every mechanism gives the same one. One notification shows at a time, and a refusal soon after another for the same
+-- reason shows none, however long the user keeps trying, because the user already knows the reason.
 local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/interaction'
 local notifications = require '@lunette-contracts/notifications'
 
 local refusals = {}
 
--- Seconds after a notification in which further refusals show none.
+-- Seconds after a refusal in which another for the same reason shows no notification.
 refusals.INTERVAL = 4
 
 export type Refusals = {
@@ -27,6 +27,7 @@ function refusals.new(context: plugin.Context, sessionOf: (contracts.Target) -> 
   local connected = plugin.connectOptional(context, 'interaction/notifications', notifications.capability)
   local toast: notifications.Handle? = nil
   local quiet = 0
+  local latest: string? = nil
 
   local function reason(target: contracts.Target?): string
     if target == nil or target.dead or target.hidden then
@@ -45,16 +46,21 @@ function refusals.new(context: plugin.Context, sessionOf: (contracts.Target) -> 
         error('interaction: refused names an action, not ' .. tostring(refusal.action), 3)
       end
       local connection = connected()
-      if quiet > 0 or connection == nil then
+      if connection == nil then
+        return
+      end
+      local body = reason(refusal.target)
+      local repeated = quiet > 0 and body == latest
+      quiet, latest = refusals.INTERVAL, body
+      if repeated then
         return
       end
       if toast and not toast.dead then
         toast:dismiss()
       end
-      quiet = refusals.INTERVAL
       toast = connection.service:notify(connection.owner, {
         title = `Cannot {refusal.action} the panel`,
-        body = reason(refusal.target),
+        body = body,
         level = 'warning',
       })
     end,
