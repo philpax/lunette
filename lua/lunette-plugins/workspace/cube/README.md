@@ -15,7 +15,7 @@ A press on a tile is a press of a visible control, so the switcher registers no 
 ## Appearance
 
 - The 3x3x3 volume around the cursor shows in full. Tiles beyond it fade within two tiles, and tiles close to the eye fade too.
-- A workspace stands on a plate with its name in front. Its panels keep their relative poses and sizes. One turn about the vertical makes the arrangement face the user, because the panels otherwise show their edges when they stand to one side of the workspace frame.
+- A workspace stands on a plate with its name in front. Its panels and the pinned panels keep their relative poses and sizes, as a switch to the workspace shows them. A pinned panel that is hidden is left out. One turn about the vertical makes the arrangement face the user, because the panels otherwise show their edges when they stand to one side of the workspace frame.
 - A free tile is the outline of a plate with a plus sign.
 - A thick bracket surrounds the tile at the cursor, and a line below the volume says what a choice does. The active workspace carries a label that says Active.
 - Tiles between the eye and the cursor thin by the `thinning` option, and what stands on them fades faster than their plates. The tile at the cursor has an opaque backing, so the tile behind it does not show through.
@@ -25,7 +25,7 @@ The defaults come from offscreen renders and have not been tried in a headset.
 
 ## Cost
 
-The volume and its fade bound the tiles to 5 on each side. A free tile takes one draw. A workspace takes a plate, a name, and its panels, and only tiles in or entering the inner volume draw names and panels. The `panels` option bounds the panels drawn in one frame across all tiles, and the tiles nearest the cursor take them first. A miniature holds at most 12 panels, and its label counts the ones left out. A native panel takes one draw for its content, one for a border, and one for each child surface, and a toolkit panel takes one for its boxes, one for each image, and one for each glyph page. The panels are drawn from their live textures, so no miniature is rendered to a texture of its own. The arrangement of the miniatures is computed when a workspace, a cell, or a panel changes, and otherwise four times a second. A closed switcher draws and computes nothing.
+The volume and its fade bound the tiles to 5 on each side. A free tile takes one draw. A workspace takes a plate, a name, and its panels, and only tiles in or entering the inner volume draw names and panels. The `panels` option bounds the panels drawn in one frame across all tiles, and the tiles nearest the cursor take them first. A miniature holds at most 12 panels, and its label counts the ones left out. Each miniature draws the pinned panels again, so they take only what the workspaces' own panels leave of both bounds. A native panel takes one draw for its content, one for a border, and one for each child surface, and a toolkit panel takes one for its boxes, one for each image, and one for each glyph page. The panels are drawn from their live textures, so no miniature is rendered to a texture of its own. The arrangement of the miniatures is computed when a workspace, a cell, or a panel changes, and otherwise four times a second. A closed switcher draws and computes nothing.
 
 ## Limits
 

@@ -688,6 +688,15 @@ local function define(): plugin.Definition<Config>
           local id = if record then record.value.workspace else nil
           return if id then { [id] = true } else {}
         end,
+        pinned = function(_self: Service): { Panel }
+          local result: { Panel } = {}
+          for panel, record in live do
+            if record.alive() and record.value.pinned then
+              table.insert(result, panel)
+            end
+          end
+          return result
+        end,
         isPinned = function(_self: Service, panel: Panel): boolean
           local record = recordFor(panel)
           return record ~= nil and record.value.pinned

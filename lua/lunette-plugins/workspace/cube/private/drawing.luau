@@ -30,6 +30,10 @@ export type View = {
   read panel: (workspaces.Panel, Pass, Mat4, number, number) -> (),
 }
 
+-- How many of a tile's own panels and of the pinned panels to draw.
+type Allowed = { own: number, pinned: number }
+type Wanting = { read tile: volume.Tile, read own: number, read pinned: number, read distance: number }
+
 -- Labels, as fractions of a tile's side.
 local LABEL_HEIGHT, LABEL_TEXT, LABEL_MARGIN = 0.17, 0.1, 0.05
 -- What is left of a tile for a miniature, between its floor and its top.
@@ -117,7 +121,7 @@ local function occupied(
   font: Font,
   tile: volume.Tile,
   entry: contents.Entry,
-  allowed: number
+  allowed: Allowed?
 ): ()
   local colors, side = view.colors, view.shape.tile
   local centre, opacity = tile.centre, tile.opacity
@@ -131,13 +135,21 @@ local function occupied(
   end
   -- The farthest items come first, so the ones that a spent budget leaves out are the nearest to the user.
   local middle = centre + ROOM_CENTRE * side
-  for index = 1, math.min(#entry.items, allowed) do
-    local item = entry.items[index]
+  local own, pinned = if allowed then allowed.own else 0, if allowed then allowed.pinned else 0
+  local left = entry.omitted
+  for _, item in entry.items do
+    if (if item.pinned then pinned else own) <= 0 then
+      left += 1
+      continue
+    elseif item.pinned then
+      pinned -= 1
+    else
+      own -= 1
+    end
     local at = lovr.math.mat4():translate(middle):mul(item.pose)
     view.panel(item.surface, pass, at, item.scale, detail)
   end
   local front = centre.z + side / 2
-  local left = entry.omitted + math.max(#entry.items - allowed, 0)
   local name = (entry.name or contents.UNNAMED) .. (if left > 0 then ` (+{left} panels)` else '')
   plate(
     pass,
@@ -165,31 +177,35 @@ local function occupied(
   end
 end
 
--- How many panels each occupied tile draws: those nearest the middle of the volume take from the budget first.
-local function allot(view: View): { [volume.Tile]: number }
-  local wanting: { { tile: volume.Tile, count: number, distance: number } } = {}
+-- How many panels each occupied tile draws: those nearest the middle of the volume take from the budget first. Every
+-- tile takes its own panels before any takes a pinned one, so the copies of the pinned panels displace no other panel.
+local function allot(view: View): { [volume.Tile]: Allowed }
+  local wanting: { Wanting } = {}
   for _, tile in view.tiles do
     local entry = view.contents[tile.cell]
     if entry and tile.presence > CONTENT then
       local distance = vector.magnitude(tile.cell - view.focus)
-      table.insert(wanting, { tile = tile, count = #entry.items, distance = distance })
+      local pinned = 0
+      for _, item in entry.items do
+        pinned += if item.pinned then 1 else 0
+      end
+      table.insert(wanting, { tile = tile, own = #entry.items - pinned, pinned = pinned, distance = distance })
     end
   end
-  table.sort(
-    wanting,
-    function(
-      a: { tile: volume.Tile, count: number, distance: number },
-      b: { tile: volume.Tile, count: number, distance: number }
-    ): boolean
-      return a.distance < b.distance
-    end
-  )
+  table.sort(wanting, function(a: Wanting, b: Wanting): boolean
+    return a.distance < b.distance
+  end)
   local left = view.panels
-  local allowed: { [volume.Tile]: number } = {}
+  local allowed: { [volume.Tile]: Allowed } = {}
   for _, entry in wanting do
-    local given = math.min(left, entry.count)
-    allowed[entry.tile] = given
-    left -= given
+    local own = math.min(left, entry.own)
+    allowed[entry.tile] = { own = own, pinned = 0 }
+    left -= own
+  end
+  for _, entry in wanting do
+    local pinned = math.min(left, entry.pinned)
+    allowed[entry.tile].pinned = pinned
+    left -= pinned
   end
   return allowed
 end
@@ -212,7 +228,7 @@ function drawing.draw(pass: Pass, made: meshes.Meshes, view: View): ()
       pass:plane(x, y, z - side / 2, side, side)
     end
     if entry then
-      occupied(pass, made, view, font, tile, entry, allowed[tile] or 0)
+      occupied(pass, made, view, font, tile, entry, allowed[tile])
     else
       -- Beyond the inner volume, free tiles fade faster than workspaces do, because there are always more of them.
       if tile.cell == view.cursor then

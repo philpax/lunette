@@ -38,6 +38,8 @@ export type Service = {
   read delete: (Service, Id) -> (boolean, string?),
   read members: (Service, Id) -> { Panel },
   read memberships: (Service, Panel) -> Memberships,
+  -- The panels that show in every workspace, which are members of none.
+  read pinned: (Service) -> { Panel },
   read isPinned: (Service, Panel) -> boolean,
   read canAssign: (Service, Panel) -> boolean,
   read assign: (Service, Panel, Id?) -> (boolean, string?),
@@ -57,7 +59,7 @@ export type Service = {
 }
 
 export type Capability = plugin.Capability<Service>
-workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 3 }
+workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 4 }
 
 -- A refusal reason for a panel that belongs only to inactive workspaces.
 function workspaces.otherWorkspaceReason(service: Service, panel: Panel): string?

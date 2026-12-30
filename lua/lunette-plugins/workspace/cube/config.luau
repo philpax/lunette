@@ -11,7 +11,8 @@ local descriptor = schema.object {
   thinning = schema.default(schema.number { minimum = 0, maximum = 1 })(0.9),
   -- How far the scene behind the switcher darkens.
   dim = schema.default(schema.number { minimum = 0, maximum = 1 })(0.85),
-  -- The most panels that the switcher draws in one frame. The tiles nearest the cursor take them first.
+  -- The most panels that the switcher draws in one frame. The tiles nearest the cursor take them first, and pinned panels
+  -- take what is left.
   panels = schema.default(schema.number { minimum = 0, integer = true })(96),
   -- Whether a fingertip presses and drags tiles.
   touch = schema.default(schema.boolean())(true),

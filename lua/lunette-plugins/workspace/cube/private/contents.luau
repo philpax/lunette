@@ -23,11 +23,18 @@ contents.MOST = 12
 
 function contents.build(service: workspaces.Service, cells: grid.Service, box: vector): Contents
   local result: Contents = {}
+  -- A switch keeps the pinned panels, so they are in every miniature. A hidden one stays hidden after a switch, whereas
+  -- a hidden member can be hidden only because its workspace is inactive.
+  local pinned: { workspaces.Panel } = {}
+  for _, panel in service:pinned() do
+    if not panel.hidden then
+      table.insert(pinned, panel)
+    end
+  end
   for _, workspace in service:list() do
     local cell = cells:cell(workspace.id)
     if cell then
-      -- A pinned panel is no member of a workspace, so it is left out.
-      local items, omitted = miniature.build(service:members(workspace.id), box, contents.MOST)
+      local items, omitted = miniature.build(service:members(workspace.id), pinned, box, contents.MOST)
       result[cell] = { id = workspace.id, name = workspace.name, items = items, omitted = omitted }
     end
   end

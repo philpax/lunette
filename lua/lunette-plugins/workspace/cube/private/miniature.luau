@@ -1,4 +1,4 @@
--- Fits a workspace's panels into a tile: their real poses and sizes relative to each other, scaled together, and turned
+-- Fits a workspace's panels and the pinned panels into a tile: their real poses and sizes relative to each other, scaled together, and turned
 -- as one so that the arrangement faces the user. Poses are in metres about the middle of the tile.
 local workspaces = require '@lunette-contracts/workspaces'
 
@@ -6,26 +6,30 @@ local miniature = {}
 
 type Surface = workspaces.Panel
 
-export type Item = { read surface: Surface, read pose: Mat4, read scale: number }
+export type Item = { read surface: Surface, read pose: Mat4, read scale: number, read pinned: boolean }
 
 -- The greatest scale, so a lone small panel does not look like a large one.
 local LARGEST = 0.13
 -- The turn is taken from the panels' fronts unless they cancel out below this part of their area, as around the user.
 local AGREEMENT = 0.2
 
-type Measured = { read surface: Surface, read pose: Mat4, read width: number, read height: number }
+type Measured = {
+  read surface: Surface,
+  read pose: Mat4,
+  read width: number,
+  read height: number,
+  read pinned: boolean,
+}
 
-local function measure(surfaces: { read [number]: Surface }): { Measured }
-  local result: { Measured } = {}
+local function measure(result: { Measured }, surfaces: { read [number]: Surface }, pinned: boolean): ()
   for _, surface in surfaces do
     local pose, width, height = surface.pose, surface.width, surface.height
     -- A toolkit panel reports itself dead while it is hidden, which the panels of every inactive workspace are.
     local ended = surface.dead and not surface.hidden
     if pose and width and height and width > 0 and height > 0 and not ended then
-      table.insert(result, { surface = surface, pose = pose, width = width, height = height })
+      table.insert(result, { surface = surface, pose = pose, width = width, height = height, pinned = pinned })
     end
   end
-  return result
 end
 
 -- The turn about the vertical that brings the arrangement's front towards the user.
@@ -41,12 +45,23 @@ local function turnOf(panels: { Measured }): number
   return if vector.magnitude(front) > area * AGREEMENT then -math.atan2(front.x, front.z) else 0
 end
 
--- The items to draw, farthest first, and how many panels were left out because only `most` fit. The largest stay.
-function miniature.build(surfaces: { read [number]: Surface }, box: vector, most: number): ({ Item }, number)
-  local panels = measure(surfaces)
+-- The items to draw, farthest first, and how many panels were left out because only `most` fit. The workspace's own
+-- panels stay before the pinned ones, which every tile shows, and the largest of each stay.
+function miniature.build(
+  members: { read [number]: Surface },
+  pinned: { read [number]: Surface },
+  box: vector,
+  most: number
+): ({ Item }, number)
+  local panels: { Measured } = {}
+  measure(panels, members, false)
+  measure(panels, pinned, true)
   local omitted = math.max(#panels - most, 0)
   if omitted > 0 then
     table.sort(panels, function(a: Measured, b: Measured): boolean
+      if a.pinned ~= b.pinned then
+        return b.pinned
+      end
       return a.width * a.height > b.width * b.height
     end)
     for index = #panels, most + 1, -1 do
@@ -83,7 +98,7 @@ function miniature.build(surfaces: { read [number]: Surface }, box: vector, most
     local kept = lovr.math.newMat4():translate(position):rotate(pose:getOrientation())
     local own = pose:getScale()
     table.insert(placed, {
-      item = { surface = panel.surface, pose = kept, scale = scale * own },
+      item = { surface = panel.surface, pose = kept, scale = scale * own, pinned = panel.pinned },
       depth = position.z,
     })
   end

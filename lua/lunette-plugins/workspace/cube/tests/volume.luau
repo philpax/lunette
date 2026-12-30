@@ -151,7 +151,7 @@ test('a miniature keeps the arrangement, fits its room, and faces the user', fun
   local room = vector.pack(0.14, 0.1, 0.13)
   -- Two panels to the user's right, which face -X.
   local first, second = panel(1.2, -0.4, -math.pi / 2, 0.6), panel(1.2, 0.5, -math.pi / 2, 0.9)
-  local items, omitted = miniature.build({ first, second }, room, 12)
+  local items, omitted = miniature.build({ first, second }, {}, room, 12)
   expect.equal(#items, 2)
   expect.equal(omitted, 0)
   local byPanel = {}
@@ -170,10 +170,18 @@ test('a miniature keeps the arrangement, fits its room, and faces the user', fun
   for index = 1, 20 do
     table.insert(many, panel(index, -2, 0, index / 10))
   end
-  local kept, left = miniature.build(many, room, 12)
+  local kept, left = miniature.build(many, {}, room, 12)
   expect.equal(#kept, 12, 'a miniature holds only so many')
   expect.equal(left, 8, 'and counts the rest')
-  expect.equal(#miniature.build({}, room, 12), 0, 'an empty workspace has no miniature')
+  expect.equal(#miniature.build({}, {}, room, 12), 0, 'an empty workspace has no miniature')
+  local wide = panel(0, -2, 0, 3)
+  items, omitted = miniature.build({ first, second }, { wide }, room, 2)
+  expect.equal(omitted, 1)
+  for _, item in items do
+    expect.falsy(item.pinned, "a workspace's own panels keep their room when a larger pinned panel does not fit")
+  end
+  items = miniature.build({}, { wide }, room, 12)
+  expect.truthy(#items == 1 and items[1].pinned, 'a pinned panel shows on its own')
 end)
 
 return test

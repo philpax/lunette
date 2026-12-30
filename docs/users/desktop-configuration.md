@@ -277,7 +277,7 @@ The [bindings reference](bindings/README.md) lists the workspace shortcuts. The 
 
 ### The workspace cube
 
-The workspace cube shows every workspace as a miniature in a three-dimensional grid. Workspace cube in the wrist menu opens it in front of the user, and so does Super+O. It stays where it opened. The volume around the cursor shows in full, and the grid continues beyond it in every direction.
+The workspace cube shows every workspace as a miniature in a three-dimensional grid. Pinned panels show in every miniature. Workspace cube in the wrist menu opens it in front of the user, and so does Super+O. It stays where it opened. The volume around the cursor shows in full, and the grid continues beyond it in every direction.
 
 A drag on a tile moves the cursor across the grid with a controller's trigger or grip, a pinch, a fingertip, or the mouse. The wheel or the thumbstick moves it farther or nearer, and a pinching hand does so by moving away or towards the user. Letting go chooses the tile at the cursor, so a click on a tile chooses that tile. A fingertip lets go by drawing back. The arrow keys, Page Up, and Page Down move the cursor one tile, and Enter chooses. The line below the grid says what a choice does. A tile with a workspace switches to it. An outlined tile with a plus sign creates a workspace there. Escape, Super+O, and a press outside the grid close the cube without a change. During a drag with one hand, a press outside the grid with the other hand does the same.
 

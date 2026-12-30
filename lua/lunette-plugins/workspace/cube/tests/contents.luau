@@ -1,5 +1,6 @@
--- Covers what the tiles show: the panels of each workspace, hidden ones and toolkit panels included and pinned ones left
--- out, within the panel budget, without a change to any panel, and names or a placeholder for each workspace.
+-- Covers what the tiles show: the panels of each workspace, hidden ones and toolkit panels included, and the pinned
+-- panels in every tile, within the panel budget, without a change to any panel, and names or a placeholder for each
+-- workspace.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
 local fixture = require './support/fixture'
@@ -20,7 +21,7 @@ local function drawn(env: fixture.Fixture): { [string]: number }
   return texts
 end
 
-test('a tile shows its workspace by name and miniature, hidden panels included and pinned ones left out', function(): ()
+test('a tile shows its workspace by name and miniature, with its hidden panels and the pinned ones', function(): ()
   local env = fixture.new()
   local web = fixture.named(env.ws, 'Web')
   local here, there, pinned = env:window(1), env:window(2), env:window(3)
@@ -39,11 +40,15 @@ test('a tile shows its workspace by name and miniature, hidden panels included a
   expect.equal(shown.Active, 1, 'one tile says that it is active')
   expect.equal(shown.browser, 1, "the hidden panel shows in its workspace's miniature")
   expect.equal(shown.editor, (before.editor or 0) + 1, 'the active workspace shows its own')
-  expect.equal(shown.clock or 0, pins, 'the pinned panel shows in none')
+  expect.equal(shown.clock, pins + 2, 'the pinned panel shows in both')
   expect.truthy(there.hidden, 'drawing a panel does not show it')
   for index, value in { there.pose:unpack(true) } do
     expect.equal(value, pose[index], 'or move it')
   end
+  local hiding = pinned.setHidden(pinned, assert(env.registry.context), true)
+  env:run(30)
+  expect.equal(drawn(env).clock, nil, 'a pinned panel that something hides shows in neither')
+  hiding:dispose()
   env:close()
 end)
 
@@ -81,6 +86,25 @@ test('the panel budget goes to the tiles nearest the cursor, and a tile says wha
   expect.equal(shown.near, 3, "the cursor's tile takes the budget first")
   expect.equal(shown.far, nil, 'and leaves none')
   expect.equal(shown['Main (+1 panels)'] or shown['Main (+1 pan...'], 1, 'the tile counts what it leaves out')
+  env:close()
+end)
+
+test('every tile takes its own panels from the budget before any takes a pinned one', function(): ()
+  local env = fixture.new { config = { panels = 3 } }
+  local web = fixture.named(env.ws, 'Web')
+  local pinned = env:window(1)
+  pinned.source.title = 'clock'
+  assert(env.ws:pin(pinned :: any))
+  local pins = drawn(env).clock or 0
+  for index = 2, 3 do
+    local panel = env:window(index)
+    panel.source.title = 'far'
+    assert(env.ws:assign(panel :: any, web))
+  end
+  env:toggle()
+  local shown = drawn(env)
+  expect.equal(shown.far, 2, 'the farther tile shows its own panels')
+  expect.equal(shown.clock, pins + 1, 'and what is left goes to the tile at the cursor')
   env:close()
 end)
 
