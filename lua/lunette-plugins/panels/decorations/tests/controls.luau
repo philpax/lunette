@@ -454,7 +454,7 @@ test('VR titlebars lock content without clickthrough and remain movable, unlocka
     end
     env.running:step()
     env.running:step()
-    local options = controls.options(env.registry.context, entry.panel, nil, function() end)
+    local options = controls.options(env.registry.context, entry.panel, nil, function() end, function() end)
     expect.equal(
       #options.actions,
       if entry.panel.kind == 'window' then 0 else 2,
@@ -572,7 +572,7 @@ test('retained lock callbacks read live state and guard the context and both han
     return true
   end
   target.setCurve = function() end
-  local options = controls.options(context, target, nil, function() end)
+  local options = controls.options(context, target, nil, function() end, function() end)
   local properties = assert(options.properties)
   properties.inputLock.set(true)
   properties.inputLock.set(false)
@@ -605,7 +605,7 @@ test('a titlebar curves its native panel through a session, and only the commit 
   })
   for _, entry in { { titlebar = WINDOW, panel = env.panel }, { titlebar = MONITOR, panel = env.mirror } } do
     local before = changes
-    local options = controls.options(env.registry.context, entry.panel, nil, function() end)
+    local options = controls.options(env.registry.context, entry.panel, nil, function() end, function() end)
     expect.equal(changes, before, 'the controller construction does not notify')
     expect.equal(assert(options.properties).bend().curve, 0, 'the controller reads the flat panel')
     clickNode(env, entry.titlebar, 'settings/gear')
@@ -822,7 +822,7 @@ test("a tilted panel's read-out uses the panel's axis", function()
     setLocked = function() end,
     setTransformLocked = function() end,
   } :: any
-  local properties = assert(controls.options(context, target, nil, function() end).properties)
+  local properties = assert(controls.options(context, target, nil, function() end, function() end).properties)
   local bend = properties.bend()
   expect.near(bend.axis, math.pi / 4, 1e-9, 'the bend reports the panel axis')
   local shown = curvature.read(bend)
@@ -852,7 +852,7 @@ test('a tilted controller clamps with the across-axis extent', function()
     setLocked = function() end,
     setTransformLocked = function() end,
   } :: any
-  local properties = assert(controls.options(context, target, nil, function() end).properties)
+  local properties = assert(controls.options(context, target, nil, function() end, function() end).properties)
   -- A square panel tilted by a quarter turn spans its diagonal across the axis, and the clamp wraps one full turn.
   local extent = 2 * math.sqrt(2)
   local bend = properties.bend()

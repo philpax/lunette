@@ -9,12 +9,14 @@ local focusContract = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local menuContract = require '@lunette-contracts/menu'
+local notifications = require '@lunette-contracts/notifications'
 local panels = require '@lunette-contracts/panels'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local ui = require '@lunette-plugins/ui/react'
 local registrations = require '@lunette-plugins/input/binding-registrations'
+local closing = require '@self/private/closing'
 local config = require '@self/config'
 local controls = require '@self/private/controls'
 
@@ -113,6 +115,14 @@ return plugin.consumer<<Config, Settings>> {
     local registry = context:require(panels.capability)
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
+    local notified = plugin.connectOptional(context, 'desktop/decorations/notifications', notifications.capability)
+    local waiting: closing.Waiting = {}
+    -- Watches a window that was asked to close. A mirror stops at once.
+    local function asked(target: panels.Panel): ()
+      if target.kind == 'window' then
+        closing.asked(waiting, target.source, lunette.windows())
+      end
+    end
     local entries: { [panels.Panel]: Entry } = {}
     local refusal: string? = nil
     local function remove(target: panels.Panel): ()
@@ -145,6 +155,8 @@ return plugin.consumer<<Config, Settings>> {
               refusal = if accepted then nil else reason
               refresh()
             end
+          end, function(): ()
+            asked(target)
           end)
         if entry then
           if options and not controls.sameContent(entry.options:get(), options) then
@@ -240,8 +252,12 @@ return plugin.consumer<<Config, Settings>> {
             local under = service:under 'mouse'
             local target = if under then under.panel else focused()
             local requestClose = if target and not target.dead then target.requestClose else nil
-            if target and requestClose then
-              requestClose(target)
+            if target and requestClose and requestClose(target) then
+              for _, panel in registry:all() do
+                if (panel :: any) == target then
+                  asked(panel)
+                end
+              end
             end
           end),
         })
@@ -274,8 +290,18 @@ return plugin.consumer<<Config, Settings>> {
     frames:onUpdate(context, {
       phase = 'scene',
       order = -300,
-      run = function(_dt: number): ()
+      run = function(dt: number): ()
         refresh()
+        if next(waiting) == nil then
+          return
+        end
+        for _, ignored in closing.ignored(waiting, lunette.windows(), dt) do
+          local connection = notified()
+          if connection then
+            local title, body = closing.message(ignored)
+            connection.service:notify(connection.owner, { title = title, body = body, level = 'warning' })
+          end
+        end
       end,
     })
   end,

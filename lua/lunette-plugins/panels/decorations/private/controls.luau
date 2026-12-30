@@ -61,7 +61,14 @@ function controls.current(options: Options, panel: panels.Panel): boolean
   return panel.kind == 'window' and options.title == controls.title(panel)
 end
 
-function controls.options(context: plugin.Context, panel: panels.Panel, refusal: string?, select: () -> ()): Options
+-- `asked` runs once the panel has taken the close button's request.
+function controls.options(
+  context: plugin.Context,
+  panel: panels.Panel,
+  refusal: string?,
+  select: () -> (),
+  asked: () -> ()
+): Options
   local actions: { Action } = {}
   if panel.kind == 'monitor' then
     local monitor: lunette.Monitor = panel.source :: lunette.Monitor
@@ -133,9 +140,13 @@ function controls.options(context: plugin.Context, panel: panels.Panel, refusal:
     title = controls.title(panel),
     actions = actions,
     close = function(): ()
-      if context:active() and not panel.dead and not panel.source.dead and not panel:close(context) then
+      if not context:active() or panel.dead or panel.source.dead then
+        return
+      end
+      if not panel:close(context) then
         error('panel close: request was refused for ' .. tostring(panel.source.id), 0)
       end
+      asked()
     end,
     properties = properties,
   }

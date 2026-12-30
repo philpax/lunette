@@ -34,6 +34,36 @@ test('over a monitor mirror the host has it, and with the leader or on its title
   expect.truthy(f.panels.mirror.dead, 'its titlebar is lunette')
 end)
 
+test('a window that ignores the request is named once, whether Super+Q or its close button asked', function()
+  local asked = 0
+  local close = f.window.close
+  f.window.close = function(): boolean
+    asked += 1
+    return true
+  end
+  local function wait(): ()
+    for _ = 1, 40 do
+      physical.step(0.1)
+    end
+  end
+  physical.notices(f)
+  physical.point(f, 'window')
+  physical.chord(f, 'lgui', 'q')
+  physical.step(1)
+  expect.equal(physical.notices(f), '', 'the application has some time')
+  wait()
+  local BODY = 'It was asked to close. It may be waiting for an answer, or not responding.'
+  expect.equal(physical.notices(f), BODY, 'then the user hears that it stays')
+  local button =
+    assert(f.ui:node('desktop/decorations/window/1', 'header/band/close'), 'the titlebar has a close button')
+  physical.over(f, button)
+  physical.click(f)
+  expect.equal(asked, 2, 'the button asks too')
+  wait()
+  expect.equal(physical.notices(f), BODY, 'and is watched as well')
+  f.window.close = close
+end)
+
 test('over a window it asks the client to close it, and in empty space the window that has the keys', function()
   physical.focus(f, 'other')
   physical.focus(f, 'window')

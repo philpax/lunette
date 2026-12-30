@@ -246,7 +246,7 @@ The Monitors group lists attached Windows displays. Select a display to share it
 
 For testing from the command line, `lunette.exe --list-windows` lists available titles and `lunette.exe --window-title "Exact Window Title"` starts capture of one matching window. The title must identify one window.
 
-Monitor capture may ask for screen-sharing permission. Monitor titlebars can restart or stop a mirror and, with portal capture, choose monitors again. The wrist menu's Monitors group turns each monitor's mirror on and off, and a mirror turned off or closed stays off in later runs until it is turned on again. A window's close button asks its application to close. See the [monitor controls](../../lua/lunette-plugins/panels/monitors/README.md).
+Monitor capture may ask for screen-sharing permission. Monitor titlebars can restart or stop a mirror and, with portal capture, choose monitors again. The wrist menu's Monitors group turns each monitor's mirror on and off, and a mirror turned off or closed stays off in later runs until it is turned on again. A window's close button asks its application to close, as Super+Q over the window does. If the window is still open after three seconds, a notification says so and names another window of the application that it may be waiting for, such as an open file dialog. See the [monitor controls](../../lua/lunette-plugins/panels/monitors/README.md).
 
 Workspaces show one configured tag at a time. The wrist menu offers configured workspace names. The [workspace plugin](../../lua/lunette-plugins/workspace/controller/README.md) describes selection and placement; the desktop example configures it.
 
