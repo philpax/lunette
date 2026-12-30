@@ -548,6 +548,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       pose = pose,
       origin = origin,
       direction = direction,
+      depth = vector.magnitude(point - origin),
       buttons = buttons.sample(held),
       grip = false,
       scrollX = scrollX,

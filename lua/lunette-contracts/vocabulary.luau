@@ -92,6 +92,9 @@ export type Input = {
   read directPose: Mat4?,
   read origin: vector,
   read direction: vector,
+  -- Metres from the origin to the point of a cursor that keeps a depth over empty space, as the mouse's does. Nil for a
+  -- ray without one, such as a controller's.
+  read depth: number?,
   -- Analog trigger pressure ranges from 0 to 1; nil means the reader has no analog sample.
   read trigger: number?,
   read buttons: { read [lunette.PointerButton]: boolean },

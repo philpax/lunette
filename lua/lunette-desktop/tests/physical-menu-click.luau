@@ -1,0 +1,143 @@
+-- A secondary click on empty space brings the wrist menu's list to the mouse cursor, on the shipped desktop with
+-- neither wrist tracked.
+local testing = require '@testing'
+local physical = require './support/physical'
+local expect = testing.expect
+local test = testing.suite()
+
+local HEAD = vector.create(0, 1.5, 0)
+local f = physical.boot()
+
+local function list(): any
+  return assert(f.ui:panel 'desktop/menu/list', 'the list exists')
+end
+
+local function shown(): boolean
+  return not list():surface().hidden
+end
+
+local function scale(): number
+  return list():surface().width / list():size()
+end
+
+-- The direction from the head to the list's top-left corner, and the distance.
+local function corner(): (vector, number)
+  local surface = list():surface()
+  local x, y, z = list():pose():mul(-surface.width / 2, surface.height / 2, 0)
+  local toward = vector.create(x, y, z) - HEAD
+  return vector.normalize(toward), vector.magnitude(toward)
+end
+
+-- Moves the cursor to an angle right of ahead and an angle above level, in radians.
+local function turnTo(yaw: number, pitch: number): ()
+  for _ = 1, 100 do
+    local cursor = assert(f.cursor, 'the mouse has moved')
+    local right = yaw - math.atan2(cursor.x, -cursor.z)
+    local up = pitch - math.asin(cursor.y)
+    if math.abs(right) + math.abs(up) < 0.01 then
+      return
+    end
+    physical.move(f, math.clamp(right / 0.002, -45, 45), math.clamp(-up / 0.002, -45, 45))
+  end
+  error('the cursor never reached the angle', 2)
+end
+
+-- Two places above the panels, far enough apart that a list opened at one leaves the other empty.
+local function leftSpace(): ()
+  turnTo(-0.5, 0.6)
+  expect.equal(physical.hovered(f), nil, 'the cursor is on nothing')
+end
+
+local function rightSpace(): ()
+  turnTo(0.4, 0.6)
+  expect.equal(physical.hovered(f), nil, 'the cursor is on nothing')
+end
+
+local function expectAtCursor(): ()
+  expect.truthy(shown(), 'the list shows')
+  local direction, distance = corner()
+  expect.truthy(vector.angle(direction, assert(f.cursor)) < 0.01, 'its top-left corner is at the cursor')
+  expect.truthy(math.abs(scale() - distance / 0.8) < 0.01, "it looks as large as at arm's length")
+  local nx, ny, nz = list():pose():mul(0, 0, 1, 0)
+  local toHead = HEAD - vector.create(list():pose():getPosition())
+  expect.truthy(vector.angle(vector.create(nx, ny, nz), toHead) < 0.01, 'it faces the head')
+  local _, rise = list():pose():mul(1, 0, 0, 0)
+  expect.truthy(math.abs(rise) < 1e-6, 'it is upright')
+end
+
+test('a secondary click on a window or a mirror reaches it and opens nothing', function()
+  for _, name: physical.Name in { 'window', 'mirror' } do
+    physical.point(f, name)
+    physical.settle(f)
+    physical.click(f, 2)
+    physical.step()
+    expect.truthy(string.find(physical.received(f), name .. ' +right button', 1, true), name .. ' is clicked')
+    expect.falsy(shown(), 'no list opens over ' .. name)
+  end
+end)
+
+test('a secondary drag over empty space opens nothing', function()
+  leftSpace()
+  physical.button(f, 2, true)
+  physical.step()
+  physical.move(f, 100, 0)
+  physical.move(f, -100, 0)
+  physical.button(f, 2, false)
+  physical.step()
+  physical.step()
+  expect.falsy(shown(), 'a drag is no click')
+end)
+
+test('a hand that slips during the click still opens the list', function()
+  leftSpace()
+  physical.button(f, 2, true)
+  physical.step()
+  -- Away from the list, which opens right and down from where the button went down.
+  physical.move(f, -30, -10)
+  physical.button(f, 2, false)
+  physical.step()
+  physical.step()
+  expect.truthy(shown(), 'the list')
+  physical.click(f)
+  expect.falsy(shown(), 'which a click on empty space closes')
+end)
+
+test('a secondary click on empty space opens the list at the cursor, and another moves it', function()
+  leftSpace()
+  physical.click(f, 2)
+  expectAtCursor()
+  local first = corner()
+  rightSpace()
+  physical.click(f, 2)
+  expectAtCursor()
+  expect.truthy(vector.angle(first, (corner())) > 0.05, 'it moved')
+end)
+
+test('a primary click on empty space closes it and gives it back its size', function()
+  leftSpace()
+  physical.click(f)
+  physical.step()
+  expect.falsy(shown(), 'the list closes')
+  expect.truthy(math.abs(scale() - 1) < 1e-6, 'at its ordinary size')
+end)
+
+test('once grabbed and moved, the list stays through a click elsewhere', function()
+  leftSpace()
+  physical.click(f, 2)
+  turnTo(-0.35, 0.45)
+  expect.equal(physical.hovered(f), list():surface(), 'the cursor is on the list')
+  physical.press(f, 'lgui')
+  physical.button(f, 1, true)
+  physical.step()
+  physical.move(f, -40, -40)
+  physical.button(f, 1, false)
+  physical.step()
+  physical.release(f, 'lgui')
+  physical.step()
+  rightSpace()
+  physical.click(f)
+  physical.step()
+  expect.truthy(shown(), 'it is an ordinary torn-off list')
+end)
+
+return test

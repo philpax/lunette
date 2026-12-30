@@ -457,7 +457,8 @@ local function build(context: plugin.Context, settings: Settings): Service
         table.freeze { grip = gripDown, primary = primaryDown, secondary = secondaryDown, scroll = scrolled }
       for _, entry in edges:list() do
         local observer = entry.value.miss
-        if observer and entry.active and context:owns(entry.owner) and current() then
+        -- A press on nothing reaches every observer, although an earlier one moved keyboard focus with the pointer.
+        if observer and entry.active and context:owns(entry.owner) and live(state) and not state.session then
           protected.call('interaction: edge observer', function(): ()
             observer(pointer, frame, miss)
           end)

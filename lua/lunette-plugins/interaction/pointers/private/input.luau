@@ -127,6 +127,7 @@ end
 function input.validate(frame: contracts.Input): ()
   checkVector(frame.origin, 'origin')
   checkVector(frame.direction, 'direction')
+  finite(frame.depth, 'input depth')
   finite(frame.trigger, 'input trigger')
   if frame.trigger ~= nil and (frame.trigger < 0 or frame.trigger > 1) then
     error('interaction: input trigger ranges from 0 to 1', 0)

@@ -23,7 +23,7 @@ function generations.expectReleased(native: testing.Native, processes: number, l
   for name, count in { onWindowOpened = 1, onMonitorAdded = 1, onError = 2 } do
     expect.equal(native.subscriptionCount(name), count, label .. ' leaves the expected ' .. name .. ' subscriptions')
   end
-  expect.equal(live(events.seats), 2, label .. ' releases the previous seats')
+  expect.equal(live(events.seats), 3, label .. ' releases the previous seats, of the two lasers and the mouse')
 end
 
 -- The live seat the right hand holds, or nil when the right hand holds none.
