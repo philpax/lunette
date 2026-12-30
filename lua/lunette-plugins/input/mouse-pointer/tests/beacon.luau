@@ -92,6 +92,51 @@ test('the binding shows a cursor that hid while idle, and works before the mouse
   scene.close(state)
 end)
 
+test('a cursor stays while the user looks for it, and for its whole time once the rings have gone', function()
+  local state = scene.boot { config = { headset = true, idleTimeout = 2 } }
+  start(state)
+  scene.head(state, lovr.math.newMat4():rotate(1.2, 0, 1, 0))
+  chord(state, 'f')
+  for _ = 1, 4 do
+    scene.frame(state, 1)
+    expect.truthy(scene.cursor(state), 'the search outlasts the idle timeout')
+  end
+  scene.head(state, lovr.math.newMat4())
+  scene.frame(state, beacon.SEEN)
+  scene.frame(state)
+  expect.equal((marks(state)), 0, 'the rings have gone')
+  scene.frame(state, 1)
+  expect.truthy(scene.cursor(state), 'and the cursor is still there to use')
+  scene.frame(state, 2)
+  expect.equal(scene.cursor(state), nil, 'until it has been idle')
+  scene.close(state)
+end)
+
+test('the rings close in on the cursor, and stand still with reduced motion', function()
+  for _, still in { false, true } do
+    local state = scene.boot { reducedMotion = still }
+    start(state)
+    chord(state, 'f')
+    local radii: { number } = {}
+    for _ = 1, 3 do
+      scene.frame(state, 0.05)
+      for _, call in state.native.events.draw do
+        if call[1] == 'torus' then
+          radii[#radii + 1] = ((call[2] :: any) :: Mat4):getScale()
+          break
+        end
+      end
+    end
+    expect.equal(#radii, 3, 'the rings show in each frame')
+    if still then
+      expect.near(radii[3], radii[1], 1e-6, 'a ring keeps its size')
+    else
+      expect.truthy(radii[1] > radii[2] and radii[2] > radii[3], 'a ring closes in')
+    end
+    scene.close(state)
+  end
+end)
+
 test('the leader marks a cursor that is out of view, and leaves one in view alone', function()
   local state = scene.boot()
   start(state)
@@ -121,12 +166,15 @@ test('the trail runs the short way from where the user looks to the cursor, and 
     before = angle
   end
   expect.truthy(before > 1, 'it ends near the cursor')
-  expect.equal(#beacon.trail(FORWARD, FORWARD), 0, 'a cursor straight ahead needs none')
-  for _, forward in { FORWARD, vector.create(0, 1, 0) } do
+  local aside = vector.create(math.sin(beacon.VIEW * 0.9), 0, -math.cos(beacon.VIEW * 0.9))
+  for _, seen in { FORWARD, aside } do
+    expect.equal(#beacon.trail(FORWARD, seen), 0, 'a cursor in view needs none')
+  end
+  for _, forward in { FORWARD, vector.create(1, 0, 0), vector.create(0, 1, 0) } do
     local round = beacon.trail(forward, -forward)
     expect.truthy(#round > 20, 'a cursor straight behind has one')
     for _, direction in round do
-      expect.truthy(direction == direction, 'of finite directions')
+      expect.near(vector.magnitude(direction), 1, 1e-5, 'of directions')
     end
   end
 end)

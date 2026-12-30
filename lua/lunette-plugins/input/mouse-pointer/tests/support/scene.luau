@@ -4,6 +4,7 @@
 local testing = require '@testing'
 local adapter = require '@lunette-plugin/adapter'
 local plugin = require '@lunette-plugin'
+local accessibility = require '@lunette-contracts/accessibility'
 local bindings = require '@lunette-contracts/bindings'
 local interaction = require '@lunette-contracts/interaction'
 local notifications = require '@lunette-contracts/notifications'
@@ -60,6 +61,8 @@ export type Scene = {
 export type Options = {
   -- The mouse pointer's configuration. It drives a headset session from the desktop window by default.
   read config: { [string]: any }?,
+  -- Whether the user asked for less motion.
+  read reducedMotion: boolean?,
 }
 
 -- Hits the plane in front of the panel, answering content units from the top-left and the distance.
@@ -133,6 +136,27 @@ function scene.boot(options: Options?): Scene
               return result.panels
             end,
           })
+        end,
+      },
+    },
+    {
+      id = 'testing/accessibility',
+      definition = adapter.define {
+        name = 'testing/accessibility',
+        provides = { accessibility.capability },
+        init = function(_context: adapter.Context, _settings: {}, provide: adapter.Publisher)
+          local settings = table.clone(accessibility.DEFAULTS) :: any
+          settings.reducedMotion = given.reducedMotion == true
+          provide:provide(
+            accessibility.capability,
+            {
+              settings = {
+                get = function(): any
+                  return settings
+                end,
+              },
+            } :: any
+          )
         end,
       },
     },

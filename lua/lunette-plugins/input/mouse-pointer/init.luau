@@ -202,7 +202,6 @@ local function init(context: plugin.Context, settings: Settings): ()
       return
     end
     ensureMouse()
-    idle = 0
     beacon.start(finding)
   end
 
@@ -462,7 +461,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not current or relativeMouse:active() then
       return
     end
-    idle += dt
+    -- A cursor that the user had to look for stays for the whole of its time once the rings have gone.
+    idle = if finding.showing then 0 else idle + dt
     local view = window.view()
     -- A mouse held still through a manipulation, a held button, or a carried payload keeps the cursor, however long
     -- the hold, because the user still uses it.
@@ -470,7 +470,6 @@ local function init(context: plugin.Context, settings: Settings): ()
       and current.pointer.session == nil
       and not buttons.holding(held)
       and not carrying()
-      and not finding.showing
     local head = headPose()
     if not head then
       withdraw(current)
