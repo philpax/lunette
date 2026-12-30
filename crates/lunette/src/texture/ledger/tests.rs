@@ -247,6 +247,7 @@ fn an_imported_image_is_described_with_its_formats_alpha_and_size() {
             size: PixelSize::new(8, 4),
             format,
             modifier: smithay::backend::allocator::Modifier::Linear,
+            residence: lunette_protocol::MemoryResidence::Local,
         });
 
         assert_eq!(
@@ -276,6 +277,16 @@ fn an_uploaded_buffer_always_carries_alpha_because_the_repack_forced_it() {
     }
 }
 
+impl CopyableTexture for FakeTexture {
+    fn allocate_copy(&self) -> Option<Self> {
+        None
+    }
+
+    fn copy_to(&self, _: &Self) -> bool {
+        false
+    }
+}
+
 /// Stands in for a texture that can be copied into.
 ///
 /// Identity is the number, the property the stabilising copy provides, so
@@ -285,6 +296,7 @@ fn an_uploaded_buffer_always_carries_alpha_because_the_repack_forced_it() {
 #[derive(Clone, Debug)]
 struct CountingTexture {
     id: u32,
+    remote: bool,
     shared: Rc<Shared>,
 }
 
@@ -302,10 +314,19 @@ impl CountingTexture {
     fn new(id: u32) -> Self {
         Self {
             id,
+            remote: false,
             shared: Rc::new(Shared {
                 allocated: Cell::new(1000),
                 ..Shared::default()
             }),
+        }
+    }
+
+    /// A buffer that a client rendered on another GPU.
+    fn remote(id: u32) -> Self {
+        Self {
+            remote: true,
+            ..Self::new(id)
         }
     }
 
@@ -314,6 +335,7 @@ impl CountingTexture {
     fn rotated(&self, id: u32) -> Self {
         Self {
             id,
+            remote: self.remote,
             shared: Rc::clone(&self.shared),
         }
     }
@@ -336,6 +358,10 @@ impl PartialEq for CountingTexture {
 impl Eq for CountingTexture {}
 
 impl CopyableTexture for CountingTexture {
+    fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     fn allocate_copy(&self) -> Option<Self> {
         if self.shared.refuse.get() {
             return None;
@@ -343,7 +369,10 @@ impl CopyableTexture for CountingTexture {
 
         let id = self.shared.allocated.get() + 1;
         self.shared.allocated.set(id);
-        Some(self.rotated(id))
+        Some(Self {
+            remote: false,
+            ..self.rotated(id)
+        })
     }
 
     fn copy_to(&self, destination: &Self) -> bool {
@@ -416,7 +445,7 @@ fn a_stabilised_texture_keeps_its_identity_as_the_client_cycles_its_buffers() {
             },
             "surviving the rotation is the whole reason to have asked for a copy"
         );
-        ledger.refresh_stable();
+        ledger.refresh_copies();
     }
 
     let after = ledger
@@ -437,8 +466,8 @@ fn refreshing_twice_without_damage_copies_once() {
     let (mut ledger, source, _) = stabilized();
     ledger.install(surface(1), source.rotated(2), description(64, 32));
 
-    ledger.refresh_stable();
-    ledger.refresh_stable();
+    ledger.refresh_copies();
+    ledger.refresh_copies();
 
     assert_eq!(
         source.copies().len(),
@@ -463,8 +492,8 @@ fn refreshing_pixels_in_place_updates_the_commit_and_the_stable_copy() {
 
     assert!(ledger.update_pixels(id, size, |texture| texture.id == source.id));
     assert!(ledger.source(id).is_some_and(|(_, commit)| commit > before));
-    ledger.refresh_stable();
-    ledger.refresh_stable();
+    ledger.refresh_copies();
+    ledger.refresh_copies();
     assert_eq!(
         source.copies(),
         vec![(source.id, stable), (source.id, stable)]
@@ -477,11 +506,87 @@ fn a_surface_nobody_stabilised_is_not_copied() {
     let source = CountingTexture::new(1);
     ledger.install(surface(1), source.clone(), description(64, 32));
 
-    ledger.refresh_stable();
+    ledger.refresh_copies();
 
     assert!(
         source.copies().is_empty(),
         "the zero-copy default is what the copy is opted out of"
+    );
+}
+
+/// The texture that a consumer draws, by its number.
+fn drawn(ledger: &TextureLedger<CountingTexture>) -> u32 {
+    ledger
+        .lookup(TextureRef::new(surface(1), frame(1)), frame(1))
+        .expect("the surface has a texture")
+        .id
+}
+
+#[test]
+fn a_remote_buffer_is_drawn_from_a_copy_made_once_for_each_commit() {
+    let mut ledger = TextureLedger::new();
+    let source = CountingTexture::remote(1);
+    ledger.install(surface(1), source.clone(), description(64, 32));
+    ledger.refresh_copies();
+    ledger.refresh_copies();
+    let copy = drawn(&ledger);
+    assert_ne!(copy, source.id, "nothing samples the client's buffer");
+    assert_eq!(
+        source.copies(),
+        vec![(1, copy)],
+        "an idle window crosses the bus once"
+    );
+
+    ledger.install(surface(1), source.rotated(2), description(64, 32));
+    ledger.refresh_copies();
+    assert_eq!(drawn(&ledger), copy, "the copy outlives the rotation");
+    assert_eq!(source.copies(), vec![(1, copy), (2, copy)]);
+}
+
+#[test]
+fn a_remote_buffer_of_another_size_gets_another_copy() {
+    let mut ledger = TextureLedger::new();
+    let source = CountingTexture::remote(1);
+    ledger.install(surface(1), source.clone(), description(64, 32));
+    ledger.refresh_copies();
+    let first = drawn(&ledger);
+
+    let released = ledger.install(surface(1), source.rotated(2), description(128, 64));
+    assert_eq!(released.stable.map(|texture| texture.id), Some(first));
+    ledger.refresh_copies();
+    let second = drawn(&ledger);
+    assert!(second != first && second != 2, "a new copy took its place");
+}
+
+#[test]
+fn a_remote_buffer_that_cannot_be_copied_is_drawn_itself() {
+    let mut ledger = TextureLedger::new();
+    let source = CountingTexture::remote(1);
+    ledger.install(surface(1), source.clone(), description(64, 32));
+    ledger.refresh_copies();
+    source.refuse();
+    ledger.install(surface(1), source.rotated(2), description(64, 32));
+    ledger.refresh_copies();
+    assert_eq!(drawn(&ledger), 2, "slow and current, not fast and stale");
+}
+
+#[test]
+fn a_client_that_moves_to_the_local_gpu_is_drawn_without_copies() {
+    let mut ledger = TextureLedger::new();
+    let source = CountingTexture::remote(1);
+    ledger.install(surface(1), source.clone(), description(64, 32));
+    ledger.refresh_copies();
+    let local = CountingTexture {
+        remote: false,
+        ..source.rotated(2)
+    };
+    ledger.install(surface(1), local, description(64, 32));
+    ledger.refresh_copies();
+    assert_eq!(drawn(&ledger), 2);
+    assert_eq!(
+        source.copies().len(),
+        1,
+        "only the remote buffer was copied"
     );
 }
 
@@ -523,7 +628,7 @@ fn a_dead_surface_hands_back_its_copy_and_refuses_to_stabilise_again() {
         Err(TextureUnavailable::Dead)
     );
 
-    ledger.refresh_stable();
+    ledger.refresh_copies();
     assert_eq!(source.copies().len(), 1, "a dead surface is not redrawn");
 }
 
@@ -635,11 +740,11 @@ fn a_copy_that_is_refused_leaves_the_surface_damaged_so_the_next_frame_retries()
     ledger.install(surface(1), source.rotated(2), description(64, 32));
     source.refuse();
 
-    ledger.refresh_stable();
+    ledger.refresh_copies();
     assert_eq!(source.copies(), vec![(1, stable)]);
 
     // The device recovers; the surface is still damaged, so the copy is made.
     source.shared.refuse.set(false);
-    ledger.refresh_stable();
+    ledger.refresh_copies();
     assert_eq!(source.copies(), vec![(1, stable), (2, stable)]);
 }

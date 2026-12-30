@@ -375,7 +375,7 @@ mod tests {
         monitor::{ConnectorKind, ConnectorName},
         stream::{FrameSize, FrameTransform},
     };
-    use lunette_protocol::PixelSize;
+    use lunette_protocol::{MemoryResidence, PixelSize};
     use pretty_assertions::assert_eq;
     use smithay::backend::allocator::{Buffer as _, Fourcc, Modifier};
 
@@ -437,6 +437,7 @@ mod tests {
                     size: PixelSize::new(1920, 1080),
                     format: Fourcc::Argb8888,
                     modifier: Modifier::Linear,
+                    residence: MemoryResidence::Local,
                 },
             },
             owners,

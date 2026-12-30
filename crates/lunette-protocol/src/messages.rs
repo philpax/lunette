@@ -562,6 +562,20 @@ pub struct ImportedImage {
     pub size: PixelSize,
     pub format: Fourcc,
     pub modifier: Modifier,
+    pub residence: MemoryResidence,
+}
+
+/// Where an image's memory lies, seen from the graphics device that reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
+pub enum MemoryResidence {
+    /// In the device's own memory, or in memory that the device shares with the
+    /// rest of the system.
+    #[default]
+    Local,
+    /// Across a bus from a discrete device, such as a buffer that a client
+    /// rendered on another GPU. Every read crosses the bus.
+    Remote,
 }
 
 /// An opaque non-zero image handle. The owning device interprets its value.

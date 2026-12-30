@@ -212,13 +212,14 @@ impl FrameDriver {
 
         let barriers = self.barriers;
         self.session.with_textures(|ledger| {
-            ledger.refresh_stable();
             for texture in ledger.textures() {
                 // SAFETY: this is the frame thread, LÖVR's graphics module is initialised because a texture exists, and `lovr.draw` has not run yet.
                 if !unsafe { texture.acquire(barriers) } {
                     warn!("an imported texture could not be acquired for this frame");
                 }
             }
+            // After the acquire barriers, because a copy reads the imported texture.
+            ledger.refresh_copies();
         });
 
         // A mirrored monitor's texture needs the same acquire as a client's.

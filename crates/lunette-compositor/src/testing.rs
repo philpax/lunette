@@ -39,8 +39,9 @@ use smithay::{
 use crate::{
     config::CompositorConfig,
     protocol::{
-        Command, Event, ImageHandle, ImportedImage, OutputId, Pid, PixelSize, ProcessInstance,
-        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, Snapshot, Stream,
+        Command, Event, ImageHandle, ImportedImage, MemoryResidence, OutputId, Pid, PixelSize,
+        ProcessInstance, ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot,
+        Snapshot, Stream,
     },
     satellite::XwaylandSatellite,
     spawn::{
@@ -434,6 +435,7 @@ impl RecordingImporter {
             size,
             format,
             modifier: Modifier::Linear,
+            residence: MemoryResidence::Local,
         }
     }
 }

@@ -11,7 +11,7 @@ use ash::{
 };
 use lunette_host_backends::capture::ExportDevice;
 use lunette_lovr::raw::{GraphicsFeatures, lovrGraphicsGetFeatures, lovrGraphicsIsInitialized};
-use lunette_protocol::{DmabufSupport, RenderNode};
+use lunette_protocol::{DmabufSupport, MemoryResidence, RenderNode};
 use smithay::backend::allocator::{Format, Fourcc};
 use tracing::{debug, warn};
 
@@ -28,6 +28,9 @@ pub struct GraphicsDevice {
     render_node: Option<RenderNode>,
     formats: Vec<Format>,
     export_formats: Vec<Format>,
+    /// The memory types of the device's own memory, one bit each, or `None`
+    /// for a device that shares its memory with the rest of the system.
+    own_memory: Option<u32>,
     pub(crate) capture_live: parking_lot::Mutex<bool>,
 }
 
@@ -78,6 +81,11 @@ impl GraphicsDevice {
         // extensions contribute structures and no entry points.
         let external_memory_fd = khr::external_memory_fd::Device::new(&instance, &device);
 
+        // SAFETY: as above.
+        let memory =
+            unsafe { instance.get_physical_device_memory_properties(handles.physical_device) };
+        let own_memory = own_memory(properties.device_type, memory.memory_types_as_slice());
+
         let render_node = query_render_node(&instance, handles.physical_device)?;
         let formats = query_formats(&instance, handles.physical_device);
         let export_formats = formats
@@ -112,6 +120,7 @@ impl GraphicsDevice {
             render_node,
             formats,
             export_formats,
+            own_memory,
         }))
     }
 
@@ -125,6 +134,13 @@ impl GraphicsDevice {
             main_device: self.render_node,
             formats: self.formats.clone(),
         }
+    }
+
+    /// Where memory lies that can be bound as any of `types`, one bit for each
+    /// memory type.
+    #[must_use]
+    pub(crate) fn residence(&self, types: u32) -> MemoryResidence {
+        residence(self.own_memory, types)
     }
 
     #[must_use]
@@ -261,6 +277,32 @@ impl LovrHandles {
                 queue_family,
             }
         }
+    }
+}
+
+/// The memory types of a discrete device's own memory, one bit each. An
+/// integrated device reads all memory over the same path, whatever flags its
+/// types carry, so it has none to tell apart.
+fn own_memory(device: vk::PhysicalDeviceType, types: &[vk::MemoryType]) -> Option<u32> {
+    (device == vk::PhysicalDeviceType::DISCRETE_GPU).then(|| {
+        types
+            .iter()
+            .enumerate()
+            .filter(|(_, memory)| {
+                memory
+                    .property_flags
+                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            })
+            .fold(0, |bits, (index, _)| bits | 1 << index)
+    })
+}
+
+/// A driver lists system memory types beside its own for a buffer in its own
+/// memory, so only a buffer that can be bound as none of its own is remote.
+fn residence(own_memory: Option<u32>, types: u32) -> MemoryResidence {
+    match own_memory {
+        Some(own) if own & types == 0 => MemoryResidence::Remote,
+        _ => MemoryResidence::Local,
     }
 }
 
@@ -504,6 +546,38 @@ mod tests {
             image_drm_format_modifier: true,
             queue_family_foreign: true,
         }
+    }
+
+    /// The memory types of an NVIDIA RTX 5090, and what its driver reports for
+    /// buffers allocated on it and on an AMD integrated GPU beside it.
+    #[test]
+    fn a_buffer_from_another_gpu_is_remote_to_a_discrete_one() {
+        let device_local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+        let visible =
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let types = [
+            vk::MemoryPropertyFlags::empty(),
+            device_local,
+            visible,
+            visible | vk::MemoryPropertyFlags::HOST_CACHED,
+            device_local | visible,
+        ]
+        .map(|property_flags| vk::MemoryType {
+            property_flags,
+            heap_index: 0,
+        });
+
+        let own = own_memory(vk::PhysicalDeviceType::DISCRETE_GPU, &types);
+        assert_eq!(own, Some(0b1_0010));
+        assert_eq!(residence(own, 0b0_0011), MemoryResidence::Local);
+        assert_eq!(residence(own, 0b0_1001), MemoryResidence::Remote);
+
+        let shared = own_memory(vk::PhysicalDeviceType::INTEGRATED_GPU, &types);
+        assert_eq!(
+            residence(shared, 0b0_1001),
+            MemoryResidence::Local,
+            "an integrated device reaches all memory over the same path"
+        );
     }
 
     #[test]

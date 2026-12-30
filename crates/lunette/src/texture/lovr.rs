@@ -15,9 +15,9 @@ use lunette_lovr::raw::{
     lovrTextureCopy, lovrTextureCreate, lovrTextureDestroy, lovrTextureGetInfo,
     lovrTextureImportAcquire, lovrTextureImportRelease, lovrTextureSetPixels,
 };
-#[cfg(target_os = "linux")]
-use lunette_protocol::ImportedImage;
 use lunette_protocol::{ImageHandle, PixelBuffer, PixelFormat as ShmFormat, PixelSize};
+#[cfg(target_os = "linux")]
+use lunette_protocol::{ImportedImage, MemoryResidence};
 
 #[cfg(target_os = "linux")]
 use crate::import::formats::mapping_for;
@@ -35,6 +35,8 @@ pub struct LovrTexture {
     raw: NonNull<Texture>,
     /// The image behind it, absent for a texture LÖVR allocated itself.
     image: Option<ImageHandle>,
+    /// Whether every read of the texture crosses a bus.
+    remote: bool,
 }
 
 impl LovrTexture {
@@ -58,6 +60,7 @@ impl LovrTexture {
         Ok(Self {
             raw,
             image: Some(image.image),
+            remote: image.residence == MemoryResidence::Remote,
         })
     }
 
@@ -76,7 +79,11 @@ impl LovrTexture {
         // SAFETY: as above.
         let raw = unsafe { lovrTextureCreate(&raw const info) };
         let raw = NonNull::new(raw).ok_or(TextureError::Create)?;
-        let texture = Self { raw, image: None };
+        let texture = Self {
+            raw,
+            image: None,
+            remote: false,
+        };
 
         // SAFETY: as above; the image is released before returning either way.
         unsafe { texture.write(pixels, size, format) }.inspect_err(|_| texture.release_ref())?;
@@ -209,7 +216,11 @@ impl LovrTexture {
     /// that drops the owner's reference.
     #[must_use]
     pub const unsafe fn borrowed(raw: NonNull<Texture>) -> Self {
-        Self { raw, image: None }
+        Self {
+            raw,
+            image: None,
+            remote: false,
+        }
     }
 
     /// The raw pointer, for the draw path that has to name it to LÖVR.
@@ -279,6 +290,10 @@ impl LovrTexture {
 }
 
 impl CopyableTexture for LovrTexture {
+    fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     /// Allocates a LÖVR-owned texture matching this one's size and format.
     ///
     /// Not `foreign`, because LÖVR initialises this texture itself.
@@ -292,6 +307,7 @@ impl CopyableTexture for LovrTexture {
         Some(Self {
             raw: NonNull::new(raw)?,
             image: None,
+            remote: false,
         })
     }
 

@@ -46,5 +46,5 @@ pub use crate::{
 #[cfg(target_os = "linux")]
 pub use crate::{
     import::{BufferImporter, DmabufSupport, ImportFailed, RenderNode, ShmLayout},
-    messages::ImportedImage,
+    messages::{ImportedImage, MemoryResidence},
 };
