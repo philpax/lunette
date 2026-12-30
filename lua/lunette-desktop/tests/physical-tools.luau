@@ -38,6 +38,27 @@ test(
   end
 )
 
+test(
+  'handles: the scale handle of a mirror stays while the cursor goes to it, and a drag of it scales the mirror',
+  function()
+    local panel = f.panels.mirror
+    physical.point(f, 'mirror')
+    for _ = 1, 3 do
+      physical.step()
+    end
+    physical.handle(f, 'mirror')
+    local width = panel.width
+    drag(60, 40)
+    expect.truthy(panel.width > width * 1.02, 'a larger mirror')
+    physical.chord(f, 'lgui', 'z')
+    physical.away(f)
+    physical.step()
+    physical.step()
+    local under = f.interaction:under 'mouse'
+    expect.equal(under, nil, 'and away from the mirror nothing is left to press')
+  end
+)
+
 test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis alone", function()
   physical.focus(f, 'window')
   physical.chord(f, 'lgui', 'a')

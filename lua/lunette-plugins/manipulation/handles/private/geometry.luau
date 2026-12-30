@@ -40,13 +40,15 @@ export type Built = {
   read surface: curved.Surface,
   read lines: { read [number]: { read [number]: vector } },
   read handle: vector,
-  -- The radius about the panel's centre that holds the whole frame.
+  -- The radius about the panel's centre that holds the whole frame and the margin around it.
   read radius: number,
 }
 
 -- The scale handle's diameter in frame thicknesses, a little more than the frame's own, which a hit and the drawing
 -- share.
 local SCALE_DIAMETER = 1.25
+-- How far around the frame a pointer still counts as on its way to a handle, in frame thicknesses.
+local NEARBY = 2
 
 -- Which way each resize region moves the right and bottom edges: -1 moves the left or top edge, 1 the right or bottom
 -- edge, and 0 leaves the dimension alone.
@@ -107,6 +109,19 @@ function geometry.region(shape: Shape, u: number, v: number): Region?
     return if column < 0 then 'left' else 'right'
   end
   return ((if row < 0 then 'top-' else 'bottom-') .. (if column < 0 then 'left' else 'right')) :: Region
+end
+
+-- Whether a point in panel coordinates lies on the way from the panel to its handles: outside the panel, and within a
+-- margin of the box that holds the frame and the scale handle.
+function geometry.nearby(shape: Shape, u: number, v: number): boolean
+  local x, y, radius = geometry.scaleHandle(shape)
+  local margin = shape.band * NEARBY
+  local outside = u < 0 or u > shape.width or v < 0 or v > bottom(shape)
+  return outside
+    and u >= -shape.band - margin
+    and u <= x + radius + margin
+    and v >= -shape.band - margin
+    and v <= y + radius + margin
 end
 
 -- The panel coordinates where a ray in the panel's frame meets the panel's plane or cylinder, which extends beyond its
@@ -190,7 +205,7 @@ function geometry.build(shape: Shape, segments: number): Built
   end
   local u, v, handleRadius = geometry.scaleHandle(shape)
   -- The scale handle is the farthest part of the frame, measured along the surface, which a bend only shortens.
-  local reach = math.sqrt((u - shape.width / 2) ^ 2 + (v - shape.height / 2) ^ 2) + handleRadius
+  local reach = math.sqrt((u - shape.width / 2) ^ 2 + (v - shape.height / 2) ^ 2) + handleRadius + shape.band * NEARBY
   return table.freeze {
     surface = surface,
     lines = lines,

@@ -347,6 +347,35 @@ function physical.frameEdge(f: Fixture): ()
   end)
 end
 
+-- Moves the cursor from a panel's content across the gap to the scale handle beyond its bottom-right corner, in the steps
+-- of a slow hand.
+function physical.handle(f: Fixture, name: Name): ()
+  local panel = f.panels[name]
+  local w, h = panel.width :: number, panel.height :: number
+  local function on(): boolean
+    local under = f.interaction:under 'mouse'
+    local surface: any = if under then under.surface else nil
+    return surface ~= nil
+      and (under :: any).panel == panel
+      and surface.kind == nil
+      and surface.grabbable == false
+      and surface.pose == nil
+  end
+  -- The frame's thickness and what hangs below the panel are the plugin's, so the cursor searches beyond the corner.
+  for down = 1, 24 do
+    for across = 1, 14 do
+      local x, y, z = panel.pose:mul(w / 2 + across * 0.004, -h / 2 - down * 0.004, 0)
+      approach(f, vector.create(x, y, z), 0.002, function(): boolean
+        return true
+      end)
+      if on() then
+        return
+      end
+    end
+  end
+  error('the cursor never reached the scale handle of ' .. name, 2)
+end
+
 -- Moves the cursor onto a handle of the gizmo on the selected window: its kind, and the axis it acts on.
 function physical.gizmo(f: Fixture, kind: string, axis: number): ()
   seek(f, `the {kind} handle of axis {axis}`, function(surface: any, pointer: any): boolean

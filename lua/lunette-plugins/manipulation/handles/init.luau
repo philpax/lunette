@@ -48,6 +48,8 @@ type Frame = {
   shape: geometry.Shape,
   built: geometry.Built,
   hovered: { [Pointer]: geometry.Region? },
+  -- Whether a pointer was between the panel and its handles at the last pointing update.
+  approached: boolean,
   visible: boolean,
 }
 
@@ -245,10 +247,19 @@ local function init(context: plugin.Context, settings: Settings): ()
         end
         local localOrigin, localDirection = toPanel(follower, pose, origin, direction)
         local u, v, distance = geometry.hit(record.shape, record.built, localOrigin, localDirection)
-        if u and v and distance and geometry.region(record.shape, u, v) then
-          if covered(record, origin, direction, distance) then
-            return nil, nil, nil
-          end
+        if not u or not v or not distance then
+          return nil, nil, nil
+        end
+        local region = geometry.region(record.shape, u, v)
+        if not region and not geometry.nearby(record.shape, u, v) then
+          return nil, nil, nil
+        end
+        if covered(record, origin, direction, distance) then
+          return nil, nil, nil
+        end
+        -- The scale handle stands clear of the panel, so the frame stays while a pointer crosses the gap to it.
+        record.approached = true
+        if region then
           return u, v, distance
         end
         return nil, nil, nil
@@ -272,6 +283,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       shape = shape,
       built = geometry.build(shape, CURVE_SEGMENTS),
       hovered = {},
+      approached = false,
       visible = false,
     }
     return record
@@ -308,7 +320,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     return connection ~= nil and connection.service:selected(target)
   end
 
-  -- Whether the user attends to the panel: a pointer hovers it, a surface attached to it, or its frame, its content
+  -- Whether the user attends to the panel: a pointer hovers it, a surface attached to it, or its frame, or is on its way
+  -- from there to a handle, its content
   -- holds keyboard focus, its frame takes the keys, it is selected, or a session moves or shapes it. Only then does its
   -- frame show and take input.
   local function attended(record: Frame, target: Target, attached: { Surface }?): boolean
@@ -317,7 +330,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         record.hovered[pointer] = nil
       end
     end
-    if next(record.hovered) ~= nil or service:hovered(record.panel) then
+    local approached = record.approached
+    record.approached = false
+    if approached or next(record.hovered) ~= nil or service:hovered(record.panel) then
       return true
     end
     if attached then
