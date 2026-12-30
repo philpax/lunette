@@ -45,10 +45,14 @@ local function turnTo(yaw: number, pitch: number): ()
   error('the cursor never reached the angle', 2)
 end
 
--- Two places above the panels, far enough apart that a list opened at one leaves the other empty.
+-- Two places above the panels, far enough apart that a list opened at one leaves the other empty. A list opens nearer
+-- than the cursor, which then has the list's depth, so the wheel first takes the cursor out again.
 local function leftSpace(): ()
   turnTo(-0.5, 0.6)
   expect.equal(physical.hovered(f), nil, 'the cursor is on nothing')
+  if assert(f.depth, 'the mouse has moved') < 1.5 then
+    physical.wheel(f, 10)
+  end
 end
 
 local function rightSpace(): ()

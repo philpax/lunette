@@ -8,6 +8,9 @@ local element = uiHost.element
 
 local toolkit = {}
 
+-- Radians that the cursor turns per count, however fast the motion.
+local TURN = 0.002
+
 export type Scene = {
   state: fixture.State,
   log: { string },
@@ -19,6 +22,8 @@ export type Scene = {
 -- configuration asks.
 function toolkit.boot(config: { [string]: any }?): Scene
   local scene: Scene = { log = {}, activations = 0, scrolls = {} } :: any
+  local settings = table.clone(config or { headset = true })
+  settings.speed = { slow = TURN, fast = TURN }
   scene.state = fixture.boot {
     setup = function(service: uiHost.Service, owner: any)
       fixture.registerKinds(service, owner, scene.log)
@@ -40,7 +45,7 @@ function toolkit.boot(config: { [string]: any }?): Scene
         end,
       })
     end,
-    plugins = { { definition = mousePointer.definition, config = config or { headset = true } } },
+    plugins = { { definition = mousePointer.definition, config = settings } },
   }
   fixture.show(
     scene.state,
@@ -78,18 +83,25 @@ function toolkit.frame(scene: Scene): ()
 end
 
 -- Moves the cursor onto a node: a first movement makes the pointer, which lands ahead of the head on the panel, and
--- then the movement in the panel's pixels, a millimetre of its layout each, reaches the node.
+-- then further movements turn it to the node.
 function toolkit.moveTo(scene: Scene, path: string, move: ((number, number) -> ())?): ()
   local motion = move or function(dx: number, dy: number)
     lovr.mousemoved(400, 300, dx, dy)
   end
   motion(0, 0)
   toolkit.frame(scene)
-  local here = assert(toolkit.cursorPoint(scene), 'the cursor draws')
   local node = assert(scene.state.panel:find(path), `no node at {path}`)
-  local nx, ny = node:pose():getPosition()
-  motion((nx - here.x) / 0.001, -(ny - here.y) / 0.001)
-  toolkit.frame(scene)
+  local hx, hy, hz = scene.state.fixture.native.events.headPose:getPosition()
+  local nx, ny, nz = node:pose():getPosition()
+  local wanted = vector.normalize(vector.pack(nx - hx, ny - hy, nz - hz))
+  for _ = 1, 4 do
+    local here = assert(toolkit.cursorPoint(scene), 'the cursor draws')
+    local toward = vector.normalize(here - vector.pack(hx, hy, hz))
+    local yaw = math.atan2(wanted.x, -wanted.z) - math.atan2(toward.x, -toward.z)
+    local pitch = math.asin(wanted.y) - math.asin(toward.y)
+    motion(yaw / TURN, -pitch / TURN)
+    toolkit.frame(scene)
+  end
 end
 
 function toolkit.spheres(scene: Scene): { testing.DrawCall }

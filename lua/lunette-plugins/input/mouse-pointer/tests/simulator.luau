@@ -81,7 +81,7 @@ test('a manipulation in the simulator holds relative mode, Shift slows it, and i
   lovr.mousemoved(x, y, 40, 0)
   frame(scene)
   local turned = cursorYaw(scene)
-  expect.near(turned - slowed, 40 * 0.002, 1e-5, 'and releasing it restores the gain')
+  expect.near(turned - slowed, 40 * 0.002, 1e-5, 'and releasing it restores the speed')
 
   lovr.mousereleased(x, y, 1)
   events.held.lgui = nil

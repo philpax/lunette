@@ -1,4 +1,4 @@
--- Covers the cursor model and the button state: the pixel gain on near and far panels, the angular gain off panels,
+-- Covers the cursor model and the button state: the speed of a slow and a fast mouse, the turn on panels and off them,
 -- continuity across a flat, curved, or overhead panel's edge, motion on a panel turned about its normal, re-anchoring
 -- to an occluding surface, a panel that moves under the cursor, aiming, and the depth held off panels.
 local testing = require '@testing'
@@ -9,7 +9,8 @@ local expect = testing.expect
 
 local test = testing.suite()
 
-local GAINS: model.Gains = { pixel = 1, angular = 0.002 }
+-- About ten pixels of a panel two metres away.
+local TURN = 0.005
 local HEAD = vector.pack(0, 0, 0)
 
 local function near(actual: vector, wanted: vector, tolerance: number, context: string): ()
@@ -46,36 +47,52 @@ local function onPanel(target: any, x: number, y: number): model.Cursor
   return cursor
 end
 
-test('on a panel the cursor moves by pixels, whatever the panel distance and angle', function()
+test('the speed rises evenly from a slow mouse to a fast one, whatever the length of the frame', function()
+  local speed: model.Speed = { slow = 0.001, fast = 0.003, slowBelow = 100, fastAbove = 300 }
+  for _, seconds in { 0.01, 0.04 } do
+    local function gain(rate: number): number
+      return model.gain(speed, rate * seconds * 0.6, -rate * seconds * 0.8, seconds)
+    end
+    expect.near(gain(0), 0.001, 1e-9, 'a still mouse')
+    expect.near(gain(100), 0.001, 1e-9, 'a slow one')
+    expect.near(gain(200), 0.002, 1e-9, 'one between')
+    expect.near(gain(300), 0.003, 1e-9, 'a fast one')
+    expect.near(gain(9000), 0.003, 1e-9, 'and no faster')
+  end
+  expect.near(model.gain(speed, 1, 0, 0), 0.003, 1e-9, 'a frame without elapsed time has a speed')
+end)
+
+test('on a panel the cursor turns by the motion, whatever the panel distance and angle', function()
   local world = sceneWith()
   for _, case in { { vector.pack(0, 0, -0.6), 0 }, { vector.pack(0, 0, -6), 0 }, { vector.pack(0.4, 0, -2), 0.9 } } do
     local target = surface(case[1], case[2])
-    local cursor = onPanel(target, 500, 250)
-    local before = model.point(cursor, world)
-    model.move(cursor, 30, -20, GAINS, world)
-    local after = model.point(cursor, world)
-    local label = `a panel at {case[1]} turned {case[2]}`
-    expect.near(vector.magnitude(after - before), math.sqrt(30 ^ 2 + 20 ^ 2) * 0.001, 1e-6, label .. ' moves 36 pixels')
-    local anchor = cursor.anchor
-    assert(anchor.kind == 'panel', 'the cursor stays on the panel')
-    expect.near(anchor.x, 530, 1e-9, label .. ' moves right')
-    expect.near(anchor.y, 230, 1e-9, label .. ' moves up')
+    for _, along in { { TURN, 0 }, { 0, -TURN } } do
+      local cursor = onPanel(target, 500, 250)
+      local before = model.point(cursor, world)
+      model.move(cursor, along[1], along[2], world)
+      local label = `a panel at {case[1]} turned {case[2]}`
+      expect.near(vector.angle(before, model.point(cursor, world)), TURN, TURN * 0.03, label)
+      local anchor = cursor.anchor
+      assert(anchor.kind == 'panel', 'the cursor stays on the panel')
+      expect.truthy(anchor.x >= 500 and anchor.y <= 250 and anchor.x - anchor.y > 250, label .. ' moves right or up')
+    end
   end
 end)
 
-test('the pixel gain scales the pixels each unit of motion moves', function()
+test('along a panel seen edge-on the cursor moves no more than four times as far as face on', function()
   local world = sceneWith()
-  local cursor = onPanel(surface(vector.pack(0, 0, -2)), 500, 250)
-  model.move(cursor, 10, 0, { pixel = 2.5, angular = 0.002 }, world)
+  local target = surface(vector.pack(0.001, 0, -2), math.pi / 2)
+  local cursor = onPanel(target, 500, 250)
+  model.move(cursor, TURN, 0, world)
   local anchor = cursor.anchor
-  assert(anchor.kind == 'panel', 'on the panel')
-  expect.near(anchor.x, 525, 1e-9, 'ten units move twenty-five pixels')
+  assert(anchor.kind == 'panel', 'the cursor stays on the panel')
+  expect.near(math.abs(anchor.x - 500), 4 * TURN * 2 / 0.001, 0.5, 'four times ten pixels')
 end)
 
-test('off panels the cursor turns by the angular gain and keeps its depth', function()
+test('off panels the cursor turns by the motion and keeps its depth', function()
   local world = sceneWith()
   local cursor = model.new({ yaw = 0, pitch = 0 }, 3)
-  model.move(cursor, 100, -50, GAINS, world)
+  model.move(cursor, 0.2, -0.1, world)
   local point = model.point(cursor, world)
   expect.near(vector.magnitude(point - HEAD), 3, 1e-5, 'the depth stays')
   local direction = projection.directionOf(point)
@@ -86,21 +103,22 @@ end)
 test('a motion across a panel edge leaves at the edge and turns by the rest, so the point is continuous', function()
   local world = sceneWith()
   local target = surface(vector.pack(0, 0, -2))
+  local edge = vector.pack(0.5, 0, -2)
+  local start = model.point(onPanel(target, 990, 250), world)
+  local toEdge = vector.angle(start, edge)
   local cursor = onPanel(target, 990, 250)
-  model.move(cursor, 10, 0, GAINS, world)
-  local edge = model.point(cursor, world)
-  near(edge, vector.pack(0.5, 0, -2), 1e-6, 'ten pixels reach the right edge')
+  model.move(cursor, toEdge * 0.99, 0, world)
+  expect.equal(cursor.anchor.kind, 'panel', 'a motion that ends before the edge stays on the panel')
+  near(model.point(cursor, world), edge, 3e-4, 'next to it')
   local cursor2 = onPanel(target, 990, 250)
-  model.move(cursor2, 10.001, 0, GAINS, world)
-  near(model.point(cursor2, world), edge, 1e-4, 'a hair further stays next to the edge')
+  model.move(cursor2, toEdge * 1.01, 0, world)
+  near(model.point(cursor2, world), edge, 3e-4, 'a hair further stays next to the edge')
   expect.equal(cursor2.anchor.kind, 'space', 'and is off the panel')
   expect.near(cursor2.depth, vector.magnitude(edge), 1e-6, 'at the depth of the panel it left')
 
   local cursor3 = onPanel(target, 990, 250)
-  model.move(cursor3, 110, 0, GAINS, world)
-  local leftAt = projection.directionOf(edge)
-  local turned = projection.directionOf(model.point(cursor3, world))
-  expect.near(turned.yaw - leftAt.yaw, 100 * GAINS.angular, 1e-6, 'the rest of the motion turns at the angular gain')
+  model.move(cursor3, 0.2, 0, world)
+  expect.near(vector.angle(start, model.point(cursor3, world)), 0.2, 1e-4, 'the edge does not change the turn')
 end)
 
 test('a motion across the edge of a panel overhead stays continuous past the turning limit', function()
@@ -112,12 +130,12 @@ test('a motion across the edge of a panel overhead stays continuous past the tur
   local edgePitch = math.asin(edge.y / vector.magnitude(edge))
   expect.truthy(edgePitch > projection.PITCH_LIMIT, 'the edge is steeper than the limit')
   local cursor = onPanel(target, 500, 10)
-  model.move(cursor, 0, -10.001, GAINS, world)
+  model.move(cursor, 0, -vector.angle(model.point(cursor, world), edge) * 1.01, world)
   expect.equal(cursor.anchor.kind, 'space', 'the cursor leaves the panel')
-  near(model.point(cursor, world), edge, 1e-4, 'next to the edge it left')
-  model.move(cursor, 0, 20, GAINS, world)
+  near(model.point(cursor, world), edge, 3e-4, 'next to the edge it left')
+  model.move(cursor, 0, 0.04, world)
   local turned = projection.directionOf(model.point(cursor, world))
-  expect.near(turned.pitch, edgePitch - 20 * GAINS.angular, 1e-4, 'and turns down from there')
+  expect.near(turned.pitch, edgePitch - 0.04, 3e-4, 'and turns down from there')
 end)
 
 test('a motion across the edge of a curved panel leaves where the curved surface ends', function()
@@ -128,9 +146,9 @@ test('a motion across the edge of a curved panel leaves where the curved surface
   local edge = projection.pointOf(panel, 1000, 250)
   expect.truthy(edge.z > -2 + 1e-3, 'the curved edge bends towards the head')
   local cursor = onPanel(target, 990, 250)
-  model.move(cursor, 10.001, 0, GAINS, world)
+  model.move(cursor, vector.angle(model.point(cursor, world), edge) * 1.01, 0, world)
   expect.equal(cursor.anchor.kind, 'space', 'the cursor leaves the panel')
-  near(model.point(cursor, world), edge, 1e-4, 'next to the curved edge')
+  near(model.point(cursor, world), edge, 3e-4, 'next to the curved edge')
 end)
 
 test("on a panel turned about its normal the cursor moves along the panel's own axes", function()
@@ -139,9 +157,9 @@ test("on a panel turned about its normal the cursor moves along the panel's own 
   target.pose = lovr.math.newMat4():translate(0, 0, -2):rotate(0.5, 0, 0, 1)
   local cursor = onPanel(target, 500, 250)
   local before = model.point(cursor, world)
-  model.move(cursor, 30, 0, GAINS, world)
+  model.move(cursor, 0.015, 0, world)
   local moved = model.point(cursor, world) - before
-  near(moved, vector.pack(math.cos(0.5), math.sin(0.5), 0) * 0.03, 1e-6, "thirty pixels along the panel's turned x")
+  near(moved, vector.pack(math.cos(0.5), math.sin(0.5), 0) * 0.03, 1e-5, "thirty pixels along the panel's turned x")
 end)
 
 test('re-anchoring takes the first surface hit, keeps a pixel on the same panel, and holds depth off panels', function()

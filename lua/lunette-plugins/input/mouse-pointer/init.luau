@@ -1,7 +1,7 @@
 -- Drives one interaction pointer, the mouse cursor, from the mouse, through host input capture or the desktop window.
--- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion moves at a
--- pixel gain on a panel and at an angular gain off panels. In the desktop simulator the ray passes through the
--- window's own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
+-- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion turns about
+-- the head, by the same angle on a panel and off panels. In the desktop simulator the ray passes through the window's
+-- own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
 -- extra seat and draws no cursor. The plugin also runs relative mouse mode, and shows at the cursor when the leader has
 -- armed lunette and when a key went nowhere.
 local lunette = require '@lunette'
@@ -81,6 +81,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
+  -- Seconds that the last frame with elapsed time took.
+  local frameTime = 1 / 60
   local seat = mouseSeat.seat(context)
   local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
@@ -266,9 +268,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     return true
   end
 
-  -- The fraction of the cursor's gains that applies now: the precision fraction while the modifier is held during a
-  -- manipulation that the mouse drives, and full gain otherwise.
-  local function gain(): number
+  -- The fraction of the cursor's speed that applies now: the precision fraction while the modifier is held during a
+  -- manipulation that the mouse drives, and all of it otherwise.
+  local function precision(): number
     if not driving() or not bound:applies('precision', 'keyboardMouse') then
       return 1
     end
@@ -304,16 +306,15 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   -- The simulator's window shows the head's view, so the ray passes through the window's cursor, except while the
   -- window holds the mouse in relative mode. During a manipulation that the mouse drives the plugin holds that mode
-  -- itself, and the motion turns the cursor at the angular gain, so the precision modifier slows it; another holder
+  -- itself, and the motion turns the cursor as captured motion does, so the precision modifier slows it; another holder
   -- turns the head, and the cursor stays where it is in the world.
   local function simulatorMove(event: frame.HostMouseEvent, view: window.View): ()
     if event.kind ~= 'move' then
       return
     end
     if relative then
-      local fraction = gain()
-      pendingX += event.dx * fraction
-      pendingY += event.dy * fraction
+      pendingX += event.dx
+      pendingY += event.dy
       moved = moved or event.dx ~= 0 or event.dy ~= 0
       return
     end
@@ -368,9 +369,8 @@ local function init(context: plugin.Context, settings: Settings): ()
         else
           -- Captured positions are motion summed since capture started, so only the movement counts. The motion moves
           -- the cursor away from the simulator window's cursor.
-          local fraction = gain()
-          pendingX += event.dx * fraction
-          pendingY += event.dy * fraction
+          pendingX += event.dx
+          pendingY += event.dy
           moved = moved or event.dx ~= 0 or event.dy ~= 0
           diverged = true
         end
@@ -494,7 +494,11 @@ local function init(context: plugin.Context, settings: Settings): ()
     if holding then
       model.detach(cursor, here)
     end
-    model.move(cursor, pendingX, pendingY, { pixel = settings.pixelGain, angular = settings.angularGain }, here)
+    -- A key delivers the motion before it in a frame of its own without elapsed time, so that motion is measured
+    -- against the last frame that had some.
+    frameTime = if dt > 0 then dt else frameTime
+    local turn = model.gain(settings.speed, pendingX, pendingY, frameTime) * precision()
+    model.move(cursor, pendingX * turn, pendingY * turn, here)
     pendingX, pendingY = 0, 0
     local function push(steps: number): ()
       local tuning = current.pointer.tuning

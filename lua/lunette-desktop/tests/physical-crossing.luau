@@ -67,7 +67,7 @@ test('motion ahead of a key in one frame goes first', function()
   local from, to = f.panels.window, f.panels.other
   local steps = 0
   while physical.hovered(f) == from do
-    f.native.captureMouse { kind = 'move', x = 0, y = 0, dx = -500, dy = 0 }
+    f.native.captureMouse { kind = 'move', x = 0, y = 0, dx = -200, dy = 0 }
     physical.press(f, 'a')
     physical.release(f, 'a')
     steps += 1

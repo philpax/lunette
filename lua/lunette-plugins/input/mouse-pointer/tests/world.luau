@@ -1,5 +1,5 @@
 -- Covers the world-locked cursor in a headset session: turning the head leaves it in place, captured motion moves it by
--- its deltas, it moves by pixels on near and far panels and keeps the depth of the panel it left, an occluding panel
+-- its deltas, it turns as far on panels as off them and keeps the depth of the panel it left, an occluding panel
 -- takes it, and a panel that moves carries it.
 local testing = require '@testing'
 local scene = require './support/scene'
@@ -39,42 +39,79 @@ test('captured motion moves the cursor by its deltas, not by the summed position
   local state = scene.boot()
   scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2) })
   start(state)
-  scene.move(state, 100, -50, 'capture')
+  scene.move(state, 10, -5, 'capture')
   scene.frame(state)
-  near(scene.cursor(state), vector.pack(0.1, 0.05, -2), 1e-5, 'a hundred pixels right and fifty up')
+  near(scene.cursor(state), vector.pack(0.04, 0.02, -2), 1e-4, 'ten counts right and five up, two metres away')
   scene.close(state)
 end)
 
-test('on near and far panels the cursor moves the same pixels, and the pixel gain scales them', function()
-  for _, case in { { -0.8, 1 }, { -6, 1 }, { -2, 2 } } do
-    local state = scene.boot { config = { pixelGain = case[2] } }
-    scene.panel(state, 'ahead', { at = vector.pack(0, 0, case[1]), width = 2, height = 1 })
-    start(state)
-    scene.move(state, 40, 0, 'capture')
-    scene.frame(state)
-    local label = `at {-case[1]} metres with a gain of {case[2]}`
-    near(scene.cursor(state), vector.pack(0.04 * case[2], 0, case[1]), 1e-5, label)
-    scene.close(state)
+local function directionOf(state: scene.Scene): vector
+  return vector.normalize(assert(scene.cursor(state), 'the cursor draws'))
+end
+
+test('the same motion turns the cursor as far on any panel as in empty space, slow or fast', function()
+  local cases: { { name: string, at: vector?, turned: number? } } = {
+    { name = 'empty space' },
+    { name = 'a near panel', at = vector.pack(0, 0, -0.8) },
+    { name = 'a far panel', at = vector.pack(0, 0, -6) },
+    { name = 'a panel turned away', at = vector.pack(0, 0, -2), turned = 0.9 },
+  }
+  local slowest, fastest = math.huge, 0
+  for _, counts in { 1, 8, 40 } do
+    local wanted: number? = nil
+    for _, case in cases do
+      -- The shipped speed.
+      local state = scene.boot { config = { speed = {} } }
+      if case.at then
+        local panel = scene.panel(state, 'ahead', { at = case.at, width = 8, height = 4 })
+        panel.pose:rotate(case.turned or 0, 0, 1, 0)
+      end
+      start(state)
+      local before = directionOf(state)
+      scene.move(state, counts, 0, 'capture')
+      scene.frame(state, 1 / 75)
+      local turned = vector.angle(before, directionOf(state))
+      local expected = wanted or turned
+      wanted = expected
+      expect.near(turned / expected, 1, 0.1, `{counts} counts in {case.name}`)
+      scene.close(state)
+    end
+    local each = assert(wanted) / counts
+    slowest, fastest = math.min(slowest, each), math.max(fastest, each)
   end
+  expect.truthy(fastest > 3 * slowest, 'a fast mouse turns the cursor farther for each count')
 end)
 
-test('a cursor that leaves a panel turns at the angular gain at the depth of the panel it left', function()
+test('a key pressed after a slow motion in one frame does not make the motion a fast one', function()
+  local turned: { number } = {}
+  for _, typed in { false, true } do
+    local state = scene.boot { config = { speed = {} } }
+    start(state)
+    local before = directionOf(state)
+    scene.move(state, 2, 0, 'capture')
+    if typed then
+      state.native.captureKey('a', 'press')
+    end
+    scene.frame(state, 1 / 75)
+    table.insert(turned, vector.angle(before, directionOf(state)))
+    scene.close(state)
+  end
+  expect.near(turned[2] / turned[1], 1, 0.02, 'the cursor turns as far')
+end)
+
+test('a cursor that leaves a panel keeps its speed, at the depth of the panel it left', function()
   local state = scene.boot()
   scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2) })
   start(state)
-  scene.move(state, 600, 0, 'capture')
-  scene.frame(state)
-  local edge = vector.pack(0.5, 0, -2)
-  local yaw = math.atan2(0.5, 2) + 100 * 0.002
-  near(
-    scene.cursor(state),
-    vector.pack(math.sin(yaw), 0, -math.cos(yaw)) * vector.magnitude(edge),
-    1e-4,
-    'past the edge'
-  )
-  scene.move(state, -100, 0, 'capture')
-  scene.frame(state)
-  near(scene.cursor(state), edge, 1e-4, 'and back to the edge without a jump')
+  local depth = vector.magnitude(vector.pack(0.5, 0, -2))
+  for index = 1, 40 do
+    scene.move(state, 5, 0, 'capture')
+    scene.frame(state)
+    local yaw = index * 5 * scene.TURN
+    local along = vector.pack(math.sin(yaw), 0, -math.cos(yaw))
+    expect.truthy(vector.angle(directionOf(state), along) < 0.005, `an even turn at step {index}`)
+  end
+  expect.near(vector.magnitude(assert(scene.cursor(state))), depth, 0.01, 'past the edge, at its depth')
   scene.close(state)
 end)
 
@@ -130,11 +167,12 @@ test('a panel that another interactor moves carries the cursor with it', functio
   local state = scene.boot()
   local panel = scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2) })
   start(state)
-  scene.move(state, 100, 0, 'capture')
+  scene.move(state, 25, 0, 'capture')
   scene.frame(state)
+  local right = assert(scene.cursor(state)).x
   panel:setPose(lovr.math.newMat4():translate(0.4, 0.3, -2.5))
   scene.frame(state)
-  near(scene.cursor(state), vector.pack(0.5, 0.3, -2.5), 1e-5, 'the cursor stays on its pixel')
+  near(scene.cursor(state), vector.pack(right + 0.4, 0.3, -2.5), 1e-5, 'the cursor stays on its pixel')
   scene.close(state)
 end)
 

@@ -1,7 +1,7 @@
 -- The world-locked cursor: a point that the ray from the head passes through. On a panel the point is held in the
--- panel's pixel coordinates, so it moves with the panel, and mouse motion moves it at a pixel gain. Off panels it is
--- held as a direction in the workspace frame at a depth, and mouse motion turns it at an angular gain. A motion that
--- crosses a panel's edge leaves the panel at the edge and turns by the rest of the motion, so the point is continuous.
+-- panel's pixel coordinates, so it moves with the panel. Off panels it is held as a direction in the workspace frame at
+-- a depth. Mouse motion turns the cursor by the same angle in both. A motion that crosses a panel's edge leaves the
+-- panel at the edge and turns by the rest of the motion, so the point is continuous.
 -- Each frame the cursor re-anchors to the first surface its ray hits. docs/development/ui/manipulation.md#cursor
 -- specifies the model.
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -31,15 +31,24 @@ export type Scene = {
   read panel: (Surface) -> projection.Panel?,
 }
 
-export type Gains = {
-  -- Panel pixels per unit of mouse motion.
-  read pixel: number,
-  -- Radians per unit of mouse motion.
-  read angular: number,
+-- How far the cursor turns: radians per count of a slow mouse and of a fast one, and the counts per second between
+-- which the one gives way to the other.
+export type Speed = {
+  read slow: number,
+  read fast: number,
+  read slowBelow: number,
+  read fastAbove: number,
 }
 
 -- The nearest a cursor's point comes to the head.
 model.NEAREST = 0.05
+-- The least time in seconds that a motion is taken to last.
+local SHORTEST = 0.001
+-- The pixels over which the angular size of a panel's pixel is measured.
+local SPAN = 8
+-- The least angular size of a pixel, as a fraction of its size face on, so the cursor does not run away along a panel
+-- that is seen edge-on.
+local GRAZING = 0.25
 
 -- A cursor ahead along a direction in the workspace frame, at a depth.
 function model.new(direction: projection.Direction, depth: number): Cursor
@@ -103,9 +112,29 @@ function model.detach(cursor: Cursor, scene: Scene): ()
   end
 end
 
--- Moves the cursor by mouse motion, with x rightward and y downward. On a panel the motion moves the pixel at the
--- pixel gain; the part beyond the panel's edge turns the cursor at the angular gain, from the edge.
-function model.move(cursor: Cursor, dx: number, dy: number, gains: Gains, scene: Scene): ()
+-- Radians per count for a motion of some counts over a time in seconds.
+function model.gain(speed: Speed, dx: number, dy: number, seconds: number): number
+  local rate = math.sqrt(dx * dx + dy * dy) / math.max(seconds, SHORTEST)
+  local along = math.clamp((rate - speed.slowBelow) / (speed.fastAbove - speed.slowBelow), 0, 1)
+  return speed.slow + (speed.fast - speed.slow) * along
+end
+
+-- The pixels that a turn of one radian passes at a pixel of a panel, along the panel's x and its y.
+local function pixelsPerRadian(panel: projection.Panel, head: vector, x: number, y: number): (number, number)
+  local outward = projection.pointOf(panel, x, y) - head
+  local distance = math.max(vector.magnitude(outward), model.NEAREST)
+  local function along(point: vector): number
+    local other = point - head
+    local across = vector.magnitude(vector.cross(outward, other))
+    local angle = across / (distance * math.max(vector.magnitude(other), model.NEAREST)) / SPAN
+    return 1 / math.max(angle, panel.pixel / distance * GRAZING)
+  end
+  return along(projection.pointOf(panel, x + SPAN, y)), along(projection.pointOf(panel, x, y + SPAN))
+end
+
+-- Moves the cursor by a turn in radians, with x rightward and y downward. On a panel the turn moves the pixel, along
+-- the panel's own axes; the part beyond the panel's edge turns the cursor from the edge.
+function model.move(cursor: Cursor, dx: number, dy: number, scene: Scene): ()
   if dx == 0 and dy == 0 then
     return
   end
@@ -115,7 +144,8 @@ function model.move(cursor: Cursor, dx: number, dy: number, gains: Gains, scene:
     if not panel then
       model.detach(cursor, scene)
     else
-      local px, py = dx * gains.pixel, dy * gains.pixel
+      local across, down = pixelsPerRadian(panel, scene.head, anchor.x, anchor.y)
+      local px, py = dx * across, dy * down
       local staying = projection.exit(panel, anchor.x, anchor.y, px, py)
       if staying >= 1 then
         cursor.anchor = { kind = 'panel', surface = anchor.surface, x = anchor.x + px, y = anchor.y + py }
@@ -129,7 +159,7 @@ function model.move(cursor: Cursor, dx: number, dy: number, gains: Gains, scene:
   if held.kind == 'space' then
     cursor.anchor = {
       kind = 'space',
-      direction = projection.turn(held.direction, dx * gains.angular, -dy * gains.angular),
+      direction = projection.turn(held.direction, dx, -dy),
     }
   end
 end

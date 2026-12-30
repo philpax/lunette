@@ -5,7 +5,7 @@ local scene = require './support/scene'
 local expect = testing.expect
 local test = testing.suite()
 
-local ANGULAR = 0.002
+local ANGULAR = scene.TURN
 
 local function start(state: scene.Scene): ()
   scene.capture(state)
@@ -87,7 +87,7 @@ test('while a drag payload is carried, the wheel moves the cursor nearer and far
   scene.frame(state)
   local point = assert(scene.cursor(state))
   expect.near(vector.magnitude(point), 2 * math.exp(0.2), 1e-5, 'motion keeps the depth over the panel')
-  expect.near(yawOf(point), 50 * ANGULAR, 1e-6, 'and turns at the angular gain')
+  expect.near(yawOf(point), 50 * ANGULAR, 1e-6, 'and turns as far as elsewhere')
   state.native.captureMouse { kind = 'wheel', dx = 0, dy = -40 }
   scene.frame(state)
   expect.near(vector.magnitude(assert(scene.cursor(state))), 0.2, 1e-5, 'no nearer than the reach minimum')
@@ -113,7 +113,7 @@ test('the precision modifier slows the cursor only during a manipulation that th
   native.captureKey('lshift', 'press', { shift = true })
   scene.move(state, 100, 0, 'capture')
   scene.frame(state)
-  expect.near(assert(scene.cursor(state)).x, 0.1, 1e-5, 'outside a manipulation Shift leaves the gain')
+  expect.near(yawOf(scene.cursor(state)), 100 * ANGULAR, 0.005, 'outside a manipulation Shift leaves the speed')
   native.captureKey('lshift', 'release')
   -- The lunette modifier with the primary button grabs the panel, which is a manipulation that the mouse drives.
   native.captureKey('lgui', 'press', { super = true })
@@ -128,7 +128,7 @@ test('the precision modifier slows the cursor only during a manipulation that th
   before = yawOf(scene.cursor(state))
   scene.move(state, 100, 0, 'capture')
   scene.frame(state)
-  expect.near(yawOf(scene.cursor(state)) - before, 100 * ANGULAR, 1e-5, 'releasing Shift restores the gain')
+  expect.near(yawOf(scene.cursor(state)) - before, 100 * ANGULAR, 1e-5, 'releasing Shift restores the speed')
   local x = panel.pose:getPosition()
   expect.truthy(x > 0.1, 'the grabbed panel follows the cursor')
   native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }

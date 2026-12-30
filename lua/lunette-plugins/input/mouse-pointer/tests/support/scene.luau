@@ -14,6 +14,9 @@ local mousePointer = require '@lunette-plugins/input/mouse-pointer'
 
 local scene = {}
 
+-- Radians that the cursor turns per count.
+scene.TURN = 0.002
+
 export type Panel = {
   kind: ('window' | 'monitor')?,
   source: any,
@@ -60,6 +63,7 @@ export type Scene = {
 
 export type Options = {
   -- The mouse pointer's configuration. It drives a headset session from the desktop window by default.
+  -- Without a `speed` the cursor turns by `scene.TURN` per count, however fast the motion.
   read config: { [string]: any }?,
   -- Whether the user asked for less motion.
   read reducedMotion: boolean?,
@@ -90,6 +94,8 @@ end
 
 function scene.boot(options: Options?): Scene
   local given: Options = options or {}
+  local config = table.clone(given.config or { headset = true })
+  config.speed = config.speed or { slow = scene.TURN, fast = scene.TURN }
   local native = testing.native()
   native.events.headPose:set(lovr.math.newMat4())
   local result: Scene = { native = native, panels = {}, notified = {} } :: any
@@ -163,7 +169,7 @@ function scene.boot(options: Options?): Scene
     {
       id = 'desktop/mouse-pointer',
       definition = mousePointer.definition,
-      config = given.config or { headset = true },
+      config = config,
     },
   }, { native = native })
   result.running = running

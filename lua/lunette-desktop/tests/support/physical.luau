@@ -44,6 +44,8 @@ export type Fixture = {
   owner: adapter.Context,
   -- The direction of the mouse cursor from the head at its latest update.
   cursor: vector?,
+  -- Metres from the head to the mouse's cursor.
+  depth: number?,
 }
 
 -- The LÖVR name of each evdev code that the tests press.
@@ -131,11 +133,13 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
   settings.interaction = {
     drive = function(pointer: interaction.Pointer, input: interaction.Input, offered: any, base: any): ()
       if pointer.kind == 'mouse' then
-        f.cursor = input.direction
+        f.cursor, f.depth = input.direction, input.depth
       end
       base(pointer, input, offered)
     end,
   }
+  -- One speed, so a motion of some counts turns the cursor equally far in one frame or in several.
+  settings['desktop/mouse-pointer'] = settings['desktop/mouse-pointer'] or { speed = { slow = 0.002, fast = 0.002 } }
   desktop.run {
     settings = settings :: any,
     patches = {
@@ -296,7 +300,6 @@ local function approach(f: Fixture, at: vector, near: number, reached: () -> boo
     if math.abs(yaw) + math.abs(pitch) < near and reached() then
       return true
     end
-    -- The gain in the air, which is the greatest, so no step passes the point.
     physical.move(f, math.clamp(yaw / 0.002, -45, 45), math.clamp(-pitch / 0.002, -45, 45))
   end
   return false
