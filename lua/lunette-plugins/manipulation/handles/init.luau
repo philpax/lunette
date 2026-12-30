@@ -36,6 +36,7 @@ type FrameSurface = {
   grabbable: boolean,
   grabTarget: (Surface) -> Surface?,
   frameAt: (Surface, number, number) -> boolean,
+  framePartAt: (Surface, number, number) -> 'frame-edge' | 'handle',
   raycast: (Surface, vector, vector, boolean?) -> (number?, number?, number?),
   triggerDrags: (Surface, number, number) -> boolean,
   onPointer: (Surface, interaction.PointerEvent) -> (),
@@ -250,6 +251,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       end,
       frameAt = function(_self: Surface, _x: number, _y: number): boolean
         return true
+      end,
+      framePartAt = function(_self: Surface, x: number, y: number): 'frame-edge' | 'handle'
+        return if geometry.region(record.shape, x, y) == 'scale' then 'handle' else 'frame-edge'
       end,
       -- A hit lands in panel coordinates, from which the press and the hover find the region. A hidden frame takes no
       -- hit, and a hit on another surface's content in the frame's plane is that surface's.

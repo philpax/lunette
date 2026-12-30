@@ -6,6 +6,9 @@ local bindings = require '@lunette-contracts/bindings'
 
 local notation = {}
 
+-- The text of an input, and the inputs that read alike.
+export type Named = { read text: string, read inputs: { bindings.Input } }
+
 local MODIFIERS: { [bindings.Modifier]: string } = {
   control = 'Ctrl',
   alt = 'Alt',
@@ -153,12 +156,18 @@ function notation.list(
   described: bindings.Described,
   modifier: lunette.ModifierName,
   kind: ('mouse' | 'key')?
-): { string }
-  local parts: { string } = {}
+): { Named }
+  local parts: { Named } = {}
+  local byText: { [string]: Named } = {}
   for _, input in described.inputs do
     local text = if kind == nil or input.kind == kind then describe(input, modifier) else nil
-    if text and not table.find(parts, text) then
-      parts[#parts + 1] = text
+    local named = if text then byText[text] else nil
+    if named then
+      table.insert(named.inputs, input)
+    elseif text then
+      local part: Named = { text = text, inputs = { input } }
+      byText[text] = part
+      parts[#parts + 1] = part
     end
   end
   return parts
@@ -166,7 +175,11 @@ end
 
 -- A binding's inputs in one phrase.
 function notation.of(described: bindings.Described, modifier: lunette.ModifierName): string
-  return table.concat(notation.list(described, modifier), ' or ')
+  local texts: { string } = {}
+  for index, named in notation.list(described, modifier) do
+    texts[index] = named.text
+  end
+  return table.concat(texts, ' or ')
 end
 
 return notation

@@ -18,6 +18,8 @@ export type Props = {
   -- What the bindings shown are for, beside the title.
   read detail: vocabulary.Store<string>,
   read columns: { read [number]: vocabulary.Store<content.Group> },
+  -- The light of each line of each column, for as many lines as the columns keep room for.
+  read lights: { read [number]: { read [number]: vocabulary.Store<Light> } },
   read status: vocabulary.Store<Status>,
   -- The lines that every column keeps room for.
   read height: vocabulary.Store<number>,
@@ -28,7 +30,52 @@ export type Props = {
   read close: () -> (),
 }
 
-type ColumnProps = { read group: vocabulary.Store<content.Group>, read height: number, read size: number }
+-- Which parts of a line light up, because the user is using its input or another input of its action.
+export type Light = 'none' | 'title' | 'both'
+
+type LineProps = { read line: content.Line?, read light: vocabulary.Store<Light>, read size: number }
+
+-- One line, which renders alone when its light changes.
+local Line = ui.component('BindingsLine', function(props: LineProps): ui.Child
+  local c = ui.useComponents()
+  local light = ui.useStore(props.light)
+  local line = props.line
+  return c.Row {
+    gap = 'md',
+    align = 'baseline',
+    c.Row {
+      key = 'title',
+      width = TITLE * props.size,
+      shrink = 0,
+      c.Text {
+        key = 'text',
+        text = if line and line.title then line.title else ' ',
+        color = if light == 'none' then nil else 'accent',
+        wrap = false,
+        maxLines = 1,
+      },
+    },
+    c.Row {
+      key = 'input',
+      width = INPUT * props.size,
+      shrink = 0,
+      c.Text {
+        key = 'text',
+        text = if line then line.input else ' ',
+        style = 'value',
+        color = if light == 'both' then 'accent' else 'muted',
+        wrap = false,
+      },
+    },
+  }
+end)
+
+type ColumnProps = {
+  read group: vocabulary.Store<content.Group>,
+  read lights: { read [number]: vocabulary.Store<Light> },
+  read height: number,
+  read size: number,
+}
 
 local Column = ui.component('BindingsColumn', function(props: ColumnProps): ui.Child
   local c = ui.useComponents()
@@ -37,23 +84,7 @@ local Column = ui.component('BindingsColumn', function(props: ColumnProps): ui.C
   for index = 1, props.height do
     local line = group.lines[index]
     -- An empty line keeps its place, so the panel keeps its size when a view has fewer bindings.
-    lines[index] = c.Row {
-      key = tostring(index),
-      gap = 'md',
-      align = 'baseline',
-      c.Row {
-        key = 'title',
-        width = TITLE * props.size,
-        shrink = 0,
-        c.Text { key = 'text', text = if line and line.title then line.title else ' ', wrap = false, maxLines = 1 },
-      },
-      c.Row {
-        key = 'input',
-        width = INPUT * props.size,
-        shrink = 0,
-        c.Text { key = 'text', text = if line then line.input else ' ', style = 'value', color = 'accent', wrap = false },
-      },
-    }
+    lines[index] = Line { key = tostring(index), line = line, light = props.lights[index], size = props.size }
   end
   return c.Column {
     gap = 'sm',
@@ -93,7 +124,8 @@ view.Panel = ui.component('BindingsPanel', function(props: Props): ui.Child
   local size = ui.useStore(props.size)
   local columns: { ui.Child } = {}
   for index, group in props.columns do
-    columns[index] = Column { key = tostring(index), group = group, height = height, size = size }
+    columns[index] =
+      Column { key = tostring(index), group = group, lights = props.lights[index], height = height, size = size }
   end
   return c.Panel {
     title = 'Mouse and keyboard',

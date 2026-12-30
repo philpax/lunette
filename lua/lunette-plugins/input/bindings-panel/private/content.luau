@@ -12,7 +12,13 @@ local content = {}
 content.COLUMNS = 2
 
 -- One line of a column. The first line of an action has its title, and each further input a line without one.
-export type Line = { read title: string?, read input: string }
+export type Line = {
+  read title: string?,
+  read input: string,
+  -- The action that the line belongs to, and the inputs that its text stands for.
+  read action: string,
+  read inputs: { bindings.Input },
+}
 export type Group = { read id: string, read title: string, read lines: { read [number]: Line } }
 export type View = {
   -- What the view is for, beside the panel's title, or an empty string.
@@ -79,7 +85,7 @@ local MANIPULATION: { Column } = {
   },
 }
 
-type Action = { read title: string, read mouse: { string }, read keys: { string }, read place: number }
+type Action = { read title: string, read mouse: { notation.Named }, read keys: { notation.Named }, read place: number }
 
 -- The lines of a column's actions. Those with the most inputs come first, because they are the ones that users reach for
 -- in different ways, and the others keep the order in which plugins registered them.
@@ -95,8 +101,8 @@ local function linesOf(actions: { Action }): { Line }
   for _, action in actions do
     local title: string? = action.title
     for _, inputs in { action.mouse, action.keys } do
-      for _, input in inputs do
-        lines[#lines + 1] = { title = title, input = input }
+      for _, named in inputs do
+        lines[#lines + 1] = { title = title, input = named.text, action = action.title, inputs = named.inputs }
         title = nil
       end
     end
@@ -104,10 +110,17 @@ local function linesOf(actions: { Action }): { Line }
   return lines
 end
 
-local function join(inputs: { string }, more: { string }): ()
-  for _, input in more do
-    if not table.find(inputs, input) then
-      table.insert(inputs, input)
+-- Inputs that read alike share a line.
+local function join(inputs: { notation.Named }, more: { notation.Named }): ()
+  for _, named in more do
+    local same: notation.Named? = nil
+    for _, other in inputs do
+      same = if other.text == named.text then other else same
+    end
+    if same then
+      table.move(named.inputs, 1, #named.inputs, #same.inputs + 1, same.inputs)
+    else
+      table.insert(inputs, named)
     end
   end
 end

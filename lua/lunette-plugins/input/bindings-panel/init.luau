@@ -7,6 +7,7 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local focus = require '@lunette-contracts/focus'
+local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
 local menu = require '@lunette-contracts/menu'
 local theme = require '@lunette-contracts/theme'
@@ -15,6 +16,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local toggle = require '@lunette-plugins/menu/toggle'
 local ui = require '@lunette-plugins/ui/react'
 local config = require '@self/config'
+local activity = require '@self/private/activity'
 local content = require '@self/private/content'
 local notation = require '@self/private/notation'
 local status = require '@self/private/status'
@@ -31,6 +33,9 @@ local NAME = 'desktop/bindings'
 local GRABBED = 0.2
 local PASSING = 0.6
 
+-- LÖVR's numbers for the buttons that bindings name.
+local BUTTONS: { [number]: bindings.MouseControl } = { 'primary', 'secondary', 'middle' }
+
 -- Seconds between two readings of what the keys go to. No signal covers every claim on them.
 local INTERVAL = 0.1
 
@@ -42,6 +47,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local service: bindings.Service = context:require(bindings.capability)
   local focused: focus.Service = context:require(focus.capability)
   local themes: theme.Service = context:require(theme.capability)
+  local pointing: interaction.Service = context:require(interaction.capability)
 
   -- The bindings, until they change, and the view of those that apply outside a manipulation.
   local listing: bindings.Listing? = service:list()
@@ -51,6 +57,19 @@ local function init(context: plugin.Context, settings: Settings): ()
   for index = 1, content.COLUMNS do
     columns[index] = ui.store(general.groups[index])
   end
+  local lights: { { ui.WritableStore<view.Light> } } = {}
+  -- Every line has its light before the panel renders it.
+  local function lengthen(count: number): ()
+    for index = 1, content.COLUMNS do
+      local column = lights[index] or {}
+      lights[index] = column
+      for line = #column + 1, count do
+        column[line] = ui.store('none' :: view.Light)
+      end
+    end
+  end
+  lengthen(content.height(general))
+  local using = activity.new()
   -- The view that the panel is turning into, and the next column to show it. One column turns in each frame, because a
   -- view changes as the user grabs a panel, when a long frame would show.
   local turning: { read to: content.View, column: number }? = nil
@@ -86,6 +105,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     columns[current.column]:set(current.to.groups[current.column])
     detail:set(current.to.detail)
     current.column += 1
+    using.changed = true
     if current.column > content.COLUMNS then
       turning = nil
     end
@@ -103,6 +123,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       current = service:list()
       listing = current
       general = content.general(current)
+      lengthen(content.height(general))
       height:set(content.height(general))
     end
     stale, manipulating = false, wanted
@@ -111,6 +132,73 @@ local function init(context: plugin.Context, settings: Settings): ()
       column = 1,
     }
   end
+
+  -- Lights the inputs in use, and the names of their actions.
+  local function relight(): ()
+    local modifier = (listing or service:list()).modifier
+    for index, column in columns do
+      local shown = column:get().lines
+      local named: { [string]: boolean } = {}
+      local lit: { [number]: boolean } = {}
+      for line, entry in shown do
+        for _, input in entry.inputs do
+          if activity.using(using, input, modifier) then
+            lit[line], named[entry.action] = true, true
+          end
+        end
+      end
+      for line, store in lights[index] do
+        local entry = shown[line]
+        store:set(
+          if lit[line] then 'both' elseif entry and entry.title and named[entry.action] then 'title' else 'none'
+        )
+      end
+    end
+  end
+
+  -- Whether an event is a gesture of lunette's, rather than one that the host desktop takes.
+  local function ours(route: bindings.Route): boolean
+    return service:armed() or service:claimed(route) ~= 'host'
+  end
+  -- These read each event before the broker spends the leader, and consume none.
+  frames:onKey(context, {
+    phase = 'binding',
+    order = -1000000,
+    run = function(event: frame.HostKeyEvent): boolean?
+      if panel and not event.isRepeat and ours 'keys' then
+        activity.key(using, event.key, service:modifiers())
+      end
+      return nil
+    end,
+  })
+  frames:onKeyRelease(context, {
+    phase = 'binding',
+    order = -1000000,
+    run = function(event: frame.HostKeyRelease): ()
+      activity.release(using, 'key', event.key)
+    end,
+  })
+  frames:onMouse(context, {
+    phase = 'binding',
+    order = -1000000,
+    run = function(event: frame.HostMouseEvent): boolean?
+      if event.kind == 'move' then
+        activity.move(using, event.dx, event.dy)
+      elseif event.kind == 'release' then
+        local control = BUTTONS[event.button]
+        if control then
+          activity.release(using, 'mouse', control)
+        end
+      elseif panel then
+        local control: bindings.MouseControl? = if event.kind == 'wheel' then 'wheel' else BUTTONS[event.button]
+        local under = pointing:under 'mouse'
+        if control and ours 'mouse' then
+          activity.button(using, control, service:modifiers(), if under then under.class else 'empty')
+        end
+      end
+      return nil
+    end,
+  })
 
   local function holder(): status.Holder
     local sink = focused:focusedSink()
@@ -171,6 +259,11 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       refreshView(dt)
       turn()
+      activity.advance(using, dt)
+      if using.changed then
+        using.changed = false
+        relight()
+      end
       sinceStatus += dt
       if sinceStatus >= INTERVAL then
         sinceStatus = 0
@@ -198,6 +291,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         view.Panel {
           detail = detail,
           columns = columns,
+          lights = lights,
           status = lines,
           height = height,
           size = size,
@@ -245,6 +339,7 @@ return plugin.consumer<<Config, Settings>> {
     bindings.capability,
     focus.capability,
     frame.capability,
+    interaction.capability,
     menu.capability,
     theme.capability,
     uiHost.capability,

@@ -49,9 +49,13 @@ test('each input reads in a few characters', function()
   end
 end)
 
-test('each of several inputs reads on its own, once', function()
+test('each of several inputs reads on its own, with those that read alike', function()
   local described = { label = '', inputs = { key { 'return' }, mouse('primary', 'tap'), key { 'return' } } }
-  expect.equal(table.concat(notation.list(described, 'logo'), '|'), 'Enter|Click')
+  local texts = {}
+  for index, named in notation.list(described, 'logo') do
+    texts[index] = `{named.text} {#named.inputs}`
+  end
+  expect.equal(table.concat(texts, ', '), 'Enter 2, Click 1')
 end)
 
 test('the lunette modifier reads as the key that the configuration chose', function()

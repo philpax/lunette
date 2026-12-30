@@ -196,6 +196,72 @@ test('Super+/ and the wrist menu close and open the list, and the desktop saves 
   expect.truthy(has('PANELS', MOVE), 'with its content')
 end)
 
+-- The lines whose input lights, as `title: input`, and the titles that light without an input of their own.
+local function lit(): string
+  local found: { string } = {}
+  for column = 1, 2 do
+    local title = ''
+    for line = 1, 40 do
+      local at = `body/columns/{column}/lines/{line}`
+      local name, input = f.ui:node(PANEL, at .. '/title/text'), f.ui:node(PANEL, at .. '/input/text')
+      if name and input then
+        title = if name.props.text ~= ' ' then name.props.text else title
+        if input.props.color == 'accent' then
+          found[#found + 1] = `{title}: {input.props.text}`
+        elseif name.props.color == 'accent' then
+          found[#found + 1] = title
+        end
+      end
+    end
+  end
+  return table.concat(found, ', ')
+end
+
+test('an action and its input light up while the user uses it, and for a moment after', function()
+  physical.focus(f, 'window')
+  wait(1)
+  expect.equal(lit(), '', 'nothing lights at rest')
+  physical.press(f, 'lgui')
+  physical.run(f, 3)
+  expect.equal(lit(), '', 'nor while only the modifier is held')
+  physical.press(f, 'f')
+  physical.run(f, 3)
+  expect.equal(lit(), 'Find the cursor: Super+F', 'a chord')
+  physical.release(f, 'f')
+  physical.release(f, 'lgui')
+  wait(0.3)
+  expect.equal(lit(), 'Find the cursor: Super+F', 'which stays long enough to be read')
+  wait(0.4)
+  expect.equal(lit(), '', 'and then goes')
+  physical.wheel(f, 1)
+  physical.run(f, 3)
+  expect.equal(lit(), 'Scroll: Wheel', 'the wheel over a window')
+  wait(0.8)
+  physical.titlebar(f, 'window')
+  wait(0.1)
+  physical.button(f, 1, true)
+  physical.run(f, 3)
+  expect.equal(lit(), '', 'a press on a titlebar is no drag yet')
+  physical.move(f, 10, 0)
+  physical.run(f, 3)
+  expect.equal(lit(), 'Move, Move: Drag titlebar', 'a further input of an action lights its title too')
+  physical.button(f, 1, false)
+  wait(1)
+  physical.type(f, 'f')
+  expect.equal(lit(), '', 'a key for the window lights nothing')
+end)
+
+test('a chord that the host desktop takes lights nothing', function()
+  physical.point(f, 'mirror')
+  physical.settle(f)
+  physical.click(f)
+  wait(1)
+  physical.chord(f, 'lgui', 'f')
+  physical.run(f, 3)
+  expect.truthy(string.find(physical.received(f), 'mirror +f', 1, true), 'the mirror has the chord')
+  expect.equal(lit(), '', 'over a mirror')
+end)
+
 test('a controller held at the waist points over the list at every titlebar ahead', function()
   local pose, width, height = nil :: Mat4?, 0, 0
   local panel = assert(f.ui:panel(PANEL))

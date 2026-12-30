@@ -66,6 +66,8 @@ export type Under = {
   read surface: Surface,
   read panel: Surface,
   read part: 'frame' | 'content',
+  -- The class of the point, by which bindings tell surfaces apart.
+  read class: 'content' | 'titlebar' | 'frame-edge' | 'handle',
 }
 
 -- Runs when the user has moved a pointer, once an update has found what lies under it, which is nil over empty space.
@@ -240,7 +242,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 18 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 19 }
 
 interaction.capability = capability
 

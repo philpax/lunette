@@ -339,6 +339,9 @@ type SurfaceFields = {
   -- Answers whether a point of the surface belongs to its panel's frame, such as a titlebar, a header band, or a
   -- handle, rather than to content. Absent where the whole surface is content.
   read frameAt: ((Surface, number, number) -> boolean)?,
+  -- Which part of a panel's frame a point of the surface is, where the surface is a frame around a panel: an edge or a
+  -- corner that resizes, or a handle with an operation of its own. Absent on a titlebar and a header band.
+  read framePartAt: ((Surface, number, number) -> 'frame-edge' | 'handle')?,
   -- Gives the surface's own content keyboard focus because the mouse moved onto it, and answers whether the content has
   -- focus then. Absent where the content takes no keys, or takes them through its sink.
   read followFocus: ((Surface) -> boolean)?,
@@ -405,6 +408,7 @@ type MovableFields = {
   read triggerGrabs: ((Surface, number, number) -> boolean)?,
   read grabTarget: ((Surface) -> Surface?)?,
   read frameAt: ((Surface, number, number) -> boolean)?,
+  read framePartAt: ((Surface, number, number) -> 'frame-edge' | 'handle')?,
   read followFocus: ((Surface) -> boolean)?,
   read pickPriority: number?,
   read placementKey: string?,

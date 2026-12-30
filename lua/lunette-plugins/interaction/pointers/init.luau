@@ -264,13 +264,19 @@ local function build(context: plugin.Context, settings: Settings): Service
     end
     local found: Surface = surface
     local panel, frame = found, false
+    local class: 'content' | 'titlebar' | 'frame-edge' | 'handle' = 'content'
     protected.call('interaction: surface under a pointer', function(): ()
       local redirect = found.grabTarget
       panel = if redirect then redirect(found) or found else found
       local frameAt = found.frameAt
       frame = frameAt ~= nil and x ~= nil and y ~= nil and frameAt(found, x, y) == true
+      if frame and x and y then
+        local framePartAt = found.framePartAt
+        class = if framePartAt then framePartAt(found, x, y) else 'titlebar'
+      end
     end)
-    local under: contracts.Under = { surface = found, panel = panel, part = if frame then 'frame' else 'content' }
+    local under: contracts.Under =
+      { surface = found, panel = panel, part = if frame then 'frame' else 'content', class = class }
     return table.freeze(under)
   end
 
