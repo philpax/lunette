@@ -21,6 +21,22 @@ test('with the click rule the keys stay where the last click put them, and frame
   physical.away(f)
   physical.type(f, 'd')
   expect.equal(physical.received(f), 'other +d, other -d', 'and gives them back')
+  physical.focus(f, 'mirror')
+  physical.chord(f, 'lgui', 'r')
+  expect.equal(
+    physical.received(f),
+    'mirror +super, mirror +r, mirror -r, mirror -super',
+    'on a mirror chords are the host'
+  )
+  physical.away(f)
+  physical.settle(f)
+  physical.type(f, 'e')
+  expect.equal(physical.received(f), 'mirror +e, mirror -e', 'away from it the mirror keeps the typing')
+  physical.settle(f)
+  physical.chord(f, 'lgui', 'm')
+  expect.equal(physical.received(f), '', "and the chords are lunette's")
+  physical.step()
+  expect.falsy(assert(f.ui:panel 'desktop/menu-panel'):surface().hidden, 'so the menu panel opens')
   physical.close(f)
 end)
 

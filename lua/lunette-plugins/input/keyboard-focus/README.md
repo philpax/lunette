@@ -5,8 +5,8 @@ The `desktop/keyboard-focus` entry decides where the keyboard goes from what lie
 - Motion of the mouse gives focus to the content that it reaches. The interaction service reports motion after a held button or a session, and a held key other than a modifier defers it here, so one stroke or drag never parts between two panels.
 - A frame gives no focus. The plugin claims the keys for lunette from the motion that reaches the frame until the cursor leaves it, and the focused target keeps its focus, so a window sees no change as the cursor crosses its frame. A frame that something else moves under a still cursor claims nothing.
 - A toolkit panel that takes focus by itself, such as the menu, keeps the keys on every frame until the mouse reaches another panel's content or presses something. Its close returns them to the panel that the mouse was last on. A window that closes returns them to nothing, because the user would type on into another application.
-- A mirror's content gives the mouse to the host desktop, and a focused mirror gives it the keys.
+- A mirror's content gives the mouse to the host desktop, and a focused mirror gives it the keys. The focus that the mouse gave a mirror ends when the mouse leaves the content, and returns to no other panel. A mirror that a controller or a hand pressed keeps it.
 
-The clear-focus binding ends the focus that the mouse gave. With the `click` rule, motion gives no focus, and frames and mirrors claim as with `follow`.
+The clear-focus binding ends the focus that the mouse gave. With the `click` rule, motion neither gives focus nor ends it, frames claim as with `follow`, and a mirror that a click focused keeps the typing but claims the chords only while the cursor is on its content.
 
 [Options](config.luau) · [Bindings](../../../../docs/users/bindings/desktop/keyboard-focus.md) · [Input protocol](../../../lunette-contracts/docs/input.md#focus-that-follows-the-mouse)

@@ -133,7 +133,7 @@ test('a nudge of a locked panel says why', function()
 end)
 
 test('over empty space a gesture and a chord say that there is no panel, and keep keyboard focus', function()
-  physical.focus(f, 'mirror')
+  physical.focus(f, 'window')
   physical.away(f)
   local gestures: { () -> () } = {
     function(): ()
@@ -156,7 +156,7 @@ test('over empty space a gesture and a chord say that there is no panel, and kee
     expect.equal(physical.notices(f), MISSING, `gesture {index} says why`)
   end
   physical.type(f, 'q')
-  expect.equal(physical.received(f), 'mirror +q, mirror -q', 'the mirror still has the keyboard')
+  expect.equal(physical.received(f), 'window +q, window -q', 'the window still has the keyboard')
 end)
 
 test('trying again for the same reason shows no further notification, and another reason shows', function()

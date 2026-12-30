@@ -232,6 +232,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     },
     {
       claims = {
+        keys = function(): bindings.Claim?
+          return if relativeMouse:active() then 'host' else nil
+        end,
         mouse = function(): bindings.Claim?
           return if relativeMouse:active() then 'host' else nil
         end,

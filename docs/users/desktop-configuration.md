@@ -167,7 +167,7 @@ What lies under the mouse cursor decides where the keyboard goes, without a clic
 | A monitor mirror's picture | To the host desktop, Super included, so its window manager works as usual. |
 | A lunette panel, such as the menu | To that panel. |
 | A titlebar, frame, or handle of any panel | To lunette. Super with a bound key acts on that panel, also on a mirror. Every other key goes nowhere. |
-| Empty space, a notification, the virtual keyboard, the wrist gauntlet, or an input-locked panel | Where they went last. |
+| Empty space, a notification, the virtual keyboard, the wrist gauntlet, or an input-locked panel | Where they went last, unless that was a mirror's picture. The keys are then lunette's, and typing goes nowhere until the cursor reaches a panel again. |
 
 - Only the mouse moves the keys. A panel that opens, closes, or moves under a still cursor does not take them, and neither does pointing with a controller or a hand. Pressing a panel with a controller does.
 - While a key or a mouse button is held, the keys stay. They move at the release.

@@ -1,7 +1,7 @@
 -- Decides where the keyboard goes from what lies under the mouse cursor. Moving the cursor onto a panel's content gives
 -- the panel keyboard focus. A panel's frame, which its titlebar and handles belong to, is no focus: while the cursor is on
 -- one, the keys are lunette's and the focused panel keeps its focus. A monitor mirror's content gives the keys and the
--- mouse to the host desktop. See README.md.
+-- mouse to the host desktop, and takes them back when the cursor leaves it. See README.md.
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local focusContract = require '@lunette-contracts/focus'
@@ -45,7 +45,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- The panels that the mouse moved onto and that took the keys, the latest last. Frames, empty space, and panels that
   -- take no keys leave no trace here.
   local trail: { Surface } = {}
-  -- The target that the mouse's motion gave focus to, and whether this plugin is giving focus now.
+  -- The target that the mouse gave focus to, by moving or by a press, and whether this plugin is giving focus now.
   local given: focusContract.TargetHandle? = nil
   local giving = false
   -- Whether the mouse moved since the focus last followed it.
@@ -86,6 +86,27 @@ local function init(context: plugin.Context, settings: Settings): ()
     return taken
   end
 
+  local function onMirror(): boolean
+    local under = service:under 'mouse'
+    return under ~= nil and under.part == 'content' and mirrors(under.surface)
+  end
+
+  -- Whether the keys go to the host desktop because the mouse gave a mirror focus, by moving onto it or by a press.
+  local function lent(): boolean
+    local sink, pointer = focus:focusedSink(), service:pointerOf 'mouse'
+    return sink ~= nil and sink.domain == 'host' and pointer ~= nil and focus:focused() == given
+  end
+
+  -- Ends the focus of a mirror that the cursor has left. The host desktop would otherwise keep every chord of lunette's.
+  local function reclaim(): ()
+    local target = given
+    if target and not target.dead and lent() and not onMirror() then
+      table.clear(trail)
+      holding = nil
+      target:blur()
+    end
+  end
+
   -- Returns the keys from a toolkit panel that closed, such as a menu, to the panel that had them before. A window that
   -- closes returns them to nothing, because the user would go on typing into another application.
   local function refill(pointer: Pointer, closed: 'native' | 'local'): ()
@@ -118,6 +139,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     moved = false
     local under = service:under 'mouse'
     if not under or under.part ~= 'content' or under.surface == trail[#trail] or not give(pointer, under.surface) then
+      reclaim()
       return
     end
     for index = #trail, 1, -1 do
@@ -185,6 +207,9 @@ local function init(context: plugin.Context, settings: Settings): ()
       holding = kind
       if not giving then
         entered, spared, opened = nil, frameUnder(), kind == 'local' and not pressing
+        if pressing then
+          given = focus:focused()
+        end
       end
     end,
   })
@@ -195,8 +220,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         if entered and frameUnder() == entered then
           return 'lunette'
         end
+        -- A mirror that a click focused keeps the typing under the click rule, and its chords end with its content.
         local sink = focus:focusedSink()
-        return if sink and sink.domain == 'host' then 'host' else nil
+        return if sink and sink.domain == 'host' and (onMirror() or not lent()) then 'host' else nil
       end,
       mouse = function(): bindings.Claim?
         local pointer = service:pointerOf 'mouse'
