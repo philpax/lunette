@@ -199,7 +199,7 @@ pub(crate) struct WindowIds {
 }
 
 /// Reads the current size limits from the surface's cached xdg state. An empty
-/// minimum means one pixel, and an empty maximum means the supplied output bound.
+/// minimum means one pixel, and an empty maximum means the largest size a window is asked for.
 pub(crate) fn size_constraints(
     toplevel: &ToplevelSurface,
     bounds: Size<i32, Logical>,

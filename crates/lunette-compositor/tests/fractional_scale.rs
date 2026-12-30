@@ -99,8 +99,8 @@ fn raising_the_output_scale_renders_sharper_at_the_same_logical_size() {
     let surface_id = client.surface_id().expect("a toplevel was opened");
 
     let fractional = client.request_fractional_scale(&surface);
-    // This buffer exceeds the output's 1280x720 logical size at scale 2.0, so a
-    // configure that followed the logical size would shrink it.
+    // This buffer exceeds the output's 1280x720 logical size at scale 2.0, which
+    // is no reason to configure the window.
     client.attach_buffer(&mut compositor, PixelSize::new(1600, 900));
     client.settle_quiet(&mut compositor);
     let configured = client.driver().configure_serials().len();
@@ -132,13 +132,13 @@ fn raising_the_output_scale_renders_sharper_at_the_same_logical_size() {
     assert_eq!(window.size, PixelSize::new(1600, 900));
     assert_eq!(
         window.max_size,
-        Some(PixelSize::new(2560, 1440)),
+        Some(PixelSize::new(8192, 8192)),
         "the size limits do not shrink with the scale"
     );
 }
 
 #[test]
-fn shrinking_an_output_clamps_the_size_a_window_was_last_asked_for() {
+fn shrinking_an_output_resizes_only_a_window_that_fills_it() {
     let (mut compositor, mut client) = with_scaled_output(1.0);
     client.attach_buffer(&mut compositor, PixelSize::new(640, 480));
     client.settle_quiet(&mut compositor);
@@ -158,15 +158,26 @@ fn shrinking_an_output_clamps_the_size_a_window_was_last_asked_for() {
         output: DEFAULT_OUTPUT,
         mode: mode(1000, 700, 1.0),
     });
+    client.settle_quiet(&mut compositor);
+    assert_eq!(
+        client.driver().toplevel_size,
+        Some((1200, 800)),
+        "a window in space keeps the size that it was asked for"
+    );
+
+    client.request_fullscreen();
     client.settle(&mut compositor, |driver| {
         driver.toplevel_size == Some((1000, 700))
     });
-
-    assert_eq!(
-        client.driver().toplevel_size,
-        Some((1000, 700)),
-        "the pending request is clamped to the new bounds, not replaced by the committed size"
-    );
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, PixelSize::new(1000, 700));
+    compositor.send(Command::ReconfigureOutput {
+        output: DEFAULT_OUTPUT,
+        mode: mode(900, 600, 1.0),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((900, 600))
+    });
 }
 
 #[test]

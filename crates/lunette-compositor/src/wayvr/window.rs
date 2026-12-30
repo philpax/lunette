@@ -129,7 +129,6 @@ impl Window {
         }
 
         self.toplevel.with_pending_state(|state| {
-            state.bounds = Some(bounds);
             state.size = Some(clamped_size);
         });
 

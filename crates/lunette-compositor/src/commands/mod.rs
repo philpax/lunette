@@ -34,7 +34,7 @@ use tracing::{debug, info};
 pub(crate) use crate::commands::input::{KeymapUploadError, WheelDelta};
 use crate::{
     config::DEFAULT_OUTPUT,
-    output::logical_size,
+    output::{logical_size, window_limit},
     protocol::{Command, Event, PixelSize, ResizeRequest, ToplevelState, ToplevelStates, WindowId},
     spawn,
     thread::SnapshotParts,
@@ -140,14 +140,15 @@ impl Application {
         });
         toplevel.send_configure();
 
-        let (min_size, max_size) = size_constraints(&toplevel, output_bounds);
+        let limit = window_limit(&wl_surface, output_bounds);
+        let (min_size, max_size) = size_constraints(&toplevel, limit);
         let surface = self.surfaces.id_for(&wl_surface);
         let process = self.process_of(&wl_surface);
         let output = self.output_of(&wl_surface);
         let handle = self.windows.create_window(CreateWindowParams {
             toplevel: Rc::new(toplevel.clone()),
             process,
-            bounds: output_bounds,
+            bounds: limit,
             min_size,
             max_size,
             size_x: 0,
@@ -244,7 +245,7 @@ impl Application {
         states: &ToplevelStates,
         request: ResizeRequest,
     ) {
-        let bounds = self.output_bounds(
+        let monitor = self.output_bounds(
             self.windows
                 .get(window)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
@@ -262,7 +263,8 @@ impl Application {
             }
         });
         tracked.note_request(request);
-        tracked.request_size(size.map_or(bounds, logical_size), bounds);
+        let limit = window_limit(tracked.toplevel.wl_surface(), monitor);
+        tracked.request_size(size.map_or(monitor, logical_size), limit);
     }
 
     pub(crate) fn publish_if_dirty(&mut self) {

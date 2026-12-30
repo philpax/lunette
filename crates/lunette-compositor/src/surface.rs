@@ -40,6 +40,7 @@ use smithay::{
 
 use crate::{
     config::DEFAULT_OUTPUT,
+    output::window_limit,
     protocol::{ContentType, Event, ImportedImage, PixelSize, SourceCrop, SurfaceId},
     wayvr::{SurfaceBufWithImage, comp::Application},
 };
@@ -220,7 +221,7 @@ impl Application {
         let Some((size, source_crop)) = with_states(surface, committed_view) else {
             return;
         };
-        let bounds = self.output_bounds(
+        let monitor = self.output_bounds(
             self.windows
                 .by_surface(id)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
@@ -230,7 +231,7 @@ impl Application {
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        let limited = window.refresh_constraints(bounds);
+        let limited = window.refresh_constraints(window_limit(surface, monitor));
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states

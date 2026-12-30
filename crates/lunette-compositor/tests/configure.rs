@@ -141,13 +141,30 @@ fn a_commit_that_changes_only_the_size_hints_publishes_them() {
 }
 
 #[test]
+fn a_window_can_be_larger_than_its_monitor() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor);
+    assert_eq!(window.max_size, Some(PixelSize::new(8192, 8192)));
+
+    compositor.send(Command::ConfigureWindow {
+        window: window.window,
+        size: Some(PixelSize::new(3000, 4000)),
+        states: ToplevelStates::new(),
+        request: ResizeRequest::new(1).expect("non-zero"),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((3000, 4000))
+    });
+}
+
+#[test]
 fn the_published_size_limits_are_those_a_configure_is_held_within() {
     let (mut compositor, mut client) = with_one_window();
     let window = only_window(&compositor).window;
 
-    // The compositor never asks for less than 160 pixels, and never for more
-    // than its output's bounds, whatever the client's hints say.
-    client.set_size_hints((4000, 1), (100, 100));
+    // The compositor never holds a client to less than 160 pixels, and never
+    // asks for more than its own limit, whatever the client's hints say.
+    client.set_size_hints((9000, 1), (100, 100));
     client.commit_toplevel(&mut compositor);
     let limits = only_window(&compositor);
 
@@ -163,8 +180,8 @@ fn the_published_size_limits_are_those_a_configure_is_held_within() {
 
     let minimum = limits.min_size.expect("a window reports its limits");
     let maximum = limits.max_size.expect("a window reports its limits");
-    assert_eq!(minimum, PixelSize::new(2560, 1));
-    assert_eq!(maximum, PixelSize::new(2560, 160));
+    assert_eq!(minimum, PixelSize::new(8192, 1));
+    assert_eq!(maximum, PixelSize::new(8192, 160));
     assert_eq!(
         (
             u32::try_from(asked.0).expect("a configure size is positive"),

@@ -32,7 +32,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     config::DEFAULT_OUTPUT,
-    protocol::{OutputId, OutputMode, OutputScale, OutputSnapshot, PixelSize},
+    protocol::{OutputId, OutputMode, OutputScale, OutputSnapshot, PixelSize, ToplevelState},
     wayvr::comp::{Application, ClientState},
 };
 
@@ -487,29 +487,35 @@ impl Application {
     }
 
     /// Updates surface scales, and the size limits and toplevel configures of
-    /// windows whose bounds changed. A scale alone changes no window's bounds,
-    /// so a window keeps its logical size and a panel its size in metres. A
-    /// window keeps the size it was last asked for, or its committed size when
-    /// nothing is pending, where that fits new bounds, and is clamped where it
-    /// does not.
+    /// windows whose monitor changed size. A scale alone changes no monitor's
+    /// logical size, so a window keeps its own and a panel its size in metres.
+    /// A window that fills its monitor takes the new size. Any other window
+    /// keeps the size it was last asked for, or its committed size when nothing
+    /// is pending, within its limit.
     pub(crate) fn rescale_output(&mut self, output: OutputId) {
         for surface in self.outputs.surfaces_on(output) {
             self.send_surface_scale(&surface);
         }
 
-        let bounds = self.output_bounds(output);
+        let monitor = self.output_bounds(output);
         for window in self.windows.on_output(output) {
-            if window.bounds == bounds {
+            let known = window
+                .toplevel
+                .with_pending_state(|state| state.bounds.replace(monitor) == Some(monitor));
+            if known {
                 continue;
             }
-            window.refresh_constraints(bounds);
-            let wanted = window
+            let limit = window_limit(window.toplevel.wl_surface(), monitor);
+            window.refresh_constraints(limit);
+            let kept = window
                 .pending_configure
                 .map_or_else(|| logical_size(window.size()), |pending| pending.size);
             // A window that has committed nothing yet chooses its own first
             // size, so it is not asked for one.
-            if !wanted.is_empty() {
-                window.request_size(wanted, bounds);
+            if !kept.is_empty() {
+                let fills = window.states.contains(&ToplevelState::Fullscreen)
+                    || window.states.contains(&ToplevelState::Maximized);
+                window.request_size(if fills { monitor } else { kept }, limit);
             }
         }
     }
@@ -527,8 +533,9 @@ impl Application {
         assigned_output(surface).unwrap_or(DEFAULT_OUTPUT)
     }
 
-    /// Returns logical bounds for `output`, falling back to the default output and
-    /// then to the configured output size.
+    /// Returns the logical size of `output`, falling back to the default output
+    /// and then to the configured output size. A client is told this size to
+    /// choose its first one within, and a fullscreen window fills it.
     pub(crate) fn output_bounds(&self, output: OutputId) -> Size<i32, Logical> {
         self.outputs
             .get(output)
@@ -621,6 +628,23 @@ impl ClientState {
     }
 }
 
+/// The largest window side in logical pixels, whatever the window's monitor.
+/// At an output scale of two its buffer is 16384 pixels wide, the most that
+/// common graphics devices accept.
+const LARGEST_WINDOW: i32 = 8192;
+
+/// The largest size that a window is asked for. A panel in space is not
+/// confined to a monitor, so neither is its window.
+///
+/// A window of the X11 bridge is: it lies on the X screen, which is as large as
+/// the monitor, and the X pointer does not leave the screen.
+pub(crate) fn window_limit(surface: &WlSurface, monitor: Size<i32, Logical>) -> Size<i32, Logical> {
+    if is_unscaled(surface.client().as_ref()) {
+        return monitor;
+    }
+    Size::new(monitor.w.max(LARGEST_WINDOW), monitor.h.max(LARGEST_WINDOW))
+}
+
 pub(crate) fn logical_size(size: PixelSize) -> Size<i32, Logical> {
     #[expect(
         clippy::cast_possible_wrap,
@@ -631,10 +655,18 @@ pub(crate) fn logical_size(size: PixelSize) -> Size<i32, Logical> {
 
 /// The scale that a client is told of an output or a surface with this scale.
 fn shown_scale(client: Option<&Client>, scale: OutputScale) -> OutputScale {
-    let unscaled = client
+    if is_unscaled(client) {
+        OutputScale::ONE
+    } else {
+        scale
+    }
+}
+
+/// Whether the client is the X11 bridge, the only one held at scale one.
+fn is_unscaled(client: Option<&Client>) -> bool {
+    client
         .and_then(|client| client.get_data::<ClientState>())
-        .is_some_and(|state| state.unscaled.load(Ordering::Relaxed));
-    if unscaled { OutputScale::ONE } else { scale }
+        .is_some_and(|state| state.unscaled.load(Ordering::Relaxed))
 }
 
 fn assigned_output(surface: &WlSurface) -> Option<OutputId> {

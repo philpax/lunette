@@ -1080,6 +1080,11 @@ impl TestClient {
         toplevel.set_max_size(maximum.0, maximum.1);
     }
 
+    pub fn request_fullscreen(&mut self) {
+        let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
+        toplevel.set_fullscreen(None);
+    }
+
     pub fn close_toplevel(&mut self, compositor: &mut TestCompositor) {
         if let Some(toplevel) = self.toplevel.take() {
             toplevel.destroy();

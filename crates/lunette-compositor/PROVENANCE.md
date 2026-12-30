@@ -40,3 +40,4 @@ These fixes must survive an upstream refresh:
 - Report popup configuration failures without panicking the compositor.
 - Tell a client that a surface is on an output once the surface has content, not as it is created.
 - Create the single-pixel-buffer global before handling that buffer type.
+- Leave the bounds that a client is told alone when requesting a size, because they are its monitor's size and a window can be larger.
