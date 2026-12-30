@@ -19,6 +19,8 @@ pub(crate) const SEAT_NAME: &str = "lunette";
 #[derive(Debug)]
 pub struct CompositorConfig {
     pub output: OutputMode,
+    /// The largest size that a window is asked for, where its output is smaller.
+    pub window_limit: PixelSize,
     pub dmabuf: DmabufSupport,
     /// How the host desktop's clipboard is reached. Absent keeps selections
     /// inside lunette.
@@ -40,6 +42,7 @@ impl Default for CompositorConfig {
                 scale: OutputScale::new(1.0).unwrap_or_else(|| unreachable!("one is positive")),
                 refresh: RefreshRate::from_millihertz(60_000),
             },
+            window_limit: PixelSize::new(8192, 8192),
             dmabuf: DmabufSupport::default(),
             host_selection: None,
             display: None,

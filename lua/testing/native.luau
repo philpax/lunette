@@ -73,7 +73,7 @@ export type Output = {
   height: number,
   scale: number,
   refresh: number,
-  setMode: (Output, { read scale: number? }) -> boolean,
+  setMode: (Output, lunette.OutputMode) -> boolean,
 }
 export type Window = {
   id: number,
@@ -273,6 +273,8 @@ export type Events = {
   defaultSeat: Seat,
   -- The last policy `lunette.setKeyRepeat` received.
   keyRepeat: lunette.KeyRepeatOptions?,
+  -- The latest window limit, or nil before anything sets one.
+  windowLimit: lunette.WindowLimitOptions?,
   -- The last keymap `lunette.setKeymap` received.
   keymap: lunette.KeymapOptions?,
   windows: { Window },
@@ -338,7 +340,7 @@ export type Events = {
   safeModeRestarts: number,
   time: number,
   rates: { { window: number, rate: number? } },
-  modes: { { output: number, scale: number? } },
+  modes: { { output: number, scale: number?, width: number?, height: number? } },
   pauses: { { monitor: string, paused: boolean } },
   capture: CaptureFake,
   textures: number?,
@@ -425,6 +427,7 @@ function native.new(): Fake
     claims = {},
     seats = {},
     keyRepeat = nil,
+    windowLimit = nil,
     keymap = nil,
     windows = {},
     monitors = {},
@@ -534,8 +537,10 @@ function native.new(): Fake
 
   function fake.newOutput(id: number, scale: number?): Output
     local output = { id = id, dead = false, width = 1920, height = 1080, scale = scale or 1, refresh = 60 }
-    function output.setMode(self: Output, mode: { read scale: number? }): boolean
-      events.modes[#events.modes + 1] = { output = self.id, scale = mode.scale }
+    function output.setMode(self: Output, mode: lunette.OutputMode): boolean
+      events.modes[#events.modes + 1] =
+        { output = self.id, scale = mode.scale, width = mode.width, height = mode.height }
+      self.width, self.height = mode.width or self.width, mode.height or self.height
       if mode.scale then
         self.scale = mode.scale
       end
@@ -893,6 +898,9 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
     local process = fake.newProcess(id, options.argv)
     events.spawned[#events.spawned + 1] = process
     return process
+  end
+  lunette.setWindowLimit = function(options: lunette.WindowLimitOptions): ()
+    events.windowLimit = table.clone(options)
   end
   lunette.setKeyRepeat = function(options: lunette.KeyRepeatOptions): ()
     events.keyRepeat = table.clone(options)

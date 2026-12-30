@@ -226,12 +226,13 @@ impl Application {
                 .by_surface(id)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
         );
+        let largest = self.config.window_limit;
         let Some(window) = self.windows.by_surface_mut(id) else {
             return;
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        let limited = window.refresh_constraints(window_limit(surface, monitor));
+        let limited = window.refresh_constraints(window_limit(surface, monitor, largest));
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states

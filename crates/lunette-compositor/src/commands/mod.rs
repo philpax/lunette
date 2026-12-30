@@ -87,6 +87,7 @@ impl Application {
             Command::ResetSeat { seat, keyboard } => self.reset_seat(seat, keyboard.as_deref()),
             Command::SetRepeat { seat, repeat } => self.set_repeat(seat, repeat),
             Command::SetKeymap { keymap } => self.set_keymap_choice(*keymap),
+            Command::SetWindowLimit { limit } => self.set_window_limit(limit),
             Command::SetClipboardBridge { seat } => self.set_clipboard_bridge(seat),
             Command::Key { seat, key, pressed } => self.press_key(seat, key, pressed),
             Command::Modifiers { seat, modifiers } => self.set_modifiers(seat, &modifiers),
@@ -141,7 +142,7 @@ impl Application {
         });
         toplevel.send_configure();
 
-        let limit = window_limit(&wl_surface, output_bounds);
+        let limit = window_limit(&wl_surface, output_bounds, self.config.window_limit);
         let (min_size, max_size) = size_constraints(&toplevel, limit);
         let surface = self.surfaces.id_for(&wl_surface);
         let process = self.process_of(&wl_surface);
@@ -251,6 +252,7 @@ impl Application {
                 .get(window)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
         );
+        let largest = self.config.window_limit;
         let Some(tracked) = self.windows.get_mut(window) else {
             debug!(%window, "a configure was asked for a window that is already gone");
             return;
@@ -264,7 +266,7 @@ impl Application {
             }
         });
         tracked.note_request(request);
-        let limit = window_limit(tracked.toplevel.wl_surface(), monitor);
+        let limit = window_limit(tracked.toplevel.wl_surface(), monitor, largest);
         tracked.request_size(size.map_or(monitor, logical_size), limit);
     }
 

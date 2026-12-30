@@ -158,6 +158,23 @@ fn a_window_can_be_larger_than_its_monitor() {
 }
 
 #[test]
+fn a_new_window_limit_applies_to_open_windows_but_never_below_the_monitor() {
+    let (mut compositor, mut client) = with_one_window();
+    client.attach_buffer(&mut compositor, PixelSize::new(3000, 2000));
+    compositor.send(Command::SetWindowLimit {
+        limit: PixelSize::new(2800, 100),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((2800, 1440))
+    });
+    assert_eq!(
+        only_window(&compositor).max_size,
+        Some(PixelSize::new(2800, 1440)),
+        "a fullscreen window still fits its monitor"
+    );
+}
+
+#[test]
 fn the_published_size_limits_are_those_a_configure_is_held_within() {
     let (mut compositor, mut client) = with_one_window();
     let window = only_window(&compositor).window;

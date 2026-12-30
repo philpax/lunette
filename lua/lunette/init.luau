@@ -476,6 +476,12 @@ export type KeyRepeatOptions = {
   rate: number,
 }
 
+-- The largest size that a window is asked for.
+export type WindowLimitOptions = {
+  width: number,
+  height: number,
+}
+
 -- A drag a client started from a press of a seat's pointer, carrying the icon
 -- that follows the pointer. The handle is dead once the drag drops or is
 -- cancelled, and answers with its last values.
@@ -1027,6 +1033,11 @@ export type Lunette = {
   read newOutput: (options: OutputOptions) -> Output,
   -- Every output, including the default one.
   read outputs: () -> { Output },
+  -- Sets the largest size that a window is asked for, in logical pixels, in
+  -- place of 8192 a side. A window can always be as large as its output. X11
+  -- windows stay within the output, because it is the size of their screen. The
+  -- limit is kept across a soft reload.
+  read setWindowLimit: (options: WindowLimitOptions) -> (),
   -- Whether lunette draws a scene of its own. Latched at the next frame
   -- boundary, and kept across a soft reload.
   read setSceneEnabled: (enabled: boolean) -> (),

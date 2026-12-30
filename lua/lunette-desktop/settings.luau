@@ -35,6 +35,7 @@ local desktopPersistence = require '@lunette-plugins/layout/persistence/config'
 local desktopPlacementMemory = require '@lunette-plugins/layout/placement-memory/config'
 local desktopArrange = require '@lunette-plugins/layout/arrange/config'
 local desktopAdoption = require '@lunette-plugins/window/adoption-controller/config'
+local desktopWindowSize = require '@lunette-plugins/window/size/config'
 local desktopPacing = require '@lunette-plugins/pacing/controller/config'
 local desktopManager = require '@lunette-plugins/session/plugin-manager/config'
 local desktopActions = require '@lunette-plugins/session/menu-actions/config'
@@ -76,6 +77,7 @@ local shape: {
   read ['desktop/placement-memory']: schema.Schema<desktopPlacementMemory.Config?, desktopPlacementMemory.Settings?>,
   read ['desktop/arrange']: schema.Schema<desktopArrange.Config?, desktopArrange.Settings?>,
   read ['desktop/adoption']: schema.Schema<desktopAdoption.Config?, desktopAdoption.Settings?>,
+  read ['desktop/window-size']: schema.Schema<desktopWindowSize.Config?, desktopWindowSize.Settings?>,
   read ['desktop/pacing']: schema.Schema<desktopPacing.Config?, desktopPacing.Settings?>,
   read ['desktop/manager']: schema.Schema<desktopManager.Config?, desktopManager.Settings?>,
   read ['desktop/actions']: schema.Schema<desktopActions.Config?, desktopActions.Settings?>,
@@ -126,6 +128,9 @@ local shape: {
     ),
     ['desktop/arrange'] = optional<<desktopArrange.Config, desktopArrange.Settings>>(desktopArrange.schema),
     ['desktop/adoption'] = optional<<desktopAdoption.Config, desktopAdoption.Settings>>(desktopAdoption.schema),
+    ['desktop/window-size'] = optional<<desktopWindowSize.Config, desktopWindowSize.Settings>>(
+      desktopWindowSize.schema
+    ),
     ['desktop/pacing'] = optional<<desktopPacing.Config, desktopPacing.Settings>>(desktopPacing.schema),
     ['desktop/manager'] = optional<<desktopManager.Config, desktopManager.Settings>>(desktopManager.schema),
     ['desktop/actions'] = optional<<desktopActions.Config, desktopActions.Settings>>(desktopActions.schema),

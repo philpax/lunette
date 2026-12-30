@@ -498,14 +498,15 @@ impl Application {
         }
 
         let monitor = self.output_bounds(output);
+        let largest = self.config.window_limit;
         for window in self.windows.on_output(output) {
             let known = window
                 .toplevel
                 .with_pending_state(|state| state.bounds.replace(monitor) == Some(monitor));
-            if known {
+            let limit = window_limit(window.toplevel.wl_surface(), monitor, largest);
+            if known && window.bounds == limit {
                 continue;
             }
-            let limit = window_limit(window.toplevel.wl_surface(), monitor);
             window.refresh_constraints(limit);
             let kept = window
                 .pending_configure
@@ -518,6 +519,17 @@ impl Application {
                 window.request_size(if fills { monitor } else { kept }, limit);
             }
         }
+    }
+
+    /// Replaces the largest size that a window is asked for. A window beyond the
+    /// new limit is asked to shrink to it.
+    pub(crate) fn set_window_limit(&mut self, limit: PixelSize) {
+        self.config.window_limit = limit;
+        let outputs: Vec<OutputId> = self.outputs.outputs.iter().map(|entry| entry.id).collect();
+        for output in outputs {
+            self.rescale_output(output);
+        }
+        self.touch();
     }
 
     /// Returns the mode for `output`, falling back to the default output and then
@@ -628,21 +640,21 @@ impl ClientState {
     }
 }
 
-/// The largest window side in logical pixels, whatever the window's monitor.
-/// At an output scale of two its buffer is 16384 pixels wide, the most that
-/// common graphics devices accept.
-const LARGEST_WINDOW: i32 = 8192;
-
 /// The largest size that a window is asked for. A panel in space is not
 /// confined to a monitor, so neither is its window.
 ///
 /// A window of the X11 bridge is: it lies on the X screen, which is as large as
 /// the monitor, and the X pointer does not leave the screen.
-pub(crate) fn window_limit(surface: &WlSurface, monitor: Size<i32, Logical>) -> Size<i32, Logical> {
+pub(crate) fn window_limit(
+    surface: &WlSurface,
+    monitor: Size<i32, Logical>,
+    largest: PixelSize,
+) -> Size<i32, Logical> {
     if is_unscaled(surface.client().as_ref()) {
         return monitor;
     }
-    Size::new(monitor.w.max(LARGEST_WINDOW), monitor.h.max(LARGEST_WINDOW))
+    let largest = logical_size(largest);
+    Size::new(monitor.w.max(largest.w), monitor.h.max(largest.h))
 }
 
 pub(crate) fn logical_size(size: PixelSize) -> Size<i32, Logical> {

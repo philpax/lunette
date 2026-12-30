@@ -143,6 +143,11 @@ pub enum Command {
         seat: SeatId,
         repeat: RepeatPolicy,
     },
+    /// Sets the largest size that a window is asked for. A window can always be
+    /// as large as its output, whatever the limit.
+    SetWindowLimit {
+        limit: PixelSize,
+    },
     /// Selects the seat that bridges the host clipboard and primary selection.
     /// At most one seat can bridge.
     SetClipboardBridge {

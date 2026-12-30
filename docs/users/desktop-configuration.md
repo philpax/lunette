@@ -81,6 +81,8 @@ Two controllers or two hands grabbing the same panel scale it by the change in d
 
 A panel shows its frame while a pointer is over the panel, its titlebar, or the frame, while it has the keyboard, while it is selected, and while it is being moved, scaled, or resized; pointing at a panel and then moving onto its frame keeps the frame shown, and another panel's frame never covers a panel placed edge to edge with it. Dragging an edge of the panel's frame resizes one dimension, and dragging a corner resizes both. The panel grows or shrinks about its centre, so the dragged edge follows the pointer and the opposite edge moves as far the other way. An application resizes at its own pace and can settle on a size other than the one requested; the panel follows the size the application commits. A toolkit panel reflows its layout into the new size. A monitor mirror has a fixed content size, so it shows only the dot, which scales it.
 
+The `desktop/window-size` entry sets two sizes. `largest` is the most pixels that a window can be resized to, which is more than any monitor by default. `monitor` is the virtual monitor that applications see: they choose their first size within it, and a fullscreen or maximized window fills it. A larger monitor makes a fullscreen game or video sharper and slower to draw. X11 windows never exceed the monitor. Both apply to open windows at once, from the configuration or from the plugin manager.
+
 ### Settings popup and bend
 
 A titled panel, including a window or monitor titlebar, shows a gear labelled Settings left of close. The Settings popup holds the panel's lock toggles, its bend and axis, and the Transform section that [Adjust precisely](#adjust-precisely) describes.
@@ -242,6 +244,8 @@ The [mouse pointer](../../lua/lunette-plugins/input/mouse-pointer/README.md) des
 ### Controllers beside the mouse
 
 Controllers and hands work while the mouse and keyboard do, each with a pointer of its own. Pointing with a controller does not move the keys, and pressing a panel with it does, until the mouse moves again.
+
+Electron applications, such as Obsidian, and Chromium know only one pointer and one keyboard. Over their windows, the mouse and a controller take turns: a press takes over at once, and moving the mouse takes over again. While one of them has a button down, the other one waits.
 
 A controller can stay switched on while it lies on a table. After about three seconds without movement or a touched control, its ray switches off, so it points at nothing and leaves a monitor mirror's cursor to the mouse. Picking it up, or using its trigger, grip, thumbstick, or face buttons, brings the ray back. The `laser` entry's `rest` settings set how long that takes and how much movement counts, and `rest = { enabled = false }` keeps the ray on.
 

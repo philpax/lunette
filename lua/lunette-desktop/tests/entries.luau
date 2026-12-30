@@ -70,6 +70,7 @@ local ENTRIES = {
   'desktop/arrange',
   'desktop/adoption',
   'desktop/window-capture',
+  'desktop/window-size',
   'desktop/pacing',
   'desktop/scale',
   'desktop/backdrop',
