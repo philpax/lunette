@@ -38,13 +38,9 @@ export type BatteriesProps = {
   read size: number,
 }
 
--- A content size in metres at a scale of one.
-export type Size = { read width: number, read height: number }
-
 export type ListProps = {
   read snapshot: ui.Store<actionList.Snapshot>,
   read time: ui.Store<string>,
-  read size: ui.Store<Size>,
   read close: () -> (),
   read invoke: (menu.Descriptor) -> (),
   read submenus: actionList.Submenus,
@@ -141,10 +137,9 @@ end)
 view.List = ui.component('WristMenuList', function(props: ListProps): ui.Child
   local c = ui.useComponents()
   local time = ui.useStore(props.time)
-  local size = ui.useStore(props.size)
   return c.Panel {
-    width = size.width,
-    height = size.height,
+    -- A zero height lets the list fill the panel, whatever size it is given, without growing to its content's height.
+    height = 0,
     title = 'Menu',
     detail = time,
     onClose = props.close,

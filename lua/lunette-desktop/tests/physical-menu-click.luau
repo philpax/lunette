@@ -1,11 +1,13 @@
 -- A secondary click on empty space brings the wrist menu's list to the mouse cursor, on the shipped desktop with
 -- neither wrist tracked.
 local testing = require '@testing'
+local uiHost = require '@lunette-contracts/ui-host'
 local versionedFile = require '@lunette-plugins/storage/versioned-file'
 local physical = require './support/physical'
 local expect = testing.expect
 local test = testing.suite()
 
+local ROW = 'actions/' .. uiHost.keyOf 'desktop/launcher'
 local HEAD = vector.create(0, 1.5, 0)
 local f = physical.boot()
 
@@ -124,6 +126,26 @@ test('a primary click on empty space closes it and gives it back its size', func
   physical.step()
   expect.falsy(shown(), 'the list closes')
   expect.truthy(math.abs(scale() - 1) < 1e-6, 'at its ordinary size')
+end)
+
+test('a resized list fills its panel, and has its own size again once it closes', function()
+  leftSpace()
+  physical.click(f, 2)
+  physical.run(f, 6)
+  local surface = list():surface()
+  surface:setContentSize(0.9, 0.5)
+  physical.run(f, 2)
+  local width, height = list():size()
+  expect.near(width, 0.9, 1e-6, 'the panel is wider')
+  expect.near(height, 0.5, 1e-6, 'and shorter')
+  local row = assert(f.ui:node('desktop/menu/list', ROW), 'the list has the row'):panelBounds()
+  expect.truthy(row.width > 0.85, 'its rows are as wide as the panel')
+  local band = assert(f.ui:node('desktop/menu/list', 'header/band'), 'the list has a header'):panelBounds()
+  expect.near(band.y + band.height, 0.5, 1e-6, 'and its header is along the bottom edge')
+  rightSpace()
+  physical.click(f)
+  physical.step()
+  expect.falsy(shown(), 'the list closes')
 end)
 
 test('once grabbed and moved, the list stays through a click elsewhere', function()
