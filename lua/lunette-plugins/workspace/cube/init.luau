@@ -55,6 +55,10 @@ local KEYS: { [string]: vector } = {
   right = vector.pack(1, 0, 0),
   up = vector.pack(0, 1, 0),
   down = vector.pack(0, -1, 0),
+  a = vector.pack(-1, 0, 0),
+  d = vector.pack(1, 0, 0),
+  w = vector.pack(0, 1, 0),
+  s = vector.pack(0, -1, 0),
   pageup = vector.pack(0, 0, -1),
   pagedown = vector.pack(0, 0, 1),
 }

@@ -179,7 +179,7 @@ test('the open cube shows its own keys and no others', function()
   local rows = shown()
   expect.equal(
     table.concat(rows.PRESS, '; '),
-    'Cancel: Esc; Move the cube cursor: Arrows PgUp/Dn; Choose the tile: Enter'
+    'Cancel: Esc; Move the cube cursor: Arrows WASD PgUp/Dn; Choose the tile: Enter'
   )
   expect.equal(#rows.HOLD, 0, 'nothing that only a moving panel takes')
   physical.chord(f, 'escape')

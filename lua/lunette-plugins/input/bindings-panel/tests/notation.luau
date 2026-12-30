@@ -23,6 +23,7 @@ local CASES: { { read wanted: string, read inputs: { bindings.Input } } } = {
   { wanted = 'Super+G', inputs = { key({ 'g' }, { 'lunette' }) } },
   { wanted = 'Super+Shift+Z', inputs = { key({ 'z' }, { 'shift', 'logo' }) } },
   { wanted = 'Super+Arrows', inputs = { key({ 'down', 'left', 'right', 'up' }, { 'lunette' }) } },
+  { wanted = 'Arrows WASD', inputs = { key { 'left', 'right', 'up', 'down', 'a', 'd', 'w', 's' } } },
   { wanted = 'Left Right', inputs = { key { 'left', 'right' } } },
   { wanted = 'Super+PgUp/Dn', inputs = { key({ 'pagedown', 'pageup' }, { 'lunette' }) } },
   {

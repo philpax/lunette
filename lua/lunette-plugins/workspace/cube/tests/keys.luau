@@ -41,6 +41,21 @@ test('the arrow and page keys move the cursor one tile and Enter switches', func
   env:close()
 end)
 
+test('W, A, S, and D move the cursor as the arrow keys do', function(): ()
+  local env = fixture.new()
+  local web = fixture.named(env.ws, 'Web')
+  for key, cell in
+    { w = vector.pack(0, 1, 0), a = vector.pack(-1, 0, 0), s = vector.pack(0, -1, 0), d = vector.pack(1, 0, 0) }
+  do
+    assert(env.grid:place(web, cell))
+    env:toggle()
+    env:press { key :: KeyCode }
+    expect.equal(env:status(), 'Switch to Web', key .. ' moves one tile')
+    env:toggle()
+  end
+  env:close()
+end)
+
 test('Enter on a free tile creates a workspace in that cell', function(): ()
   local env = fixture.new()
   env:toggle()

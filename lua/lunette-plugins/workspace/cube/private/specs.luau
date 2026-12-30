@@ -22,13 +22,13 @@ function specs.list(toggle: () -> (), open: () -> boolean): { bindings.Spec }
       name = 'step',
       offered = open,
       title = 'Move the cube cursor',
-      description = 'Moves the cursor of the open cube switcher one tile. Page Up moves it farther away, and Page Down '
-        .. 'nearer.',
+      description = 'Moves the cursor of the open cube switcher one tile. W, A, S, and D move it as the arrow keys do. '
+        .. 'Page Up moves it farther away, and Page Down nearer.',
       context = 'key-routing',
       keyboardMouse = {
-        label = 'Arrow keys, Page Up, or Page Down',
+        label = 'Arrow keys, WASD, Page Up, or Page Down',
         inputs = {
-          { kind = 'key', controls = { 'left', 'right', 'up', 'down', 'pageup', 'pagedown' } },
+          { kind = 'key', controls = { 'left', 'right', 'up', 'down', 'a', 'd', 'w', 's', 'pageup', 'pagedown' } },
         },
       },
     },
