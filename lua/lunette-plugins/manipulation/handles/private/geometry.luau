@@ -50,6 +50,9 @@ local SCALE_DIAMETER = 1.25
 -- The radius of the drawn outline in frame thicknesses. The frame takes hits over its whole thickness, and draws a thin
 -- line against the panel's edge.
 geometry.LINE = 1 / 8
+-- How far a corner reaches along the edges that meet there, in frame thicknesses, and as a share of the edge at most. The
+-- scale handle covers most of the bottom-right corner itself.
+local CORNER, CORNER_SHARE = 3, 0.25
 -- How far around the frame a pointer still counts as on its way to a handle, in frame thicknesses.
 local NEARBY = 2
 
@@ -82,8 +85,7 @@ local function bottom(shape: Shape): number
   return shape.height + shape.below
 end
 
--- The scale handle's centre and radius, beyond the bottom-right corner of the drawn outline along the diagonal. It covers
--- most of the frame's own corner, which resizes as it does.
+-- The scale handle's centre and radius, beyond the bottom-right corner of the drawn outline along the diagonal.
 function geometry.scaleHandle(shape: Shape): (number, number, number)
   local radius = shape.band * SCALE_DIAMETER / 2
   local offset = 2 * geometry.LINE * shape.band + radius
@@ -106,6 +108,13 @@ function geometry.region(shape: Shape, u: number, v: number): Region?
   local inside = (column ~= 0 or (u >= 0 and u <= width)) and (row ~= 0 or (v >= 0 and v <= low))
   if not inside or (column == 0 and row == 0) then
     return nil
+  end
+  if column == 0 then
+    local reach = math.min(band * CORNER, width * CORNER_SHARE)
+    column = if u < reach then -1 elseif u > width - reach then 1 else 0
+  elseif row == 0 then
+    local reach = math.min(band * CORNER, low * CORNER_SHARE)
+    row = if v < reach then -1 elseif v > low - reach then 1 else 0
   end
   if column == 0 then
     return if row < 0 then 'top' else 'bottom'

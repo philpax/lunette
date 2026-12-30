@@ -30,10 +30,21 @@ test('the frame divides into edges and corners around the panel and leaves the p
 end)
 
 test('a hanging titlebar moves the bottom edge below it and keeps its own area', function()
-  local frame = shape { below = 0.05 }
+  local frame = shape { below = 0.2 }
   expect.equal(geometry.region(frame, 0.5, 0.52), nil, 'the titlebar is not a handle')
-  expect.equal(geometry.region(frame, 0.5, 0.56), 'bottom', 'the bottom edge lies below the titlebar')
-  expect.equal(geometry.region(frame, -0.01, 0.53), 'left', 'the side edges run past the panel to the titlebar')
+  expect.equal(geometry.region(frame, 0.5, 0.71), 'bottom', 'the bottom edge lies below the titlebar')
+  expect.equal(geometry.region(frame, -0.01, 0.6), 'left', 'the side edges run past the panel to the titlebar')
+end)
+
+test('a corner reaches along its edges, so the scale handle leaves room to resize from it', function()
+  local frame = shape()
+  expect.equal(geometry.region(frame, 1.01, 0.46), 'bottom-right', 'up the right edge')
+  expect.equal(geometry.region(frame, 0.96, 0.51), 'bottom-right', 'and along the bottom edge')
+  expect.equal(geometry.region(frame, 1.01, 0.42), 'right', 'as far as three thicknesses')
+  expect.equal(geometry.region(frame, 0.05, -0.01), 'top-left', 'and so do the others')
+  local small = shape { width = 0.08, height = 0.08 }
+  expect.equal(geometry.region(small, -0.01, 0.04), 'left', 'a small panel keeps its edges')
+  expect.equal(geometry.region(small, 0.04, -0.01), 'top')
 end)
 
 test('the scale handle lies beyond the bottom-right corner, and is all that a fixed panel can drag', function()

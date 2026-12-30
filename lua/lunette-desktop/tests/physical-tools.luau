@@ -59,31 +59,12 @@ test(
   end
 )
 
-test('handles: the grip resizes a window, and scales it with Shift held at the press', function()
+test('handles: the grip scales a window, and the client keeps its size', function()
   local panel = f.panels.window
   physical.focus(f, 'window')
   physical.handle(f, 'window')
-  physical.settle(f)
-  local asks = #f.window.requests
-  drag(60, 40)
-  local asked = f.window.requests[#f.window.requests]
-  expect.truthy(#f.window.requests > asks, 'the client is asked for a size')
-  expect.truthy(asked.width > 1010 and asked.height > 505, 'larger in both dimensions')
-  f.window:answer(1000, 500)
-  physical.step()
-  physical.chord(f, 'lgui', 'z')
-  f.window:answer(1000, 500)
-  physical.step()
-  physical.point(f, 'window')
-  physical.handle(f, 'window')
   local width, before = panel.width, #f.window.requests
-  physical.press(f, 'lshift')
-  physical.button(f, 1, true)
-  physical.step()
-  physical.release(f, 'lshift')
-  physical.move(f, 60, 40)
-  physical.button(f, 1, false)
-  physical.step()
+  drag(60, 40)
   expect.equal(#f.window.requests, before, 'the client keeps its size')
   expect.truthy(panel.width > width * 1.02, 'and the panel is larger')
   physical.chord(f, 'lgui', 'z')
