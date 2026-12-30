@@ -156,7 +156,6 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
             name = controls.PANEL,
             persistenceKey = 'controls',
             openReason = if requested then 'explicit' else 'restore',
-            pose = lovr.math.newMat4():translate(0, 1.35, -0.8),
             width = component.WIDTH,
             height = 1,
             size = 'content',

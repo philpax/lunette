@@ -524,7 +524,9 @@ test('a panel with an opening place opens there facing the head, and one without
       options = { name = 'opening', opens = opens },
       pose = lovr.math.newMat4(),
     }
-    presentation.place(record, head, 0, {} :: any)
+    presentation.place(record, head, 0, {} :: any, function(): number
+      return 1.2
+    end)
     return vector.pack(record.pose:getPosition()), vector.create(record.pose:mul(0, 0, 1, 0))
   end
   local at, front = opened { distance = 0.6, drop = 0.7 }
@@ -535,7 +537,30 @@ test('a panel with an opening place opens there facing the head, and one without
   expect.near(vector.dot(parallel, front), 1, 1e-5, 'in the same plane')
   local ahead, level = opened(nil)
   expect.near(ahead.y, 1.45, 1e-5, 'without one, just below eye level')
+  expect.near(ahead.z, -1.2, 1e-5, 'at the distance that the host chooses')
   expect.near(level.y, 0, 1e-6, 'and upright')
+end)
+
+test('a panel opens before what stands on the line of sight, and never against the face', function()
+  local own: any = {}
+  local function at(distance: number?, dead: boolean?): any
+    return {
+      dead = dead == true,
+      raycast = function(): (number?, number?, number?)
+        return if distance then 0 else nil, 0, distance
+      end,
+    }
+  end
+  own.raycast = at(0.7).raycast
+  own.dead = false
+  local function opening(offered: { any }, distance: number?): number
+    return presentation.opening(offered, own, vector.zero, vector.pack(0, 0, -1), distance or 1.2)
+  end
+  expect.equal(opening { own, at(nil), at(3), at(0.8, true) }, 1.2, 'nothing stands before its place')
+  expect.near(opening { at(3), at(1) }, 0.9, 1e-6, 'a window a metre away')
+  expect.near(opening { at(0.62) }, 0.6, 1e-6, 'one that leaves little room')
+  expect.equal(opening { at(0.3) }, 1.2, 'the menu on a raised wrist does not count')
+  expect.near(opening({}, 0.4), 0.4, 1e-6, 'a user can ask for less')
 end)
 
 test('a panel opens at a pose or at a place relative to the head, not both', function()

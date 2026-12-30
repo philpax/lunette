@@ -33,6 +33,8 @@ export type Provider = {
   read surfaceOf: (records.Panel) -> vocabulary.Surface?,
   -- Gives the panel keyboard focus because the mouse moved onto its content, and answers whether it has focus then.
   read follow: (records.Panel) -> boolean,
+  -- Gives the panel keyboard focus at its owner's request.
+  read takeKeys: (records.Panel) -> boolean,
   -- Ends the keyboard focus of a panel that no longer shows, so the keys do not go to what nobody can see.
   read withdraw: (records.Panel) -> (),
 }
@@ -178,6 +180,9 @@ function panel.new(
     end,
     size = function(_self: uiHost.Panel): (number, number)
       return record.width, record.height
+    end,
+    takeKeys = function(_self: uiHost.Panel): boolean
+      return provider.takeKeys(record)
     end,
     setSize = function(_self: uiHost.Panel, width: number?, height: number?): ()
       positive(width, 'width')

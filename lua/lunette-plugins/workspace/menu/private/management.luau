@@ -213,6 +213,8 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
   local selected: workspaces.Id? = nil
   local shown: uiHost.Panel? = nil
   local focusPending = false
+  -- Whether the panel takes the keys itself once no name is being edited, so Escape closes it.
+  local keysPending = false
 
   local function refresh(): ()
     local active = service:active().id
@@ -238,6 +240,8 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
   end
 
   local function cancel(): ()
+    -- The name field goes with its focus, so the panel keeps the keys in its place.
+    keysPending = keysPending or editor:get().kind == 'name'
     editor:set { kind = 'list' }
     failure:set(nil)
     focusPending = false
@@ -253,6 +257,7 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
     local panel = shown
     shown = nil
     cancel()
+    keysPending = false
     if panel and not panel.dead then
       panel:destroy()
     end
@@ -328,6 +333,8 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
       local node = field.current
       if focusPending and node and not node.dead then
         focusPending = not node:focus()
+      elseif keysPending and shown and editor:get().kind ~= 'name' then
+        keysPending = not shown:takeKeys()
       end
     end,
   })
@@ -344,6 +351,7 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
           grabbable = true,
           width = WIDTH,
           height = HEIGHT,
+          onDismiss = close,
         })
         current:setPlacementKey(nil)
         shown = current
@@ -351,6 +359,7 @@ function management.attach(context: plugin.Context, service: workspaces.Service,
       end
       selected = id or service:active().id
       cancel()
+      keysPending = true
       refresh()
       if id then
         for _, workspace in options.list() do

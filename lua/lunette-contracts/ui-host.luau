@@ -421,14 +421,18 @@ export type PanelOptions = {
   read width: number?,
   read height: number?,
   read size: ('fixed' | 'content')?,
-  -- A world panel without a pose opens ahead of the head and stays there until it is moved. A grabbable world panel
-  -- that a grab left somewhere in an earlier session opens there instead.
+  -- A world panel without a pose opens ahead of the head, at the host's `distance` or before what stands nearer, and
+  -- stays there until it is moved. A grabbable world panel that a grab left somewhere in an earlier session opens there
+  -- instead.
   read pose: Mat4?,
   -- Where a world panel without a pose opens instead of straight ahead.
   read opens: Opening?,
   read grabbable: boolean?,
   -- A panel created hidden shows when setVisible is called.
   read visible: boolean?,
+  -- Runs when Escape, or a controller's upper face button, backs out of the panel while it has the keys and no control is
+  -- engaged and no overlay is open, for a panel that closes then. Without it, backing out clears the panel's focus.
+  read onDismiss: (() -> ())?,
   -- 'world' stays where it is put; 'follow' lazily follows the head, as toasts do; 'dialog' floats in front of its
   -- parent panel, or in front of the head without one, and is modal.
   read presentation: ('world' | 'follow' | 'dialog' | 'attach')?,
@@ -474,6 +478,9 @@ export type Panel = {
   read setPose: (Panel, Mat4) -> (),
   read size: (Panel) -> (number, number),
   read setVisible: (Panel, boolean) -> (),
+  -- Gives the panel the keys without focusing a control or showing the virtual keyboard, and answers whether it has them.
+  -- Traversal then starts at its first control. A panel that does not show yet takes none.
+  read takeKeys: (Panel) -> boolean,
   -- Announces an explicit open or reopen without changing the owner's visibility or any hide effect.
   read requestOpen: (Panel) -> (),
   -- Fades a visible panel toward an opacity from 0 to 1 with the theme's motion, or at once under reduced motion. A
@@ -601,7 +608,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 7 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 8 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

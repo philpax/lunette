@@ -375,6 +375,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     follow = function(record: records.Panel): boolean
       return traversal.follow(traverse, record)
     end,
+    takeKeys = function(record: records.Panel): boolean
+      return traversal.takeKeys(traverse, record)
+    end,
     withdraw = function(record: records.Panel): ()
       traversal.withdraw(traverse, record)
     end,
@@ -493,6 +496,20 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end
   end
 
+  -- How far ahead of the head a panel opens that does not say where.
+  local function opening(record: records.Panel, head: presentation.Head): number
+    local shared = workspace:shared()
+    local x, y, z = shared:mul(head.position.x, head.position.y, head.position.z)
+    local dx, dy, dz = shared:mul(head.forward.x, head.forward.y, head.forward.z, 0)
+    return presentation.opening(
+      surfaceService:all(),
+      record.surface,
+      vector.pack(x, y, z),
+      vector.normalize(vector.pack(dx, dy, dz)),
+      settings.distance
+    )
+  end
+
   frameService:onUpdate(context, {
     phase = 'scene',
     order = -100,
@@ -505,7 +522,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       local index = 1
       while index <= #live do
         local entry = live[index]
-        presentation.place(entry.record, head, dt, current)
+        presentation.place(entry.record, head, dt, current, opening)
         panels.commit(provider, entry.record)
         overlay.place(provider, entry.record)
         -- Reduced motion snaps every channel to its target.

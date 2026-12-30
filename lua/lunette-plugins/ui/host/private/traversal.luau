@@ -95,6 +95,15 @@ local function actions(state: Traversal): focus.Actions
     dismiss = function(panel: records.Panel): boolean
       return dismiss(state, panel)
     end,
+    leave = function(panel: records.Panel): boolean
+      local options = panel.options
+      local onDismiss = if options then options.onDismiss else nil
+      if not onDismiss then
+        return false
+      end
+      state.env.protect(`ui: panel '{panel.name}' dismissal`, onDismiss)
+      return true
+    end,
   }
 end
 
@@ -272,6 +281,15 @@ function traversal.follow(state: Traversal, panel: records.Panel): boolean
   end
   local handle = session(state, panel, nil, false, false)
   return handle ~= nil and handle:follow()
+end
+
+-- Gives a panel the keys at its owner's request, for traversal and for backing out, and answers whether it has them.
+function traversal.takeKeys(state: Traversal, panel: records.Panel): boolean
+  if panel.dead or panel.closing or not motion.shown(panel) then
+    return false
+  end
+  local handle = session(state, panel, nil, false, false)
+  return handle ~= nil and handle:focus()
 end
 
 -- Ends the focus of a panel that no longer shows.

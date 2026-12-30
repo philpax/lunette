@@ -17,8 +17,11 @@ local FOLLOW_DROP = 0.18
 -- It moves to a new target only when the head turns this far from the current one, so it does not swim.
 local FOLLOW_THRESHOLD = math.rad(25)
 local FOLLOW_RATE = 6
--- A dialog without a parent opens this far ahead of the head.
-local DIALOG_DISTANCE = 0.6
+-- A panel opens no nearer to the head than this, unless its owner says so, and otherwise at this share of the distance to
+-- what stands before its place, so that nothing covers it.
+local NEAREST, BEFORE = 0.6, 0.9
+-- Metres below eye level at which a panel opens that does not say where.
+local DROP = 0.05
 
 export type Head = { position: vector, forward: vector }
 
@@ -49,6 +52,28 @@ end
 local function leaning(point: vector, head: vector): Mat4
   local level = vector.magnitude(vector.pack(head.x - point.x, 0, head.z - point.z))
   return facing(point, head):rotate(-math.atan2(head.y - point.y, level), 1, 0, 0)
+end
+
+-- How far ahead of the head a panel opens: the distance asked for, or nearer where another surface stands before that on
+-- the level line of sight. The ray is in runtime space. A surface nearer than any panel opens, such as a menu on a raised
+-- wrist, does not count.
+function presentation.opening(
+  offered: { read [number]: vocabulary.Surface },
+  own: vocabulary.Surface?,
+  origin: vector,
+  direction: vector,
+  distance: number
+): number
+  local clear = distance
+  for _, surface in offered do
+    if surface ~= own and not surface.dead then
+      local _, _, at = surface:raycast(origin, direction)
+      if at and at > NEAREST and at * BEFORE < clear then
+        clear = at * BEFORE
+      end
+    end
+  end
+  return math.max(clear, math.min(distance, NEAREST))
 end
 
 local function ahead(head: Head, distance: number, drop: number): vector
@@ -84,7 +109,13 @@ function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolea
 end
 
 -- Advances one panel's presentation by a frame.
-function presentation.place(record: records.Panel, head: Head?, dt: number, theme: uiHost.Theme): ()
+function presentation.place(
+  record: records.Panel,
+  head: Head?,
+  dt: number,
+  theme: uiHost.Theme,
+  opening: (records.Panel, Head) -> number
+): ()
   if record.presentation == 'attach' then
     if not presentation.attach(record, theme) then
       return
@@ -100,7 +131,7 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
       record.pose:set(
         if opens
           then leaning(ahead(head, opens.distance, opens.drop), head.position):translate(opens.side or 0, 0, 0)
-          else facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+          else facing(ahead(head, opening(record, head), DROP), head.position)
       )
     end
   elseif record.presentation == 'dialog' then
@@ -109,7 +140,7 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
       record.pose:set(parent.pose):translate(0, 0, theme.elevation.dialog)
     elseif record.followTarget == nil and head then
       -- A dialog without a parent opens ahead of the head and then stays where it opened.
-      local target = facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+      local target = facing(ahead(head, opening(record, head), DROP), head.position)
       record.followTarget = lovr.math.newMat4(target)
       record.pose:set(target)
     end
