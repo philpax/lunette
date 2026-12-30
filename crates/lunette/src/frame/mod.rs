@@ -433,7 +433,9 @@ impl FrameDriver {
             return;
         };
 
-        for event in compositor.handle.events().drain() {
+        // Only the events of the snapshot that this frame reads. A window that a later one adds would reach Lua as a dead handle, and nothing would announce it again.
+        let generation = self.session.snapshot().generation;
+        for event in compositor.handle.events().drain_through(generation) {
             self.apply(&event);
             if let Some(event) = LuaEvent::from_compositor(&event) {
                 self.session.push_event(event);

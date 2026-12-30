@@ -12,7 +12,7 @@ Process handles name logical registrations, not reusable PIDs. Registration can 
 
 ## Events
 
-Native events interleave with LÖVR events in queue order and observe the snapshot of the frame that drains them. Listeners run in subscription order under independent protected calls. A close event carries a dead handle with its last values. Source reload clears subscriptions. Event payloads and subscription declarations originate in `crates/lunette/src/events/`.
+Native events interleave with LÖVR events in queue order and observe the snapshot of the frame that drains them. A frame drains only the compositor events that its snapshot reflects, so a window that opened is in the snapshot, and a window that closed is absent from it for the first time. Listeners run in subscription order under independent protected calls. A close event carries a dead handle with its last values. Source reload clears subscriptions. Event payloads and subscription declarations originate in `crates/lunette/src/events/`.
 
 ## Audio capture
 

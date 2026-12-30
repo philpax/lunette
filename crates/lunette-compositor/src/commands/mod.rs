@@ -270,8 +270,14 @@ impl Application {
         tracked.request_size(size.map_or(monitor, logical_size), limit);
     }
 
-    pub(crate) fn publish_if_dirty(&mut self) {
+    /// Sends the events that this iteration reported, and publishes the snapshot
+    /// that reflects them if it changed.
+    pub(crate) fn publish(&mut self) {
         self.refresh_surface_trees();
+        let reflected_in = self.snapshots.generation(self.dirty);
+        if self.events.flush(reflected_in).is_err() {
+            debug!("the main thread is gone; dropping its events");
+        }
         if !self.dirty {
             return;
         }
@@ -306,10 +312,9 @@ impl Application {
         self.image_importer.sweep();
     }
 
+    /// Reports an event to the main thread at the end of this iteration.
     pub(crate) fn report(&self, event: Event) {
-        if self.events.send(event).is_err() {
-            debug!("the main thread is gone; dropping an event");
-        }
+        self.events.hold(event);
     }
 }
 
