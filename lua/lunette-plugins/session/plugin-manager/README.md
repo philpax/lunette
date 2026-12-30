@@ -1,6 +1,6 @@
 # Runtime plugin manager
 
-Adds a Plugins wrist-menu action for inspecting and managing the active composition in VR. The panel starts hidden and refreshes only while visible.
+Adds a Plugins wrist-menu action for inspecting and managing the active composition in VR. The panel refreshes while open. Its owner saves whether it opens at startup. The Plugins action brings an open panel from another workspace into the active workspace.
 
 The panel is built with the [React-like library](../../ui/react/README.md) from the [standard kinds](../../ui/standard/README.md). The dependency graph is a kind the manager registers: a clipping canvas that draws edges with `draw:line`, with node cards and edge labels as absolutely positioned children. Disable, Reload, and Remove open a dialog panel that names the plugins the action also unloads. A failed action is reported through `lunette/notifications` when a notifications provider is loaded.
 

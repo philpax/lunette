@@ -1,4 +1,4 @@
--- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 poses are relative to
+-- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 and later poses are relative to
 -- the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity, migrates them
 -- unchanged.
 
@@ -25,7 +25,7 @@ export type Entry = {
 }
 export type File = { read entries: { Entry } }
 export type Loaded =
-  { read kind: 'arrangement', read file: File, read skipped: { string } }
+  { read kind: 'arrangement', read version: number, read file: File, read skipped: { string } }
   | { read kind: 'fromTheFuture', read found: number }
   | { read kind: 'broken', read message: string }
 
@@ -33,7 +33,18 @@ local quote: (string | number) -> string
 local renderEntry: (Entry) -> string
 local readEntry: (any, number) -> (Entry?, string?)
 
-format.VERSION = 4
+format.VERSION = 5
+
+local function isList(list: { [any]: any }): boolean
+  local length, count = #list, 0
+  for key in list do
+    if type(key) ~= 'number' or key < 1 or key > length or key ~= math.floor(key) then
+      return false
+    end
+    count += 1
+  end
+  return count == length
+end
 
 -- Malformed entries are refused and named in `skipped`; the rest load.
 function format.read(text: string): Loaded
@@ -65,6 +76,9 @@ function format.read(text: string): Loaded
 
   local entries: { Entry } = {}
   local skipped: { string } = {}
+  if not isList(held.entries) then
+    return { kind = 'broken', message = 'the file holds no dense entry list' }
+  end
   for _, stored in ipairs(held.entries) do
     local entry, refused = readEntry(stored, version)
     if entry then
@@ -73,7 +87,7 @@ function format.read(text: string): Loaded
       skipped[#skipped + 1] = refused :: string
     end
   end
-  return { kind = 'arrangement', file = { entries = entries }, skipped = skipped }
+  return { kind = 'arrangement', version = version, file = { entries = entries }, skipped = skipped }
 end
 
 function format.render(file: File): string
@@ -151,7 +165,7 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     return nil, "the entry for '" .. key .. "' " .. reason
   end
   local slot = stored.slot
-  if type(slot) ~= 'number' or slot < 1 or slot ~= math.floor(slot) then
+  if type(slot) ~= 'number' or slot < 1 or slot >= math.huge or slot ~= math.floor(slot) then
     return refuse 'has no slot'
   end
   if not vocabulary.decodePose(stored.pose) then
@@ -173,7 +187,7 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'
   end
-  if type(stored.tags) ~= 'table' then
+  if type(stored.tags) ~= 'table' or not isList(stored.tags) then
     return refuse 'has no tag list'
   end
   local tags: { string } = {}

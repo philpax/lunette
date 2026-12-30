@@ -58,6 +58,12 @@ type Override = {
 }
 
 type PanelData = {
+  workspaceExcluded: boolean,
+  workspaceTarget: string?,
+  workspaceRestore: boolean,
+  workspaceReturns: boolean,
+  explicitlyRemoved: boolean,
+  hides: { plugin.Effect },
   pose: Mat4,
   width: number,
   height: number,
@@ -120,6 +126,7 @@ type PanelMethods = {
   read update: (Panel) -> (),
   read draw: (Panel, Pass) -> (),
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
+  read hide: (Panel, Owner) -> plugin.Effect,
   read setLocked: (Panel, Owner, boolean) -> boolean,
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
   read setTransformLocked: (Panel, Owner, boolean) -> boolean,
@@ -209,6 +216,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       return created.source:close()
     end
     created.source:dismiss()
+    created.explicitlyRemoved = true
     return panel.retire(created)
   end
   local function bend(curve: number, axis: number?, commit: boolean): boolean
@@ -304,6 +312,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       end
       return panel.setHidden(created, caller, hidden)
     end,
+    hide = function(_self: Panel, caller: Owner): plugin.Effect
+      return panel.hide(created, caller)
+    end,
     setLocked = function(_self: Panel, caller: Owner, locked: boolean): boolean
       if type(locked) ~= 'boolean' then
         error('panels setLocked: locked is a boolean, not a ' .. type(locked), 2)
@@ -358,6 +369,12 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   local target = {
     kind = source.kind,
     source = source.source,
+    workspaceExcluded = settings.workspaceExcluded == true,
+    workspaceTarget = settings.workspaceTarget,
+    workspaceRestore = settings.workspaceRestore == true,
+    workspaceReturns = settings.workspaceReturns == true,
+    explicitlyRemoved = false,
+    hides = {},
     pose = pose,
     width = 0,
     height = 0,
@@ -464,6 +481,13 @@ function panel.release(target: State): boolean
       end
     end
   end
+  local hides = table.clone(target.hides)
+  table.clear(target.hides)
+  for _, effect in hides do
+    operations[#operations + 1] = function(): ()
+      effect:dispose()
+    end
+  end
   operations[#operations + 1] = function(): ()
     target.host.removed(target)
   end
@@ -497,7 +521,7 @@ end
 -- once so the compositor does not draw it for another frame.
 local function settle(target: State): ()
   local top = target.overrides[#target.overrides]
-  local hidden = if top then top.hidden else false
+  local hidden = #target.hides > 0 or (if top then top.hidden else false)
   if target.hidden == hidden then
     return
   end
@@ -507,6 +531,26 @@ local function settle(target: State): ()
     layer.release(target)
   end
   target.host.hiddenChanged(target)
+end
+
+function panel.hide(target: State, caller: Owner): plugin.Effect
+  local acquired: plugin.Effect
+  acquired = target.host.acquire(caller, function(): () -> ()
+    return function(): ()
+      local position = table.find(target.hides, acquired)
+      if position then
+        table.remove(target.hides, position)
+        settle(target)
+      end
+    end
+  end)
+  if not target.dead then
+    table.insert(target.hides, acquired)
+    settle(target)
+  else
+    acquired:dispose()
+  end
+  return acquired
 end
 
 function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.Effect

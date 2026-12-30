@@ -34,6 +34,9 @@ local function made(): (any, any, any, any, () -> (number, number))
       return false
     end,
     withdraw = function() end,
+    visibilityChanged = function(changed: any): ()
+      changed.sync()
+    end,
   }
   local handle, surface
   record, handle, surface = panels.new(provider, {}, { name = 'liveness', width = 0.2, height = 0.1 })

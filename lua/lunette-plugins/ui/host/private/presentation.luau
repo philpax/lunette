@@ -6,6 +6,7 @@ local uiHost = require '@lunette-contracts/ui-host'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local records = require './records'
+local motion = require './motion'
 
 local presentation = {}
 
@@ -57,7 +58,7 @@ end
 function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
   local target = record.target
   local pose = if target then target.pose else nil
-  if not target or target.dead or not pose then
+  if not target or target.dead or target.hidden or not pose then
     return false
   end
   -- The panel sits tangent to the target's bottom edge, including when the target is curved.
@@ -75,8 +76,6 @@ end
 function presentation.place(record: records.Panel, head: Head?, dt: number, theme: uiHost.Theme): ()
   if record.presentation == 'attach' then
     if not presentation.attach(record, theme) then
-      record.visible = false
-      record.sync()
       return
     end
     local target = record.target
@@ -84,7 +83,7 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
   elseif record.presentation == 'world' then
     -- A world panel made without a pose opens ahead of the head, as a dialog without a parent does, and then stays
     -- where it opened until it is moved.
-    if record.placeAhead and record.visible and head then
+    if record.placeAhead and motion.drawn(record) and head then
       record.placeAhead = nil
       local opens = if record.options then record.options.opens else nil
       record.pose:set(
@@ -97,7 +96,6 @@ function presentation.place(record: records.Panel, head: Head?, dt: number, them
     local parent = record.parent
     if parent and not parent.dead then
       record.pose:set(parent.pose):translate(0, 0, theme.elevation.dialog)
-      record.visible = parent.visible
     elseif record.followTarget == nil and head then
       -- A dialog without a parent opens ahead of the head and then stays where it opened.
       local target = facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
@@ -145,7 +143,7 @@ function presentation.blocked(panel: records.Panel, panels: { records.Panel }): 
     return false
   end
   for _, other in panels do
-    if other.presentation == 'dialog' and not other.dead and other ~= owner then
+    if other.presentation == 'dialog' and motion.shown(other) and other ~= owner then
       if other.modality == 'session' or other.parent == owner then
         return true
       end

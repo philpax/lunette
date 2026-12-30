@@ -96,6 +96,45 @@ test('a placement that fails part way releases its panel, its memberships, and t
   env.session:close()
 end)
 
+test('the workspace hold survives registration and ends even if placement fails', function()
+  local env = start()
+  local released = 0
+  local function handoff(): placementContract.LaunchHandoff
+    return {
+      workspaceTarget = 'from-launch',
+      hold = env.owner:effect(function(): () -> ()
+        return function()
+          released += 1
+        end
+      end),
+    }
+  end
+  local source = env.placement:addHandoff(env.owner, { claim = handoff })
+  local added = 0
+  env.panels:onAdded(env.owner, {
+    run = function(panel: panelsContract.Panel): ()
+      if panel.workspaceTarget then
+        added += 1
+        expect.equal(panel.workspaceTarget, 'from-launch')
+        expect.equal(released, added - 1, 'the workspace is held during registration')
+      end
+    end,
+  })
+  local panel = place(env)
+  expect.equal(panel.workspaceTarget, 'from-launch')
+  expect.equal(released, 1, 'the workspace is released after registration')
+  expect.raises(function()
+    env.placement:place(env.owner, { window = env.native.newWindow(2), properties = { tags = { '' } } })
+  end, 'tags hold: name is a non%-empty tag name', 'the failed placement')
+  expect.equal(added, 2, 'the panel registered before the placement failed')
+  expect.equal(released, 2, 'the failed placement releases the hold')
+  expect.equal(#env.panels:all(), 1, 'the failed placement rolls back its panel')
+  source:dispose()
+  local ordinary = env.placement:place(env.owner, { window = env.native.newWindow(3) })
+  expect.equal(ordinary.panel.workspaceTarget, nil, 'the disposed source stops supplying handoffs')
+  env.session:close()
+end)
+
 test('a placement ends with its window, with its effect, and with its owner', function()
   local env = start()
   local panel, _, placement = place(env)

@@ -263,7 +263,13 @@ For testing from the command line, `lunette.exe --list-windows` lists available 
 
 Monitor capture may ask for screen-sharing permission. Monitor titlebars can restart or stop a mirror and, with portal capture, choose monitors again. The wrist menu's Monitors group turns each monitor's mirror on and off, and a mirror turned off or closed stays off in later runs until it is turned on again. A window's close button asks its application to close, as Super+Q over the window does. If the window is still open after three seconds, a notification says so and names another window of the application that it may be waiting for, such as an open file dialog. See the [monitor controls](../../lua/lunette-plugins/panels/monitors/README.md).
 
-Workspaces show one configured tag at a time. The wrist menu offers configured workspace names. The [workspace plugin](../../lua/lunette-plugins/workspace/controller/README.md) describes selection and placement; the desktop example configures it.
+The Workspaces group in the wrist menu switches between workspaces. A switch shows the active workspace and pinned panels. Hidden applications keep running. Tags group panels independently of workspaces.
+
+The `desktop/workspaces` setting `names` creates the initial set. Later sessions use the saved workspaces and restore the active one. The [desktop example](../../examples/desktop/main.luau) configures the initial names.
+
+The first window of an application started from Applications opens in the workspace active at launch. Other new panels join the active workspace unless pinned. Mirrors and toolkit panels that reopen on their own return to their saved workspace. The Plugins action brings an open manager panel from another workspace into the active workspace.
+
+The wrist menu, launcher, shared keyboard, notifications, error overlay, and recovery panel stay outside workspaces. The [workspace provider](../../lua/lunette-plugins/workspace/service/README.md) defines membership and migration.
 
 ## Audio backdrop
 

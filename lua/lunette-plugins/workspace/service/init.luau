@@ -1,0 +1,550 @@
+-- Applies the desktop's workspace policy to native and toolkit panels.
+
+local lunette = require '@lunette'
+local plugin = require '@lunette-plugin'
+local contract = require '@lunette-contracts/workspaces'
+local panels = require '@lunette-contracts/panels'
+local history = require '@lunette-contracts/history'
+local migration = require '@lunette-contracts/arrangement-migration'
+local properties = require '@lunette-contracts/panel-properties'
+local frame = require '@lunette-contracts/frame'
+local listeners = require '@lunette-plugins/registration/listeners'
+local logging = require '@lunette-plugins/diagnostics/desktop-logging'
+local config = require '@self/config'
+local state = require '@self/private/state'
+local store = require '@self/private/store'
+local visibility = require '@self/private/visibility'
+local historyKind = require '@self/private/history'
+local migrate = require '@self/private/migrate'
+local toolkit = require '@self/private/toolkit'
+
+export type Config = config.Config
+export type Settings = config.Settings
+
+type Id = contract.Id
+type Workspace = contract.Workspace
+type Panel = contract.Panel
+type Service = contract.Service
+type Membership = state.Membership
+type Record = visibility.Record
+
+local PINNED: Membership = table.freeze { pinned = true }
+local WINDOW_PROPERTY = 'lunette.workspace'
+
+local function define(): plugin.Definition<Config>
+  -- History survives provider restarts in the same source epoch.
+  local pruned: { [Id]: Workspace } = {}
+  return plugin.provider<<Config, Settings, Service>>({
+    name = 'desktop/workspaces',
+    capability = contract.capability,
+    requires = { panels.capability, frame.capability },
+    schema = config.schema,
+    build = function(context: plugin.Context, settings: Settings): Service
+      local native = context:require(panels.capability)
+      local current, save = store.open(settings.names)
+      local changed = listeners.new<<() -> ()>>(context)
+      local live: { [Panel]: Record } = {}
+      local bySubject: { [string]: Record } = {}
+      local holds: { [Id]: number } = {}
+      -- Adoption can run after this provider comes up during a source reload.
+      local returning: { [number]: Id } = {}
+      local function reserve(window: lunette.Window): ()
+        if not window.dead then
+          local kept = window:getProperty(WINDOW_PROPERTY)
+          if type(kept) == 'string' and current.workspaces[kept] then
+            returning[window.id] = kept
+          end
+        end
+      end
+      context:on {
+        event = lunette.onWindowOpened,
+        run = function(event: lunette.WindowOpenedEvent): ()
+          reserve(event.window)
+        end,
+      }
+      for _, window in lunette.windows() do
+        reserve(window)
+      end
+      local bridge: migration.Service? = nil
+      local journal: plugin.Connection<history.Service>? = nil
+      local serial = 0
+      local dirty = true
+      local refreshing = false
+      local refreshAgain = false
+
+      local function flush(): ()
+        if dirty then
+          dirty = not save(current)
+        end
+      end
+
+      local function activeId(): Id
+        return state.active(current).id
+      end
+
+      local function prune(): ()
+        local occupied: { [Id]: boolean } = {}
+        for _, record in live do
+          if record.value.workspace and record.alive() then
+            occupied[record.value.workspace] = true
+          end
+        end
+        for _, entry in current.panels do
+          local id = entry.value.workspace
+          if id and entry.returns then
+            occupied[id] = true
+          end
+        end
+        for _, id in returning do
+          occupied[id] = true
+        end
+        local active = activeId()
+        for id, workspace in current.workspaces do
+          if id ~= active and not workspace.name and not occupied[id] and not holds[id] then
+            pruned[id] = workspace
+            state.remove(current, id)
+            for key, entry in current.panels do
+              if entry.value.workspace == id then
+                current.panels[key] = nil
+              end
+            end
+            dirty = true
+          end
+        end
+      end
+
+      local function settle(): ()
+        if not context:active() then
+          return
+        end
+        if refreshing then
+          refreshAgain = true
+          return
+        end
+        refreshing = true
+        repeat
+          refreshAgain = false
+          prune()
+          visibility.apply(live, activeId())
+        until not refreshAgain
+        refreshing = false
+        flush()
+        changed:each('workspaces: change listener', function(run: () -> ()): ()
+          run()
+        end)
+      end
+
+      local function remember(record: Record, value: Membership): ()
+        record.value = value
+        local window = record.window
+        if window and not window.dead then
+          window:setProperty(WINDOW_PROPERTY, if value.pinned then '*' else value.workspace or '')
+        end
+        local key = record.key
+        if not key then
+          return
+        end
+        local before = current.panels[key]
+        if window and not value.pinned then
+          if before then
+            current.panels[key] = nil
+            dirty = true
+          end
+        elseif not before or before.returns ~= record.returns or not state.equal(before.value, value) then
+          current.panels[key] = { value = value, returns = record.returns }
+          dirty = true
+        end
+      end
+
+      local function set(record: Record, value: Membership, label: string): (boolean, string?)
+        local before = record.value
+        if state.equal(before, value) then
+          return true, nil
+        end
+        remember(record, value)
+        local connection = journal
+        if connection then
+          connection.service:record(connection.owner, {
+            label = label,
+            changes = { history.change(historyKind, { subject = record.subject, before = before, after = value }) },
+          })
+        end
+        settle()
+        return true, nil
+      end
+
+      local function add(surface: Panel, record: Record, value: Membership): ()
+        live[surface] = record
+        bySubject[record.subject] = record
+        remember(record, state.resolve(current, value))
+        settle()
+      end
+
+      local function remove(surface: Panel, closed: boolean): ()
+        local record = live[surface]
+        if not record or not context:active() then
+          return
+        end
+        live[surface], bySubject[record.subject] = nil, nil
+        if record.hiding then
+          record.hiding:dispose()
+          record.hiding = nil
+        end
+        local key = record.key
+        if closed and key and not record.window then
+          current.panels[key] = if record.value.pinned then { value = PINNED, returns = false } else nil
+          dirty = true
+        end
+        local connection = journal
+        if closed and connection then
+          connection.service:close(connection.owner, record.subject)
+        end
+        settle()
+      end
+
+      local function fromDisk(key: string?): state.Saved?
+        return if key then current.panels[key] else nil
+      end
+
+      local function identity(panel: panels.Panel): string?
+        local service = bridge
+        local known = if service then service:panelId(panel) else nil
+        if known then
+          return properties.encodeId(known)
+        end
+        local presented = if panel.kind == 'window' then panel.source.appId else panel.source.id
+        if type(presented) ~= 'string' or presented == '' then
+          return nil
+        end
+        local slot = 1
+        while true do
+          local candidate = properties.encodeId(
+            if panel.kind == 'window'
+              then { kind = 'window', appId = presented, slot = slot }
+              else { kind = 'monitor', key = presented, slot = slot }
+          )
+          local used = false
+          for _, record in live do
+            if record.key == candidate then
+              used = true
+              break
+            end
+          end
+          if not used then
+            return candidate
+          end
+          slot += 1
+        end
+      end
+
+      local function addNative(panel: panels.Panel): ()
+        if panel.dead or panel.source.dead or panel.workspaceExcluded or live[panel] then
+          return
+        end
+        local key = identity(panel)
+        local saved = fromDisk(key)
+        local window = if panel.kind == 'window' then panel.source else nil
+        local kept = if window then window:getProperty(WINDOW_PROPERTY) else nil
+        local value = state.member(activeId())
+        if kept == '*' or (kept == nil and saved and saved.value.pinned) then
+          value = PINNED
+        elseif type(kept) == 'string' then
+          value = if kept == '' then state.NONE else state.resolve(current, state.member(kept))
+        elseif panel.workspaceTarget then
+          value = state.resolve(current, state.member(panel.workspaceTarget))
+        elseif saved and (panel.workspaceRestore or saved.legacy) then
+          value = state.resolve(current, saved.value)
+        end
+        if window then
+          returning[window.id] = nil
+        end
+        serial += 1
+        add(panel, {
+          subject = if window
+            then 'workspace/window/' .. window.id
+            else 'workspace/' .. (key or 'monitor-live/' .. serial),
+          key = key,
+          window = window,
+          returns = panel.workspaceReturns,
+          value = value,
+          alive = function(): boolean
+            return not panel.dead and not panel.source.dead
+          end,
+          hide = function(): plugin.Effect
+            return panel:hide(context)
+          end,
+        }, value)
+      end
+
+      context:child(plugin.consumer<<{}, {}>>({
+        name = 'workspaces/legacy-arrangement',
+        requires = { migration.capability, frame.capability },
+        init = function(child: plugin.Context, _settings: {}): ()
+          local service = child:require(migration.capability)
+          local function run(): ()
+            local names = current.migrationNames or {}
+            if #names == 0 then
+              for _, name in settings.names do
+                table.insert(names, name)
+              end
+            end
+            local migrated, reason = service:migrate(
+              names,
+              function(entries: { migration.LegacyEntry }): (boolean, string?)
+                if not current.migrated then
+                  migrate.import(current, entries, names)
+                  current.migrationNames = names
+                  current.migrated = true
+                end
+                dirty = not save(current)
+                return not dirty, 'the workspace store could not be saved'
+              end
+            )
+            if not migrated then
+              logging.report('workspace migration: ' .. tostring(reason), 'warn')
+            end
+          end
+          child:effect(function(): () -> ()
+            bridge = service
+            return function(): ()
+              bridge = nil
+            end
+          end)
+          run()
+          child:require(frame.capability):onQuit(child, { run = run })
+        end,
+      }).definition)
+
+      context:child(plugin.consumer<<{}, {}>>({
+        name = 'workspaces/history',
+        requires = { history.capability },
+        init = function(child: plugin.Context, _settings: {}): ()
+          local service = child:require(history.capability)
+          service:handle(child, historyKind, {
+            check = function(application: history.Application<Membership>): history.Readiness
+              local record = bySubject[application.subject]
+              if not record or not record.alive() then
+                return history.CLOSED
+              end
+              if not state.equal(record.value, application.from) then
+                return history.refused 'the panel membership has changed'
+              end
+              local id = application.to.workspace
+              if id and not current.workspaces[id] and not pruned[id] then
+                return history.refused 'the workspace was deleted'
+              end
+              return history.READY
+            end,
+            apply = function(application: history.Application<Membership>, _settled: history.Settled<Membership>): ()
+              local id = application.to.workspace
+              if id and not current.workspaces[id] then
+                current.workspaces[id] = assert(pruned[id])
+                pruned[id] = nil
+                table.insert(current.recent, 1, id)
+                dirty = true
+              end
+              remember(assert(bySubject[application.subject]), application.to)
+              settle()
+            end,
+          })
+          child:effect(function(): () -> ()
+            journal = { service = service, owner = child }
+            return function(): ()
+              journal = nil
+            end
+          end)
+        end,
+      }).definition)
+
+      toolkit.attach(context, {
+        active = activeId,
+        saved = fromDisk,
+        added = add,
+        removed = remove,
+        opened = function(surface: Panel): ()
+          local record = live[surface]
+          if record and record.alive() and not record.value.pinned then
+            set(record, state.member(activeId()), 'move panel to workspace')
+          end
+        end,
+      })
+
+      context:on {
+        event = lunette.onWindowClosed,
+        run = function(event: lunette.WindowClosedEvent): ()
+          local id = event.window.id
+          local reserved = returning[id] ~= nil
+          returning[id] = nil
+          local closed: { Panel } = {}
+          for surface, record in live do
+            if record.window and record.window.id == id then
+              table.insert(closed, surface)
+            end
+          end
+          for _, surface in closed do
+            remove(surface, true)
+          end
+          if reserved and #closed == 0 then
+            settle()
+          end
+        end,
+      }
+      native:onAdded(context, { run = addNative })
+      native:onRemoved(context, {
+        run = function(panel: panels.Panel): ()
+          remove(panel, panel.explicitlyRemoved or panel.source.dead)
+        end,
+      })
+      -- The provider can restart with panels still registered. Populate the whole set before pruning.
+      refreshing = true
+      for _, panel in native:all() do
+        addNative(panel)
+      end
+      refreshing = false
+      settle()
+      context:require(frame.capability):onQuit(context, { run = flush })
+
+      local function missing(id: Id): string
+        return 'no workspace has id ' .. tostring(id)
+      end
+
+      local function recordFor(panel: Panel): Record?
+        local record = live[panel]
+        return if record and record.alive() then record else nil
+      end
+
+      local service: Service = {
+        list = function(_self: Service): { Workspace }
+          local result: { Workspace } = {}
+          for _, workspace in current.workspaces do
+            table.insert(result, workspace)
+          end
+          return result
+        end,
+        active = function(_self: Service): Workspace
+          return state.active(current)
+        end,
+        activate = function(_self: Service, id: Id): (boolean, string?)
+          if not current.workspaces[id] then
+            return false, missing(id)
+          end
+          if id ~= activeId() then
+            state.activate(current, id)
+            dirty = true
+            settle()
+          end
+          return true, nil
+        end,
+        create = function(_self: Service): Workspace
+          local workspace = state.add(current)
+          state.activate(current, workspace.id)
+          dirty = true
+          settle()
+          return workspace
+        end,
+        rename = function(_self: Service, id: Id, name: string): (boolean, string?)
+          local workspace = current.workspaces[id]
+          if not workspace then
+            return false, missing(id)
+          elseif type(name) ~= 'string' or name == '' then
+            return false, 'a workspace name is non-empty'
+          elseif name == workspace.name then
+            return true, nil
+          end
+          for _, other in current.workspaces do
+            if other.name == name then
+              return false, 'that workspace name is in use'
+            end
+          end
+          current.workspaces[id] = table.freeze { id = id, name = name }
+          dirty = true
+          settle()
+          return true, nil
+        end,
+        delete = function(_self: Service, id: Id): (boolean, string?)
+          if not current.workspaces[id] then
+            return false, missing(id)
+          elseif #current.recent == 1 then
+            return false, 'the last workspace cannot be deleted'
+          end
+          state.remove(current, id)
+          local target = state.member(activeId())
+          for _, record in live do
+            if record.value.workspace == id then
+              remember(record, target)
+            end
+          end
+          for key, entry in current.panels do
+            if entry.value.workspace == id then
+              current.panels[key] = { value = target, returns = entry.returns, legacy = entry.legacy }
+            end
+          end
+          dirty = true
+          settle()
+          return true, nil
+        end,
+        members = function(_self: Service, id: Id): { Panel }
+          local result: { Panel } = {}
+          for panel, record in live do
+            if record.alive() and record.value.workspace == id then
+              table.insert(result, panel)
+            end
+          end
+          return result
+        end,
+        memberships = function(_self: Service, panel: Panel): contract.Memberships
+          local record = recordFor(panel)
+          local id = if record then record.value.workspace else nil
+          return if id then { [id] = true } else {}
+        end,
+        isPinned = function(_self: Service, panel: Panel): boolean
+          local record = recordFor(panel)
+          return record ~= nil and record.value.pinned
+        end,
+        assign = function(_self: Service, panel: Panel, id: Id?): (boolean, string?)
+          local record = recordFor(panel)
+          if not record then
+            return false, 'the panel does not participate in workspaces'
+          elseif id ~= nil and not current.workspaces[id] then
+            return false, missing(id)
+          end
+          return set(record, if id then state.member(id) else state.NONE, 'move panel to workspace')
+        end,
+        pin = function(_self: Service, panel: Panel): (boolean, string?)
+          local record = recordFor(panel)
+          if not record then
+            return false, 'the panel does not participate in workspaces'
+          end
+          return set(record, PINNED, 'pin panel')
+        end,
+        unpin = function(_self: Service, panel: Panel): (boolean, string?)
+          local record = recordFor(panel)
+          if not record then
+            return false, 'the panel does not participate in workspaces'
+          elseif not record.value.pinned then
+            return true, nil
+          end
+          return set(record, state.member(activeId()), 'unpin panel')
+        end,
+        hold = function(_self: Service, owner: plugin.Owner, id: Id): plugin.Effect
+          assert(current.workspaces[id], missing(id))
+          return context:acquire(owner, function(): () -> ()
+            holds[id] = (holds[id] or 0) + 1
+            return function(): ()
+              local count = holds[id]
+              holds[id] = if count > 1 then count - 1 else nil
+              settle()
+            end
+          end)
+        end,
+        onChanged = function(_self: Service, owner: plugin.Owner, listener: contract.Listener): plugin.Effect
+          listeners.check('workspaces onChanged', listener)
+          return changed:add(owner, listener.run)
+        end,
+      }
+      return service
+    end,
+  }).definition
+end
+
+return { definition = define }

@@ -1,0 +1,15 @@
+# Workspaces
+
+The desktop assigns each participating panel to one workspace, pins it across all workspaces, or leaves it unassigned and hidden. A switch changes only the workspace owner's hide effects. Unpinning or explicitly reopening a toolkit panel moves it to the active workspace. A creator can exclude a panel from workspaces independently of the Hide panels action.
+
+Creation selects an unnamed workspace. An inactive unnamed workspace disappears when its last member or hold ends. Pinned panels do not count as members. Deletion transfers members to the workspace active afterwards. Deleting the active workspace selects the most recently active survivor. If no other workspace has been active, the provider selects the earliest remaining workspace from the initial configuration. Assignment and pin changes enter history. Undo can restore an automatically removed workspace with the same id. Explicit deletion does not enter history.
+
+## Persistence
+
+The versioned `workspaces.saved` file holds workspace ids, names, activation history, pins, and returning panel membership. Native panels use the arrangement's application or monitor identity and slot. The toolkit host scopes each persistence key to its creator entry. A native window property carries current membership and pinning across source reloads. A fresh window restores only its saved pin, apart from the first opening that uses migrated membership. A returning toolkit panel or mirror restores membership as well as pinning. Saved returning memberships keep their workspaces alive until the panels appear.
+
+Version 1 is the first workspace store. When the file is absent, configuration supplies the initial set. An older build ignores the workspace store and never writes it. The provider reports unreadable and newer stores and leaves their bytes unchanged. The provider writes a valid store atomically. [Panel persistence](../../layout/persistence/README.md#workspace-migration) owns compatibility for the arrangement file.
+
+If several saved tags match workspace names, the first configured name supplies membership. Matching saved tags stop being tags. A saved untagged mirror joins the first configured workspace. Other tags remain general groups.
+
+[Options](config.luau) · [Service contract](../../../lunette-contracts/workspaces.luau) · [Workspace workflow](../../../../docs/users/desktop-configuration.md#windows-monitors-and-workspaces)

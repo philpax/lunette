@@ -277,11 +277,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     label = 'Mouse and keyboard',
     group = 'System',
     visible = settings.visible,
-    show = function(_requested: boolean): ()
+    show = function(requested: boolean): ()
       refreshView(0)
       refreshStatus()
       local made = host:newPanel(context, {
         name = NAME,
+        persistenceKey = 'bindings',
+        openReason = if requested then 'explicit' else 'restore',
         opens = { distance = settings.distance, drop = settings.drop },
         -- The mouse passes over it on the way to a window, and it takes no keys itself.
         passive = true,
@@ -311,6 +313,14 @@ local function init(context: plugin.Context, settings: Settings): ()
       )
       panel = made
     end,
+    reopen = function(): boolean
+      local current = panel
+      if current and not current.dead and current.hidden then
+        current:requestOpen()
+        return true
+      end
+      return false
+    end,
     hide = function(): ()
       local current = panel
       panel = nil
@@ -327,7 +337,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     context = 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { '/' }, modifiers = { 'lunette' } } } },
     run = function(_press: bindings.Press): ()
-      control:set(not control:open())
+      control:toggle()
     end,
   })
 end

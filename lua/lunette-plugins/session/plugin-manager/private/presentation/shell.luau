@@ -57,13 +57,7 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
   local visible = false
   local untilRefresh = settings.refreshInterval
   local opener: toggle.Toggle? = nil
-  local panel = services.open {
-    name = 'desktop/manager',
-    pose = lovr.math.newMat4():translate(settings.position),
-    width = settings.width,
-    height = settings.height,
-    grabbable = true,
-  }
+  local panel: uiHost.Panel? = nil
   local dialog: uiHost.Panel? = nil
   local canvas: uiHost.Ref = { current = nil }
   -- The session focus target a text field of the panel took, returned when the field's edit ends.
@@ -89,11 +83,15 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
     render()
   end
   local function confirm(confirmation: controller.Confirmation): ()
+    local parent = panel
+    if not parent or parent.dead then
+      return
+    end
     closeDialog()
     local opened = services.open {
       name = 'desktop/manager/confirm',
       presentation = 'dialog',
-      parent = panel,
+      parent = parent,
       modality = 'panel',
     }
     dialog = opened
@@ -124,23 +122,18 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
       target:blur()
     end
   end
-  local function setVisible(show: boolean): ()
-    if dead or panel.dead then
-      return
+  local function close(): ()
+    local current = panel
+    panel = nil
+    visible = false
+    closeDialog()
+    releaseField()
+    controller.graphCancel(state)
+    controller.endSearch(state)
+    controller.cancelText(state)
+    if current then
+      current:destroy()
     end
-    visible = show
-    panel:setVisible(show)
-    if show then
-      untilRefresh = settings.refreshInterval
-    else
-      closeDialog()
-      releaseField()
-      controller.graphCancel(state)
-      controller.endSearch(state)
-      controller.cancelText(state)
-    end
-    controller.update(state)
-    render()
   end
 
   local value: model.Model = {
@@ -180,8 +173,6 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
       services.host:setDefaultAppearance(on)
     end,
   }
-  panel:setVisible(false)
-  ui.mount(panel, app.Root(value), { components = services.components, owner = context })
   context:effect(function(): () -> ()
     return function(): ()
       dead = true
@@ -194,17 +185,35 @@ function shell.start(context: plugin.Context, settings: config.Settings, service
     label = 'Plugins',
     group = 'System',
     visible = settings.visible,
-    show = function(): ()
-      setVisible(true)
+    show = function(requested: boolean): ()
+      local made = services.open {
+        name = 'desktop/manager',
+        persistenceKey = 'manager',
+        openReason = if requested then 'explicit' else 'restore',
+        pose = lovr.math.newMat4():translate(settings.position),
+        width = settings.width,
+        height = settings.height,
+        grabbable = true,
+      }
+      panel, visible = made, true
+      untilRefresh = settings.refreshInterval
+      controller.update(state)
+      ui.mount(made, app.Root(value), { components = services.components, owner = context })
     end,
-    hide = function(): ()
-      setVisible(false)
+    reopen = function(): boolean
+      local current = panel
+      if current and not current.dead and current.hidden then
+        current:requestOpen()
+        return true
+      end
+      return false
     end,
+    hide = close,
   })
   services.frame:onUpdate(context, {
     phase = 'scene',
     run = function(dt: number): ()
-      if dead or panel.dead or not visible then
+      if dead or not visible or not panel or panel.dead then
         return
       end
       -- The canvas has its size after layout, and the camera fits the graph once it has one.

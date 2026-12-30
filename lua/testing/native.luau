@@ -1473,7 +1473,8 @@ installLovr = function(events: Events)
         return events.hostFiles[real]
       end
       if type(path) == 'string' and string.sub(path, -6) ~= '.state' then
-        return events.files[path]
+        local name = string.match(path, '^/fixture/([^/]+)$') or path
+        return events.files[name]
       end
       events.reads += 1
       return events.saved

@@ -8,12 +8,14 @@ The properties store saves immediately after a committed curve or axis change or
 
 A curve preview, panel removal, or restore does not queue a save. Saves replace each file atomically through `lunette.saveFile`. An arrangement save writes the properties store first. The plugin reports unreadable files and newer formats and leaves them untouched. Save errors do not veto quit.
 
-[Options](config.luau) · [Contract](../../../lunette-contracts/arrangement.luau) · [Properties contract](../../../lunette-contracts/panel-properties.luau)
+[Options](config.luau) · [Arrangement contract](../../../lunette-contracts/arrangement.luau) · [Migration contract](../../../lunette-contracts/arrangement-migration.luau) · [Properties contract](../../../lunette-contracts/panel-properties.luau)
 
-## Implementation reference
+## Workspace migration
 
-The arrangement is version 4 and holds placement only, with poses relative to the workspace frame and each panel's content size and pixel density beside its size in metres. Earlier versions hold poses in runtime space and no content size or density. A version 4 reader migrates such a pose by treating the default workspace frame as its reference, restores such a panel at its saved size in metres, and writes version 4 on its next save. Version 1, 2, and 3 readers refuse a version 4 file as a newer format and never overwrite it, so an older writer cannot replace frame-relative poses with runtime-space ones.
+Arrangement version 5 keeps placement and general tags. The workspace provider uses the migration contract to convert saved tags that match configured workspace names into membership. It also assigns untagged mirrors to the first workspace. The migration includes absent panels. The arrangement withholds legacy tags and refuses ordinary saves until migration completes. The bridge exposes the same native panel identities as the arrangement and properties store.
 
-Version 3 and later arrangements hold no input lock. A version 1 or 2 input lock migrates into the properties store before a version 4 arrangement may be written; a failed store write refuses the arrangement save, so the old file survives until the locks are saved. An older writer never sees the store file, so it cannot overwrite the properties.
+The arrangement migrates version 1 and 2 input locks to the properties store first. The workspace provider then saves `workspaces.saved`, and the arrangement replaces the legacy file with version 5. The replacement removes only the original workspace tag names. Versions 1 through 4 refuse to read or overwrite version 5. An unreadable arrangement, including one with invalid entries, or an arrangement from a newer version blocks migration and remains on disk.
 
-The [file-format implementation](private/format.luau) defines the saved arrangement, and the [properties store](private/properties.luau) defines its own version 1 file, `panel-properties.saved`. They are source references, not supported author imports; plugins save and restore through the arrangement service.
+If the workspace store saves but the arrangement write fails, keep both files. Correct the reported write error and restart lunette with the newer build. The provider reuses the saved workspace data and the original tag names when it retries. Do not start an older build before the retry succeeds: if the legacy file is still in place, an older build can write to it.
+
+The [arrangement format](private/format.luau) defines placement. Poses in versions 1 to 3 use runtime space and migrate unchanged with the default workspace frame. Those versions store size in metres only. Version 4 adds frame-relative poses and the saved content size and pixel density. The [properties store](private/properties.luau) defines its own version 1 file, `panel-properties.saved`.

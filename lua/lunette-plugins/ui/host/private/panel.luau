@@ -21,7 +21,9 @@ export type Provider = {
   read env: records.Environment,
   read router: input.Router,
   read offer: (records.Panel, vocabulary.Surface) -> (),
-  read release: (records.Panel) -> (),
+  read release: (records.Panel, uiHost.RemovalReason) -> (),
+  read opened: (uiHost.Panel) -> (),
+  read visibilityChanged: (records.Panel) -> (),
   -- A committed property change on a top-level panel, and the content cancellation an engaging input lock runs.
   read changed: (records.Panel) -> (),
   read cancelContent: (records.Panel) -> (),
@@ -63,7 +65,8 @@ local CONTENT_LIMITS: vocabulary.ContentLimits = table.freeze {
 function panel.new(
   provider: Provider,
   owner: plugin.Owner,
-  options: uiHost.PanelOptions
+  options: uiHost.PanelOptions,
+  persistenceKey: string?
 ): (records.Panel, uiHost.Panel, vocabulary.Surface)
   assert(type(options) == 'table', 'ui: panel options are a table')
   assert(type(options.name) == 'string' and options.name ~= '', 'ui: a panel has a name')
@@ -156,8 +159,12 @@ function panel.new(
     handle:setPose(pose)
   end)
   handle = {
+    kind = 'toolkit',
     name = record.name,
+    persistenceKey = persistenceKey,
+    workspaceExcluded = options.workspaceExcluded == true or record.target ~= nil or record.parent ~= nil,
     dead = false,
+    hidden = false,
     root = mount,
     pose = function(_self: uiHost.Panel): Mat4
       return lovr.math.mat4(record.pose)
@@ -236,18 +243,16 @@ function panel.new(
     setOpacity = function(_self: uiHost.Panel, opacity: number): ()
       assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: an opacity is from 0 to 1')
       record.opacity.target = opacity
-      -- A panel fading out gives up its focus as a hidden one does.
-      if opacity <= 0 then
-        provider.withdraw(record)
-      end
-      record.sync()
+      provider.visibilityChanged(record)
     end,
     setVisible = function(_self: uiHost.Panel, visible: boolean): ()
       record.visible = visible == true
-      if not record.visible then
-        provider.withdraw(record)
+      provider.visibilityChanged(record)
+    end,
+    requestOpen = function(_self: uiHost.Panel): ()
+      if not record.dead then
+        provider.opened(handle)
       end
-      record.sync()
     end,
     destroy = function(_self: uiHost.Panel): ()
       panel.destroy(provider, record)
@@ -257,10 +262,12 @@ function panel.new(
     end,
   }
   record.handle = handle
+  local handleFields = handle :: any
   local syncSurface = record.sync
   record.sync = function(): ()
-    (handle :: any).dead = record.dead
+    handleFields.dead = record.dead
     syncSurface()
+    handleFields.hidden = surface.hidden
   end
   record.sync()
   provider.offer(record, surface)
@@ -377,7 +384,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       return provider.follow(record)
     end,
     onPointer = function(_self: vocabulary.Surface, event: vocabulary.PointerEvent): ()
-      if not record.dead then
+      if not record.dead and (motion.shown(record) or event.kind == 'leave' or event.kind == 'cancel') then
         input.surface(provider.router, record, env, event)
       end
     end,
@@ -455,6 +462,7 @@ function panel.record(
     sync = function(): () end,
     options = nil,
     handle = nil,
+    ownership = nil,
     locked = false,
     transformLocked = false,
     setCurve = function(): () end,
@@ -469,6 +477,7 @@ function panel.record(
     closing = false,
     essential = false,
     suppressed = false,
+    hiders = {},
     inputMethod = false,
     passive = false,
     presentation = 'world',
@@ -570,12 +579,12 @@ function panel.commit(provider: Provider, record: records.Panel): ()
   record.sync()
 end
 
-function panel.destroy(provider: Provider, record: records.Panel): ()
+function panel.destroy(provider: Provider, record: records.Panel, reason: uiHost.RemovalReason?): ()
   if record.dead then
     return
   end
   record.dead = true
-  record.sync()
+  provider.visibilityChanged(record)
   local mount = record.mount
   if mount.adapter and mount.adapter.unmount then
     local unmount = mount.adapter.unmount
@@ -587,7 +596,7 @@ function panel.destroy(provider: Provider, record: records.Panel): ()
   tree.submit(record, provider.env, nil)
   mount.rendering = false
   mount.adapter = nil
-  provider.release(record)
+  provider.release(record, reason or 'explicit')
 end
 
 -- Finds a node by its key path from the content root, such as 'controls/enabled'. Unkeyed nodes are addressed by

@@ -88,7 +88,7 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
     local hidden = false
     local function hide(panel: panels.Panel): ()
       if not panel.dead then
-        table.insert(overrides, panel:setHidden(context, true))
+        table.insert(overrides, panel:hide(context))
       end
     end
     local toggle: menu.Registration

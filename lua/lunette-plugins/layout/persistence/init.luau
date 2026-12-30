@@ -1,7 +1,10 @@
 -- Persists panel arrangements and properties across provider outages. Quit saves without vetoing quit.
 
 local plugin = require '@lunette-plugin'
+local adapter = require '@lunette-plugin/adapter'
+local schema = require '@lunette-plugin/schema'
 local arrangementContract = require '@lunette-contracts/arrangement'
+local migration = require '@lunette-contracts/arrangement-migration'
 local drops = require '@lunette-contracts/drops'
 local frame = require '@lunette-contracts/frame'
 local panels = require '@lunette-contracts/panels'
@@ -37,17 +40,22 @@ local function define(): plugin.Definition<Config>
     made, madeFor = fresh, settings.file
     return fresh
   end
-  return plugin.provider<<Config, Settings, arrangementContract.Service>>({
+  local defaults = config.schema.parse({}, 'plugin desktop/persistence')
+  local function resolve(wanted: unknown): Settings
+    return config.schema.resolve(wanted, defaults, 'plugin desktop/persistence')
+  end
+  -- The arrangement and migration services publish together and share the same activation.
+  return adapter.define<<Config>>({
     name = 'desktop/persistence',
-    capability = arrangementContract.capability,
-    schema = config.schema,
+    provides = { arrangementContract.capability, migration.capability },
     requires = required,
-    build = function(context: plugin.Context, settings: Settings): arrangementContract.Service
+    init = function(context: plugin.Context, wanted: Config, publish: adapter.Publisher): ()
+      local settings = resolve(wanted)
       -- The toolkit host is optional: native properties persist without it, and its panels join the store when it
       -- appears. The getter has no connect notification, so the store polls it.
       local uiHostGetter = plugin.connectOptional(context, 'desktop/ui-host', uiHost.capability)
       local frameService: frame.Service = context:require(frame.capability)
-      local service, queueSave = stateFor(settings):bind(
+      local service, bridge, queueSave = stateFor(settings):bind(
         context,
         context:require(panels.capability),
         context:require(tags.capability),
@@ -69,9 +77,10 @@ local function define(): plugin.Definition<Config>
           end
         end,
       })
-      return service
+      publish:provide(arrangementContract.capability, service)
+      publish:provide(migration.capability, bridge)
     end,
-  }).definition
+  }, { schema = schema.default(config.schema)(defaults).inspect(), resolve = resolve })
 end
 
 arrangement.definition = define

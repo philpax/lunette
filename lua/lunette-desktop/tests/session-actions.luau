@@ -9,7 +9,7 @@ local uiPanels = require '@testing/ui-panels'
 local wristMenu = require '@testing/wrist-menu'
 local menu = require '@lunette-contracts/menu'
 local display = require '@lunette-contracts/keyboard-display'
-local tags = require '@lunette-contracts/tags'
+local workspaces = require '@lunette-contracts/workspaces'
 local surfaces = require '@lunette-contracts/surfaces'
 local lunette = require '@lunette'
 local test = testing.suite()
@@ -19,7 +19,7 @@ test('wrist menu actions are VR accessible', function(): ()
   local services: {
     menu: menu.Service?,
     display: display.Service?,
-    tags: tags.Service?,
+    workspaces: workspaces.Service?,
     surfaces: surfaces.Service?,
   } =
     {}
@@ -28,13 +28,13 @@ test('wrist menu actions are VR accessible', function(): ()
     requires = {
       menu.capability,
       display.capability,
-      tags.capability,
+      workspaces.capability,
       surfaces.capability,
     },
     init = function(context: adapter.Context): ()
       services.menu = context:require(menu.capability)
       services.display = context:require(display.capability)
-      services.tags = context:require(tags.capability)
+      services.workspaces = context:require(workspaces.capability)
       services.surfaces = context:require(surfaces.capability)
     end,
   }
@@ -76,8 +76,13 @@ test('wrist menu actions are VR accessible', function(): ()
   expect.truthy(services.display:isVisible(), 'Keyboard shows the shared board')
   invoke 'desktop/keyboard/toggle'
   expect.falsy(services.display:isVisible(), 'Keyboard hides the shared board')
-  invoke 'desktop/workspace/side'
-  expect.truthy(services.tags:find('side').selected, 'a pointer chooses the side workspace')
+  for _, workspace in services.workspaces:list() do
+    if workspace.name == 'side' then
+      invoke('desktop/workspace/' .. workspace.id)
+      break
+    end
+  end
+  expect.equal(services.workspaces:active().name, 'side', 'a pointer chooses the side workspace')
   invoke 'workspace-frame/recenter'
   fixture:step()
   expect.equal(recenters, 1, 'a pointer queues the recenter, with the runtime recenter, for the next input phase')
@@ -104,6 +109,18 @@ test('wrist menu actions are VR accessible', function(): ()
   local beforeManager = posed()
   invoke 'desktop/manager/open'
   expect.equal(posed(), beforeManager + 1, 'Plugins opens the manager panel surface')
+  local manager = assert(panels:panel 'desktop/manager')
+  local main: workspaces.Id? = nil
+  for _, workspace in services.workspaces:list() do
+    if workspace.name == 'main' then
+      main = workspace.id
+    end
+  end
+  invoke('desktop/workspace/' .. assert(main))
+  expect.truthy(manager.hidden, 'switching away hides the manager')
+  invoke 'desktop/manager/open'
+  expect.truthy(not manager.hidden and panels:panel 'desktop/manager' == manager, 'Plugins shows the existing panel')
+  expect.truthy(services.workspaces:memberships(manager:surface())[main], 'the manager moved to the active workspace')
   wristMenu.close(fixture, panels)
   expect.falsy(panels:pressable(wristMenu.LIST), 'Close puts the list away')
   expect.truthy(panels:pressable(wristMenu.PANEL), 'and the gauntlet stays on the wrist')

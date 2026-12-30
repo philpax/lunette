@@ -4,6 +4,8 @@
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local arrangementContract = require '@lunette-contracts/arrangement'
+local migration = require '@lunette-contracts/arrangement-migration'
+local panelProperties = require '@lunette-contracts/panel-properties'
 local panelsContract = require '@lunette-contracts/panels'
 local rulesContract = require '@lunette-contracts/rules'
 local tagsContract = require '@lunette-contracts/tags'
@@ -27,7 +29,7 @@ export type State = {
     rulesContract.Service,
     frameContract.Service,
     (() -> plugin.Connection<uiHostContract.Service>?)?
-  ) -> (arrangementContract.Service, (vocabulary.Surface) -> ()),
+  ) -> (arrangementContract.Service, migration.Service, (vocabulary.Surface) -> ()),
 }
 
 state.FILE = 'arrangement.state'
@@ -37,20 +39,25 @@ local function report(message: string): ()
 end
 
 function state.new(file: string): State
-  local path = lovr.filesystem.getSaveDirectory() .. '/' .. file
-  local text: string? = lovr.filesystem.read(file)
+  local directory = lovr.filesystem.getSaveDirectory()
+  local path = directory .. '/' .. file
+  local text, readFailure = lovr.filesystem.read(path)
   local arrangement: format.File = { entries = {} }
   -- The file as first loaded, kept for the properties store's version 1 and 2 input-lock migration.
   local loadedFile: format.File = { entries = {} }
   -- A refused file is left alone: saving over it would discard what this version cannot read.
   local declined: string? = nil
+  local needsWorkspaceMigration = false
   if text then
     local loaded = format.read(text)
     if loaded.kind == 'arrangement' then
       arrangement = loaded.file
-      loadedFile = loaded.file
-      for _, message in ipairs(loaded.skipped) do
-        report(message)
+      needsWorkspaceMigration = loaded.version < format.VERSION
+      if #loaded.skipped > 0 then
+        declined = path .. ' has unreadable entries, so it is left alone: ' .. table.concat(loaded.skipped, '; ')
+        report(declined)
+      else
+        loadedFile = loaded.file
       end
     elseif loaded.kind == 'broken' then
       declined = path .. ' could not be read: ' .. loaded.message .. ', so it is left alone'
@@ -64,21 +71,25 @@ function state.new(file: string): State
         .. ', so it is left alone'
       report(declined)
     end
+  elseif readFailure and readFailure ~= 'Not found' then
+    declined = `{path} could not be read: {readFailure}, so it is left alone`
+    report(declined)
   end
   -- Held slots keep live windows on their slots across provider outages.
   local held = slots.new()
   local store = properties.new {
     loaded = loadedFile.entries,
     held = held,
-    declined = function(): string?
-      return declined
-    end,
-    refuse = function(message: string): ()
-      declined = message
-      report(message)
-    end,
     report = report,
   }
+
+  local function writeFile(wanted: format.File): (boolean, string?)
+    local written, failure = pcall(lunette.saveFile, directory, file, format.render(wanted))
+    if not written then
+      return false, `{path} could not be written: {tostring(failure)}`
+    end
+    return true, nil
+  end
 
   -- Each unmatched entry is reported once per loaded or saved arrangement.
   local reportedStale: { [format.Entry]: boolean } = setmetatable({} :: { [format.Entry]: boolean }, { __mode = 'k' })
@@ -95,7 +106,8 @@ function state.new(file: string): State
   end
   local function restore(context: plugin.Context, panels: panelsContract.Service, tags: tagsContract.Service): number
     local restored = applyingSaved(function(): number
-      local matched, stale = capture.restore(held, context, panels, tags, arrangement)
+      local matched, stale =
+        capture.restore(held, context, panels, if needsWorkspaceMigration then nil else tags, arrangement)
       for _, entry in ipairs(stale) do
         if not reportedStale[entry] then
           reportedStale[entry] = true
@@ -117,20 +129,20 @@ function state.new(file: string): State
       rules: rulesContract.Service,
       frame: frameContract.Service,
       uiHostGetter: (() -> plugin.Connection<uiHostContract.Service>?)?
-    ): (arrangementContract.Service, (vocabulary.Surface) -> ())
+    ): (arrangementContract.Service, migration.Service, (vocabulary.Surface) -> ())
       store:bind(context, panels, frame, uiHostGetter)
       rules:addSource(context, {
         name = 'desktop.persist',
         precedence = vocabulary.PRECEDENCE.persisted,
         resolve = function(window: lunette.Window): rulesContract.Properties?
-          return capture.answer(capture.slotsFor(arrangement), held, window)
+          return capture.answer(capture.slotsFor(arrangement), held, window, not needsWorkspaceMigration)
         end,
       })
       restore(context, panels, tags)
       panels:onAdded(context, {
         run = function(target: panelsContract.Panel)
           applyingSaved(function(): number
-            capture.arrived(held, context, panels, tags, arrangement, target)
+            capture.arrived(held, context, panels, if needsWorkspaceMigration then nil else tags, arrangement, target)
             return 0
           end)
         end,
@@ -142,8 +154,9 @@ function state.new(file: string): State
         if declined then
           return false, declined
         end
-        -- Properties are written before the arrangement, so a file of the current version, which holds no input
-        -- locks, never replaces a version 1 or 2 file whose input locks the properties store has not saved.
+        if needsWorkspaceMigration then
+          return false, `{path} cannot be saved until its workspace tags are migrated`
+        end
         local stored, storeMessage = store:save()
         if not stored then
           return false, storeMessage
@@ -158,12 +171,7 @@ function state.new(file: string): State
           table.clear(dropped)
         end
         arrangement = capture.merge(arrangement, capture.capture(held, panels, tags))
-        local written, failure =
-          pcall(lunette.saveFile, lovr.filesystem.getSaveDirectory(), file, format.render(arrangement))
-        if not written then
-          return false, `{path} could not be written: {tostring(failure)}`
-        end
-        return true, nil
+        return writeFile(arrangement)
       end
       local function flush(): ()
         if not pending then
@@ -180,6 +188,51 @@ function state.new(file: string): State
         return flush
       end)
 
+      local migrating = false
+      local bridge: migration.Service = {
+        migrate = function(
+          _service: migration.Service,
+          workspaceTags: { string },
+          persist: migration.Persist
+        ): (boolean, string?)
+          if not context:active() then
+            return false, 'arrangement migration: the provider is inactive'
+          elseif declined then
+            return false, declined
+          elseif not needsWorkspaceMigration then
+            return true, nil
+          elseif migrating then
+            return false, 'arrangement migration: a migration is already in progress'
+          end
+          local legacy, updated = capture.workspaceMigration(arrangement, workspaceTags)
+          local locksSaved, lockFailure = store:migrateLocks()
+          if not locksSaved then
+            return false, lockFailure
+          end
+          migrating = true
+          local called, persisted, message = pcall(persist, legacy)
+          migrating = false
+          if not called then
+            error(persisted, 0)
+          elseif persisted ~= true then
+            return false, message or 'arrangement migration: the workspace store was not saved'
+          end
+          if not context:active() then
+            return false, 'arrangement migration: the provider is inactive'
+          end
+          local written, failure = writeFile(updated)
+          if not written then
+            return false, `{tostring(failure)}; keep both files and retry workspace migration with this lunette version`
+          end
+          arrangement = updated
+          needsWorkspaceMigration = false
+          capture.restoreTags(held, context, panels, tags, arrangement)
+          return true, nil
+        end,
+        panelId = function(_service: migration.Service, panel: panelsContract.Panel): panelProperties.PanelId?
+          return if context:active() then capture.panelId(held, panels, panel) else nil
+        end,
+      }
       return {
         save = function(_service: arrangementContract.Service): (boolean, string?)
           if not context:active() then
@@ -193,20 +246,22 @@ function state.new(file: string): State
           end
           return restore(context, panels, tags)
         end,
-      }, function(surface: vocabulary.Surface): ()
-        if applying then
-          return
-        end
-        pending = true
-        -- Keep the drop pose if the panel closes before the next capture.
-        if surface.kind == 'window' or surface.kind == 'monitor' then
-          local panel = panels:forSource(surface.source)
-          local entry = if panel then capture.capturePanel(held, panels, tags, panel) else nil
-          if entry then
-            dropped[capture.slotKey(entry.kind, entry.key, entry.slot)] = entry
+      },
+        bridge,
+        function(surface: vocabulary.Surface): ()
+          if applying then
+            return
+          end
+          pending = true
+          -- Keep the drop pose if the panel closes before the next capture.
+          if surface.kind == 'window' or surface.kind == 'monitor' then
+            local panel = panels:forSource(surface.source)
+            local entry = if panel then capture.capturePanel(held, panels, tags, panel) else nil
+            if entry then
+              dropped[capture.slotKey(entry.kind, entry.key, entry.slot)] = entry
+            end
           end
         end
-      end
     end,
   }
 end

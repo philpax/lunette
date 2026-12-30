@@ -1,6 +1,7 @@
 -- Captures and restores panel arrangements through service contracts.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local migration = require '@lunette-contracts/arrangement-migration'
 local panelsContract = require '@lunette-contracts/panels'
 local rulesContract = require '@lunette-contracts/rules'
 local tagsContract = require '@lunette-contracts/tags'
@@ -12,6 +13,9 @@ local slots = require './slots'
 local arrangement = {}
 
 type Entry = format.Entry
+type NativeId =
+  { read kind: 'window', read appId: string, read slot: number }
+  | { read kind: 'monitor', read key: string, read slot: number }
 
 function arrangement.slotKey(kind: string, key: string, slot: number): string
   return kind .. '\0' .. key .. '\0' .. slot
@@ -29,7 +33,8 @@ end
 function arrangement.answer(
   available: { [string]: Entry },
   held: slots.Slots,
-  window: lunette.Window
+  window: lunette.Window,
+  restoreTags: boolean
 ): rulesContract.Properties?
   local identity = held:key { kind = 'window', source = window }
   local slot = identity and held:slotFor(window)
@@ -40,6 +45,7 @@ function arrangement.answer(
   if not entry then
     return nil
   end
+  local names = if restoreTags then entry.tags else nil
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
   if contentWidth and contentHeight and density then
     -- The panel asks the client for its saved content size, and the saved density determines its size in metres.
@@ -49,10 +55,10 @@ function arrangement.answer(
       height = contentHeight / density,
       contentWidth = contentWidth,
       contentHeight = contentHeight,
-      tags = entry.tags,
+      tags = names,
     }
   end
-  return { pose = entry.pose, width = entry.width, height = entry.height, tags = entry.tags }
+  return { pose = entry.pose, width = entry.width, height = entry.height, tags = names }
 end
 
 -- The slot that identifies a panel's saved entry. Windows keep a held slot; monitors take their ordinal among the
@@ -118,6 +124,52 @@ function arrangement.capturePanel(
   }
 end
 
+function arrangement.panelId(held: slots.Slots, panels: panelsContract.Service, target: panelsContract.Panel): NativeId?
+  local key = held:key(target)
+  local slot = key and arrangement.slotOf(held, panels, target)
+  if not key or not slot then
+    return nil
+  end
+  if target.kind == 'window' then
+    return { kind = 'window', appId = key, slot = slot }
+  end
+  return { kind = 'monitor', key = key, slot = slot }
+end
+
+function arrangement.workspaceMigration(file: format.File, names: { string }): ({ migration.LegacyEntry }, format.File)
+  local stripped: { [string]: boolean } = {}
+  for _, name in names do
+    stripped[name] = true
+  end
+  local legacy: { migration.LegacyEntry } = {}
+  local entries: { Entry } = {}
+  for index, entry in file.entries do
+    legacy[index] = { kind = entry.kind, key = entry.key, slot = entry.slot, tags = table.clone(entry.tags) }
+    local updated = table.clone(entry)
+    updated.tags = {}
+    for _, name in entry.tags do
+      if not stripped[name] then
+        table.insert(updated.tags, name)
+      end
+    end
+    updated.locked = nil
+    entries[index] = updated
+  end
+  return legacy, { entries = entries }
+end
+
+local function applyTags(
+  context: plugin.Context,
+  tags: tagsContract.Service,
+  target: panelsContract.Panel,
+  entry: Entry
+): ()
+  for _, name in ipairs(entry.tags) do
+    local found = tags:hold(context, { name = name })
+    found:add(context, target)
+  end
+end
+
 function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, tags: tagsContract.Service): format.File
   local entries: { Entry } = {}
   for _, target in ipairs(panels:all()) do
@@ -153,7 +205,7 @@ end
 -- between runs keeps its size in metres.
 function arrangement.apply(
   context: plugin.Context,
-  tags: tagsContract.Service,
+  tags: tagsContract.Service?,
   target: panelsContract.Panel,
   entry: Entry
 ): ()
@@ -169,9 +221,8 @@ function arrangement.apply(
       target:setSize(entry.width, entry.height)
     end
   end
-  for _, name in ipairs(entry.tags) do
-    local found = tags:hold(context, { name = name })
-    found:add(context, target)
+  if tags then
+    applyTags(context, tags, target, entry)
   end
 end
 
@@ -180,7 +231,7 @@ function arrangement.restore(
   held: slots.Slots,
   context: plugin.Context,
   panels: panelsContract.Service,
-  tags: tagsContract.Service,
+  tags: tagsContract.Service?,
   file: format.File
 ): ({ panelsContract.Panel }, { Entry })
   local available = arrangement.slotsFor(file)
@@ -209,12 +260,33 @@ function arrangement.restore(
   return restored, stale
 end
 
+-- Legacy tags wait for migration, so no workspace tag is restored before the bridge can remove it.
+function arrangement.restoreTags(
+  held: slots.Slots,
+  context: plugin.Context,
+  panels: panelsContract.Service,
+  tags: tagsContract.Service,
+  file: format.File
+): ()
+  local available = arrangement.slotsFor(file)
+  for _, target in ipairs(panels:all()) do
+    local id = arrangement.panelId(held, panels, target)
+    if id then
+      local key = if id.kind == 'window' then id.appId else id.key
+      local entry = available[arrangement.slotKey(id.kind, key, id.slot)]
+      if entry then
+        applyTags(context, tags, target, entry)
+      end
+    end
+  end
+end
+
 -- Restores late monitor panels. Window panels receive saved properties through the rules source.
 function arrangement.arrived(
   held: slots.Slots,
   context: plugin.Context,
   panels: panelsContract.Service,
-  tags: tagsContract.Service,
+  tags: tagsContract.Service?,
   file: format.File,
   target: panelsContract.Panel
 ): ()

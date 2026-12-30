@@ -54,24 +54,12 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
       local summary = ui.store(scene.summary(view.observed))
       local opener: toggle.Toggle? = nil
       local visible, live = false, true
-      local panel = host:newPanel(childContext, {
-        name = controls.PANEL,
-        pose = lovr.math.newMat4():translate(0, 1.35, -0.8),
-        width = component.WIDTH,
-        height = 1,
-        size = 'content',
-        grabbable = true,
-      })
-      panel:setVisible(false)
+      local panel: uiHost.Panel? = nil
       local function setVisible(show: boolean): ()
-        if not live or panel.dead then
-          return
-        end
         if choice.frozen ~= show then
           choice.revision += 1
         end
         visible, choice.frozen = show, show
-        panel:setVisible(show)
         published.refresh()
       end
       -- Each request refreshes the stores at once, so the panel shows its result at the next commit, and saves the
@@ -140,17 +128,13 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
           end
         end,
       }
-      local mounted = ui.mount(
-        panel,
-        component.BackdropControls {
-          settings = published.settings,
-          applications = published.applications,
-          summary = summary,
-          views = views,
-          actions = actions,
-        },
-        { components = components, owner = childContext }
-      )
+      local content = component.BackdropControls {
+        settings = published.settings,
+        applications = published.applications,
+        summary = summary,
+        views = views,
+        actions = actions,
+      }
       childContext:effect(function(): () -> ()
         return function(): ()
           live = false
@@ -158,7 +142,6 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
             choice.revision += 1
           end
           choice.frozen = false
-          mounted:unmount()
         end
       end)
       -- Opening and closing saves `controlsVisible` through the backdrop entry, so the panel opens at the next start
@@ -168,10 +151,35 @@ function controls.attach(context: plugin.Context, choice: selection.State, rende
         label = 'Backdrop',
         group = 'Appearance',
         visible = view.visible,
-        show = function(): ()
+        show = function(requested: boolean): ()
+          local made = host:newPanel(childContext, {
+            name = controls.PANEL,
+            persistenceKey = 'controls',
+            openReason = if requested then 'explicit' else 'restore',
+            pose = lovr.math.newMat4():translate(0, 1.35, -0.8),
+            width = component.WIDTH,
+            height = 1,
+            size = 'content',
+            grabbable = true,
+          })
+          ui.mount(made, content, { components = components, owner = childContext })
+          panel = made
           setVisible(true)
         end,
+        reopen = function(): boolean
+          local current = panel
+          if current and not current.dead and current.hidden then
+            current:requestOpen()
+            return true
+          end
+          return false
+        end,
         hide = function(): ()
+          local current = panel
+          panel = nil
+          if current then
+            current:destroy()
+          end
           setVisible(false)
         end,
         save = function(open: boolean): ()

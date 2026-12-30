@@ -153,34 +153,37 @@ return plugin.consumer<<Config, Settings>> {
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
     local actions: menu.Service = context:require(menu.capability)
-    local panel = host:newPanel(context, {
-      name = 'example/ui/form',
-      pose = lovr.math.newMat4():translate(vector.pack(0, 1.4, -1.4)),
-      width = 0.6,
-      height = 0.62,
-    })
-    panel:setVisible(false)
-    local function setVisible(visible: boolean): ()
-      if context:active() and not panel.dead then
-        panel:setVisible(visible)
-      end
-    end
-    ui.mount(
-      panel,
-      Form {
-        tapPad = registerTapPad(host, context),
-        close = function()
-          setVisible(false)
-        end,
-      },
-      { components = components, owner = context }
-    )
+    local panel: uiHost.Panel? = nil
+    local tapPad = registerTapPad(host, context)
     actions:register(context, {
       id = 'example/ui/open',
       label = 'Open example form',
       group = 'Examples',
-      run = function()
-        setVisible(true)
+      run = function(): ()
+        local current = panel
+        if current and not current.dead then
+          current:requestOpen()
+          return
+        end
+        local made = host:newPanel(context, {
+          name = 'example/ui/form',
+          persistenceKey = 'form',
+          pose = lovr.math.newMat4():translate(vector.pack(0, 1.4, -1.4)),
+          width = 0.6,
+          height = 0.62,
+        })
+        panel = made
+        ui.mount(
+          made,
+          Form {
+            tapPad = tapPad,
+            close = function(): ()
+              panel = nil
+              made:destroy()
+            end,
+          },
+          { components = components, owner = context }
+        )
       end,
     })
   end,

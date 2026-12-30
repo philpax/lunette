@@ -13,8 +13,10 @@ export type Options = {
   read group: string?,
   -- Whether it opens at start, from the entry's settings.
   read visible: boolean,
-  -- Shows it. `requested` is true when the user asked through the menu, and false when it opens at start.
+  -- Shows it. `requested` is true for a user action and false when restored or changed through `set`.
   read show: (requested: boolean) -> (),
+  -- Returns true if an open item was summoned instead of closed, such as a panel hidden in another workspace.
+  read reopen: (() -> boolean)?,
   read hide: () -> (),
   -- Saves whether it is open. Without one, the owner's context saves `visible`.
   read save: ((boolean) -> ())?,
@@ -22,6 +24,7 @@ export type Options = {
 
 export type Toggle = {
   read set: (Toggle, boolean) -> (),
+  read toggle: (Toggle) -> (),
   read open: (Toggle) -> boolean,
   -- Removes the action, leaving what it shows as it is, such as when the thing it opens is gone.
   read dispose: (Toggle) -> (),
@@ -51,6 +54,12 @@ function toggle.attach(context: plugin.Context, menus: menu.Service, options: Op
       save(show)
     end
   end
+  local function requested(): ()
+    if open and options.reopen and options.reopen() then
+      return
+    end
+    change(not open, true)
+  end
   if options.visible then
     change(true, false)
   end
@@ -59,13 +68,14 @@ function toggle.attach(context: plugin.Context, menus: menu.Service, options: Op
     label = options.label,
     group = options.group,
     selected = open,
-    run = function(): ()
-      change(not open, true)
-    end,
+    run = requested,
   })
   return table.freeze {
     set = function(_self: Toggle, show: boolean): ()
       change(show, false)
+    end,
+    toggle = function(_self: Toggle): ()
+      requested()
     end,
     open = function(_self: Toggle): boolean
       return open

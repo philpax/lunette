@@ -406,8 +406,17 @@ export type Contribution = {
 -- at one distance and drop stand beside each other.
 export type Opening = { read distance: number, read drop: number, read side: number? }
 
+export type OpenReason = 'explicit' | 'restore'
+export type RemovalReason = 'explicit' | 'owner-ended'
+
 export type PanelOptions = {
   read name: string,
+  -- A non-empty key unique among this entry's live panels. The host scopes it to the creator's root entry id.
+  read persistenceKey: string?,
+  -- Excludes the panel from workspace membership independently of whether it is essential.
+  read workspaceExcluded: boolean?,
+  -- An omitted reason is explicit. Startup restoration does not request reassignment to the active workspace.
+  read openReason: OpenReason?,
   -- Fixed sizes in metres; a content-sized panel takes its content's size, up to these when given.
   read width: number?,
   read height: number?,
@@ -452,13 +461,21 @@ export type PanelOptions = {
 }
 
 export type Panel = {
+  read kind: 'toolkit',
   read name: string,
+  read persistenceKey: string?,
+  -- Attachments and parented dialogs always follow their target instead of joining independently.
+  read workspaceExcluded: boolean,
   read dead: boolean,
+  -- The panel is withdrawn from input. It can still be fading out.
+  read hidden: boolean,
   read root: Mount,
   read pose: (Panel) -> Mat4,
   read setPose: (Panel, Mat4) -> (),
   read size: (Panel) -> (number, number),
   read setVisible: (Panel, boolean) -> (),
+  -- Announces an explicit open or reopen without changing the owner's visibility or any hide effect.
+  read requestOpen: (Panel) -> (),
   -- Fades a visible panel toward an opacity from 0 to 1 with the theme's motion, or at once under reduced motion. A
   -- panel that is fading out, or that is nearly transparent, takes no pointer, touch, or focus input.
   read setOpacity: (Panel, number) -> (),
@@ -472,7 +489,7 @@ export type Panel = {
   read transformLocked: (Panel) -> boolean,
   read setTransformLocked: (Panel, boolean, boolean?) -> (),
   read grabbable: (Panel) -> boolean,
-  -- The surface that the panel offers for pointing, which pointer edges name, or nil once the panel is destroyed.
+  -- The same surface for the lifetime of the panel, including while hidden. Returns nil after destruction.
   read surface: (Panel) -> vocabulary.Surface?,
   -- The shared value the properties store saves and restores.
   read properties: (Panel) -> panelProperties.PanelProperties,
@@ -494,6 +511,10 @@ export type Service = {
   -- The live top-level panels and their creation options. Overlay panels have no handle and are excluded.
   read panels: (Service) -> { PanelEntry },
   read onPanelAdded: (Service, Owner, PanelAddedListener) -> plugin.Effect,
+  read onPanelRemoved: (Service, Owner, PanelRemovedListener) -> plugin.Effect,
+  read onPanelOpened: (Service, Owner, PanelOpenedListener) -> plugin.Effect,
+  -- Each owner can hide a panel independently. Passing false or disposing its effect releases only its own hide.
+  read setPanelHidden: (Service, Owner, Panel, boolean) -> plugin.Effect,
   read onPropertiesChanged: (Service, Owner, PropertiesChangedListener) -> plugin.Effect,
   -- Hides every panel that is not essential, including panels made while it holds, until the effect is disposed or
   -- its owner ends. Hidden panels give up their focus and take no input.
@@ -542,6 +563,16 @@ export type PanelAddedListener = {
   read run: (Panel, PanelOptions) -> (),
 }
 
+-- A listener for removal. The panel is dead and no longer enumerated when the listener runs.
+export type PanelRemovedListener = {
+  read run: (Panel, RemovalReason) -> (),
+}
+
+-- A listener for an explicit creation (after added) or a call to requestOpen on a live panel.
+export type PanelOpenedListener = {
+  read run: (Panel) -> (),
+}
+
 -- A listener for a committed property change on a top-level panel: a curve or axis commit, or either lock toggle.
 export type PropertiesChangedListener = {
   read run: (Panel) -> (),
@@ -563,7 +594,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 5 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 6 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

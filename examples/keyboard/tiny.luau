@@ -31,6 +31,8 @@ return plugin.provider<<Config, Settings, keyboard.Service>> {
       local source = focus:newSource(context)
       local made, panel = pcall(host.newPanel, host, context, {
         name = options.name or 'tiny-keyboard',
+        workspaceExcluded = true,
+        openReason = 'restore',
         size = 'content',
         visible = false,
         -- Typing neither closes a popup whose field has the focus nor waits for a dialog.

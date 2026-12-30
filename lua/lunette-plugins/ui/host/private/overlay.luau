@@ -132,7 +132,6 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
   else
     record.pose:set(shape.frame(opener, left + width / 2, top + height / 2, elevation):scale(1 / opener.scale))
   end
-  record.visible = opener.visible
   -- An overlay fades with its opener, and stops taking input with it.
   record.opacity.target = opener.opacity.target
   record.sync()

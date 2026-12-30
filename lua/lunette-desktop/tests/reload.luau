@@ -19,6 +19,10 @@ test('the reload action withdraws the previous desktop and the next one still ta
   end
   lovr.update(0.016)
 
+  local started = assert(_G.vrReloadControls)
+  local side = started.workspaces:create().id
+  started.workspaces:assign(assert(started.registry:forSource(events.windows[2])), side)
+  started.workspaces:pin(assert(started.registry:forSource(events.windows[1])))
   local startupProcesses = generations.programs(events.spawned)
   local fixture = vrUi.attach(native)
   fixture:pose('left', lovr.math.newMat4():translate(0, 1.2, -0.5))
@@ -38,6 +42,11 @@ test('the reload action withdraws the previous desktop and the next one still ta
     )
     expect.equal(#events.logs, 0, 'reload ' .. reload .. ' failed: ' .. tostring(events.logs[1] and events.logs[1][1]))
     generations.expectReleased(native, startupProcesses, 'reload ' .. reload)
+    local reloaded = assert(_G.vrReloadControls)
+    local first = assert(reloaded.registry:forSource(events.windows[1]))
+    local second = assert(reloaded.registry:forSource(events.windows[2]))
+    expect.truthy(reloaded.workspaces:isPinned(first), 'the pin survives source reload')
+    expect.truthy(reloaded.workspaces:memberships(second)[side], 'membership survives source reload')
     lovr.update(0.016)
     expect.equal(lovr.draw(events.pass), false, 'reload ' .. reload .. ' draws')
   end

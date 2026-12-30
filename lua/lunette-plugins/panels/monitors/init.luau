@@ -34,7 +34,7 @@ type Shared = {
   -- The wrist-menu action of each monitor, while the menu runs.
   toggles: { [string]: toggle.Toggle },
   eligible: (lunette.Monitor) -> boolean,
-  mirror: (lunette.Monitor) -> (),
+  mirror: (lunette.Monitor, boolean?) -> (),
   unmirror: (string) -> (),
   setHidden: (string, boolean) -> (),
   -- Hears each monitor that arrives, while the menu runs.
@@ -221,7 +221,7 @@ return plugin.consumer<<Config, Settings>> {
       return not selected or selected[monitor.name] == true
     end
 
-    local function mirror(monitor: lunette.Monitor): ()
+    local function mirror(monitor: lunette.Monitor, restore: boolean?): ()
       if monitor.dead or not eligible(monitor) then
         return
       end
@@ -251,7 +251,12 @@ return plugin.consumer<<Config, Settings>> {
         return
       end
       local place = freePlace()
-      local created = panelService:fromMonitor(context, monitor, { pose = poseFor(place), width = placement.width })
+      local created = panelService:fromMonitor(context, monitor, {
+        pose = poseFor(place),
+        width = placement.width,
+        workspaceRestore = restore,
+        workspaceReturns = not monitor.explicitShare,
+      })
       if created.dead then
         mirrored:dispose()
         return
@@ -293,7 +298,7 @@ return plugin.consumer<<Config, Settings>> {
       local existing = shared.mirrors[id]
       if existing and not existing.dead then
         removing[existing] = true
-        existing:destroy(context)
+        existing:close(context)
       end
     end
     shared.setHidden = function(id: string, value: boolean): ()
@@ -316,7 +321,7 @@ return plugin.consumer<<Config, Settings>> {
       event = lunette.onMonitorAdded,
       run = function(event: lunette.MonitorAddedEvent)
         if not event.monitor.explicitShare and not hidden[event.monitor.id] then
-          mirror(event.monitor)
+          mirror(event.monitor, true)
         end
         local added = shared.added
         if added then
@@ -333,7 +338,7 @@ return plugin.consumer<<Config, Settings>> {
     end)
     for _, monitor in ipairs(present) do
       if not monitor.explicitShare and not hidden[monitor.id] then
-        mirror(monitor)
+        mirror(monitor, true)
       end
     end
     context:child(menuActions(shared))

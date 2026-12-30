@@ -168,6 +168,7 @@ return plugin.consumer<<Config, Settings>> {
           local panel = host:newPanel(context, {
             name = `desktop/decorations/{target.kind}/{target.source.id}`,
             presentation = 'attach',
+            openReason = 'restore',
             target = surface,
             height = height,
           })
@@ -191,7 +192,6 @@ return plugin.consumer<<Config, Settings>> {
         -- A titlebar outside a joined outline leaves a small gap below its panel.
         local joined = current.attachment ~= nil and current.attachment:isJoined()
         current.panel:setGap(if joined then 0 else theme.spacing.sm)
-        current.panel:setVisible(not target.hidden)
       end
       for target in entries do
         if not live[target] then

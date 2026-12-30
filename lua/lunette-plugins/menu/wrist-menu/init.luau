@@ -117,6 +117,8 @@ return plugin.consumer<<Config, Settings>> {
       height = settings.size * 2,
       grabbable = false,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       passive = true,
       curve = WRAP_CURVE,
       curveAxis = WRAP_AXIS,
@@ -128,6 +130,8 @@ return plugin.consumer<<Config, Settings>> {
       height = expanded.height,
       grabbable = true,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       -- The mouse uses it without taking the keys from the window that the user types in.
       passive = true,
       visible = false,
@@ -137,6 +141,8 @@ return plugin.consumer<<Config, Settings>> {
       size = 'content',
       grabbable = false,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       passive = true,
       visible = false,
     })

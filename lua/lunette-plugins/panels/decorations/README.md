@@ -1,6 +1,6 @@
 # Panel titlebars
 
-Adds a titlebar to each window and monitor panel, including panels with native chrome. The titlebar is a toolkit panel attached below its panel: it takes the panel's width and follows it. It answers `triggerGrabs` outside its buttons, so [direct grab](../../manipulation/grab/README.md) moves the panel from the bar with the grab binding or the titlebar grab binding. It shows the title, a menu control, a close button, the standard Settings control, and, for a monitor mirror, buttons that restart the mirror and select monitors.
+Adds a titlebar to each window and monitor panel, including panels with native chrome. The titlebar is a toolkit panel attached below its panel: it takes the panel's width and follows its visibility and pose. A titlebar does not join a workspace independently of its panel. It answers `triggerGrabs` outside its buttons, so [direct grab](../../manipulation/grab/README.md) moves the panel from the bar with the grab binding or the titlebar grab binding. It shows the title, a menu control, a close button, the standard Settings control, and, for a monitor mirror, buttons that restart the mirror and select monitors.
 
 The [selection toggle](../../ui/standard/README.md#selection-toggle) acts on the window or monitor that the titlebar represents. It adds or removes that panel without opening Settings.
 

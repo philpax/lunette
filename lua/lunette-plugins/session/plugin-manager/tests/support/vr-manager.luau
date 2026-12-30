@@ -257,7 +257,7 @@ function fixture.boot(additions: { testing.ComposeEntry }, options: Options?): E
         return registration.details.visible == true
       end
     end
-    error 'manager panel is absent'
+    return false
   end
   function env.key(self: Environment, label: string): ()
     local board = assert(recorder:panel(virtualKeyboard.PANEL), 'the shared keyboard is shown')

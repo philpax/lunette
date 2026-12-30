@@ -1,5 +1,7 @@
 -- The launches whose first window has not yet taken the menu's place, and those that ended without one.
 
+local placement = require '@lunette-contracts/placement'
+
 local launches = {}
 
 -- Seconds after its start that a launch stops waiting for a window.
@@ -13,6 +15,7 @@ export type Launch = {
   age: number,
   -- The window that took the place, which keeps it when its properties are resolved again.
   window: number?,
+  handoff: placement.LaunchHandoff?,
 }
 
 export type Launches = { [number]: Launch }
@@ -25,10 +28,15 @@ launches.HANDOVER, launches.FAILURE = 8, 1
 -- A launch that ended without a window.
 export type Ended = { read name: string, read reason: string?, left: number }
 
-export type Started = { read name: string, read ids: { string }, read pose: Mat4 }
+export type Started = {
+  read name: string,
+  read ids: { string },
+  read pose: Mat4,
+  read handoff: placement.LaunchHandoff?,
+}
 
 function launches.add(pending: Launches, process: number, started: Started): ()
-  pending[process] = { name = started.name, ids = started.ids, pose = started.pose, age = 0 }
+  pending[process] = { name = started.name, ids = started.ids, pose = started.pose, age = 0, handoff = started.handoff }
 end
 
 -- The launch that a window belongs to: that of its process, or the newest that expects its application id. An X11
@@ -49,8 +57,7 @@ local function launchOf(pending: Launches, process: number?, appId: string?, win
   return launch
 end
 
--- The pose for a window, which only the first window of a launch takes.
-function launches.claim(pending: Launches, process: number?, appId: string?, window: number): Mat4?
+local function claim(pending: Launches, process: number?, appId: string?, window: number): Launch?
   local launch = launchOf(pending, process, appId, window)
   if not launch then
     return nil
@@ -58,12 +65,37 @@ function launches.claim(pending: Launches, process: number?, appId: string?, win
   if launch.window == nil then
     launch.window = window
   end
-  return if launch.window == window then launch.pose else nil
+  return if launch.window == window then launch else nil
+end
+
+-- The first window keeps its pose when the rules resolve it again.
+function launches.claim(pending: Launches, process: number?, appId: string?, window: number): Mat4?
+  local launch = claim(pending, process, appId, window)
+  return if launch then launch.pose else nil
+end
+
+function launches.takeHandoff(
+  pending: Launches,
+  process: number?,
+  appId: string?,
+  window: number
+): placement.LaunchHandoff?
+  local launch = claim(pending, process, appId, window)
+  if not launch then
+    return nil
+  end
+  local handoff = launch.handoff
+  launch.handoff = nil
+  return handoff
 end
 
 function launches.forget(pending: Launches, process: number): Launch?
   local launch = pending[process]
   pending[process] = nil
+  if launch and launch.handoff then
+    launch.handoff.hold:dispose()
+    launch.handoff = nil
+  end
   return launch
 end
 
@@ -109,7 +141,7 @@ function launches.age(pending: Launches, dt: number): ()
   for process, launch in pending do
     launch.age += dt
     if launch.age >= launches.EXPIRY then
-      pending[process] = nil
+      launches.forget(pending, process)
     end
   end
 end

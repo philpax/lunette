@@ -57,7 +57,8 @@ local wristMenu = require '@lunette-plugins/menu/wrist-menu'
 local actions = require '@lunette-plugins/session/menu-actions'
 local errors = require '@lunette-plugins/diagnostics/error-display'
 local recovery = require '@lunette-plugins/diagnostics/recovery'
-local workspaces = require '@lunette-plugins/workspace/controller'
+local workspaces = require '@lunette-plugins/workspace/service'
+local workspaceMenu = require '@lunette-plugins/workspace/menu'
 local defaultRules = require '@lunette-plugins/window/configured-rules'
 local arrangement = require '@lunette-plugins/layout/persistence'
 local placementMemory = require '@lunette-plugins/layout/placement-memory'
@@ -131,10 +132,11 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/launcher', definition = launcher.definition },
   { id = 'desktop/errors', definition = errors.definition },
   { id = 'diagnostics/recovery', definition = recovery.definition },
-  { id = 'desktop/workspaces', definition = workspaces.definition },
-  { id = 'desktop/monitors', definition = monitors.definition },
   { id = 'desktop/rules', definition = defaultRules.definition },
   { id = 'desktop/persistence', definition = arrangement.definition },
+  { id = 'desktop/workspaces', definition = workspaces.definition },
+  { id = 'desktop/workspace-menu', definition = workspaceMenu.definition },
+  { id = 'desktop/monitors', definition = monitors.definition },
   { id = 'desktop/placement-memory', definition = placementMemory.definition },
   { id = 'desktop/arrange', definition = arrange.definition },
   { id = 'desktop/adoption', definition = adoptionConsumer.definition },

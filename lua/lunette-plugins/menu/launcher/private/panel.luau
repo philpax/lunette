@@ -110,6 +110,7 @@ function panel.attach(context: plugin.Context, action: string): ()
     end
     local made = host:newPanel(context, {
       name = action,
+      workspaceExcluded = true,
       width = WIDTH,
       height = HEIGHT,
       pose = pose,

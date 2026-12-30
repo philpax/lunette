@@ -34,8 +34,14 @@ return plugin.consumer<<Config, Settings>> {
       label = 'Widget gallery',
       group = 'Development',
       visible = options.visible,
-      show = function(): ()
-        local panel = host:newPanel(context, { name = 'Widget gallery', width = 0.56, height = 0.5 })
+      show = function(requested: boolean): ()
+        local panel = host:newPanel(context, {
+          name = 'Widget gallery',
+          persistenceKey = 'gallery',
+          openReason = if requested then 'explicit' else 'restore',
+          width = 0.56,
+          height = 0.5,
+        })
         ui.mount(
           panel,
           pages.Gallery {
@@ -52,6 +58,14 @@ return plugin.consumer<<Config, Settings>> {
           { components = components, owner = context }
         )
         open = panel
+      end,
+      reopen = function(): boolean
+        local current = open
+        if current and not current.dead and current.hidden then
+          current:requestOpen()
+          return true
+        end
+        return false
       end,
       hide = function(): ()
         if open then

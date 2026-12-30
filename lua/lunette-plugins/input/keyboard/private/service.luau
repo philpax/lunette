@@ -163,6 +163,8 @@ local function build(context: plugin.Context, settings: config.Settings): keyboa
       keys:set(board:shown())
       local panel = host:newPanel(context, {
         name = name,
+        workspaceExcluded = true,
+        openReason = 'restore',
         size = 'content',
         visible = false,
         inputMethod = true,

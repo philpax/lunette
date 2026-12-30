@@ -176,6 +176,7 @@ export type Panel = {
   -- The options the panel was made with, nil for an overlay panel, and the public handle of a top-level panel.
   options: uiHost.PanelOptions?,
   handle: uiHost.Panel?,
+  ownership: plugin.Effect?,
   -- The panel's shared properties. A commit notifies the properties listeners; a preview does not. A preview is a
   -- curve change the Settings control shows while its slider is held; the value is applied but not saved.
   locked: boolean,
@@ -215,11 +216,12 @@ export type Panel = {
   ghosts: { Ghost },
   -- Set while a panel fades out before it is destroyed; it takes no hits.
   closing: boolean,
-  -- An essential panel stays shown while panels are hidden together; a suppressed one is hidden by that.
+  -- An essential panel stays shown while panels are hidden together.
   essential: boolean,
   -- The surface that an overlay takes input over: the panel that its opener is attached to, or the opener.
   above: vocabulary.Surface?,
   suppressed: boolean,
+  hiders: { [plugin.Owner]: plugin.Effect },
   -- An input method's presses dismiss no overlays, and dialogs do not block it.
   inputMethod: boolean,
   -- The mouse moving over a passive panel leaves keyboard focus where it is.

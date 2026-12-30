@@ -18,6 +18,12 @@ A hand has one live laser owner. Attaching another owner raises.
 
 A tag lives while any owner holds it. Membership requires an owner addition and no owner exclusion; owners can remove only their own membership. Panel removal drops membership without a tag-change notification, so consumers also follow panel lifetime. Selection uses the latest live owner override and reveals the previous selection on disposal. Creation, destruction, selection, and membership changes notify listeners.
 
+## Workspaces
+
+A workspace has a stable id and an optional name. A workspace listing carries no order or position. The service reports the workspaces of a panel as a set. A replacement provider can support multiple memberships. Pinning is independent of the membership query. The service operates on top-level surfaces from the native panel registry and from the toolkit host.
+
+A hold belongs to its owner. It prevents automatic removal until disposal or owner teardown and does not prevent explicit deletion. Activation, membership changes, and changes to the workspace set or names notify listeners. The [shipped provider](../lunette-plugins/workspace/service/README.md) defines the desktop's membership and visibility policy.
+
 ## Rules and placement
 
 Rule sources merge in ascending precedence; higher precedence wins conflicts. [Vocabulary](vocabulary.luau) names shipped positions. Source names reject live collisions. Unsupported match keys raise; unresolved property keys pass through. Rules remain independent of panels and tags.

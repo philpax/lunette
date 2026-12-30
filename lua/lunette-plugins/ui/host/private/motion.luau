@@ -18,10 +18,36 @@ end
 -- An owner's opacity below this takes no input, so a panel fading in cannot be pressed before it can be seen.
 local OPAQUE = 0.1
 
+function motion.drawn(panel: records.Panel): boolean
+  if panel.dead or not panel.visible or panel.suppressed then
+    return false
+  end
+  local target = panel.target
+  if target and (target.dead or target.hidden) then
+    return false
+  end
+  local relation = panel.overlay
+  local parent = if relation then relation.opener else panel.parent
+  return parent == nil or (not parent.closing and motion.drawn(parent))
+end
+
 -- Whether a visible, unsuppressed panel is opaque enough to take input. A panel fading out stops at once.
 function motion.shown(panel: records.Panel): boolean
   local opacity = panel.opacity
-  return panel.visible and not panel.suppressed and opacity.target > 0 and opacity.value >= OPAQUE
+  if panel.closing or opacity.target <= 0 or opacity.value < OPAQUE or not motion.drawn(panel) then
+    return false
+  end
+  local relation = panel.overlay
+  local parent = if relation then relation.opener else panel.parent
+  while parent do
+    local inherited = parent.opacity
+    if inherited.target <= 0 or inherited.value < OPAQUE then
+      return false
+    end
+    relation = parent.overlay
+    parent = if relation then relation.opener else parent.parent
+  end
+  return true
 end
 
 -- Advances a channel, answering whether it moved. A zero duration snaps, as reduced motion asks.

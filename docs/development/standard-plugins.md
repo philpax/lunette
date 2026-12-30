@@ -26,6 +26,8 @@ Rules, persistence, adoption, and layout application remain independently replac
 
 The adoption consumer owns both recording dropped poses and registering the source that reads them. Splitting these across a consumer and replaceable provider would lose hand-placed poses when the provider changes. Persistence owns disk storage; arrangement owns layout application.
 
+Workspace membership is separate from placement and tags. [Workspaces](../../lua/lunette-plugins/workspace/service/README.md) owns membership and pinning. [Panel persistence](../../lua/lunette-plugins/layout/persistence/README.md#workspace-migration) supplies legacy arrangement entries and shares the native panel identities.
+
 Panel properties are separate from placement. The properties store keeps each panel's curve, axis, and locks, while the arrangement keeps placement. A curve or axis that a creator or rule supplies at creation wins for its own field, and the stored value fills the other, so the two are independent. The [persistence guide](../../lua/lunette-plugins/layout/persistence/README.md) owns both file formats, their versions, which panels join each file, and the migrations between versions.
 
 ## Manipulation

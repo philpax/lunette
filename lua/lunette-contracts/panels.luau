@@ -16,6 +16,14 @@ export type Kind = 'window' | 'monitor'
 -- request a content size in logical pixels, which puts it at the density that `width` gives, or `height` without a
 -- width, so its size in metres follows its content in both dimensions.
 export type Options = {
+  -- Only a creator can opt its panel out of workspace membership.
+  read workspaceExcluded: boolean?,
+  -- A launcher can request the workspace of its first window.
+  read workspaceTarget: string?,
+  -- An automatic opening can restore membership instead of joining the active workspace.
+  read workspaceRestore: boolean?,
+  -- This panel can return on its own at the next startup.
+  read workspaceReturns: boolean?,
   read pose: Mat4?,
   read width: number?,
   read height: number?,
@@ -33,6 +41,12 @@ export type Options = {
 }
 
 type PanelFields = {
+  read workspaceExcluded: boolean,
+  read workspaceTarget: string?,
+  read workspaceRestore: boolean,
+  read workspaceReturns: boolean,
+  -- Whether closure or explicit removal, rather than the end of the creation owner, removed the panel.
+  read explicitlyRemoved: boolean,
   read attachFrame: ((Surface, Owner, vocabulary.FrameStyle) -> vocabulary.FrameAttachment)?,
   read requestClose: (Surface) -> boolean,
   read pose: Mat4,
@@ -77,6 +91,8 @@ type PanelFields = {
   read update: (Panel) -> (),
   read draw: (Panel, Pass) -> (),
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
+  -- A hide does not displace or get displaced by another owner's visibility override.
+  read hide: (Panel, Owner) -> plugin.Effect,
   read setLocked: (Panel, Owner, boolean) -> boolean,
   read setTransformLocked: (Panel, Owner, boolean) -> boolean,
   -- Requests window closure or dismisses and removes a monitor panel; the caller must be live.
@@ -123,7 +139,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 9 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 10 }
 
 panels.capability = capability
 

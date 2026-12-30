@@ -77,9 +77,12 @@ The hierarchy is a clean break. Removed paths have no forwarding modules or comp
 | `adoption` | `@lunette-plugins/window/adoption` |
 | `desktop/adoption` | `@lunette-plugins/window/adoption-controller` |
 | `tags` | `@lunette-plugins/workspace/tags` |
-| `desktop/workspaces` | `@lunette-plugins/workspace/controller` |
+| `desktop/workspaces` | `@lunette-plugins/workspace/service` |
+| `desktop/workspace-menu` | `@lunette-plugins/workspace/menu` |
 
 The [workspace frame provider](session/workspace-frame/README.md), `@lunette-plugins/session/workspace-frame` with the entry `workspace-frame`, replaces `@lunette-plugins/session/playspace-recenter` and its `desktop/recenter` entry. It is a replacement rather than a move: the entry id changes, and the recenter action resets the workspace frame and, where the runtime supports it, the runtime origin, as the provider's README describes. A configuration that disables or replaces `desktop/recenter` names `workspace-frame` instead. The recenter action's id changes from `desktop/playspace/recenter` to `workspace-frame/recenter`. The wrist menu shows a shortcut under the earlier id as the recenter action; it rewrites saved settings that name the earlier id at the start of a session, and maps an id configured in `main.luau` without saving it.
+
+`@lunette-plugins/workspace/service` replaces `@lunette-plugins/workspace/controller` under the same `desktop/workspaces` entry. The entry provides `lunette/workspaces`. The `follow` setting no longer exists. The `desktop/workspace-menu` entry owns the wrist-menu actions.
 
 ## Library, schema, and extension migration
 

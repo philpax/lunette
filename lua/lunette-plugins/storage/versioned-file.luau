@@ -56,6 +56,9 @@ function versionedFile.parse(text: string, name: string, version: number): Loade
   if type(held) ~= 'table' or type(held.version) ~= 'number' or type(held.data) ~= 'table' then
     return { kind = 'broken', message = 'the file is not a versioned table of data' }
   end
+  if not finite(held.version) or held.version < 1 or held.version % 1 ~= 0 then
+    return { kind = 'broken', message = 'the file does not declare a positive whole version' }
+  end
   if held.version > version then
     return { kind = 'fromTheFuture', found = held.version }
   end

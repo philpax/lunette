@@ -174,7 +174,7 @@ end
 -- when the user types on it, and keeps one that it already has.
 function traversal.focusNode(state: Traversal, node: records.Node, visible: boolean): boolean
   local panel = node.panel
-  if panel.dead or node.dead then
+  if not motion.shown(panel) or node.dead then
     return false
   end
   local kept = panel.focused == node and hasKeyboard(state, panel)
