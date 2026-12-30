@@ -29,6 +29,24 @@ function arrangement.slotsFor(file: format.File): { [string]: Entry }
   return available
 end
 
+-- The size in metres that an entry without a content size gives a window: the saved dimension that the window's content
+-- fills first, so the window fits the saved footprint in its own shape. The window that saved the slot can have had
+-- another shape, because slots tell the windows of one application apart only by the order in which they opened.
+local function footprint(entry: Entry, window: lunette.Window): (number?, number?)
+  local width, height = entry.width, entry.height
+  if not width or not height then
+    return width, height
+  end
+  local across, down = window.width, window.height
+  local narrower = vocabulary.positiveSize(across)
+    and vocabulary.positiveSize(down)
+    and (across :: number) / (down :: number) < width / height
+  if narrower then
+    return nil, height
+  end
+  return width, nil
+end
+
 -- Resolves saved window properties without assigning a slot.
 function arrangement.answer(
   available: { [string]: Entry },
@@ -58,7 +76,8 @@ function arrangement.answer(
       tags = names,
     }
   end
-  return { pose = entry.pose, width = entry.width, height = entry.height, tags = names }
+  local width, height = footprint(entry, window)
+  return { pose = entry.pose, width = width, height = height, tags = names }
 end
 
 -- The slot that identifies a panel's saved entry. Windows keep a held slot; monitors take their ordinal among the
@@ -226,8 +245,8 @@ end
 -- Applies saved pose, size, and tag membership. Tag holds belong to the binding context. The format refuses an entry
 -- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store. A window entry
 -- with a density asks the client for the saved content size, and the density determines the size in metres. Any other
--- entry restores its size in metres; a monitor mirror restores its width, so a change of the host's resolution or scale
--- between runs keeps its size in metres.
+-- window fits the saved size in metres. A monitor mirror restores its width, so a change of the host's resolution or
+-- scale between runs keeps its size in metres.
 function arrangement.apply(
   context: plugin.Context,
   tags: tagsContract.Service,
@@ -240,10 +259,12 @@ function arrangement.apply(
   if target.kind == 'window' and contentWidth and contentHeight and density and setContentSize then
     setContentSize(target, contentWidth, contentHeight, contentWidth / density)
   elseif entry.width or entry.height then
-    if target.kind == 'monitor' and entry.width then
+    if target.kind == 'window' then
+      target:setSize(footprint(entry, target.source))
+    elseif entry.width then
       target:setSize(entry.width, nil)
     else
-      target:setSize(entry.width, entry.height)
+      target:setSize(nil, entry.height)
     end
   end
   applyTags(context, tags, target, entry)
