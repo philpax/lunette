@@ -216,7 +216,7 @@ A right click on empty space opens the wrist menu's list at the cursor, facing t
 
 ### Mouse gestures
 
-The mouse follows the same table. Over a window or a lunette panel, Super with a drag or the wheel moves, rotates, and scales the panel, and everything else goes to the content. Over a mirror's picture, everything goes to the host desktop with the modifiers that are held, unless it follows the leader. On a titlebar, frame, or handle, every gesture is lunette's.
+The mouse follows the same table. Over a window or a lunette panel, Super with a drag or the wheel moves, rotates, and scales the panel, and everything else goes to the content. Over a mirror's picture, everything goes to the host desktop with the modifiers that are held, unless it follows the leader. On a titlebar, frame, or handle, every gesture is lunette's. Super+Q closes the panel under the cursor as its close button does, or, with the cursor in empty space, the window or panel that has the keys. Over a mirror's picture the host desktop has Super+Q too, and Super+Space, then Q, closes the mirror.
 
 ### Cursor
 

@@ -105,6 +105,7 @@ type PanelData = {
 type PanelMethods = {
   read attachFrame: (vocabulary.Surface, Owner, vocabulary.FrameStyle) -> vocabulary.FrameAttachment,
   read setHighlighted: (vocabulary.Surface, boolean) -> (),
+  read requestClose: (vocabulary.Surface) -> boolean,
   read setPose: (vocabulary.Surface, Mat4) -> (),
   read setSize: (vocabulary.Surface, number?, number?) -> (),
   read setCurvature: (vocabulary.Surface, vocabulary.Curvature, boolean) -> (),
@@ -198,6 +199,14 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   local created: State
 
   -- A commit notifies even when the value is unchanged; a preview of the same value does nothing.
+  -- Asks a window's client to close it, or stops showing a monitor.
+  local function close(): boolean
+    if created.kind == 'window' then
+      return created.source:close()
+    end
+    created.source:dismiss()
+    return panel.retire(created)
+  end
   local function bend(curve: number, axis: number?, commit: boolean): boolean
     local value = checkCurve(curve, 3)
     local angle = if axis == nil then created.curveAxis else checkAxis(axis, 3)
@@ -323,11 +332,10 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
         return false
       end
       host.checkOwner(caller)
-      if created.kind == 'window' then
-        return created.source:close()
-      end
-      created.source:dismiss()
-      return panel.retire(created)
+      return close()
+    end,
+    requestClose = function(_self: vocabulary.Surface): boolean
+      return not created.dead and not created.source.dead and close()
     end,
     destroy = function(_self: Panel, caller: Owner): boolean
       if created.dead then

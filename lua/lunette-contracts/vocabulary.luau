@@ -353,6 +353,9 @@ type SurfaceFields = {
   -- The surface that this one takes input over even where that surface or its frame is nearer, as a popup does over the
   -- panel that it belongs to.
   read above: Surface?,
+  -- Asks for the surface to close, as its close control does, and answers whether it has one. A window's client decides
+  -- what follows. Absent on a surface that never closes this way.
+  read requestClose: ((Surface) -> boolean)?,
   -- A name that identifies the surface across reloads and sessions, so placement memory can return it to where the
   -- user left it. Surfaces without one are placed by their owners alone.
   read placementKey: string?,

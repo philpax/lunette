@@ -277,6 +277,15 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     grabbable = record.grabbable,
     placementKey = record.placementKey,
     above = record.above,
+    -- The content root of a panel with a close control has the control's callback.
+    requestClose = function(_self: vocabulary.Surface): boolean
+      local root = record.root
+      if record.dead or record.closing or not root or type(root.props.onClose) ~= 'function' then
+        return false
+      end
+      root.handle:emit 'onClose'
+      return true
+    end,
     pose = record.pose,
     width = record.width,
     height = record.height,

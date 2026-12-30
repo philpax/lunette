@@ -34,6 +34,7 @@ export type Options = {
 
 type PanelFields = {
   read attachFrame: ((Surface, Owner, vocabulary.FrameStyle) -> vocabulary.FrameAttachment)?,
+  read requestClose: (Surface) -> boolean,
   read pose: Mat4,
   read width: number,
   read height: number,

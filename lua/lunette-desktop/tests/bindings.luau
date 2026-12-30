@@ -24,6 +24,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/chords.rotate'] = { 'Super+R', 'None', 'None' },
   ['desktop/chords.scale'] = { 'Super+S', 'None', 'None' },
   ['desktop/chords.value'] = { 'Digits, period, and minus', 'None', 'None' },
+  ['desktop/decorations.close'] = { 'Super+Q over a panel', 'None', 'None' },
   ['desktop/decorations.context-menu'] = { 'Secondary button on a titlebar', 'None', 'None' },
   ['desktop/grab.depth'] = { 'Super+wheel over a panel', 'None', 'None' },
   ['desktop/grab.depth-axis'] = { 'Wheel', 'Thumbstick up and down', 'None' },

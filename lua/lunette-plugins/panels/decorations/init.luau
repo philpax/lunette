@@ -5,6 +5,7 @@
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
+local focusContract = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local menuContract = require '@lunette-contracts/menu'
@@ -47,6 +48,24 @@ local SPECS: { bindings.Spec } = {
     },
   },
 }
+
+local function closeSpec(run: () -> ()): bindings.Spec
+  return {
+    name = 'close',
+    title = 'Close',
+    description = 'Closes the panel under the cursor as its close button does, or the panel that has the keys while the '
+      .. 'cursor is on none.',
+    context = 'always',
+    subject = 'panel',
+    keyboardMouse = {
+      label = 'Super+Q over a panel',
+      inputs = { { kind = 'key', controls = { 'q' }, modifiers = { 'lunette' } } },
+    },
+    run = function(_press: bindings.Press): ()
+      run()
+    end,
+  }
+end
 
 type TitlebarProps = { options: ui.Store<controls.Options>, menu: ui.WritableStore<boolean> }
 
@@ -197,6 +216,37 @@ return plugin.consumer<<Config, Settings>> {
       end
       return false
     end
+    context:child(plugin.consumer<<{}, {}>>({
+      name = 'desktop/decorations/close',
+      requires = { focusContract.capability, interaction.capability },
+      init = function(child: plugin.Context, _settings: {}): ()
+        local service: interaction.Service = child:require(interaction.capability)
+        local focus: focusContract.Service = child:require(focusContract.capability)
+        -- The panel that has the keys: a toolkit panel, or the panel of the window whose sink has them.
+        local function focused(): vocabulary.Surface?
+          local sink = focus:focusedSink()
+          if not sink then
+            return focus:focusedSurface()
+          end
+          for _, panel in registry:all() do
+            if panel.kind == 'window' and panel.source.sink == sink then
+              return panel
+            end
+          end
+          return nil
+        end
+        registrations.connect(child, 'desktop/decorations/close/bindings', {
+          closeSpec(function(): ()
+            local under = service:under 'mouse'
+            local target = if under then under.panel else focused()
+            local requestClose = if target and not target.dead then target.requestClose else nil
+            if target and requestClose then
+              requestClose(target)
+            end
+          end),
+        })
+      end,
+    }).definition)
     -- The binding runs only while a menu provider runs, so a press opens a menu that a provider lists, and without one
     -- the press reaches the titlebar as any other press does.
     context:child(plugin.consumer<<{}, {}>>({
