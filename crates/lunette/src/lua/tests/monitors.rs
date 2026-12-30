@@ -665,6 +665,7 @@ fn a_host_sink_scrolls_one_detent_for_each_scroll_unit_per_detent() {
     let units: f64 = lua
         .load(
             "local units = lunette.scrollUnitsPerDetent()
+             -- Right, and up: a surface distance grows downwards, and a wheel's turn upwards.
              lunette.monitors()[1].sink:scroll(units, -2 * units)
              return units",
         )
@@ -675,7 +676,7 @@ fn a_host_sink_scrolls_one_detent_for_each_scroll_unit_per_detent() {
     assert_eq!(
         host.events(),
         vec![HostEvent::Wheel {
-            delta: WheelDelta::new(1.0, -2.0),
+            delta: WheelDelta::new(1.0, 2.0),
         }],
     );
 }

@@ -226,7 +226,7 @@ handle! {
         Ok(leave(this, seat))
     }
 
-    /// Scrolls by a distance in surface pixels.
+    /// Scrolls by a distance in surface pixels, x rightward and y downward.
     method scroll(_lua, this, dx: f64, dy: f64, seat: Option<UserDataRef<Seat<T>>>) -> bool {
         let (dx, dy) = scroll_delta(dx, dy)?;
         let seat = seat_of(seat.as_deref());
@@ -390,7 +390,8 @@ fn leave<T>(sink: &Sink<T>, seat: SeatId) -> bool {
 /// scroll arrive as two separate gestures. An axis whose delta is zero sends
 /// nothing.
 ///
-/// Monitor sinks convert surface pixels to wheel detents.
+/// Both distances grow as `wl_pointer`'s axes do, rightward and downward.
+/// Monitor sinks convert surface pixels to the turn of a wheel.
 fn scroll<T>(sink: &Sink<T>, seat: SeatId, horizontal: f64, vertical: f64) -> bool {
     match &sink.target {
         SinkTarget::Window(id) => {
@@ -415,11 +416,11 @@ fn scroll<T>(sink: &Sink<T>, seat: SeatId, horizontal: f64, vertical: f64) -> bo
             sink,
             monitor,
             seat,
-            MonitorInput::Wheel(WheelDelta::new(detents(horizontal), detents(vertical))),
+            MonitorInput::Wheel(wheel_turn(horizontal, vertical)),
         ),
         #[cfg(not(windows))]
         SinkTarget::Host(_) => {
-            let delta = WheelDelta::new(detents(horizontal), detents(vertical));
+            let delta = wheel_turn(horizontal, vertical);
             if delta.is_zero() {
                 return true;
             }
@@ -429,10 +430,14 @@ fn scroll<T>(sink: &Sink<T>, seat: SeatId, horizontal: f64, vertical: f64) -> bo
     }
 }
 
-/// A scroll distance in the detents the host provider counts in, at
-/// `SURFACE_UNITS_PER_DETENT` units each.
-fn detents(distance: f64) -> f64 {
-    distance / SURFACE_UNITS_PER_DETENT
+/// The turn of a wheel that scrolls by a distance in surface pixels, at
+/// `SURFACE_UNITS_PER_DETENT` for each detent. A wheel turned up, away from the
+/// user, scrolls the content to a smaller distance, so the vertical sign flips.
+fn wheel_turn(horizontal: f64, vertical: f64) -> WheelDelta {
+    WheelDelta::new(
+        horizontal / SURFACE_UNITS_PER_DETENT,
+        -vertical / SURFACE_UNITS_PER_DETENT,
+    )
 }
 
 /// `sink:key(keycode, true, seat)`: presses a key, which stays down until its

@@ -127,7 +127,7 @@ export type Sink = {
   read button: (self: Sink, button: PointerButton, pressed: boolean, seat: Seat?) -> boolean,
   -- Takes the pointer off this sink, ending a hover.
   read leave: (self: Sink, seat: Seat?) -> boolean,
-  -- Scrolls by a distance in surface pixels.
+  -- Scrolls by a distance in surface pixels, x rightward and y downward.
   read scroll: (self: Sink, dx: number, dy: number, seat: Seat?) -> boolean,
   -- Moves the host cursor by raw relative motion in device units, x rightward
   -- and y downward, which relative mouse mode sends so that an application

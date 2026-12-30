@@ -147,7 +147,7 @@ impl DesktopInput {
                 }
                 if let Some(display) = mirrors.input_target(&monitor) {
                     for (axis, ticks) in [
-                        (ScrollAxis::Vertical, (-delta.y * 120.0).round() as i32),
+                        (ScrollAxis::Vertical, (delta.y * 120.0).round() as i32),
                         (ScrollAxis::Horizontal, (delta.x * 120.0).round() as i32),
                     ] {
                         if ticks != 0 {

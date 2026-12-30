@@ -99,9 +99,15 @@ impl fmt::Display for DesktopExtent {
 /// high-resolution axes are 120ths of a detent, and `wl_pointer.axis` is ten
 /// surface-local units per detent. The unit has to be stated once, here, and
 /// not implied differently at each end.
+///
+/// So has the direction: `y` grows as the wheel turns up, away from the user,
+/// as the kernel's `REL_WHEEL` and Windows's `MOUSEEVENTF_WHEEL` do. A scroll
+/// distance, such as `wl_pointer.axis` or Lua's `sink:scroll`, grows downwards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 pub struct WheelDelta {
+    /// Rightward.
     pub x: f64,
+    /// Upward, away from the user.
     pub y: f64,
 }
 
