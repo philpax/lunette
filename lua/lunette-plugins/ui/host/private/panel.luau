@@ -276,6 +276,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     dead = false,
     grabbable = record.grabbable,
     placementKey = record.placementKey,
+    above = record.above,
     pose = record.pose,
     width = record.width,
     height = record.height,

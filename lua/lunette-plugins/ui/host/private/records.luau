@@ -217,6 +217,8 @@ export type Panel = {
   closing: boolean,
   -- An essential panel stays shown while panels are hidden together; a suppressed one is hidden by that.
   essential: boolean,
+  -- The surface that an overlay takes input over: the panel that its opener is attached to, or the opener.
+  above: vocabulary.Surface?,
   suppressed: boolean,
   -- An input method's presses dismiss no overlays, and dialogs do not block it.
   inputMethod: boolean,

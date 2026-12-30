@@ -510,7 +510,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     local offered = surfaceService:all()
     if not holding then
       local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
-      model.reanchor(cursor, here, direction, hit, distance)
+      model.reanchor(cursor, here, direction, hit, distance, buttons.holding(held))
       -- The wheel goes no further, so it is not a refused gesture on a missing panel.
       if not hit and wheelY ~= 0 and reaching() then
         push(wheelY)

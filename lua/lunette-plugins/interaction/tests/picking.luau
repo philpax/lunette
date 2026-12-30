@@ -41,4 +41,29 @@ test('a negative priority loses to an unprioritised surface', function()
   expect.equal(picking.pick({ low }, ORIGIN, AHEAD, 10), low, 'a lone surface is still hit')
 end)
 
+test("a surface takes input over the one that it is above, and over that one's frame and popups", function()
+  local panel = surface(1)
+  local popup = surface(2)
+  popup.above = panel
+  expect.equal(picking.pick({ panel, popup }, ORIGIN, AHEAD, 10), popup, 'behind its panel')
+  expect.equal(picking.pick({ popup, panel }, ORIGIN, AHEAD, 10), popup, 'independent of order')
+  local _, _, _, distance = picking.pick({ panel, popup }, ORIGIN, AHEAD, 10)
+  expect.equal(distance, 2, 'at its own distance')
+  local handle = surface(0.5)
+  handle.grabTarget = function(): any
+    return panel
+  end
+  expect.equal(picking.pick({ handle, panel, popup }, ORIGIN, AHEAD, 10), popup, "behind its panel's frame")
+  local menu = surface(3)
+  menu.above = popup
+  expect.equal(picking.pick({ panel, popup, menu }, ORIGIN, AHEAD, 10), menu, 'a popup of the popup')
+  expect.equal(picking.pick({ panel, menu }, ORIGIN, AHEAD, 10), menu, 'which is above the panel too')
+  local other = surface(0.8)
+  expect.equal(
+    picking.pick({ other, panel, popup }, ORIGIN, AHEAD, 10),
+    other,
+    'another panel in front still covers it'
+  )
+end)
+
 return test

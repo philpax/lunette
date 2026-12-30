@@ -345,6 +345,9 @@ type SurfaceFields = {
   -- Picking prefers a hit on a surface with a higher priority over a nearer hit, and treats nil as 0. Recovery
   -- surfaces use it so that a broken surface in front of them cannot cover them.
   read pickPriority: number?,
+  -- The surface that this one takes input over even where that surface or its frame is nearer, as a popup does over the
+  -- panel that it belongs to.
+  read above: Surface?,
   -- A name that identifies the surface across reloads and sessions, so placement memory can return it to where the
   -- user left it. Surfaces without one are placed by their owners alone.
   read placementKey: string?,

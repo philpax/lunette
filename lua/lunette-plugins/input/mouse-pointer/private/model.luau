@@ -148,8 +148,16 @@ end
 
 -- Re-anchors the cursor to the first surface its ray hits: the hit surface and its distance along the ray, or nil when
 -- the ray hits nothing. A cursor that stays on its panel keeps its pixel. A surface without panel geometry holds the
--- cursor off panels at the hit's depth.
-function model.reanchor(cursor: Cursor, scene: Scene, direction: vector, hit: Surface?, distance: number?): ()
+-- cursor off panels at the hit's depth, and so does any other surface while a button is `held`: what a drag changes can
+-- move the panel under the cursor, which would carry the cursor along and change the drag in turn.
+function model.reanchor(
+  cursor: Cursor,
+  scene: Scene,
+  direction: vector,
+  hit: Surface?,
+  distance: number?,
+  held: boolean?
+): ()
   local anchor = cursor.anchor
   if not hit or not distance then
     model.detach(cursor, scene)
@@ -159,7 +167,7 @@ function model.reanchor(cursor: Cursor, scene: Scene, direction: vector, hit: Su
     return
   end
   local point = scene.head + direction * distance
-  local panel = scene.panel(hit)
+  local panel = if held then nil else scene.panel(hit)
   if panel then
     local x, y = projection.pixelOf(panel, point)
     cursor.anchor = { kind = 'panel', surface = hit, x = x, y = y }

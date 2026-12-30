@@ -36,6 +36,8 @@ function overlay.render(provider: panel.Provider, portal: records.Node): records
     }
     created.fade = { value = 0, target = 1, velocity = 0 }
     created.essential = opener.essential
+    -- A panel that bends or turns can pass in front of its own popup, which still takes the input there.
+    created.above = opener.target or provider.surfaceOf(opener)
     portal.overlay = created
     record = created
     local surface = panel.surface(provider, created, nil)
