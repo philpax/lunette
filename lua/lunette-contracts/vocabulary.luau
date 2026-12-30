@@ -336,6 +336,8 @@ type SurfaceFields = {
   read attachFrame: ((Surface, plugin.Owner, FrameStyle) -> FrameAttachment)?,
   read dead: boolean,
   read grabbable: boolean?,
+  -- A top-level movable toolkit panel eligible for selection. Native panels are identified by their kind.
+  read selectable: boolean?,
   -- Answers whether a primary-button edge at the current hit begins a spatial grab instead of a click.
   read triggerGrabs: ((Surface, number, number) -> boolean)?,
   -- Answers whether a trigger press at the point begins a drag on a control, such as a slider, instead of a click.

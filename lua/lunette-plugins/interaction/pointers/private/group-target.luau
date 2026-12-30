@@ -36,7 +36,7 @@ local function available(target: Target): boolean
   return not target.dead and not target.hidden
 end
 
-local function capture(targets: { read [number]: Target }): Frame
+local function capture(targets: { read [number]: Target }, pivot: vector?): Frame
   local members: { Member } = {}
   local sum, width, scalable = vector.zero, 0, true
   for _, target in targets do
@@ -56,7 +56,7 @@ local function capture(targets: { read [number]: Target }): Frame
     end
     members[#members + 1] = { target = target, start = start, posed = false, scaled = false }
   end
-  local centre = if #members > 0 then sum / #members else vector.zero
+  local centre = pivot or (if #members > 0 then sum / #members else vector.zero)
   local scale = if scalable and vocabulary.positiveSize(width) then width else nil
   return {
     members = members,
@@ -119,7 +119,7 @@ local function apply(frame: Frame, proposal: TargetState): ()
   frame.scale = nextWidth
 end
 
-function groupTarget.new(targets: { read [number]: Target }): (Target, Group)
+function groupTarget.new(targets: { read [number]: Target }, pivot: vector?): (Target, Group)
   local live: Frame? = nil
   local function members(): { read [number]: Target }
     local frame = live
@@ -134,7 +134,7 @@ function groupTarget.new(targets: { read [number]: Target }): (Target, Group)
   end
   local methods = {
     state = function(_self: Target): TargetState
-      return view(live or capture(targets))
+      return view(live or capture(targets, pivot))
     end,
     limit = function(_self: Target, proposal: TargetState): TargetState
       if proposal.contentSize or proposal.curvature then
@@ -151,7 +151,7 @@ function groupTarget.new(targets: { read [number]: Target }): (Target, Group)
         local x, y, z = pose:getPosition()
         pose = lovr.math.newMat4():translate(x, y, z):rotate(pose:getOrientation())
       end
-      return { pose = pose, scale = if width then limitScale(live or capture(targets), width) else nil }
+      return { pose = pose, scale = if width then limitScale(live or capture(targets, pivot), width) else nil }
     end,
     apply = function(_self: Target, proposal: TargetState): ()
       apply(assert(live, 'interaction: a group applies through a live session'), proposal)
@@ -190,7 +190,7 @@ function groupTarget.new(targets: { read [number]: Target }): (Target, Group)
   return (target :: any) :: Target,
     {
       start = function(): TargetState
-        live = capture(targets)
+        live = capture(targets, pivot)
         return view(assert(live))
       end,
       finish = function(): ()

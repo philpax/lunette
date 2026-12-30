@@ -79,6 +79,9 @@ export type Under = {
 -- While a button is held or a session is live, the motion counts once that ends.
 export type MotionObserver = { read run: (Pointer, Under?) -> () }
 
+-- Owns the primary press until release, cancellation, or the handler returns false.
+export type PrimaryTrack = (Input) -> boolean
+
 -- A grip, primary, or secondary press, or a scroll beyond the pointer's scroll dead zone, of a pointer without a
 -- session on the surface it hits, before the press or the scroll reaches the surface. The scroll is the input's
 -- `scrollX` and `scrollY`. `offered` answers whether a surface is offered to the pointer this frame.
@@ -95,6 +98,8 @@ export type Edge = {
   -- Withholds the edge from the remaining observers and the surface. A consumed scroll scrolls nothing. Until a consumed
   -- press is released, the pointer hovers and does nothing else, so no part of the gesture reaches the content.
   read consume: () -> (),
+  -- Consumes the primary edge and gives subsequent pointer samples to the observer while its owner lives.
+  read trackPrimary: (PrimaryTrack) -> (),
   -- Withholds the edge from the surface as `consume` does, and leaves it to the remaining observers. The function runs
   -- when none of them takes it, so a mechanism that cannot act on its own gesture reports that there.
   read claim: (() -> ()) -> (),
@@ -102,6 +107,8 @@ export type Edge = {
 
 -- What a pointer pressed or scrolled where it hit no surface.
 export type Miss = {
+  read consume: () -> (),
+  read trackPrimary: (PrimaryTrack) -> (),
   read grip: boolean,
   read primary: boolean,
   read secondary: boolean,
@@ -232,12 +239,15 @@ export type Service = {
   read aimOf: (Service, InteractorKind) -> Aim?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
+  -- Withholds pointer delivery to surfaces that the predicate matches. Picking and gesture observers still run.
+  read suppressPointing: (Service, Owner, (Surface) -> boolean) -> plugin.Effect,
+  read pointingSuppressed: (Service, Surface) -> boolean,
   read onMotion: (Service, Owner, MotionObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
   -- that cannot be posed.
   read targetFor: (Service, Surface) -> Target?,
-  -- Creates a rigid target over two or more distinct, visible, unlocked single targets with poses.
-  read groupTarget: (Service, { read [number]: Target }) -> Target?,
+  -- Creates a rigid target over two or more distinct, visible, unlocked single targets with poses. An explicit workspace pivot permits one member.
+  read groupTarget: (Service, { read [number]: Target }, vector?) -> Target?,
   -- A group and its members share a live session. A group also sees any overlapping session that blocks it.
   read sessionOf: (Service, Target) -> Session?,
   -- Answers nil when the target is dead, hidden, transform-locked, or already in a live session that does not
@@ -256,7 +266,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 22 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 23 }
 
 interaction.capability = capability
 

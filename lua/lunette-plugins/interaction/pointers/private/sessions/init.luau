@@ -34,7 +34,7 @@ export type Host = state.Host
 export type Change = state.Change
 
 export type Sessions = {
-  read groupTarget: ({ read [number]: Target }) -> Target?,
+  read groupTarget: ({ read [number]: Target }, vector?) -> Target?,
   read begin: (Owner, contracts.SessionRequest) -> Control?,
   read sessionOf: (Target) -> Session?,
   read addStage: (Owner, contracts.Stage) -> plugin.Effect,
@@ -399,8 +399,14 @@ function sessions.new(host: Host): Sessions
   end
 
   return {
-    groupTarget = function(given: { read [number]: Target }): Target?
-      if type(given) ~= 'table' or #given < 2 then
+    groupTarget = function(given: { read [number]: Target }, pivot: vector?): Target?
+      if pivot ~= nil then
+        assert(
+          typeof(pivot) == 'vector' and vector.magnitude(pivot) < math.huge,
+          'interaction: a group pivot is a finite vector'
+        )
+      end
+      if type(given) ~= 'table' or #given < (if pivot then 1 else 2) then
         return nil
       end
       local members: { Target } = {}
@@ -422,7 +428,7 @@ function sessions.new(host: Host): Sessions
         seen[key] = true
         members[#members + 1] = member
       end
-      local target, group = groupTarget.new(table.freeze(members))
+      local target, group = groupTarget.new(table.freeze(members), pivot)
       current.groups[target] = group
       return target
     end,

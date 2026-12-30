@@ -27,6 +27,8 @@ local CLEANUP = 'interaction: pointer cleanup'
 -- The order of key routing within the binding phase: before the bindings broker, which takes the default order.
 local KEY_ROUTING_ORDER = -100
 
+type Track = { owner: plugin.Owner, run: contracts.PrimaryTrack }
+
 type Service = contracts.Service
 type Pointer = contracts.Pointer
 type Surface = contracts.Surface
@@ -36,6 +38,8 @@ type State = input.State & nativeFocus.State & {
   session: contracts.Session?,
   pointer: Pointer?,
   gripped: boolean,
+  primaryTrack: Track?,
+  suppressedHit: { surface: Surface, x: number?, y: number? }?,
   -- The input of the last update.
   aimed: contracts.Input?,
   pulse: ((contracts.Haptic) -> boolean)?,
@@ -78,8 +82,24 @@ local function build(context: plugin.Context, settings: Settings): Service
   local lockCleanup = 0
   local lockQueryFailed = false
 
+  local filters = plugin.ordered<<(Surface) -> boolean>>(context)
+  local function pointingSuppressed(surface: Surface): boolean
+    for _, filter in filters:list() do
+      if filter.active and context:owns(filter.owner) then
+        local answer = false
+        protected.call('interaction: pointing filter', function(): ()
+          answer = filter.value(surface)
+        end)
+        if answer then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
   local function allowed(sink: lunette.Sink?, surface: Surface?): boolean
-    if lockQueryFailed or (surface and surface.locked) then
+    if lockQueryFailed or (surface and (surface.locked or pointingSuppressed(surface))) then
       return false
     end
     local panels = panelService
@@ -146,6 +166,7 @@ local function build(context: plugin.Context, settings: Settings): Service
         return false
       end
       state.session = session
+      state.primaryTrack = nil
       bound[pointer] = state
       -- A session's interactor delivers no gestures, but keeps its native presses until their releases.
       cleanup.run(CLEANUP, input.detach(state, pointer, nil, 'session', false))
@@ -198,6 +219,11 @@ local function build(context: plugin.Context, settings: Settings): Service
     run = function(event: lunette.InputCaptureChangedEvent): ()
       if active and event.change == 'ended' then
         manipulation.sourceEnded()
+        for _, state in states do
+          if state.kind == 'mouse' then
+            state.primaryTrack = nil
+          end
+        end
       end
     end,
   }
@@ -253,6 +279,10 @@ local function build(context: plugin.Context, settings: Settings): Service
   local function underneath(state: State): contracts.Under?
     local surface: Surface?, x: number?, y: number? = state.hovered, state.hitX, state.hitY
     local resting = state.resting
+    local hit = state.suppressedHit
+    if hit and pointingSuppressed(hit.surface) then
+      surface, x, y = hit.surface, hit.x, hit.y
+    end
     if surface == nil and resting then
       protected.call('interaction: resting pointer', function(): ()
         surface, x, y = resting()
@@ -357,6 +387,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     interactorLost: boolean
   ): ()
     state.withdrawing = true
+    state.primaryTrack, state.suppressedHit = nil, nil
     if reason == 'tracking-loss' then
       state.quarantined = true
     end
@@ -430,6 +461,24 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return
     end
+    local tracked = state.primaryTrack
+    state.primaryTrack = nil
+    local gripDown = gripped and not state.gripped
+    state.gripped = gripped
+    -- The grip can take over a controller press that has not yet selected a panel.
+    if tracked and not gripDown then
+      local keep = false
+      if context:owns(tracked.owner) then
+        protected.call('interaction: tracked primary', function(): ()
+          keep = tracked.run(frame)
+        end)
+      end
+      if keep and sample.held.left and current() and not state.session then
+        state.primaryTrack = tracked
+      end
+      cleanup.run(CLEANUP, input.releases(state, pointer, sample))
+      return
+    end
     local hit, x, y, distance = picking.pick(offered, frame.origin, frame.direction, state.tuning.reach)
     if not current() then
       return
@@ -439,14 +488,18 @@ local function build(context: plugin.Context, settings: Settings): Service
     if not current() then
       return
     end
-    input.hover(state, pointer, hit, x, y, distance, sink, host(state))
+    local suppressed = hit ~= nil and pointingSuppressed(hit)
+    state.suppressedHit = if suppressed and hit then { surface = hit, x = x, y = y } else nil
+    if suppressed then
+      input.hover(state, pointer, nil, nil, nil, nil, nil, host(state))
+    else
+      input.hover(state, pointer, hit, x, y, distance, sink, host(state))
+    end
     if not current() then
       return
     end
-    local gripDown = gripped and not state.gripped
-    state.gripped = gripped
     -- The rest of a gesture whose press a mechanism took is that mechanism's, whether or not a session came of it.
-    if input.taken(state) then
+    if input.taken(state) and not gripDown then
       cleanup.run(CLEANUP, input.releases(state, pointer, sample))
       return
     end
@@ -457,47 +510,63 @@ local function build(context: plugin.Context, settings: Settings): Service
     local consumed = false
     local unclaimed: (() -> ())? = nil
     local pressed = gripDown or primaryDown or secondaryDown or scrolled
-    if pressed and not hit then
-      local miss: contracts.Miss =
-        table.freeze { grip = gripDown, primary = primaryDown, secondary = secondaryDown, scroll = scrolled }
-      for _, entry in edges:list() do
-        local observer = entry.value.miss
-        -- A press on nothing reaches every observer, although an earlier one moved keyboard focus with the pointer.
-        if observer and entry.active and context:owns(entry.owner) and live(state) and not state.session then
-          protected.call('interaction: edge observer', function(): ()
-            observer(pointer, frame, miss)
-          end)
-        end
+    if pressed then
+      local observerOwner: plugin.Owner? = nil
+      local function consume(): ()
+        consumed = true
       end
-    elseif pressed and hit then
-      local edge: contracts.Edge = table.freeze {
-        surface = hit,
-        x = x,
-        y = y,
-        distance = distance,
+      local function trackPrimary(run: contracts.PrimaryTrack): ()
+        local owner = observerOwner
+        if not primaryDown or not owner or not current() then
+          error('interaction: only a live primary edge can be tracked', 2)
+        end
+        assert(type(run) == 'function', 'interaction: trackPrimary takes a function')
+        state.primaryTrack = { owner = owner, run = run }
+        consume()
+      end
+      local miss: contracts.Miss = table.freeze {
         grip = gripDown,
         primary = primaryDown,
         secondary = secondaryDown,
         scroll = scrolled,
-        offered = function(candidate: Surface): boolean
-          return table.find(offered :: any, candidate) ~= nil
-        end,
-        consume = function(): ()
-          consumed = true
-        end,
-        claim = function(run: () -> ()): ()
-          unclaimed = unclaimed or run
-        end,
+        consume = consume,
+        trackPrimary = trackPrimary,
       }
+      local edge: contracts.Edge? = if hit
+        then table.freeze {
+          surface = hit,
+          x = x,
+          y = y,
+          distance = distance,
+          grip = gripDown,
+          primary = primaryDown,
+          secondary = secondaryDown,
+          scroll = scrolled,
+          offered = function(candidate: Surface): boolean
+            return table.find(offered :: any, candidate) ~= nil
+          end,
+          consume = consume,
+          trackPrimary = trackPrimary,
+          claim = function(run: () -> ()): ()
+            unclaimed = unclaimed or run
+          end,
+        }
+        else nil
       for _, entry in edges:list() do
-        if state.session or consumed or not current() then
+        if state.session or consumed or not live(state) or (edge and not current()) then
           break
         end
         if entry.active and context:owns(entry.owner) then
+          observerOwner = entry.owner
           local observer = entry.value
           protected.call('interaction: edge observer', function(): ()
-            observer.run(pointer, frame, edge)
+            if edge then
+              observer.run(pointer, frame, edge)
+            elseif observer.miss then
+              observer.miss(pointer, frame, miss)
+            end
           end)
+          observerOwner = nil
         end
       end
       local report = unclaimed
@@ -505,21 +574,20 @@ local function build(context: plugin.Context, settings: Settings): Service
         consumed = true
         protected.call('interaction: claimed edge', report)
       end
-      -- A pointer that joined a session delivers nothing this frame, and the edge it pressed waits for a release, as a
-      -- consumed press does.
-      if state.session or consumed then
+      if state.session or consumed or suppressed then
         input.take(state, sample)
       end
-      if state.session then
-        return
-      end
-      if input.taken(state) then
+      if state.session or input.taken(state) or suppressed then
         cleanup.run(CLEANUP, input.releases(state, pointer, sample))
         return
       end
-      if not current() or hit.dead then
+      if not current() or (hit and hit.dead) then
         return
       end
+    end
+    if suppressed then
+      cleanup.run(CLEANUP, input.releases(state, pointer, sample))
+      return
     end
     input.motion(state, pointer, frame, hit, sink, state.tuning.reach, host(state))
     if not current() then
@@ -1045,8 +1113,20 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return targetFor(surface)
     end,
-    groupTarget = function(_self: Service, members: { read [number]: contracts.Target }): contracts.Target?
-      return if active then manipulation.groupTarget(members) else nil
+    suppressPointing = function(_self: Service, owner: plugin.Owner, predicate: (Surface) -> boolean): plugin.Effect
+      context:checkOwner(owner)
+      assert(type(predicate) == 'function', 'interaction: suppressPointing takes a predicate')
+      return filters:add(owner, predicate)
+    end,
+    pointingSuppressed = function(_self: Service, surface: Surface): boolean
+      return pointingSuppressed(surface)
+    end,
+    groupTarget = function(
+      _self: Service,
+      members: { read [number]: contracts.Target },
+      pivot: vector?
+    ): contracts.Target?
+      return if active then manipulation.groupTarget(members, pivot) else nil
     end,
     sessionOf = function(_self: Service, target: contracts.Target): contracts.Session?
       return manipulation.sessionOf(target)
