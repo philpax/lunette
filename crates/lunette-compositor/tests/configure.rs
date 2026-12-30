@@ -19,6 +19,7 @@
 mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
+use lunette_compositor::test_client::DecorationMode;
 use lunette_protocol::{Command, PixelSize, ResizeRequest, ToplevelStates, WindowId};
 use pretty_assertions::assert_eq;
 
@@ -236,5 +237,67 @@ fn a_commit_that_acknowledges_a_configure_settles_it() {
         client.driver().configure_serials().len(),
         sent + 1,
         "the acknowledged configure is no longer pending, so a new request is sent"
+    );
+}
+
+/// A client that draws its own shadow commits a surface larger than its window geometry, which is
+/// what a configure sizes. Asking for the surface's size would grow the window at every request.
+#[test]
+fn a_request_for_the_size_of_a_surface_with_a_shadow_keeps_that_size() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+    client.set_size_hints((300, 200), (2000, 1000));
+    client.set_window_geometry((26, 26, 748, 548));
+    client.attach_buffer(&mut compositor, REQUESTED);
+
+    let shown = only_window(&compositor);
+    assert_eq!(shown.size, REQUESTED);
+    assert_eq!(shown.min_size, Some(PixelSize::new(352, 252)));
+    assert_eq!(shown.max_size, Some(PixelSize::new(2052, 1052)));
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((748, 548))
+    });
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, REQUESTED);
+    let answered = only_window(&compositor);
+    assert_eq!(answered.size, REQUESTED);
+    assert_eq!(answered.acknowledged, ResizeRequest::new(1));
+}
+
+#[test]
+fn a_new_window_limit_keeps_the_size_of_a_surface_with_a_shadow() {
+    let (mut compositor, mut client) = with_one_window();
+    client.set_window_geometry((26, 26, 748, 548));
+    client.attach_buffer(&mut compositor, REQUESTED);
+
+    compositor.send(Command::SetWindowLimit {
+        limit: PixelSize::new(6000, 4000),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((748, 548))
+    });
+}
+
+/// Each configure carries the whole state, so a client that answers the latest one has seen the size
+/// that an earlier one asked for.
+#[test]
+fn the_answer_to_a_later_configure_answers_a_size_request() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    client.request_decoration(&mut compositor, DecorationMode::ClientSide);
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, REQUESTED);
+
+    assert_eq!(
+        only_window(&compositor).acknowledged,
+        ResizeRequest::new(1),
+        "the decoration's configure came after the size request"
     );
 }

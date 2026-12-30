@@ -1102,6 +1102,17 @@ impl TestClient {
         toplevel.set_max_size(maximum.0, maximum.1);
     }
 
+    /// Declares the part of the surface that is the window, `(x, y, width,
+    /// height)`, which its next commit applies. The rest is a margin, such as a
+    /// shadow that the client draws.
+    pub fn set_window_geometry(&mut self, geometry: (i32, i32, i32, i32)) {
+        let (x, y, width, height) = geometry;
+        self.xdg_surface
+            .as_ref()
+            .expect("a toplevel was opened first")
+            .set_window_geometry(x, y, width, height);
+    }
+
     pub fn request_fullscreen(&mut self) {
         let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
         toplevel.set_fullscreen(None);

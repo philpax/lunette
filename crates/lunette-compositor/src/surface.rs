@@ -232,7 +232,8 @@ impl Application {
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        let limited = window.refresh_constraints(window_limit(surface, monitor, largest));
+        let limited = window.refresh_constraints(window_limit(surface, monitor, largest))
+            | window.remember_margins(size);
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states

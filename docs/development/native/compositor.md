@@ -24,7 +24,7 @@ The compositor negotiates client- or server-side decorations but draws no chrome
 
 ## Windows
 
-Surface size and pointer positions use logical surface coordinates, after buffer transform, scale, and viewport destination. Texture dimensions can differ. The snapshot reports source crop and child surfaces in bottom-first draw order relative to the window. Rendering and hit-testing must use the same geometry.
+Surface size and pointer positions use logical surface coordinates, after buffer transform, scale, and viewport destination. Texture dimensions can differ. A client can commit a surface larger than its window geometry, such as one with a shadow that it draws. The snapshot reports the surface's size and limits, and a size request names the surface, but a configure sizes the geometry, so the compositor takes the client's margins off a request. The snapshot reports source crop and child surfaces in bottom-first draw order relative to the window. Rendering and hit-testing must use the same geometry.
 
 Native hit-testing resolves a pixel to a toplevel, subsurface, or popup and honors input regions and stacking. Popups can extend outside the window. Resize requests obey client limits and remain pending until acknowledged by a commit. A panel in space is not confined to a monitor, so a window can be larger than its output, up to the limit that `lunette.setWindowLimit` sets, which starts at 8192 logical pixels a side. The output's size is what a client is told to choose its first size within, and what a fullscreen or maximized window fills. X11 windows stay within the output, because it is the size of the X screen.
 

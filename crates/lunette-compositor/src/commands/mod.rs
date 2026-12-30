@@ -267,7 +267,9 @@ impl Application {
         });
         tracked.note_request(request);
         let limit = window_limit(tracked.toplevel.wl_surface(), monitor, largest);
-        tracked.request_size(size.map_or(monitor, logical_size), limit);
+        // Lua names the size of the surface, as the snapshot reports it.
+        let geometry = size.map_or(monitor, |size| tracked.geometry_for(logical_size(size)));
+        tracked.request_size(geometry, limit);
     }
 
     /// Sends the events that this iteration reported, and publishes the snapshot

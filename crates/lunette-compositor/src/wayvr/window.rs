@@ -10,8 +10,9 @@
 //! monotonically beside the slotmap handles and never reused, the assigned
 //! output, the title and app id, the toplevel states, the content-type hint,
 //! the source crop, whether current imported content maps the window, the
-//! popups and subsurfaces the snapshot reports, and the latest size request
-//! and the latest one the client answered.
+//! popups and subsurfaces the snapshot reports, the latest size request and
+//! the latest one the client answered, and the margins around the client's
+//! window geometry. The answer to a later configure settles a pending one.
 //! `crate::window` holds lunette's methods over them.
 
 use std::rc::Rc;
@@ -39,6 +40,10 @@ pub struct Window {
     pub bounds: Size<i32, Logical>,
     pub size_x: u32,
     pub size_y: u32,
+    /// What the client's surface holds beyond its window geometry, such as the
+    /// shadow it draws. A configure sizes the geometry, and lunette reports
+    /// the surface.
+    pub margins: Size<i32, Logical>,
     pub toplevel: Rc<ToplevelSurface>,
     pub process: Option<ProcessId>,
 
@@ -81,6 +86,7 @@ impl Window {
             max_size: max_size.clamp(Size::new(160, 160), bounds),
             size_x: 0,
             size_y: 0,
+            margins: Size::default(),
             toplevel,
             process,
             pending_configure: None,
@@ -160,7 +166,10 @@ impl Window {
 
         if self
             .pending_configure
-            .is_some_and(|pending| Some(pending.serial) == configure_serial)
+            // A client can answer a later configure without answering this one, and
+            // each configure carries the whole state, so that answers this one too.
+            .zip(configure_serial)
+            .is_some_and(|(pending, answered)| answered.is_no_older_than(&pending.serial))
         {
             self.pending_configure = None;
         }
