@@ -27,7 +27,7 @@ export type State = {
     rulesContract.Service,
     frameContract.Service,
     (() -> plugin.Connection<uiHostContract.Service>?)?
-  ) -> arrangementContract.Service,
+  ) -> (arrangementContract.Service, (vocabulary.Surface) -> ()),
 }
 
 state.FILE = 'arrangement.state'
@@ -117,7 +117,7 @@ function state.new(file: string): State
       rules: rulesContract.Service,
       frame: frameContract.Service,
       uiHostGetter: (() -> plugin.Connection<uiHostContract.Service>?)?
-    ): arrangementContract.Service
+    ): (arrangementContract.Service, (vocabulary.Surface) -> ())
       store:bind(context, panels, frame, uiHostGetter)
       rules:addSource(context, {
         name = 'desktop.persist',
@@ -135,10 +135,10 @@ function state.new(file: string): State
           end)
         end,
       })
+      local pending = false
+      local dropped: { [string]: format.Entry } = {}
       local function save(): (boolean, string?)
-        if not context:active() then
-          return false, 'arrangement save: the provider is inactive'
-        end
+        pending = false
         if declined then
           return false, declined
         end
@@ -148,7 +148,15 @@ function state.new(file: string): State
         if not stored then
           return false, storeMessage
         end
-        -- Retain the latest capture for restore and retry even when persistence fails.
+        -- A failed arrangement write leaves the latest capture available for restore and retry.
+        if next(dropped) then
+          local entries: { format.Entry } = {}
+          for _, entry in dropped do
+            entries[#entries + 1] = entry
+          end
+          arrangement = capture.merge(arrangement, { entries = entries })
+          table.clear(dropped)
+        end
         arrangement = capture.merge(arrangement, capture.capture(held, panels, tags))
         local written, failure =
           pcall(lunette.saveFile, lovr.filesystem.getSaveDirectory(), file, format.render(arrangement))
@@ -157,8 +165,26 @@ function state.new(file: string): State
         end
         return true, nil
       end
+      local function flush(): ()
+        if not pending then
+          return
+        end
+        local written, message = save()
+        if not written and message then
+          report(message)
+        end
+      end
+      frame:onUpdate(context, { phase = 'overlay', order = 1000, run = flush })
+      -- Cleanup runs after this context becomes inactive, while its required services remain available.
+      context:effect(function(): () -> ()
+        return flush
+      end)
+
       return {
         save = function(_service: arrangementContract.Service): (boolean, string?)
+          if not context:active() then
+            return false, 'arrangement save: the provider is inactive'
+          end
           return save()
         end,
         restore = function(_service: arrangementContract.Service): number
@@ -167,7 +193,20 @@ function state.new(file: string): State
           end
           return restore(context, panels, tags)
         end,
-      }
+      }, function(surface: vocabulary.Surface): ()
+        if applying then
+          return
+        end
+        pending = true
+        -- Keep the drop pose if the panel closes before the next capture.
+        if surface.kind == 'window' or surface.kind == 'monitor' then
+          local panel = panels:forSource(surface.source)
+          local entry = if panel then capture.capturePanel(held, panels, tags, panel) else nil
+          if entry then
+            dropped[capture.slotKey(entry.kind, entry.key, entry.slot)] = entry
+          end
+        end
+      end
     end,
   }
 end

@@ -358,8 +358,8 @@ function properties.new(source: Source): Store
     if declined then
       return false, declined
     end
-    local ctx = context
-    if not ctx or not ctx:active() then
+    -- The arrangement's unload flush writes before the binding is cleared, after its context becomes inactive.
+    if not context then
       return false, 'panel properties: the provider is inactive'
     end
     local ok, failure = pcall(versionedFile.write, properties.FILE, properties.VERSION, entries)

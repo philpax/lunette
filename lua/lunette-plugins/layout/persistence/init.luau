@@ -1,5 +1,4 @@
--- Persists panel arrangements across provider outages. Drop-save failures are logged, and quit-save
--- failures are raised without vetoing quit.
+-- Persists panel arrangements and properties across provider outages. Quit saves without vetoing quit.
 
 local plugin = require '@lunette-plugin'
 local arrangementContract = require '@lunette-contracts/arrangement'
@@ -9,7 +8,6 @@ local panels = require '@lunette-contracts/panels'
 local rules = require '@lunette-contracts/rules'
 local tags = require '@lunette-contracts/tags'
 local uiHost = require '@lunette-contracts/ui-host'
-local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local state = require '@self/private/state'
 local config = require '@self/config'
 
@@ -48,24 +46,21 @@ local function define(): plugin.Definition<Config>
       -- The toolkit host is optional: native properties persist without it, and its panels join the store when it
       -- appears. The getter has no connect notification, so the store polls it.
       local uiHostGetter = plugin.connectOptional(context, 'desktop/ui-host', uiHost.capability)
-      local service = stateFor(settings):bind(
+      local frameService: frame.Service = context:require(frame.capability)
+      local service, queueSave = stateFor(settings):bind(
         context,
         context:require(panels.capability),
         context:require(tags.capability),
         context:require(rules.capability),
-        context:require(frame.capability),
+        frameService,
         uiHostGetter
       )
       local dropService: drops.Service = context:require(drops.capability)
       dropService:onDropped(context, {
-        run = function(_drop: drops.Drop): ()
-          local written, message = service:save()
-          if not written and message then
-            logging.report(message, 'warn')
-          end
+        run = function(drop: drops.Drop): ()
+          queueSave(drop.surface)
         end,
       })
-      local frameService: frame.Service = context:require(frame.capability)
       frameService:onQuit(context, {
         run = function(): ()
           local written, message = service:save()

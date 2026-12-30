@@ -81,35 +81,50 @@ function arrangement.slotOf(held: slots.Slots, panels: panelsContract.Service, t
   return nil
 end
 
+function arrangement.capturePanel(
+  held: slots.Slots,
+  panels: panelsContract.Service,
+  tags: tagsContract.Service,
+  target: panelsContract.Panel
+): Entry?
+  if target.dead then
+    return nil
+  end
+  local key = held:key(target)
+  local slot = arrangement.slotOf(held, panels, target)
+  if not key or not slot then
+    return nil
+  end
+  local names: { string } = {}
+  for _, existing in ipairs(tags:all()) do
+    if existing:has(target) then
+      names[#names + 1] = existing.name
+    end
+  end
+  -- A panel set to a density by resize or restore keeps its content size. Other panels keep their size in metres.
+  local density = target.density
+  local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
+  return {
+    kind = target.kind,
+    key = key,
+    slot = slot,
+    pose = vocabulary.encodePose(target.pose),
+    width = target.width,
+    height = target.height,
+    contentWidth = if atDensity then target.contentWidth else nil,
+    contentHeight = if atDensity then target.contentHeight else nil,
+    density = if atDensity then density else nil,
+    tags = names,
+  }
+end
+
 function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, tags: tagsContract.Service): format.File
   local entries: { Entry } = {}
   for _, target in ipairs(panels:all()) do
     if not target.dead then
-      local key = held:key(target)
-      local slot = arrangement.slotOf(held, panels, target)
-      if key and slot then
-        local names: { string } = {}
-        for _, existing in ipairs(tags:all()) do
-          if existing:has(target) then
-            names[#names + 1] = existing.name
-          end
-        end
-        -- Only a panel at a density, which a resize or a restore put it at, saves its content size. Another panel keeps
-        -- the width, the height, or both that its creator or an owner gave, and restores them.
-        local density = target.density
-        local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
-        entries[#entries + 1] = {
-          kind = target.kind,
-          key = key,
-          slot = slot,
-          pose = vocabulary.encodePose(target.pose),
-          width = target.width,
-          height = target.height,
-          contentWidth = if atDensity then target.contentWidth else nil,
-          contentHeight = if atDensity then target.contentHeight else nil,
-          density = if atDensity then density else nil,
-          tags = names,
-        }
+      local entry = arrangement.capturePanel(held, panels, tags, target)
+      if entry then
+        entries[#entries + 1] = entry
       else
         logging.report('a ' .. target.kind .. ' panel has no identity, so it is not saved', 'warn')
       end
