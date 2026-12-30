@@ -256,8 +256,18 @@ test('an edge of a panel curved about a tilted axis follows the arc, and a drag 
   env.close()
 end)
 
-test('a mouse drag of the scale handle scales the panel and keeps its content size', function()
+local function shift(down: boolean): ()
+  local held = { shift = down, control = false, alt = false, super = false, capsLock = false, numLock = false } :: any
+  if down then
+    (lovr :: any).keypressed('lshift', 0, false, held, 'capture')
+  else
+    (lovr :: any).keyreleased('lshift', 0, held, 'capture')
+  end
+end
+
+test('a mouse drag of the grip with Shift scales the panel and keeps its content size', function()
   local env = start()
+  shift(true)
   local panel, source = window(env, 4)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
   -- The handle's centre lies one thickness and one radius beyond the corner along each axis.
@@ -273,11 +283,26 @@ test('a mouse drag of the scale handle scales the panel and keeps its content si
   expect.equal(panel.contentWidth, 800, 'the content size is kept')
   local after = env.history:view().entries[1].changes[1].after :: { [string]: unknown }
   expect.equal(after.contentSize, nil, 'a scale records no content size')
+  shift(false)
   env.close()
+end)
+
+test('a drag of the grip without Shift resizes in both dimensions, by the mouse and by a controller', function()
+  for index, kind: interaction.InteractorKind in { 'mouse', 'controller' } :: { interaction.InteractorKind } do
+    local env = start()
+    local panel, source = window(env, 10 + index)
+    local pointer = env.service:newPointer(env.pointers, { kind = kind })
+    local offset = BAND + BAND * 1.25 / 2
+    drag(env, pointer, panel, 0.8 + offset, 0.6 + offset, 0.05, 0.05)
+    expect.equal(requested(source), '900x700', 'a larger content size with the ' .. kind)
+    release(env, pointer, panel, 0.8 + offset + 0.05, 0.6 + offset + 0.05)
+    env.close()
+  end
 end)
 
 test('Escape during a mouse drag of a handle returns the panel to where it started', function()
   local env = start()
+  shift(true)
   local panel = window(env, 4)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
   local offset = BAND + BAND * 1.25 / 2
@@ -287,6 +312,7 @@ test('Escape during a mouse drag of a handle returns the panel to where it start
   expect.equal(pointer.session, nil, 'Escape ends the drag')
   expect.near(panel.width, 0.8, 1e-6, 'at the width it had')
   expect.equal(#env.history:view().entries, 0, 'without a history entry')
+  shift(false)
   env.close()
 end)
 

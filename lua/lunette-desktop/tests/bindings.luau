@@ -45,6 +45,7 @@ local LABELS: { [string]: { string } } = {
     'Pinch the same panel with both hands',
   },
   ['desktop/grab.yaw-axis'] = { 'None', 'Thumbstick left and right', 'None' },
+  ['desktop/handles.scale'] = { 'Shift+drag the corner grip', 'None', 'None' },
   ['desktop/menu-panel.summon'] = { 'Super+M', 'None', 'None' },
   ['desktop/menu.open-at-cursor'] = { 'Secondary click on empty space', 'None', 'None' },
   ['desktop/keyboard-focus.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },

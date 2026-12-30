@@ -1,8 +1,8 @@
 -- Draws a frame around a panel that a manipulation session can scale while the user attends to it, marks the panel or the
--- frame that keys go to, and offers the frame's handles for pointing: the frame's edges and corners resize the panel's content, and the scale handle beyond its
--- bottom-right corner scales the panel uniformly. A press of the primary control on a handle starts a session that the
--- drag drives and the release commits, so snapping, cancellation, and undo apply. A drag is a press of a visible
--- control, so the plugin registers no bindings. See README.md.
+-- frame that keys go to, and offers the frame's handles for pointing: the frame's edges and corners resize the panel's
+-- content, and so does the grip beyond its bottom-right corner, which scales the panel uniformly with Shift held or on a
+-- panel that cannot resize. A press of the primary control on a handle starts a session that the drag drives and the
+-- release commits, so snapping, cancellation, and undo apply. See README.md.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
@@ -10,6 +10,7 @@ local frameContract = require '@lunette-contracts/frame'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
 local bindings = require '@lunette-contracts/bindings'
+local registrations = require '@lunette-plugins/input/binding-registrations'
 local focusContract = require '@lunette-contracts/focus'
 local selectionContract = require '@lunette-contracts/selection'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
@@ -61,6 +62,8 @@ type Outline = { read panel: Surface, read shape: geometry.Shape, read built: ge
 -- at the start turn the pointer's travel into a content size.
 type Drag = {
   frame: Frame,
+  -- The handle that the pointer holds, and the region whose operation the drag performs.
+  handle: geometry.Region,
   region: geometry.Region,
   shape: geometry.Shape,
   built: geometry.Built,
@@ -68,6 +71,28 @@ type Drag = {
   from: vector,
   content: interaction.ContentSize?,
   density: number?,
+}
+
+local SPECS: { bindings.Spec } = {
+  {
+    name = 'scale',
+    title = 'Scale',
+    description = "Scales the panel by the grip at its frame's bottom-right corner, which resizes it otherwise.",
+    context = 'always',
+    subject = 'panel',
+    keyboardMouse = {
+      label = 'Shift+drag the corner grip',
+      inputs = {
+        {
+          kind = 'mouse',
+          controls = { 'primary' },
+          gestures = { 'drag' },
+          modifiers = { 'shift' },
+          surfaces = { 'handle' },
+        },
+      },
+    },
+  },
 }
 
 -- How many pieces each curved edge is drawn in.
@@ -163,7 +188,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local themes: theme.Service = context:require(theme.capability)
   local focus = plugin.connectOptional(context, 'desktop/handles/focus', focusContract.capability)
   local selection = plugin.connectOptional(context, 'desktop/handles/selection', selectionContract.capability)
-  local bound = plugin.connectOptional(context, 'desktop/handles/bindings', bindings.capability)
+  local bound = registrations.connect(context, 'desktop/handles/bindings', SPECS)
   local follower = workspaceFrame.follow(context, 'desktop/handles/workspace-frame')
 
   -- Each panel's frame, kept while the panel is framed so a pointer's hover stays on the same surface.
@@ -307,8 +332,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   -- The panel whose frame has the mouse cursor on it while the keys are lunette's for that.
   local function takesKeys(): Surface?
-    local connection = bound()
-    if not connection or connection.service:claimed 'keys' ~= 'lunette' then
+    if bound:claimed 'keys' ~= 'lunette' then
       return nil
     end
     local under = service:under 'mouse'
@@ -473,6 +497,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
+  -- Whether the mouse's press on the grip asks for a scale. The press decides, so Shift can go once the drag has begun.
+  local function scales(pointer: Pointer): boolean
+    return pointer.kind == 'mouse'
+      and bound:applies('scale', 'keyboardMouse')
+      and (frames:isKeyDown 'lshift' or frames:isKeyDown 'rshift')
+  end
+
   service:onEdge(context, {
     run = function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): ()
       local record = bySurface[edge.surface]
@@ -480,13 +511,17 @@ local function init(context: plugin.Context, settings: Settings): ()
       if record == nil or not record.visible or pointer.session or not edge.primary or x == nil or y == nil then
         return
       end
-      local region = geometry.region(record.shape, x, y)
+      local handle = geometry.region(record.shape, x, y)
       local target = service:targetFor(record.panel)
-      if region == nil or target == nil then
+      if handle == nil or target == nil then
         return
       end
       local start = target:state()
       local content, scale, pose = start.contentSize, start.scale, record.panel.pose
+      local region: geometry.Region = handle
+      if handle == 'scale' and target.supports.contentSize and content and scale and not scales(pointer) then
+        region = 'bottom-right'
+      end
       if region ~= 'scale' and (not target.supports.contentSize or content == nil or scale == nil) then
         return
       end
@@ -514,6 +549,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       end
       drags[control.session] = {
         frame = record,
+        handle = handle,
         region = region,
         shape = record.shape,
         built = record.built,
@@ -544,7 +580,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     for session, drag in drags do
       if drag.frame == record and session.live then
-        regions[drag.region] = true
+        regions[drag.handle] = true
       end
     end
     return regions
