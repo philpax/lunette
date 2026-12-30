@@ -71,6 +71,7 @@ local function menuActions(provided: contract.Service, connect: (() -> ()?) -> (
                 id = 'history/' .. direction,
                 label = label,
                 group = 'History',
+                order = if direction == 'undo' then 1 else 2,
                 disabledReason = if entry then nil else NOTHING[direction],
                 run = apply,
               }),

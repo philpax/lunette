@@ -42,7 +42,8 @@ local keyboard = plugin.consumer<<Empty, Empty>>({
     local toggle = menuService:register(context, {
       id = 'desktop/keyboard/toggle',
       label = 'Keyboard',
-      group = 'Session',
+      group = menu.TOP,
+      order = 3,
       icon = KEYBOARD_ICON,
       selected = displayService:isVisible(),
       run = function(): ()
@@ -122,7 +123,8 @@ local panelVisibility = plugin.consumer<<PanelsConfig, PanelsSettings>>({
     toggle = menuService:register(context, {
       id = 'desktop/panels/hide',
       label = 'Hide panels',
-      group = 'Session',
+      group = menu.TOP,
+      order = 4,
       icon = SHOWN_ICON,
       selected = false,
       run = choose,
@@ -180,7 +182,7 @@ return plugin.consumer<<Config, Settings>> {
     menuService:register(context, {
       id = 'desktop/reload',
       label = 'Reload configuration',
-      group = 'Session',
+      group = 'System',
       run = function(): ()
         if not context:active() then
           return

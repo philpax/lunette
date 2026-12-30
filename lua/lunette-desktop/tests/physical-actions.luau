@@ -17,8 +17,9 @@ test('Super+M opens the menu with focus on its first action, and the arrows and 
     f.menu:register(f.owner :: any, {
       id = 'testing/' .. string.lower(label),
       label = label,
-      -- The menu lists its groups in alphabetical order.
-      group = 'A test',
+      group = 'Main',
+      -- Before the shipped actions.
+      order = if label == 'First' then -2 else -1,
       run = function(): ()
         table.insert(ran, label)
       end,

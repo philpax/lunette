@@ -124,7 +124,7 @@ return plugin.consumer<<Config, Settings>> {
         local action = menus:register(child, {
           id = 'desktop/errors/history',
           label = 'Error history',
-          group = 'Session',
+          group = 'System',
           selected = shown,
           run = function(): ()
             if shown then

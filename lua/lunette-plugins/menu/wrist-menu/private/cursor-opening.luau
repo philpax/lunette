@@ -12,7 +12,7 @@ local cursorOpening = {}
 export type Click = {
   read head: vector,
   read point: vector,
-  -- The factor by which a panel at the point grows to look as large as it does at arm's length.
+  -- The factor by which a panel at the point is scaled to look the same size at any depth.
   read scale: number,
 }
 
@@ -30,8 +30,10 @@ local CLICK_TRAVEL: { [frame.InputSource]: number } = { window = 8, capture = 80
 -- Metres of depth for a cursor that reports none, and the limits of the depth that a list opens at.
 local DEFAULT_DEPTH = 1.2
 local NEAREST, FARTHEST = 0.4, 8
--- Metres of depth at which the list has its own size.
-local ARMS_LENGTH = 0.8
+-- Metres of depth at which the list has a scale of one. It looks the same size at any depth.
+local UNSCALED_DEPTH = 1.6
+-- The share of the cursor's depth at which the list opens, so it stands before panels at that depth.
+local BEFORE = 0.9
 
 local SPECS: { bindings.Spec } = {
   {
@@ -102,8 +104,9 @@ function cursorOpening.watch(
         return
       end
       if missed.secondary and bound:applies('open-at-cursor', 'keyboardMouse') then
-        local depth = math.clamp(input.depth or DEFAULT_DEPTH, NEAREST, FARTHEST)
-        pressed = { head = input.origin, point = input.origin + input.direction * depth, scale = depth / ARMS_LENGTH }
+        local depth = math.clamp((input.depth or DEFAULT_DEPTH) * BEFORE, NEAREST, FARTHEST)
+        pressed =
+          { head = input.origin, point = input.origin + input.direction * depth, scale = depth / UNSCALED_DEPTH }
       elseif missed.primary then
         handlers.dismiss()
       end

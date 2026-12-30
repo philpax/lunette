@@ -87,6 +87,7 @@ local function create(context: plugin.Context): contract.Service
         id = action.id,
         label = action.label,
         group = action.group,
+        order = action.order,
         icon = entry.icon,
         enabled = entry.enabled and entry.disabledReason == nil,
         disabledReason = entry.disabledReason,

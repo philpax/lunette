@@ -6,6 +6,10 @@ local expanded = schema.object {
   width = schema.default(positive)(0.32),
   height = schema.default(positive)(0.4),
 }
+local away = schema.object {
+  width = schema.default(positive)(0.48),
+  height = schema.default(positive)(0.6),
+}
 local angle = schema.number { minimum = 0, maximum = math.pi }
 -- The menu fades as it turns away from the head, so it is not seen from behind or edge-on.
 local facing = schema.refine(schema.object {
@@ -22,7 +26,9 @@ local descriptor = schema.object {
   hand = schema.default(hand) 'left',
   size = schema.default(positive)(0.115),
   offset = schema.default(schema.vector())(vector.pack(-0.03, -0.01, 0.125)),
+  -- The list's content size on the wrist, and where a click opens it, in metres at a scale of one.
   expanded = schema.default(expanded)(expanded.parse {}),
+  away = schema.default(away)(away.parse {}),
   -- Ids of menu actions shown as buttons above the menu button, left to right. An action that is not registered
   -- shows no button. The host capture action's button shows the capture state.
   shortcuts = schema.default(schema.array(schema.string())) {

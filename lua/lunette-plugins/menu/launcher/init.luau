@@ -73,7 +73,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   local registration = menus:register(context, {
     id = NAME,
     label = 'Applications',
-    group = 'Session',
+    group = menu.TOP,
+    order = 1,
     disabledReason = reason(),
     submenu = items,
   })

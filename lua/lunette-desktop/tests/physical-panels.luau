@@ -19,7 +19,9 @@ local ran: { string } = {}
 f.menu:register(f.owner :: any, {
   id = 'testing/first',
   label = 'First',
-  group = 'A test',
+  group = 'Main',
+  -- Before the shipped actions.
+  order = 0,
   run = function(): ()
     table.insert(ran, 'first')
   end,

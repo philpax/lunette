@@ -178,7 +178,8 @@ local function build(context: plugin.Context, settings: Settings): Service
       local registered = menus:register(child, {
         id = RECENTER,
         label = 'Recenter',
-        group = 'Session',
+        group = 'View',
+        order = 1,
         icon = RECENTER_ICON,
         disabledReason = shownReason or nil,
         run = function(): ()
@@ -193,7 +194,8 @@ local function build(context: plugin.Context, settings: Settings): Service
       local toggle = menus:register(child, {
         id = LYING_DOWN,
         label = 'Lying down',
-        group = 'Session',
+        group = 'View',
+        order = 2,
         icon = LYING_DOWN_ICON,
         selected = lyingDown,
         run = function(): ()

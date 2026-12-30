@@ -182,7 +182,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   control = toggle.attach(context, menus, {
     id = NAME,
     label = 'Mouse and keyboard',
-    group = 'Session',
+    group = 'System',
     visible = settings.visible,
     show = function(_requested: boolean): ()
       refreshView(0)

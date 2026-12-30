@@ -38,11 +38,13 @@ export type BatteriesProps = {
   read size: number,
 }
 
+-- A content size in metres at a scale of one.
+export type Size = { read width: number, read height: number }
+
 export type ListProps = {
   read snapshot: ui.Store<actionList.Snapshot>,
   read time: ui.Store<string>,
-  read width: number,
-  read height: number,
+  read size: ui.Store<Size>,
   read close: () -> (),
   read invoke: (menu.Descriptor) -> (),
   read submenus: actionList.Submenus,
@@ -139,9 +141,10 @@ end)
 view.List = ui.component('WristMenuList', function(props: ListProps): ui.Child
   local c = ui.useComponents()
   local time = ui.useStore(props.time)
+  local size = ui.useStore(props.size)
   return c.Panel {
-    width = props.width,
-    height = props.height,
+    width = size.width,
+    height = size.height,
     title = 'Menu',
     detail = time,
     onClose = props.close,

@@ -6,12 +6,29 @@ local vocabulary = require '@lunette-contracts/vocabulary'
 
 local menu = {}
 
+-- The group at the top of the menu, for what a user reaches for most. The menu shows it without a heading.
+menu.TOP = 'Main'
+
+-- The groups that the menu shows first, in this order. Any other group follows, in alphabetical order.
+menu.GROUPS = table.freeze {
+  menu.TOP,
+  'View',
+  'History',
+  'Monitors',
+  'Windows',
+  'Workspaces',
+  'Appearance',
+  'System',
+} :: { read [number]: string }
+
 export type Owner = plugin.Owner
 
 export type Action = {
   read id: string,
   read label: string,
   read group: string?,
+  -- Where the action stands in its group, the lowest first. Actions without an order follow, by label.
+  read order: number?,
   -- An SVG document a renderer may draw in place of the label where space is short. The label still names the action.
   read icon: string?,
   read enabled: boolean?,
@@ -63,6 +80,7 @@ export type Descriptor = {
   read id: string,
   read label: string,
   read group: string,
+  read order: number?,
   read icon: string?,
   read enabled: boolean,
   read disabledReason: string?,
@@ -137,6 +155,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-menu.capability = plugin.capability<<Service>> { name = 'lunette/menu', version = 5 }
+menu.capability = plugin.capability<<Service>> { name = 'lunette/menu', version = 6 }
 
 return menu

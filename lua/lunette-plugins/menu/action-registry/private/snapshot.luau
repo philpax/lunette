@@ -10,6 +10,7 @@ export type Metadata = {
   read id: string,
   read label: string,
   read group: string,
+  read order: number?,
   read icon: string?,
   read enabled: boolean,
   read disabledReason: string?,
@@ -33,7 +34,7 @@ export type Item = {
 type Raw = { [unknown]: unknown }
 
 local ACTION_KEYS: { string } =
-  { 'id', 'label', 'group', 'icon', 'enabled', 'disabledReason', 'selected', 'run', 'submenu' }
+  { 'id', 'label', 'group', 'order', 'icon', 'enabled', 'disabledReason', 'selected', 'run', 'submenu' }
 local ITEM_KEYS: { string } = { 'id', 'label', 'group', 'run' }
 local PANEL_ACTION_KEYS: { string } = { 'id', 'label', 'group', 'icon', 'offers', 'disabledReason', 'run' }
 local STATE_KEYS: { string } = { 'enabled', 'disabledReason', 'selected', 'icon' }
@@ -89,6 +90,13 @@ local function group(operation: string, value: unknown): string
   return (value :: string?) or ''
 end
 
+local function order(operation: string, value: unknown): number?
+  if value ~= nil and (type(value) ~= 'number' or value ~= value) then
+    error('menu ' .. operation .. ': order is a number, not ' .. tostring(value), 4)
+  end
+  return value :: number?
+end
+
 local function callback(operation: string, field: string, value: unknown, optional: boolean): unknown
   if type(value) ~= 'function' and not (optional and value == nil) then
     error('menu ' .. operation .. ': ' .. field .. ' is a function, not a ' .. type(value), 4)
@@ -142,6 +150,7 @@ function snapshot.action(value: unknown): (Metadata, (() -> ())?, (() -> unknown
   local id = snapshot.id('register', raw.id)
   local checkedLabel = label('register', raw.label)
   local checkedGroup = group('register', raw.group)
+  local checkedOrder = order('register', raw.order)
   local icon = svg('register', raw.icon)
   local enabled = flag('register', 'enabled', raw.enabled)
   local selected = flag('register', 'selected', raw.selected)
@@ -154,6 +163,7 @@ function snapshot.action(value: unknown): (Metadata, (() -> ())?, (() -> unknown
     id = id,
     label = checkedLabel,
     group = checkedGroup,
+    order = checkedOrder,
     icon = icon,
     enabled = enabled ~= false,
     disabledReason = reason('register', raw.disabledReason),

@@ -1,6 +1,6 @@
--- Turns callback-free menu snapshots into the rows that the wrist menu shows: a heading for each group, in
--- alphabetical order, followed by the group's actions in alphabetical order of their labels. Actions without a group
--- come last, under Other.
+-- Turns callback-free menu snapshots into the rows that the menu shows: a heading for each group, in the menu contract's
+-- order and then alphabetically, followed by the group's actions by their order and then their labels. The top group has
+-- no heading, and actions without a group come last, under Other. A submenu's groups are in alphabetical order.
 local uiHost = require '@lunette-contracts/ui-host'
 local menu = require '@lunette-contracts/menu'
 
@@ -25,7 +25,7 @@ export type ItemRow =
   | { read kind: 'group', read key: string, read title: string }
 
 -- What grouping reads of an action or an item.
-type Named = { read id: string, read label: string, read group: string }
+type Named = { read id: string, read label: string, read group: string, read order: number? }
 
 type Group = { name: string, title: string, members: { any } }
 
@@ -33,8 +33,12 @@ local UNGROUPED = 'Other'
 
 local before: (string, string) -> boolean
 
--- The entries by group, groups and their members in order.
-local function grouped(entries: { read [number]: Named }): { Group }
+-- The entries by group, groups and their members in order. `first` names the groups that precede the others.
+local function grouped(entries: { read [number]: Named }, first: { read [number]: string }): { Group }
+  local ranks: { [string]: number } = {}
+  for index, name in first do
+    ranks[name] = index
+  end
   local byName: { [string]: Group } = {}
   local result: { Group } = {}
   for _, entry in entries do
@@ -47,18 +51,22 @@ local function grouped(entries: { read [number]: Named }): { Group }
     end
     table.insert(group.members, entry)
   end
-  table.sort(result, function(first: Group, second: Group): boolean
-    if (first.name == '') ~= (second.name == '') then
-      return second.name == ''
+  table.sort(result, function(a: Group, b: Group): boolean
+    if (a.name == '') ~= (b.name == '') then
+      return b.name == ''
     end
-    return before(first.name, second.name)
+    local rankA, rankB = ranks[a.name] or math.huge, ranks[b.name] or math.huge
+    return if rankA ~= rankB then rankA < rankB else before(a.name, b.name)
   end)
   for _, group in result do
-    table.sort(group.members, function(first: Named, second: Named): boolean
-      if first.label ~= second.label then
-        return before(first.label, second.label)
+    table.sort(group.members, function(a: Named, b: Named): boolean
+      local orderA, orderB = a.order or math.huge, b.order or math.huge
+      if orderA ~= orderB then
+        return orderA < orderB
+      elseif a.label ~= b.label then
+        return before(a.label, b.label)
       end
-      return first.id < second.id
+      return a.id < b.id
     end)
   end
   return result
@@ -66,9 +74,11 @@ end
 
 function rows.rows(snapshot: Snapshot): { Row }
   local result: { Row } = {}
-  for _, group in grouped(snapshot) do
-    local heading: Row = { kind = 'group', key = rows.groupKey(group.name), title = group.title }
-    table.insert(result, heading)
+  for _, group in grouped(snapshot, menu.GROUPS) do
+    if group.name ~= menu.TOP then
+      local heading: Row = { kind = 'group', key = rows.groupKey(group.name), title = group.title }
+      table.insert(result, heading)
+    end
     for _, member in group.members do
       local descriptor = member :: menu.Descriptor
       local action: Row = {
@@ -86,7 +96,7 @@ end
 
 function rows.items(items: { read [number]: menu.ItemDescriptor }): { ItemRow }
   local result: { ItemRow } = {}
-  for _, group in grouped(items) do
+  for _, group in grouped(items, {}) do
     local heading: ItemRow = { kind = 'group', key = rows.groupKey(group.name), title = group.title }
     table.insert(result, heading)
     for _, member in group.members do

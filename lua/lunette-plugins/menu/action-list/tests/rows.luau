@@ -15,20 +15,31 @@ local function titles(list: { rows.Row }): string
   return table.concat(parts, ' ')
 end
 
-test('actions sit under a heading per group, groups and actions in alphabetical order, ungrouped last', function()
-  local list = rows.rows {
-    descriptor('a', 'Plugins', 'Session'),
-    descriptor('b', 'monitor-b', 'Monitors'),
-    descriptor('c', 'Accessibility', 'Session'),
-    descriptor('d', 'Loose', ''),
-    descriptor('e', 'Backdrop', 'Appearance'),
-    descriptor('f', 'Monitor-a', 'Monitors'),
-  }
-  expect.equal(
-    titles(list),
-    '[Appearance] Backdrop [Monitors] Monitor-a monitor-b [Session] Accessibility Plugins [Other] Loose',
-    'the order ignores case'
-  )
+test(
+  'the top group comes first without a heading, then the shipped groups in their order, then others, ungrouped last',
+  function()
+    local list = rows.rows {
+      descriptor('a', 'Plugins', 'System'),
+      descriptor('g', 'Tools', 'Development'),
+      descriptor('h', 'Hide', 'Main'),
+      descriptor('b', 'monitor-b', 'Monitors'),
+      descriptor('c', 'Errors', 'System'),
+      descriptor('d', 'Loose', ''),
+      descriptor('e', 'Backdrop', 'Appearance'),
+      descriptor('f', 'Monitor-a', 'Monitors'),
+    }
+    expect.equal(
+      titles(list),
+      'Hide [Monitors] Monitor-a monitor-b [Appearance] Backdrop [System] Errors Plugins [Development] Tools [Other] Loose',
+      'the order ignores case'
+    )
+  end
+)
+
+test('an action with an order precedes those without one', function()
+  local second, first = descriptor('a', 'Alpha', 'View'), descriptor('b', 'Beta', 'View')
+  second.order, first.order = 2, 1
+  expect.equal(titles(rows.rows { descriptor('c', 'Aardvark', 'View'), second, first }), '[View] Beta Alpha Aardvark')
 end)
 
 test('numbers in labels sort by value', function()

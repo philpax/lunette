@@ -54,10 +54,15 @@ local function rightSpace(): ()
 end
 
 local function expectAtCursor(): ()
+  for _ = 1, 4 do
+    physical.step()
+    -- Whenever it shows, it has the size that it was placed with.
+    expect.truthy(not shown() or math.abs(list():size() - 0.48) < 1e-3, 'it never shows in another size')
+  end
   expect.truthy(shown(), 'the list shows')
   local direction, distance = corner()
   expect.truthy(vector.angle(direction, assert(f.cursor)) < 0.01, 'its top-left corner is at the cursor')
-  expect.truthy(math.abs(scale() - distance / 0.8) < 0.01, "it looks as large as at arm's length")
+  expect.truthy(math.abs(scale() - distance / 1.6) < 0.01, 'it looks the same size at any depth')
   local nx, ny, nz = list():pose():mul(0, 0, 1, 0)
   local toHead = HEAD - vector.create(list():pose():getPosition())
   expect.truthy(vector.angle(vector.create(nx, ny, nz), toHead) < 0.01, 'it faces the head')
@@ -95,8 +100,7 @@ test('a hand that slips during the click still opens the list', function()
   -- Away from the list, which opens right and down from where the button went down.
   physical.move(f, -30, -10)
   physical.button(f, 2, false)
-  physical.step()
-  physical.step()
+  physical.run(f, 5)
   expect.truthy(shown(), 'the list')
   physical.click(f)
   expect.falsy(shown(), 'which a click on empty space closes')

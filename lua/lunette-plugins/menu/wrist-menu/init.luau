@@ -73,6 +73,9 @@ local function metersPose(pose: Mat4, gauntletHeight: number, metersHeight: numb
   return lovr.math.newMat4(pose):translate(0, -(edge + METER_GAP + metersHeight / 2), -depth)
 end
 
+-- A render, a layout, and the panel that takes its size each follow the one before by a frame.
+local SETTLING = 3
+
 -- Metres between the gauntlet's right edge and the list's left edge while the list is on the wrist.
 local LIST_GAP = 0.01
 
@@ -94,7 +97,9 @@ return plugin.consumer<<Config, Settings>> {
     local frameService: frame.Service = context:require(frame.capability)
     local workspace = workspaceFrame.follow(context, 'desktop/menu/workspace-frame')
     local shortcuts = renamed.current(settings.shortcuts) :: { string }
-    local expanded = settings.expanded
+    local expanded, away = settings.expanded, settings.away
+    -- The list's content size.
+    local listSize = ui.store(expanded :: view.Size)
     -- Both panels hold the control that brings hidden panels back, so they stay when panels are hidden.
     local gauntlet = host:newPanel(context, {
       name = 'desktop/menu',
@@ -156,6 +161,17 @@ return plugin.consumer<<Config, Settings>> {
         setSize(surface, width * factor)
       end
     end
+    -- Frames for which the list waits for its content to take a new size before it shows.
+    local settling = 0
+    -- Lays the list out in a content size, which its panel must allow. The scale stays.
+    local function layOut(size: view.Size): ()
+      if listSize:get() == size then
+        return
+      end
+      list:setSize(size.width, size.height)
+      listSize:set(size)
+      settling = SETTLING
+    end
     local function setOpened(value: boolean): ()
       if not live() then
         return
@@ -165,6 +181,7 @@ return plugin.consumer<<Config, Settings>> {
         placed = nil
         list:setPlacementKey(nil)
         resize(1)
+        layOut(expanded)
       end
       opened:set(value)
     end
@@ -202,10 +219,11 @@ return plugin.consumer<<Config, Settings>> {
       end
       setOpened(true)
       resize(factor)
+      layOut(away)
       list:setPose(pose)
       placed = { pose:unpack(true) }
       list:setOpacity(1)
-      showList(true)
+      showList(settling == 0)
     end
     ui.mount(
       gauntlet,
@@ -258,8 +276,7 @@ return plugin.consumer<<Config, Settings>> {
         snapshot = snapshot,
         submenus = submenus,
         time = time,
-        width = expanded.width,
-        height = expanded.height,
+        size = listSize,
         close = function(): ()
           if reachable() then
             setOpened(false)
@@ -306,6 +323,7 @@ return plugin.consumer<<Config, Settings>> {
         if not live() then
           return
         end
+        settling = math.max(settling - 1, 0)
         remember()
         local now = os.date(TIME_FORMAT)
         if now ~= time:get() then
@@ -335,7 +353,7 @@ return plugin.consumer<<Config, Settings>> {
           if not detached then
             placed = nil
           end
-          showList(opened:get() and detached)
+          showList(opened:get() and detached and settling == 0)
           return
         end
         -- The wrist and the head are tracked in runtime space, and the menu is posed in the workspace frame.
@@ -365,14 +383,13 @@ return plugin.consumer<<Config, Settings>> {
           list:setOpacity(opacity)
           placed = { listPose:unpack(true) }
         end
-        showList(opened:get())
+        showList(opened:get() and settling == 0)
       end,
     })
     cursorOpening.watch(context, context:require(interaction.capability), frameService, {
       open = function(click: cursorOpening.Click): ()
-        local width, height = list:size()
         local head, corner = workspace:pointToFrame(click.head), workspace:pointToFrame(click.point)
-        openListAt(cursorOpening.pose(head, corner, width * click.scale, height * click.scale), click.scale)
+        openListAt(cursorOpening.pose(head, corner, away.width * click.scale, away.height * click.scale), click.scale)
       end,
       dismiss = function(): ()
         if summoned then
