@@ -114,14 +114,9 @@ function toolkit.spheres(scene: Scene): { testing.DrawCall }
   return found
 end
 
-function toolkit.mouseSeats(scene: Scene): number
-  local count = 0
-  for _, seat in scene.state.fixture.native.events.seats do
-    if seat.name == 'mouse' and not seat.dead then
-      count += 1
-    end
-  end
-  return count
+-- The seats that plugins made, which leave out the default seat.
+function toolkit.madeSeats(scene: Scene): number
+  return #scene.state.fixture.native.events.seats
 end
 
 return toolkit

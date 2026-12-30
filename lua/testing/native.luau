@@ -269,6 +269,8 @@ export type Events = {
   subscriptions: { [string]: { Subscription } },
   claims: { Claim },
   seats: { Seat },
+  -- The seat that lives with the compositor, which `seats` leaves out because no plugin makes it.
+  defaultSeat: Seat,
   -- The last policy `lunette.setKeyRepeat` received.
   keyRepeat: lunette.KeyRepeatOptions?,
   -- The last keymap `lunette.setKeymap` received.
@@ -901,21 +903,21 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   end
   lunette.setKeymap = function(options: lunette.KeymapOptions): ()
     events.keymap = table.clone(options)
+    events.defaultSeat.layout = chosenLayout()
     for _, seat in events.seats do
       if not seat.ownLayout then
         seat.layout = chosenLayout()
       end
     end
   end
-  lunette.newSeat = function(options: lunette.SeatOptions): Seat
+  local function makeSeat(id: number, options: lunette.SeatOptions): Seat
     local seat: Seat = {
-      id = #events.seats + 1,
+      id = id,
       name = options.name,
       dead = false,
       ownLayout = options.layout,
       layout = options.layout or chosenLayout(),
     } :: any
-    events.seats[#events.seats + 1] = seat
     function seat.getCursor(self: Seat): lunette.SeatCursor?
       if self.dead then
         return nil
@@ -948,6 +950,15 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       return true
     end
     return seat
+  end
+  lunette.newSeat = function(options: lunette.SeatOptions): Seat
+    local seat = makeSeat(#events.seats + 1, options)
+    events.seats[#events.seats + 1] = seat
+    return seat
+  end
+  events.defaultSeat = makeSeat(0, { name = 'lunette' })
+  lunette.defaultSeat = function(): Seat
+    return events.defaultSeat
   end
   lunette.claimLayer = function(options: lunette.ClaimOptions): Claim
     local claim = { dead = false, granted = false, layer = false, width = options.width, height = options.height }

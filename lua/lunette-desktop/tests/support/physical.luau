@@ -207,6 +207,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
     physical.move(f, 1, 0)
     physical.move(f, -1, 0)
   end
+  watch(f, native.events.defaultSeat, { [window.sink] = 'window', [other.sink] = 'other' })
   for _, seat in native.events.seats do
     watch(f, seat, { [window.sink] = 'window', [other.sink] = 'other' })
   end

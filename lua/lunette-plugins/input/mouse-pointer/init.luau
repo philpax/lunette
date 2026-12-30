@@ -1,8 +1,7 @@
 -- Drives one interaction pointer, the mouse cursor, from the mouse, through host input capture or the desktop window.
 -- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion turns about
 -- the head, by the same angle on a panel and off panels. In the desktop simulator the ray passes through the window's
--- own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
--- extra seat and draws no cursor. The plugin also runs relative mouse mode, and shows at the cursor when the leader has
+-- own cursor. The pointer is made at the first movement, so a session without a mouse draws no cursor. The plugin also runs relative mouse mode, and shows at the cursor when the leader has
 -- armed lunette and when a key went nowhere.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -81,7 +80,6 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
-  local seat = mouseSeat.seat(context)
   local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
   -- Whether the pointer is withdrawn, as while the head is untracked, and whether the cursor is only hidden, with its
@@ -200,7 +198,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function ensureMouse(): ()
     if not mouse then
-      mouse = mouseSeat.new(context, seat, settings, resting)
+      mouse = mouseSeat.new(context, settings, resting)
       aimForward()
     end
   end
