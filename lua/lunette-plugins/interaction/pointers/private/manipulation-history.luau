@@ -11,6 +11,7 @@ local history = require '@lunette-contracts/history'
 local panelsContract = require '@lunette-contracts/panels'
 local surfacesContract = require '@lunette-contracts/surfaces'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local sessions = require './sessions'
 
 local manipulationHistory = {}
 
@@ -62,7 +63,7 @@ export type Host = {
 export type Producer = {
   -- The history child activation, which registers the kind's handler and connects the producer while it runs.
   read definition: plugin.Definition<{}>,
-  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  read committed: ({ read [number]: sessions.Change }, boolean) -> (),
   read seen: (Surface) -> (),
   read removed: (Surface) -> (),
 }
@@ -327,23 +328,32 @@ function manipulationHistory.new(host: Host): Producer
   return table.freeze {
     definition = definition,
     -- An entry is recorded at the commit, with the state the target took.
-    committed = function(target: Target, ending: { read before: TargetState, read after: TargetState }): ()
-      local surface = target.surface
-      local subject = if surface then manipulationHistory.subjectOf(surface) else nil
+    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean): ()
       local active = current()
-      if surface == nil or subject == nil or active == nil then
+      if active == nil then
         return
       end
       protected.call('interaction: history record', function(): ()
-        known[subject] = surface
+        local recorded: { history.Change } = {}
+        local seen: { [string]: boolean } = {}
+        local label = 'transform selection'
         sweep()
-        local before, after = valuesOf(ending.before), valuesOf(ending.after)
-        active.service:record(active.owner, {
-          label = labelOf(surface, after),
-          changes = {
-            history.change(KIND, { subject = subject, before = before, after = after }),
-          },
-        })
+        for _, change in changes do
+          local surface = change.target.surface
+          local subject = if surface then manipulationHistory.subjectOf(surface) else nil
+          if surface == nil or subject == nil or closed(surface) or seen[subject] then
+            continue
+          end
+          local before, after = valuesOf(change.before), valuesOf(change.after)
+          known[subject], seen[subject] = surface, true
+          recorded[#recorded + 1] = history.change(KIND, { subject = subject, before = before, after = after })
+          if not grouped then
+            label = labelOf(surface, after)
+          end
+        end
+        if #recorded > 0 then
+          active.service:record(active.owner, { label = label, changes = recorded })
+        end
       end)
     end,
     seen = function(surface: Surface): ()

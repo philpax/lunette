@@ -3,6 +3,7 @@
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local contracts = require '@lunette-contracts/interaction'
+local groupTarget = require '../group-target'
 
 local state = {}
 
@@ -14,6 +15,8 @@ type Target = contracts.Target
 type TargetState = contracts.TargetState
 type Component = contracts.Component
 type Constraint = contracts.Constraint
+
+export type Change = { read target: Target, read before: TargetState, read after: TargetState }
 
 -- What sessions need from the pointers of the same activation.
 export type Host = {
@@ -31,7 +34,7 @@ export type Host = {
   read dropped: (Target, TargetState) -> (),
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
   -- the commit.
-  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  read committed: ({ read [number]: Change }, boolean) -> (),
   -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
   -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
   read driven: ({ bindings.Method }, boolean) -> (),
@@ -51,6 +54,8 @@ export type Record = {
   target: Target,
   -- What identifies the target: its surface where it has one.
   key: unknown,
+  keys: { [unknown]: boolean },
+  group: groupTarget.Group?,
   request: contracts.SessionRequest,
   live: boolean,
   ending: boolean,
@@ -91,6 +96,7 @@ export type State = {
   read records: { Record },
   -- The committed resizes that wait for their clients, oldest first.
   read waiting: { Waiting },
+  read groups: { [Target]: groupTarget.Group },
   read byKey: { [unknown]: Record },
   read byView: { [Session]: Record },
   read stages: plugin.Ordered<contracts.Stage>,
@@ -112,6 +118,7 @@ function state.new(host: Host): State
     context = host.context,
     records = {},
     waiting = {},
+    groups = setmetatable({}, { __mode = 'k' }),
     byKey = {},
     byView = {},
     stages = plugin.ordered<<contracts.Stage>>(host.context),

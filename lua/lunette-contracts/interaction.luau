@@ -150,7 +150,7 @@ export type Ending =
 -- A session's phases, which a layout reads to offer slots and to decide membership. A hover follows each proposal that
 -- a session applies, with the state its target took. A drop follows a commit, with the target's state then, at the drop
 -- that lunette/drops publishes, so a commit that waits for its client drops once the client answers. A cancelled
--- session publishes no drop, and its `live` answers false once it ends.
+-- session publishes no drop, and its `live` answers false once it ends. A group commit drops each remaining member.
 export type Phase =
   { read kind: 'hover', read session: Session, read state: TargetState }
   | { read kind: 'drop', read target: Target, read state: TargetState }
@@ -236,10 +236,13 @@ export type Service = {
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
   -- that cannot be posed.
   read targetFor: (Service, Surface) -> Target?,
+  -- Creates a rigid target over two or more distinct, visible, unlocked single targets with poses.
+  read groupTarget: (Service, { read [number]: Target }) -> Target?,
+  -- A group and its members share a live session. A group also sees any overlapping session that blocks it.
   read sessionOf: (Service, Target) -> Session?,
   -- Answers nil when the target is dead, hidden, transform-locked, or already in a live session that does not
   -- coalesce, when the interactor cannot be attached, or when the request needs key routing that another session holds.
-  -- A target is identified by its surface where it has one, so two targets for one surface share one session. The
+  -- A group reserves every member. A target is identified by its surface where it has one. The
   -- session cancels with the owner reason when its owner ends.
   read begin: (Service, Owner, SessionRequest) -> SessionControl?,
   -- Tells the user that a gesture or a chord did nothing, with the reason that the target's state gives: the transform
@@ -253,7 +256,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 21 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 22 }
 
 interaction.capability = capability
 

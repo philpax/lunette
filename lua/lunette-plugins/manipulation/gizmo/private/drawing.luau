@@ -104,7 +104,7 @@ function drawing.draw(
   end
   pass:setDepthWrite(true)
   for _, which in geometry.HANDLES do
-    if which.kind ~= 'turn' then
+    if which.kind ~= 'turn' and geometry.visible(placement, which) then
       pass:setColor(colorOf(which, colors, lit[which] == true, geometry.muted(placement, which)))
       drawShape(pass, placement, which, colors)
     end

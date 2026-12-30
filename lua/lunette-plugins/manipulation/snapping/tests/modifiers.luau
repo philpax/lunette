@@ -55,6 +55,34 @@ test('Ctrl during a mouse drag rounds from the start in place of alignment, and 
   f:close()
 end)
 
+test('group motion skips alignment but still rounds from the group start with the increment modifier', function()
+  local f = fixture()
+  f:panel('reference', 0, 0, -2)
+  local left = f:panel('left', -1.1, 0.3, -2)
+  local right = f:panel('right', 1.1, 0.3, -2)
+  local group = assert(f.service:groupTarget {
+    assert(f.service:targetFor(left :: any)),
+    assert(f.service:targetFor(right :: any)),
+  })
+  local control = assert(f.service:begin(f.owner, { target = group, interactor = f:pointer 'mouse' }))
+  control:propose { pose = at(0.04, 0.006, -2) }
+  expect.near(position(left).x, -1.06, 1e-5, 'without the modifier travel is not rounded')
+  expect.near(position(left).y, 0.006, 1e-6, 'the left member does not snap to the reference height')
+  expect.near(position(right).y, 0.006, 1e-6, 'nor does the right member')
+  expect.equal(#f:guides(), 0, 'there are no alignment guides')
+
+  f:keys { 'lctrl' }
+  control:propose { pose = at(0.04, 0.006, -2), scale = 1.07 }
+  expect.near(position(left).x, 0.05 - 1.1 * 1.05, 1e-5, 'translation and scale round from the group start')
+  expect.near(position(right).x, 0.05 + 1.1 * 1.05, 1e-5, 'both offsets scale about the rounded centre')
+  expect.near(position(left).y, 0, 1e-5, 'the height rounds from the start too')
+  expect.near(left.width, 1.05, 1e-5, 'the rounded scale applies to the left member')
+  expect.near(right.width, 1.05, 1e-5, 'and the right member')
+  expect.equal(#f:guides(), 0, 'rounding still draws no alignment guides')
+  control:commit()
+  f:close()
+end)
+
 test("increment snapping rounds only within the session's subspace", function()
   local f = fixture()
   local moved = f:panel('moved', 1.06, 0, -2)

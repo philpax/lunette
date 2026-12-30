@@ -208,8 +208,10 @@ export type Target = {
   -- session cancels with the hidden reason.
   read hidden: boolean,
   read transformLocked: boolean,
-  -- The surface that the target moves, which a drop names. A target without one publishes no drop.
+  -- The surface that a single target moves. A group publishes a drop for each remaining member.
   read surface: Surface?,
+  -- The remaining members of a group, or nil for a single target.
+  read members: { read [number]: Target }?,
   read supports: { read [Component]: boolean },
   -- Whether a content size that the target requested still awaits the client's answer. The state reports the
   -- committed content size meanwhile.

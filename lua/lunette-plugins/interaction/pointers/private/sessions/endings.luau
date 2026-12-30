@@ -34,7 +34,12 @@ local REASONS: { [contracts.SessionCancelReason]: boolean } = {
 -- Removes a session from the live records and releases its interactors, its key routing, and its owner effect.
 function endings.finish(current: State, record: Record): ()
   record.live = false
-  current.byKey[record.key] = nil
+  for key in record.keys do
+    current.byKey[key] = nil
+  end
+  if record.group then
+    record.group.finish()
+  end
   current.byView[record.view] = nil
   if current.routed == record then
     current.routed = nil
@@ -66,6 +71,24 @@ local function notify(current: State, record: Record, ending: contracts.Ending):
   end
 end
 
+local function prune(current: State, record: Record, removed: contracts.Surface?): contracts.SessionCancelReason?
+  local group = record.group
+  if group == nil then
+    return nil
+  end
+  local reason = group.prune(removed)
+  local remaining: { [unknown]: boolean } = { [record.key] = true }
+  for _, member in group.remaining() do
+    remaining[state.keyOf(member.target)] = true
+  end
+  for key in record.keys do
+    if not remaining[key] then
+      current.byKey[key], record.keys[key] = nil, nil
+    end
+  end
+  return reason
+end
+
 -- `quiet` leaves the owner unnotified, for an owner that has ended.
 function endings.cancel(current: State, record: Record, reason: contracts.SessionCancelReason, quiet: boolean?): boolean
   if not REASONS[reason] then
@@ -74,11 +97,15 @@ function endings.cancel(current: State, record: Record, reason: contracts.Sessio
   if not record.live or record.ending then
     return false
   end
+  local group = record.group
+  prune(current, record)
   record.ending = true
   local target = record.target
   local ok, failure = true, nil :: unknown
   -- A closed or destroyed target has nothing left to restore.
-  if reason ~= 'target' and not target.dead and next(record.touched) then
+  if group then
+    ok, failure = pcall(group.restore)
+  elseif reason ~= 'target' and not target.dead and next(record.touched) then
     -- A restore passes only the target's limits.
     ok, failure = pcall(function(): ()
       local restore = targetState.pick(record.start, record.touched)
@@ -98,21 +125,25 @@ end
 -- The components that the session touched and that differ between its start and a state, with their values at both. The
 -- width that a session gave with a content size sets the density, so it goes with a changed content size even where it is
 -- the width the target had. Undone without it, the content would return at the new density.
-local function difference(record: Record, after: contracts.TargetState): Commit
+local function difference(
+  start: contracts.TargetState,
+  touched: { read [Component]: boolean },
+  after: contracts.TargetState
+): Commit
   local changed: { Component } = {}
   local names: { [Component]: boolean } = {}
   for _, component in targetState.COMPONENTS do
-    if record.touched[component] and not targetState.same(component, record.start, after) then
+    if touched[component] and not targetState.same(component, start, after) then
       changed[#changed + 1] = component
       names[component] = true
     end
   end
-  if names.contentSize and record.touched.scale then
+  if names.contentSize and touched.scale then
     names.scale = true
   end
   return table.freeze {
     kind = 'commit' :: 'commit',
-    before = targetState.pick(record.start, names),
+    before = targetState.pick(start, names),
     after = targetState.pick(after, names),
     changed = table.freeze(changed),
   }
@@ -132,6 +163,28 @@ local function recorded(current: State, record: Record): boolean
   return record.owner ~= current.context
 end
 
+local function publishGroup(current: State, record: Record): { state.Change }
+  local group = assert(record.group)
+  local changes: { state.Change } = {}
+  local drops: { { target: Target, state: contracts.TargetState } } = {}
+  for _, member in group.remaining() do
+    local target = member.target
+    local after = targetState.checked(target:state(), "a group member's state")
+    local ending = difference(member.start, { pose = member.posed, scale = member.scaled }, after)
+    keep(target, ending)
+    if #ending.changed > 0 then
+      changes[#changes + 1] = { target = target, before = ending.before, after = ending.after }
+    end
+    drops[#drops + 1] = { target = target, state = targetState.pick(after, targetState.ALL) }
+  end
+  for _, drop in drops do
+    if not drop.target.dead and not drop.target.hidden then
+      current.host.dropped(drop.target, drop.state)
+    end
+  end
+  return changes
+end
+
 -- A session that requested a content size its client has not answered yet waits, so its drop and its history entry
 -- hold the size the client commits. Its owner hears the commit at once, with the state at the commit.
 function endings.commit(current: State, record: Record): boolean
@@ -139,14 +192,26 @@ function endings.commit(current: State, record: Record): boolean
     return false
   end
   local target = record.target
-  if target.dead then
-    return endings.cancel(current, record, 'target')
+  local missing = prune(current, record)
+  if missing or target.dead then
+    return endings.cancel(current, record, missing or 'target')
+  elseif record.group and target.hidden then
+    return endings.cancel(current, record, 'hidden')
   end
   record.ending = true
   local ok, failure = pcall(function(): ()
     local after = targetState.checked(target:state(), "a target's state")
-    local ending = difference(record, after)
+    local ending = difference(record.start, record.touched, after)
     record.last = targetState.pick(after, targetState.ALL)
+    if record.group then
+      local changes = publishGroup(current, record)
+      endings.finish(current, record)
+      if #changes > 0 and recorded(current, record) then
+        current.host.committed(changes, true)
+      end
+      notify(current, record, ending)
+      return
+    end
     keep(target, ending)
     if record.touched.contentSize and target.resizing then
       endings.finish(current, record)
@@ -160,7 +225,7 @@ function endings.commit(current: State, record: Record): boolean
     current.host.dropped(target, targetState.pick(after, targetState.ALL))
     endings.finish(current, record)
     if #ending.changed > 0 and recorded(current, record) then
-      current.host.committed(target, ending)
+      current.host.committed({ { target = target, before = ending.before, after = ending.after } }, false)
     end
     notify(current, record, ending)
   end)
@@ -191,10 +256,10 @@ local function publish(current: State, waiting: Waiting): ()
   protected.call('interaction: resize commit', function(): ()
     local after = targetState.checked(target:state(), "a target's state")
     taken = after
-    local ending = difference(record, after)
+    local ending = difference(record.start, record.touched, after)
     current.host.dropped(target, targetState.pick(after, targetState.ALL))
     if #ending.changed > 0 and waiting.records then
-      current.host.committed(target, ending)
+      current.host.committed({ { target = target, before = ending.before, after = ending.after } }, false)
     end
   end)
   local state = taken
@@ -270,8 +335,13 @@ end
 -- Answers whether the session survives its target's state: a hidden target cancels it with the hidden reason, a dead
 -- one with the target reason, and a transform lock commits it where the user stopped it. A toolkit surface is dead
 -- while it is hidden, so hiding is checked first.
-function endings.settle(current: State, record: Record): boolean
+function endings.settle(current: State, record: Record, removed: contracts.Surface?): boolean
   if not record.live or record.ending then
+    return false
+  end
+  local missing = prune(current, record, removed)
+  if missing then
+    endings.cancel(current, record, missing)
     return false
   elseif record.target.hidden then
     endings.cancel(current, record, 'hidden')

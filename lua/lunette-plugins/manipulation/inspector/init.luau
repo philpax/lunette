@@ -1,7 +1,6 @@
 -- Contributes the Transform section to the panel Settings popup, which shows and edits the position, orientation, and
 -- size of the popup's panel, and its content size and pixel density where it has content. Each committed edit is a
--- session of exact proposals, so it enters the undo history and snapping assists leave it unchanged. Selecting a panel
--- opens its Settings popup, which shows the section. See README.md.
+-- session of exact proposals, so it enters the undo history and snapping assists leave it unchanged. See README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local selectionContract = require '@lunette-contracts/selection'
@@ -46,33 +45,14 @@ local function contribution(host: section.Host): plugin.Definition<{}>
   }).definition
 end
 
--- The child activation that reads the selection while a selection provider runs: it offers the section's done action,
--- and it opens the Settings popup of each target that joins the selection.
+-- The child activation that reads the selection for the section's done action.
 local function selected(current: { service: selectionContract.Service? }, changed: () -> ()): plugin.Definition<{}>
   return plugin.consumer<<{}, {}>>({
     name = 'desktop/inspector/selection',
-    requires = { selectionContract.capability, uiComponents.capability },
+    requires = { selectionContract.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local selection: selectionContract.Service = child:require(selectionContract.capability)
-      local components: uiComponents.Service = child:require(uiComponents.capability)
-      local members: { [Target]: boolean } = {}
-      for _, target in selection:targets() do
-        members[target] = true
-      end
-      selection:onChanged(child, {
-        run = function(): ()
-          local now: { [Target]: boolean } = {}
-          for _, target in selection:targets() do
-            now[target] = true
-            local surface = target.surface
-            if not members[target] and surface and child:active() then
-              components:openSettings(surface)
-            end
-          end
-          members = now
-          changed()
-        end,
-      })
+      selection:onChanged(child, { run = changed })
       child:effect(function(): () -> ()
         current.service = selection
         changed()

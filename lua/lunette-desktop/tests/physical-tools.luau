@@ -117,8 +117,7 @@ test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis
 end)
 
 test('inspector: a position typed into the Transform section moves the panel there', function()
-  physical.point(f, 'window')
-  physical.chord(f, 'lgui', 'a')
+  f.ui:click(f.controls, 'desktop/decorations/window/1', 'header/band/settings/gear')
   physical.step()
   local field = 'header/band/settings/popup/sections/'
     .. uiHost.keyOf 'desktop/inspector/section'

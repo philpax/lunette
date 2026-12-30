@@ -6,13 +6,11 @@ The history is one linear, bounded list of undoable changes for the whole deskto
 
 ## Entries
 
-An entry records one change. Each entry carries:
+An entry represents one committed operation. It carries a user-facing label, an optional coalescing key, and one or more changes. Each change carries:
 
 - The name and version of its kind.
-- A label that names the change for the user.
 - Its subject, identified by a stable identity, such as a placement key or a window identity, and never by a handle.
-- The values before and after the change, of only the components that the change made.
-- An optional coalescing key.
+- The before and after values of only the components that changed.
 
 An entry is plain data. Plain data holds no functions, userdata, threads, metatables, or cycles, so it serialises without loss. A handle and a LÖVR math object such as a `Mat4` are userdata, so an entry holds neither.
 
@@ -36,7 +34,7 @@ When the owner of a handler ends, the kind becomes unavailable. The service keep
 
 ## Recording
 
-A producer records an entry after its change commits, never while the change is in progress. Grouping makes one entry from several changes, such as a layout change that moves several panels or a group move in [#98](https://github.com/philpax/lunette/issues/98), so one undo reverts them together and the group applies only when every change in it is ready. A group changes each subject of a kind once. When one change of a group raises while it applies, the service applies the changes that already applied back in the other direction, newest first, and refuses the entry, so a group never stays half applied.
+A producer records an entry after its change commits, never while the change is in progress. A group of changes occupies one history entry. For example, a [group manipulation](manipulation.md#undo-and-redo) records a change for each eligible member under that member's own stable identity. Undo reverts those changes together, and redo reapplies them together. The service applies an entry only when every change in it is ready. A group changes each subject of a kind once. If applying one change raises an error, the service applies the changes that already succeeded in the opposite direction, newest first, and refuses the entry.
 
 A record whose coalescing key equals the key of the newest entry, within the merge interval of that entry's last record, merges into that entry: the entry keeps its before values, takes the new after values and the new label, and adds the changes of subjects that it did not hold. An undo or a redo ends the merging, so the next record makes a new entry. The key serves a producer whose changes are separate commits. Consecutive nudges and wheel notches on one target do not use it, because they extend one live manipulation session that records one entry, as [Coalescing](manipulation.md#coalescing) states.
 
@@ -52,7 +50,7 @@ A new record discards the entries after the position. When the history is full, 
 
 ## Closed subjects
 
-When a subject closes or is destroyed, its producer reports the closure to the history service, and the service drops that subject's changes from every entry and every entry left without a change. The remaining entries keep their order and their places on either side of the position. A producer that learns of a closure only when it checks an entry, such as a producer that was stopped when the subject closed, reports it by answering that the subject has closed. A closed panel therefore never blocks undo. A hidden subject is not closed: its entries stay, and the check refuses them with a reason while the subject stays hidden.
+When a subject closes or is destroyed, its producer reports the closure to the history service, and the service drops that subject's changes from every entry and every entry left without a change. A grouped entry with other subjects stays in the history. The remaining entries keep their order and their places on either side of the position. A producer that learns of a closure only when it checks an entry, such as a producer that was stopped when the subject closed, reports it by answering that the subject has closed. A closed panel therefore never blocks undo. A hidden subject is not closed: its entries stay, and the check refuses them with a reason while the subject stays hidden.
 
 ## Lifetime
 

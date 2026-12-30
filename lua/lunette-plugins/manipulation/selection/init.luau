@@ -1,7 +1,4 @@
--- Provides the selection, the set of targets that the precise tools act on, which holds at most one target. It
--- contributes the adjust action to the panel context menu, registers the adjust binding over the panel under the mouse
--- cursor, and drops a target that closes or is hidden. Selection starts no session and takes no keyboard focus. See
--- README.md.
+-- Owns the selected members and the rigid target for precise tools. It contributes the Adjust action and binding.
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
 local contract = require '@lunette-contracts/selection'
@@ -9,22 +6,21 @@ local frame = require '@lunette-contracts/frame'
 local inspection = require '@lunette-contracts/inspection'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
+local uiComponents = require '@lunette-contracts/ui-components'
 local listeners = require '@lunette-plugins/registration/listeners'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 
 type Target = contract.Target
 type Surface = interaction.Surface
 
--- Selecting a target replaces the selection, so it holds one target until #98 raises the limit.
-local LIMIT = 1
-
 -- The child activation that contributes the adjust action while a menu provider runs.
-local function adjustAction(service: interaction.Service, adjust: (Target) -> boolean): plugin.Definition<{}>
+local function adjustAction(service: interaction.Service, select: (Target) -> boolean): plugin.Definition<{}>
   return plugin.consumer<<{}, {}>>({
     name = 'selection/menu',
     requires = { menu.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local menus: menu.Service = child:require(menu.capability)
+      local components = plugin.connectOptional(child, 'selection/menu/settings', uiComponents.capability)
       menus:registerPanelAction(child, {
         id = 'selection/adjust',
         label = 'Adjust',
@@ -34,8 +30,11 @@ local function adjustAction(service: interaction.Service, adjust: (Target) -> bo
         end,
         run = function(surface: Surface): ()
           local target = service:targetFor(surface)
-          if target and child:active() then
-            adjust(target)
+          if target and child:active() and select(target) then
+            local settings = components()
+            if settings then
+              settings.service:openSettings(surface)
+            end
           end
         end,
       })
@@ -47,6 +46,8 @@ local function build(context: plugin.Context): contract.Service
   local service: interaction.Service = context:require(interaction.capability)
   local frames: frame.Service = context:require(frame.capability)
   local members: { Target } = {}
+  table.freeze(members)
+  local tool: Target? = nil
   local changed = listeners.new<<() -> ()>>(context)
   local bound: registrations.Set
 
@@ -70,27 +71,48 @@ local function build(context: plugin.Context): contract.Service
     return table.find(members, target) ~= nil
   end
 
-  local function select(target: Target): boolean
-    if target.dead or target.hidden then
-      return false
+  local function eligible(target: Target, grouped: boolean): boolean
+    return not target.dead and not target.hidden and not target.members and (not grouped or not target.transformLocked)
+  end
+
+  local function replace(nextMembers: { Target }): boolean
+    local first = nextMembers[1]
+    local nextTool: Target? = first
+    local grouped = #nextMembers > 1
+    for _, target in nextMembers do
+      if not eligible(target, grouped) then
+        return false
+      end
     end
-    if #members == 1 and members[1] == target then
-      return true
+    if #nextMembers == #members then
+      local same = true
+      for index, target in nextMembers do
+        same = same and members[index] == target
+      end
+      if same then
+        return true
+      end
     end
-    table.clear(members)
-    members[1] = target
+    if grouped then
+      nextTool = service:groupTarget(nextMembers)
+      if nextTool == nil then
+        return false
+      end
+    end
+    members, tool = table.freeze(nextMembers), nextTool
     notify()
     return true
   end
 
-  local function clear(): ()
-    if #members > 0 then
-      table.clear(members)
-      notify()
-    end
+  local function select(target: Target): boolean
+    return replace { target }
   end
 
-  -- The adjust action and binding select a target, or clear the selection when the target is already selected.
+  local function clear(): ()
+    replace {}
+  end
+
+  -- The existing adjust binding toggles the panel under the cursor.
   local function adjust(target: Target): boolean
     if selected(target) then
       clear()
@@ -121,36 +143,78 @@ local function build(context: plugin.Context): contract.Service
       end,
     },
   })
-  context:child(adjustAction(service, adjust))
+  context:child(adjustAction(service, select))
 
-  -- A target that closed or was hidden leaves the set at the next update.
   frames:onUpdate(context, {
     phase = 'scene',
     run = function(_dt: number): ()
-      for index = #members, 1, -1 do
-        local target = members[index]
-        if target.dead or target.hidden then
-          table.remove(members, index)
-          notify()
+      local remaining: { Target } = {}
+      local grouped = #members > 1
+      for _, target in members do
+        if eligible(target, grouped) then
+          remaining[#remaining + 1] = target
         end
+      end
+      if #remaining ~= #members then
+        replace(remaining)
       end
     end,
   })
 
   return {
     inspect = function(_self: contract.Service): inspection.Snapshot
-      return inspection.snapshot(changed:inspect 'selection.onChanged', { selected = #members, limit = LIMIT }, {
+      return inspection.snapshot(changed:inspect 'selection.onChanged', { selected = #members }, {
         'selected targets are not retained as inspection ids',
       })
     end,
     targets = function(_self: contract.Service): { read [number]: Target }
-      return table.freeze(table.clone(members))
+      return members
+    end,
+    toolTarget = function(_self: contract.Service): Target?
+      return tool
     end,
     selected = function(_self: contract.Service, target: Target): boolean
       return selected(checked(target, 'selected'))
     end,
     select = function(_self: contract.Service, target: Target): boolean
       return select(checked(target, 'select'))
+    end,
+    add = function(_self: contract.Service, given: Target): boolean
+      local target = checked(given, 'add')
+      if selected(target) then
+        return true
+      end
+      local nextMembers = table.clone(members)
+      nextMembers[#nextMembers + 1] = target
+      return replace(nextMembers)
+    end,
+    remove = function(_self: contract.Service, given: Target): boolean
+      local index = table.find(members, checked(given, 'remove'))
+      if index == nil then
+        return false
+      end
+      local nextMembers: { Target } = {}
+      for position, target in members do
+        if position ~= index and eligible(target, #members > 1) then
+          nextMembers[#nextMembers + 1] = target
+        end
+      end
+      return replace(nextMembers)
+    end,
+    replace = function(_self: contract.Service, given: { read [number]: Target }): boolean
+      if type(given) ~= 'table' then
+        error('selection: replace takes an array of targets', 2)
+      end
+      local nextMembers: { Target } = {}
+      local seen: { [Target]: boolean } = {}
+      for _, entry in given do
+        local target = checked(entry, 'replace')
+        if not seen[target] then
+          nextMembers[#nextMembers + 1] = target
+          seen[target] = true
+        end
+      end
+      return replace(nextMembers)
     end,
     clear = function(_self: contract.Service): ()
       clear()

@@ -306,4 +306,42 @@ test('an undo commits a coalescing session first and then reverts its change', f
   env.session:close()
 end)
 
+test('a group records identified members together and undo refuses the whole entry while one is hidden', function()
+  local env = start()
+  local service = assert(env.interaction.service)
+  local owner = assert(env.interaction.context)
+  local panelsOwner = assert(env.panels.context)
+  local left, right, anonymous = panel(env), panel(env), toolkit(nil)
+  left:setPose(lovr.math.newMat4():translate(-1, 0, -2))
+  right:setPose(lovr.math.newMat4():translate(1, 0, -2))
+  local group = assert(service:groupTarget {
+    assert(service:targetFor(left :: any)),
+    assert(service:targetFor(right :: any)),
+    assert(service:targetFor(anonymous :: any)),
+  })
+  local control = assert(service:begin(owner, { target = group }))
+  control:propose { pose = lovr.math.newMat4():translate(3, 0, -2) }
+  control:commit()
+  local entries = env.history:view().entries
+  expect.equal(#entries, 1)
+  expect.equal(#entries[1].changes, 2, 'the entry omits the member without a stable identity')
+  expect.equal(env.drops, 3, 'even the anonymous surface reports its drop')
+  local hidden = right:setHidden(panelsOwner, true)
+  expect.equal(reason(env.history:undo()), 'the panel is hidden')
+  expect.equal(x(left :: any), 2, 'undo does not apply the earlier, ready member')
+  expect.equal(x(right :: any), 4)
+  expect.equal(env.drops, 3, 'a refused undo publishes no drop')
+  hidden:dispose()
+  expect.equal(env.history:undo().kind, 'applied')
+  expect.equal(x(left :: any), -1)
+  expect.equal(x(right :: any), 1)
+  expect.equal(x(anonymous :: any), 3)
+  expect.equal(env.drops, 5)
+  expect.equal(env.history:redo().kind, 'applied')
+  expect.equal(x(left :: any), 2)
+  expect.equal(x(right :: any), 4)
+  expect.equal(env.drops, 7)
+  env.session:close()
+end)
+
 return test

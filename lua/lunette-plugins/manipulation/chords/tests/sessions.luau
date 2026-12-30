@@ -169,4 +169,46 @@ test('the primary button commits and the secondary button cancels, once each was
   env:close()
 end)
 
+test('modal chords translate, rotate, and scale the group instead of the hovered panel', function()
+  local env = fixture.new()
+  local left = env:window(1, lovr.math.newMat4():translate(-0.5, 0, -1):rotate(0.4, 0, 1, 0))
+  local right = env:window(2, lovr.math.newMat4():translate(0.5, 0, -1):rotate(-0.4, 0, 1, 0))
+  local other = env:window(3, lovr.math.newMat4():translate(0, 0.8, -1))
+  local mouse = env:mouse()
+  env:point(mouse, position(other.pose))
+  local a, b = env:target(left), env:target(right)
+  assert(env.selection:replace { a, b })
+  local group = assert(env.selection:toolTarget())
+
+  env:chord 'g'
+  local moved = assert(fixture.sessionOf(env, left))
+  expect.equal(moved.target, group, 'the chord starts on the tool target')
+  expect.equal(fixture.sessionOf(env, right), moved, 'both panels share the session')
+  expect.equal(fixture.sessionOf(env, other), nil, 'the hovered panel has no session')
+  env:type 'x0.2'
+  env:press { 'return' }
+  near(position(left.pose), vector.pack(-0.3, 0, -1), 'the left panel moves along workspace x')
+  near(position(right.pose), vector.pack(0.7, 0, -1), 'the right panel moves by the same amount')
+
+  env:chord 'r'
+  env:type 'z90'
+  env:press { 'return' }
+  near(position(left.pose), vector.pack(0.2, -0.5, -1), 'rotation orbits the left panel about the group centre')
+  near(position(right.pose), vector.pack(0.2, 0.5, -1), 'rotation orbits the right panel about the same centre')
+
+  env:chord 's'
+  env:type '2'
+  near(position(left.pose), vector.pack(0.2, -1, -1), 'scale doubles the left offset from the group centre')
+  near(position(right.pose), vector.pack(0.2, 1, -1), 'scale doubles the right offset too')
+  expect.near(left.width, 1.6, 1e-4, 'the left panel doubles in width')
+  expect.near(right.width, 1.6, 1e-4, 'the right panel doubles in width')
+  env:press { 'escape' }
+  near(position(left.pose), vector.pack(0.2, -0.5, -1), 'Escape restores the left offset')
+  near(position(right.pose), vector.pack(0.2, 0.5, -1), 'Escape restores the right offset')
+  expect.near(left.width, 0.8, 1e-4, 'Escape restores the left width')
+  expect.near(right.width, 0.8, 1e-4, 'Escape restores the right width')
+  near(position(other.pose), vector.pack(0, 0.8, -1), 'the hovered panel does not move')
+  env:close()
+end)
+
 return test

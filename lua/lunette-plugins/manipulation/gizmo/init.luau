@@ -1,4 +1,4 @@
--- Draws a gizmo on each selected target and offers its handles for pointing: three translation arrows, three plane
+-- Draws a gizmo on the selection's tool target and offers its handles for pointing: three translation arrows, three plane
 -- handles, three rotation rings, a uniform scale handle, and a done handle that clears the selection. A press of the
 -- primary control on a handle, or a fingertip that touches one, starts a session constrained to that handle's degree
 -- of freedom, which the drag drives and the release commits, so snapping, cancellation, and undo apply. The hide and
@@ -28,8 +28,7 @@ export type Config = config.Config
 export type Settings = config.Settings
 
 -- The surface that offers a gizmo's handles for pointing. A hit's x is the handle's index in the geometry's handle
--- list. It directs its grab to its target's surface, so a binding that acts on the panel under the cursor, such as the
--- adjust binding, acts on that panel over a handle. Its fields are its own, so retiring it marks it dead.
+-- list. On a single panel it redirects bindings such as Adjust to that panel. A group has no surface to redirect to.
 type GizmoSurface = {
   kind: nil,
   dead: boolean,
@@ -62,13 +61,17 @@ type Drag = {
 -- width for a pointer's.
 local TOUCH_LEAST = 0.15
 
--- What a target's gizmo stands on, from its state and the surface it moves, or nil for a target without a pose or a
--- width.
+-- A group gizmo stands at the pose origin, without a surface to stand in front of.
 local function standing(target: Target): geometry.Target?
   local state = target:state()
   local pose, surface = state.pose, target.surface
+  if pose == nil then
+    return nil
+  elseif target.members then
+    return { pose = pose }
+  end
   local width = if surface and surface.width then surface.width else state.scale
-  if pose == nil or width == nil or width <= 0 then
+  if width == nil or width <= 0 then
     return nil
   end
   local height = if surface and surface.height and surface.height > 0 then surface.height else width
@@ -100,9 +103,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local follower = workspaceFrame.follow(context, 'desktop/gizmo/workspace-frame')
 
   local choices = ui.store<<toggles.Choices>>(table.freeze { hidden = settings.hidden, frameAxes = settings.frameAxes })
-  local byTarget: { [Target]: Gizmo } = {}
-  local bySurface: { [Surface]: Gizmo } = {}
-  local listed: { Surface } = {}
+  local shown: Gizmo? = nil
   local drags: { [interaction.Session]: Drag } = {}
 
   local function head(): vector?
@@ -146,10 +147,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     start: (geometry.Placement, interaction.TargetState) -> geometry.Drag?
   ): Drag?
     local placement = gizmo.placement
-    if which.kind == 'done' then
-      selection:clear()
+    if placement == nil or gizmo.target ~= selection:toolTarget() then
       return nil
-    elseif placement == nil then
+    elseif which.kind == 'done' then
+      selection:clear()
       return nil
     end
     local drag = start(placement, gizmo.target:state())
@@ -234,9 +235,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     return gizmo
   end
 
+  -- Retiring the surface stops new presses. A live drag keeps its session and starting geometry.
   local function retire(gizmo: Gizmo): ()
-    byTarget[gizmo.target] = nil
-    bySurface[gizmo.surface] = nil
     gizmo.surface.dead = true
     gizmo.placement = nil
   end
@@ -246,37 +246,30 @@ local function init(context: plugin.Context, settings: Settings): ()
     return not choices:get().hidden and not target.dead and not target.hidden and not target.transformLocked
   end
 
-  -- Places a gizmo on each selected target that shows one, and retires the gizmos of targets that left the selection.
   local function refresh(): ()
-    local eyes = head()
-    local frameAxes = choices:get().frameAxes
-    local angle = math.rad(settings.size)
-    local seen: { [Target]: boolean } = {}
-    table.clear(listed)
-    for _, target in selection:targets() do
-      seen[target] = true
-      local gizmo = byTarget[target]
-      if gizmo == nil then
-        gizmo = newGizmo(target)
-        byTarget[target] = gizmo
-        bySurface[gizmo.surface] = gizmo
-      end
-      local stands = if shows(target) then standing(target) else nil
-      gizmo.placement = if stands
-        then geometry.place(stands, { head = eyes, angle = angle, frameAxes = frameAxes })
-        else nil
-      for pointer, _ in table.clone(gizmo.hovered) do
-        if pointer.dead or pointer.hovered ~= gizmo.surface then
-          gizmo.hovered[pointer] = nil
-        end
-      end
-      if gizmo.placement then
-        listed[#listed + 1] = gizmo.surface
-      end
+    local target = selection:toolTarget()
+    local previous = shown
+    if previous and previous.target ~= target then
+      retire(previous)
+      shown = nil
     end
-    for target, gizmo in table.clone(byTarget) do
-      if not seen[target] then
-        retire(gizmo)
+    if target == nil then
+      return
+    end
+    local gizmo = shown or newGizmo(target)
+    shown = gizmo
+    local stands = if shows(target) then standing(target) else nil
+    gizmo.placement = if stands
+      then geometry.place(stands, {
+        head = head(),
+        angle = math.rad(settings.size),
+        frameAxes = target.members ~= nil or choices:get().frameAxes,
+        scaleHandle = target.supports.scale,
+      })
+      else nil
+    for pointer, _ in table.clone(gizmo.hovered) do
+      if pointer.dead or pointer.hovered ~= gizmo.surface then
+        gizmo.hovered[pointer] = nil
       end
     end
   end
@@ -284,15 +277,16 @@ local function init(context: plugin.Context, settings: Settings): ()
   offered:offer(context, {
     name = 'desktop/gizmo',
     list = function(): { Surface }
-      return table.clone(listed)
+      local gizmo = shown
+      return if gizmo and gizmo.placement then { gizmo.surface } else {}
     end,
   })
 
   service:onEdge(context, {
     run = function(pointer: Pointer, input: interaction.Input, edge: interaction.Edge): ()
-      local gizmo = bySurface[edge.surface]
+      local gizmo = shown
       local placement = if gizmo then gizmo.placement else nil
-      if gizmo == nil or placement == nil or pointer.session or not edge.primary then
+      if gizmo == nil or gizmo.surface ~= edge.surface or placement == nil or pointer.session or not edge.primary then
         return
       end
       local origin, direction = toFrame(input.origin, input.direction)
@@ -325,11 +319,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     run = function(dt: number): ()
       refresh()
       if settings.touch then
-        local shown: { touch.Touchable } = {}
-        for _, gizmo in byTarget do
-          shown[#shown + 1] = gizmo
-        end
-        touches:update(dt, shown)
+        local gizmo = shown
+        touches:update(dt, if gizmo then { gizmo } else {})
       end
     end,
   })
@@ -355,7 +346,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     -- After the panels, which the rings depth-test against without writing depth.
     order = 100,
     run = function(pass: Pass): ()
-      if #listed == 0 then
+      local gizmo = shown
+      local placement = if gizmo then gizmo.placement else nil
+      if gizmo == nil or placement == nil then
         return
       end
       local colors = themes:current().colors
@@ -363,12 +356,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         pass:setShader()
         pass:setMaterial(nil)
         pass:transform(follower:shared())
-        for _, gizmo in byTarget do
-          local placement = gizmo.placement
-          if placement and not gizmo.surface.dead then
-            drawing.draw(pass, placement, lit(gizmo), colors)
-          end
-        end
+        drawing.draw(pass, placement, lit(gizmo), colors)
       end)
     end,
   })
@@ -387,8 +375,9 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   context:effect(function(): () -> ()
     return function(): ()
-      for _, gizmo in table.clone(byTarget) do
-        retire(gizmo)
+      if shown then
+        retire(shown)
+        shown = nil
       end
     end
   end)

@@ -109,6 +109,63 @@ test("a held nudge chord repeats, and its burst stays one session until the key'
   env:close()
 end)
 
+test('a held group nudge extends the same session after a member hides', function()
+  local env = fixture.new { config = { nudge = 0.02 } }
+  local left = env:window(1, lovr.math.newMat4(TURNED):translate(-0.5, 0, 0))
+  local right = env:window(2, lovr.math.newMat4():translate(0.5, 0, -1))
+  local before = position(left.pose)
+  local a, b = env:target(left), env:target(right)
+  assert(env.selection:replace { a, b })
+
+  env.native.events.held.lgui = true
+  env.native.events.held.right = true
+  lovr.keypressed('lgui', 0, false)
+  lovr.keypressed('right', 0, false)
+  env.session:update(0.016)
+  local session = assert(env.service:sessionOf(a))
+  expect.equal(session.target, env.selection:toolTarget(), 'the nudge starts on the tool target')
+  expect.equal(env.service:sessionOf(b), session, 'both panels share the burst')
+  near(position(left.pose), before + vector.pack(0.02, 0, 0), 'the left panel nudges along workspace x')
+  near(position(right.pose), vector.pack(0.52, 0, -1), 'the right panel moves with it')
+
+  right:setHidden(env.owner, true)
+  env.session:update(0.6)
+  expect.equal(env.selection:toolTarget(), a, 'the tool target changes to the remaining member')
+  lovr.keypressed('right', 0, true)
+  env.session:update(0.016)
+  expect.equal(env.service:sessionOf(a), session, 'the repeat extends the original burst')
+  near(position(left.pose), before + vector.pack(0.04, 0, 0), 'the repeat keeps the original workspace axis')
+  near(position(right.pose), vector.pack(0.52, 0, -1), 'the hidden panel no longer moves')
+
+  env.native.events.held.right = nil
+  env.native.events.held.lgui = nil
+  lovr.keyreleased('right', 0)
+  lovr.keyreleased('lgui', 0)
+  env.session:update(0.6)
+  expect.falsy(session.live, 'the release lets the burst commit')
+  expect.equal(#env.history:view().entries, 1, 'one history entry covers the burst')
+  env:close()
+end)
+
+test('explicitly removing a visible member starts a nudge on the remaining selection', function()
+  local env = fixture.new { config = { nudge = 0.02 } }
+  local left = env:window(1, lovr.math.newMat4():translate(-0.5, 0, -1))
+  local right = env:window(2, lovr.math.newMat4():translate(0.5, 0, -1))
+  local a, b = env:target(left), env:target(right)
+  assert(env.selection:replace { a, b })
+  env:chord 'right'
+  local group = assert(env.service:sessionOf(a))
+
+  assert(env.selection:remove(b))
+  env:chord 'right'
+  expect.falsy(group.live, 'the old group burst commits')
+  local single = assert(env.service:sessionOf(a))
+  expect.equal(single.target, a, 'a new burst nudges only the remaining member')
+  near(position(left.pose), vector.pack(-0.46, 0, -1), 'the remaining member moves again')
+  near(position(right.pose), vector.pack(0.52, 0, -1), 'the deselected member does not move again')
+  env:close()
+end)
+
 test('without a selection the nudge chords do nothing and reach the focused route', function()
   local env = fixture.new()
   local panel = env:window(1)

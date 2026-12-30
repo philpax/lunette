@@ -177,11 +177,8 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end
     end,
-    committed = function(
-      target: contracts.Target,
-      ending: { read before: contracts.TargetState, read after: contracts.TargetState }
-    ): ()
-      producer.committed(target, ending)
+    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean): ()
+      producer.committed(changes, grouped)
     end,
     driven = function(methods: { bindings.Method }, routed: boolean): ()
       contexts:hold('session', methods)
@@ -1047,6 +1044,9 @@ local function build(context: plugin.Context, settings: Settings): Service
         error('interaction: targetFor takes a surface, not a ' .. type(surface), 2)
       end
       return targetFor(surface)
+    end,
+    groupTarget = function(_self: Service, members: { read [number]: contracts.Target }): contracts.Target?
+      return if active then manipulation.groupTarget(members) else nil
     end,
     sessionOf = function(_self: Service, target: contracts.Target): contracts.Session?
       return manipulation.sessionOf(target)

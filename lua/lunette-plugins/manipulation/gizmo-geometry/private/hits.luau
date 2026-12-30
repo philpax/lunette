@@ -144,7 +144,7 @@ function hits.hit(placement: Placement, origin: vector, direction: vector): (Han
   local found: Handle?, nearest: number? = nil, nil
   local ring: Handle?, ringNearest: number? = nil, nil
   for _, which in layout.HANDLES do
-    local distance = if layout.muted(placement, which)
+    local distance = if not layout.visible(placement, which) or layout.muted(placement, which)
       then nil
       else rayHit(layout.shape(placement, which), origin, direction)
     if distance == nil then
@@ -195,7 +195,8 @@ end
 function hits.touch(placement: Placement, point: vector): Handle?
   for _, which in layout.HANDLES do
     if
-      not layout.muted(placement, which)
+      layout.visible(placement, which)
+      and not layout.muted(placement, which)
       and hits.apartFrom(layout.shape(placement, which), point, hits.TOUCH_REACH) == 0
     then
       return which
@@ -208,7 +209,9 @@ end
 function hits.distance(placement: Placement, point: vector): number
   local nearest = math.huge
   for _, which in layout.HANDLES do
-    nearest = math.min(nearest, hits.apartFrom(layout.shape(placement, which), point))
+    if layout.visible(placement, which) then
+      nearest = math.min(nearest, hits.apartFrom(layout.shape(placement, which), point))
+    end
   end
   return nearest
 end
