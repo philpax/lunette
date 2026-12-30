@@ -61,4 +61,29 @@ test('headings never share a key with an action, whatever the action id', functi
   end
 end)
 
+test('a filter lists the items whose titles answer it, best first and without headings', function()
+  local function item(id: string, label: string): any
+    return { id = id, label = label, group = 'Apps' }
+  end
+  local items = rows.items {
+    item('a', 'Video Editor'),
+    item('b', 'Editor'),
+    item('c', 'Text Editor 2'),
+    item('d', 'Accreditor'),
+    item('e', 'VLC media player'),
+  }
+  local function found(query: string): string
+    local titles: { string } = {}
+    for _, row in rows.matching(items, query) do
+      titles[#titles + 1] = row.title
+    end
+    return table.concat(titles, ', ')
+  end
+  expect.equal(found 'EDIT', 'Editor, Text Editor 2, Video Editor, Accreditor', 'the start, a word, then anywhere')
+  expect.equal(found ' vl ', 'VLC media player', 'spaces around it do not count')
+  expect.equal(found 'player vlc', 'VLC media player', 'words in any order')
+  expect.equal(found 'nothing', '')
+  expect.equal(#rows.matching(items, '  '), #items, 'an empty filter lists every row')
+end)
+
 return test

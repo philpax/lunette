@@ -276,6 +276,9 @@ return plugin.consumer<<Config, Settings>> {
       panel = function(): uiHost.Panel?
         return list
       end,
+      hasKeys = function(): boolean
+        return listShown and focused:focusedSurface() == list:surface()
+      end,
       -- A choice from a submenu closes the list, so what it opens can take the list's place.
       close = function(): ()
         setOpened(false)

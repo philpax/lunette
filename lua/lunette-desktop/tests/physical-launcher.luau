@@ -181,6 +181,69 @@ test('a controller ray opens the submenu on the wrist list, scrolls it, and choo
   expect.equal(physical.notices(f), 'no such program', 'a failed start is reported')
 end)
 
+local FILTER = ROW .. '/submenu/filter'
+
+local function results(): string
+  local titles: { string } = {}
+  for index = 1, 40 do
+    for _, id in { 'editor', 'tool-01', 'tool-12' } do
+      local found = f.ui:node(MENU, `{ITEMS}/row-{index}/{id}`)
+      if found then
+        titles[#titles + 1] = found.props.title .. (if found.props.selected then '*' else '')
+      end
+    end
+  end
+  return table.concat(titles, ' ')
+end
+
+test('typing while the submenu is open filters it, and Enter starts the best match', function()
+  f.controls:tracked('left', false)
+  f.controls:tracked('right', false)
+  physical.point(f, 'window')
+  physical.click(f)
+  physical.settle(f)
+  physical.received(f)
+  physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
+  physical.over(f, node(ROW))
+  physical.run(f, 15)
+  physical.type(f, 'ol 12')
+  physical.run(f, 3)
+  expect.equal(node(FILTER).props.value, 'ol 12', 'the field has what was typed')
+  expect.equal(results(), 'Tool 12*', 'every word is found, anywhere in the name')
+  expect.equal(physical.received(f), '', 'and the window under the menu receives none of it')
+  physical.away(f)
+  physical.run(f, 60)
+  expect.truthy(f.ui:node(MENU, FILTER), 'the submenu stays while the user types, wherever the cursor is')
+  local started = #f.native.events.spawned
+  physical.chord(f, 'return')
+  physical.run(f, 20)
+  expect.equal(#f.native.events.spawned, started + 1, 'Enter starts one application')
+  expect.equal(table.concat((f.native.events.spawned[started + 1] :: any).argv, ' '), 'tool-12')
+  expect.truthy(assert(f.ui:panel(MENU)):surface().hidden, 'and the menu closes')
+  physical.type(f, 'a')
+  expect.equal(physical.received(f), 'window +a, window -a', 'the window has the keys again')
+end)
+
+test('typing into the menu that Super+M opens searches the applications', function()
+  physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
+  physical.type(f, 'wri')
+  physical.run(f, 6)
+  expect.equal(node(FILTER).props.value, 'wri', 'the first letters are not lost while the submenu opens')
+  expect.equal(results(), 'Writer*')
+  physical.chord(f, 'escape')
+  physical.run(f, 20)
+  expect.falsy(f.ui:node(MENU, FILTER), 'Escape closes the submenu')
+  physical.chord(f, 'lgui', 'm')
+  physical.run(f, 6)
+  if not assert(f.ui:panel(MENU)):surface().hidden then
+    physical.chord(f, 'lgui', 'm')
+    physical.run(f, 6)
+  end
+  expect.truthy(assert(f.ui:panel(MENU)):surface().hidden, 'and the binding closes the menu')
+end)
+
 -- Starts the application through the menu, and answers its process.
 local function start(): any
   physical.chord(f, 'lgui', 'm')

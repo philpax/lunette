@@ -108,6 +108,52 @@ function rows.items(items: { read [number]: menu.ItemDescriptor }): { ItemRow }
   return result
 end
 
+-- How well a title answers what the user typed: 1 when it starts with it, 2 when one of its words does, 3 when it holds
+-- every word that was typed, and nil otherwise.
+local function matches(title: string, query: string): number?
+  local text = string.lower(title)
+  if string.sub(text, 1, #query) == query then
+    return 1
+  elseif string.find(text, ' ' .. query, 1, true) then
+    return 2
+  end
+  for word in string.gmatch(query, '%S+') do
+    if not string.find(text, word, 1, true) then
+      return nil
+    end
+  end
+  return 3
+end
+
+-- The items whose titles answer what the user typed, best first and without headings, or every row for an empty query.
+function rows.matching(items: { ItemRow }, typed: string): { ItemRow }
+  local query = string.lower(string.match(typed, '^%s*(.-)%s*$') or '')
+  if query == '' then
+    return items
+  end
+  type Match = { row: ItemRow, rank: number }
+  local found: { Match } = {}
+  for _, row in items do
+    local rank = if row.kind == 'item' then matches(row.title, query) else nil
+    if rank then
+      table.insert(found, { row = row, rank = rank })
+    end
+  end
+  table.sort(found, function(a: Match, b: Match): boolean
+    if a.rank ~= b.rank then
+      return a.rank < b.rank
+    elseif a.row.title ~= b.row.title then
+      return before(a.row.title, b.row.title)
+    end
+    return a.row.key < b.row.key
+  end)
+  local result: { ItemRow } = {}
+  for index, match in found do
+    result[index] = match.row
+  end
+  return result
+end
+
 -- The key of an action's row.
 function rows.key(id: string): string
   return uiHost.keyOf(id)
