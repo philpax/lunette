@@ -187,11 +187,12 @@ These keys follow Super, or the leader:
 | Arrow keys | Nudge the selected panel within its plane |
 | Page Up, Page Down | Nudge the selected panel in depth |
 | Home | Bring the cursor to where the head faces |
+| F | Show where the cursor is: rings close in on it, and a trail leads to it while it is out of view |
 | M | Open the [menu panel](#menu-panel), where the arrow keys and Return work at once, or close it |
 | P | Start relative mouse mode over the monitor mirror under the cursor |
 | / | Show or hide the [list of bindings](#list-of-bindings) |
 
-The leader, Super+Space, is lunette's everywhere, also over a mirror's picture. The next key or mouse gesture then counts as if Super were held, so the leader then R rotates the mirror. The line `Super+...` shows while lunette waits. Escape or an unbound key ends the wait, a nudge extends it by a second, and holding the leader keeps it open. The leader pressed twice sends Super+Space itself.
+The leader, Super+Space, is lunette's everywhere, also over a mirror's picture. The next key or mouse gesture then counts as if Super were held, so the leader then R rotates the mirror. The line `Super+...` shows at the cursor while lunette waits, and a trail leads to a cursor that is out of view, also over a mirror. Escape or an unbound key ends the wait, a nudge extends it by a second, and holding the leader keeps it open. The leader pressed twice sends Super+Space itself.
 
 During a manipulation, every key goes to the manipulation, and Escape cancels it. A chord or gesture that cannot act, such as one on a panel under the transform lock, says why in a notification, and no application receives any part of it.
 

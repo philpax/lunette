@@ -45,6 +45,7 @@ local LABELS: { [string]: { string } } = {
   ['desktop/menu-panel.summon'] = { 'Super+M', 'None', 'None' },
   ['desktop/keyboard-focus.clear-focus'] = { 'Primary click on empty space', 'None', 'None' },
   ['desktop/mouse-pointer.depth'] = { 'Wheel', 'None', 'None' },
+  ['desktop/mouse-pointer.find'] = { 'Super+F', 'None', 'None' },
   ['desktop/mouse-pointer.precision'] = { 'Hold Shift', 'None', 'None' },
   ['desktop/mouse-pointer.press'] = { 'Primary, secondary, or middle button on content', 'None', 'None' },
   ['desktop/mouse-pointer.reach'] = { 'Super+wheel over empty space', 'None', 'None' },

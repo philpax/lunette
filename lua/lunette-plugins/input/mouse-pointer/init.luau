@@ -6,6 +6,7 @@
 -- armed lunette and when a key went nowhere.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
+local accessibility = require '@lunette-contracts/accessibility'
 local bindings = require '@lunette-contracts/bindings'
 local focus = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
@@ -19,6 +20,7 @@ local projection = require '@lunette-plugins/manipulation/cursor-projection'
 local follower = require '@lunette-plugins/session/workspace-frame-follower'
 local config = require '@self/config'
 local appearance = require '@self/private/appearance'
+local beacon = require '@self/private/beacon'
 local buttons = require '@self/private/buttons'
 local hint = require '@self/private/hint'
 local image = require '@self/private/image'
@@ -150,6 +152,10 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local relativeMouse: relativeMode.RelativeMode
   local swallowedHint = hint.new()
+  local finding = beacon.new()
+  -- Whether the leader had armed lunette at the last update.
+  local wasArmed = false
+  local comfort = plugin.connectOptional(context, 'desktop/mouse-pointer/accessibility', accessibility.capability)
 
   -- The surface where a hidden cursor rests, and the point on it. The scene may have moved since the cursor hid.
   local function resting(): (model.Surface?, number?, number?)
@@ -183,6 +189,23 @@ local function init(context: plugin.Context, settings: Settings): ()
     diverged = mouse ~= nil
   end
 
+  local function ensureMouse(): ()
+    if not mouse then
+      mouse = mouseSeat.new(context, settings, resting)
+      aimForward()
+    end
+  end
+
+  -- Shows where the cursor is. A cursor that hid while idle shows again.
+  local function find(): ()
+    if relativeMouse:active() then
+      return
+    end
+    ensureMouse()
+    idle = 0
+    beacon.start(finding)
+  end
+
   local bound: registrations.Set
   -- Whether the cursor carries a drag payload: the plugin that carries it holds the payload context, in which the
   -- depth binding applies.
@@ -196,6 +219,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     specs.list {
       recenter = function(_press: bindings.Press): ()
         recenter()
+      end,
+      find = function(_press: bindings.Press): ()
+        find()
       end,
       startRelative = function(_press: bindings.Press): ()
         local current = mouse
@@ -249,6 +275,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   relativeMouse = relativeMode.new(context, {
     started = function(): ()
+      finding.showing = false
       saved = model.copy(cursor)
       pendingX, pendingY, wheelX, wheelY, depthSteps = 0, 0, 0, 0, 0
       -- The mode takes the releases of the buttons held now, so the pointer forgets them.
@@ -271,13 +298,6 @@ local function init(context: plugin.Context, settings: Settings): ()
       idle = 0
     end,
   })
-
-  local function ensureMouse(): ()
-    if not mouse then
-      mouse = mouseSeat.new(context, settings, resting)
-      aimForward()
-    end
-  end
 
   -- The simulator's window shows the head's view, so the ray passes through the window's cursor, except while the
   -- window holds the mouse in relative mode. During a manipulation that the mouse drives the plugin holds that mode
@@ -450,6 +470,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       and current.pointer.session == nil
       and not buttons.holding(held)
       and not carrying()
+      and not finding.showing
     local head = headPose()
     if not head then
       withdraw(current)
@@ -508,6 +529,15 @@ local function init(context: plugin.Context, settings: Settings): ()
       scrollX, scrollY = wheelX / dt, wheelY / dt
       wheelX, wheelY = 0, 0
     end
+    local toward = point - vector.pack(head:getPosition())
+    local apart = if vector.magnitude(toward) > 1e-9 then vector.angle(toward, forwardOf(head)) else 0
+    -- The line that says that the leader waits stands at the cursor, so a user who cannot see it is led there.
+    local armed = bound:armed()
+    if armed and not wasArmed and apart > beacon.VIEW then
+      beacon.start(finding)
+    end
+    wasArmed = armed
+    beacon.advance(finding, dt, apart)
     local pose = projection.pose(here.frame, origin, projection.fromRuntime(here.frame, direction))
     local wasMoved = moved
     moved = false
@@ -594,6 +624,20 @@ local function init(context: plugin.Context, settings: Settings): ()
         distance * settings.outlineAngle,
         settings.outlineColor or colors.surface
       )
+    end,
+  })
+
+  frameService:onDraw(context, {
+    phase = 'feedback',
+    order = 1,
+    run = function(pass: Pass)
+      local line = ray
+      local head = if finding.showing and line and not withdrawn and not relativeMouse:active() then headPose() else nil
+      if line and head then
+        local connection = comfort()
+        local still = connection ~= nil and connection.service.settings:get().reducedMotion
+        beacon.draw(finding, pass, head, line.point, themes:current().colors, still)
+      end
     end,
   })
 

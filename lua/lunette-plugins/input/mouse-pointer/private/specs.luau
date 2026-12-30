@@ -7,6 +7,7 @@ local specs = {}
 
 export type Runs = {
   read recenter: (bindings.Press) -> (),
+  read find: (bindings.Press) -> (),
   read startRelative: (bindings.Press) -> (),
 }
 
@@ -46,6 +47,14 @@ function specs.list(runs: Runs): { bindings.Spec }
       context = 'always',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'home' }, modifiers = { 'lunette' } } } },
       run = runs.recenter,
+    },
+    {
+      name = 'find',
+      title = 'Find the cursor',
+      description = 'Shows where the cursor is: rings close in on it, and a trail leads to it from where the user looks.',
+      context = 'always',
+      keyboardMouse = { inputs = { { kind = 'key', controls = { 'f' }, modifiers = { 'lunette' } } } },
+      run = runs.find,
     },
     {
       name = 'relative-mode',

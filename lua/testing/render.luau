@@ -199,8 +199,21 @@ local SETTERS = {
   'setScissor',
   'setViewport',
 }
-local DRAW_METHODS =
-  { 'plane', 'roundrect', 'text', 'line', 'sphere', 'box', 'capsule', 'cylinder', 'cone', 'torus', 'draw', 'mesh' }
+local DRAW_METHODS = {
+  'plane',
+  'roundrect',
+  'circle',
+  'text',
+  'line',
+  'sphere',
+  'box',
+  'capsule',
+  'cylinder',
+  'cone',
+  'torus',
+  'draw',
+  'mesh',
+}
 
 function render.new(calls: ({ Call } | () -> { Call })?): Recorder
   calls = calls or {}
