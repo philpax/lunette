@@ -133,6 +133,25 @@ test('a request with a width in metres sets the density and lands on that width 
   env.session:close()
 end)
 
+test('a panel has the width that a request gives while its client catches up, at whatever size', function()
+  local env = start()
+  local window = env.native.newWindow(9)
+  window.width, window.height = 800, 600
+  local panel = env.panels:fromWindow(env.owner, window, { width = 0.8 })
+  request(panel, 1600, 1200, 0.8)
+  env.panels:update()
+  expect.equal(panel.width, 0.8, 'before the client has drawn anything new')
+  expect.near(panel.height, 0.6, 1e-12, 'nor does the height change')
+  -- A client that lags behind a drag commits the sizes it was asked for earlier.
+  window.width, window.height = 1200, 900
+  env.panels:update()
+  expect.equal(panel.width, 0.8, 'while it draws an earlier size')
+  window:answer(1590, 1200)
+  env.panels:update()
+  expect.near(panel.width, 1590 / 2000, 1e-12, 'its answer takes the density that the request gives')
+  env.session:close()
+end)
+
 test('a fixed panel that is resized keeps the density of its width', function()
   local env = start()
   local window = env.native.newWindow(5)

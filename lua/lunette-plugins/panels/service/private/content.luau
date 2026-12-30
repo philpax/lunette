@@ -203,13 +203,16 @@ end
 -- Publishes the content size, settles a request once the client answers it with a commit, whatever size that commit
 -- carries, and keeps a panel at a density in step with its content. A request's width in metres applies exactly when
 -- the size it asked for arrives, so the state a session restores reads back unchanged; another size takes the size in
--- metres that the density gives it.
+-- metres that the density gives it. A panel has the width that a request gives while it waits, whatever size the client
+-- shows meanwhile, so a change of content size alone does not make it shrink and grow again.
 function content.follow(target: Sized): ()
   local contentWidth, contentHeight = content.size(target)
   target.contentWidth, target.contentHeight = contentWidth, contentHeight
   local request = target.requested
-  if request and not configuring(target) then
+  local waiting = request ~= nil and configuring(target)
+  if request and not waiting then
     content.abandon(target)
+    target.seenWidth, target.seenHeight = nil, nil
   end
   local density = target.density
   if target.sizeAxis ~= 'density' or density == nil or not contentWidth or not contentHeight then
@@ -219,9 +222,7 @@ function content.follow(target: Sized): ()
     return
   end
   target.seenWidth, target.seenHeight = contentWidth, contentHeight
-  local metres = if request
-      and contentWidth == request.width
-      and contentHeight == request.height
+  local metres = if request and (waiting or (contentWidth == request.width and contentHeight == request.height))
     then request.metres
     else nil
   if metres then
