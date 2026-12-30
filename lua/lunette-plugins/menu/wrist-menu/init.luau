@@ -148,6 +148,8 @@ return plugin.consumer<<Config, Settings>> {
     local summoned = false
     -- Set once the user has moved a summoned list, which a click elsewhere then leaves open.
     local settled = false
+    -- Metres from the head to the top-left corner of a summoned list as it was brought.
+    local cornerDepth = 0
     -- Set from the menu binding until the list takes keyboard focus.
     local focusing = false
     local gauntletShown, listShown, metersShown = false, false, false
@@ -218,7 +220,7 @@ return plugin.consumer<<Config, Settings>> {
     end
     -- Opens the list away from the wrist at a pose in the workspace frame, or moves it there. A list
     -- that the user tore off stays theirs: it closes and is saved as before.
-    local function openListAt(pose: Mat4): ()
+    local function openListAt(pose: Mat4, head: vector): ()
       if not live() then
         return
       end
@@ -232,6 +234,8 @@ return plugin.consumer<<Config, Settings>> {
       layOut(away)
       list:setPose(pose)
       placed = { pose:unpack(true) }
+      local x, y, z = pose:mul(-away.width * away.scale / 2, away.height * away.scale / 2, 0)
+      cornerDepth = vector.magnitude(vector.create(x, y, z) - head)
       list:setOpacity(1)
       showList(settling == 0)
     end
@@ -406,12 +410,15 @@ return plugin.consumer<<Config, Settings>> {
     cursorOpening.watch(context, context:require(interaction.capability), frameService, {
       open = function(click: cursorOpening.Click): ()
         local head, corner = workspace:pointToFrame(click.head), workspace:pointToFrame(click.point)
-        openListAt(cursorOpening.pose(head, corner, away.width * away.scale, away.height * away.scale))
+        openListAt(cursorOpening.pose(head, corner, away.width * away.scale, away.height * away.scale), head)
       end,
       dismiss = function(): ()
         if summoned and not settled then
           setOpened(false)
         end
+      end,
+      cornerDepth = function(surface: interaction.Surface): number?
+        return if surface == list:surface() and summoned and not settled then cornerDepth else nil
       end,
       summon = function(): ()
         local headset = lovr.headset
@@ -428,7 +435,7 @@ return plugin.consumer<<Config, Settings>> {
         if not listShown or not cursorOpening.inView(head, list:pose()) then
           local origin = vector.create(x, y, z)
           local _, _, _, distance = picking.pick(offered:all(), origin, cursorOpening.sight(eyes), math.huge)
-          openListAt(cursorOpening.ahead(head, distance))
+          openListAt(cursorOpening.ahead(head, distance), vector.create(head:getPosition()))
         end
         focusing = true
       end,

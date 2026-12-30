@@ -45,14 +45,10 @@ local function turnTo(yaw: number, pitch: number): ()
   error('the cursor never reached the angle', 2)
 end
 
--- Two places above the panels, far enough apart that a list opened at one leaves the other empty. A list opens nearer
--- than the cursor, which then has the list's depth, so the wheel first takes the cursor out again.
+-- Two places above the panels, far enough apart that a list opened at one leaves the other empty.
 local function leftSpace(): ()
   turnTo(-0.5, 0.6)
   expect.equal(physical.hovered(f), nil, 'the cursor is on nothing')
-  if assert(f.depth, 'the mouse has moved') < 1.5 then
-    physical.wheel(f, 10)
-  end
 end
 
 local function rightSpace(): ()
@@ -130,6 +126,36 @@ test('a primary click on empty space closes it and gives it back its size', func
   physical.step()
   expect.falsy(shown(), 'the list closes')
   expect.truthy(math.abs(scale() - 1) < 1e-6, 'at its ordinary size')
+end)
+
+test('a list opens as far away as the last one that the cursor was on, until the wheel moves the cursor', function()
+  local function opened(): number
+    leftSpace()
+    physical.click(f, 2)
+    physical.run(f, 6)
+    local _, distance = corner()
+    return distance
+  end
+  -- Moves the cursor over the list and off it, and closes it with a click elsewhere.
+  local function cross(): ()
+    turnTo(-0.35, 0.45)
+    expect.equal(physical.hovered(f), list():surface(), 'the cursor is on the list')
+    rightSpace()
+    physical.click(f)
+    physical.step()
+    expect.falsy(shown(), 'the list closes')
+  end
+  local first = opened()
+  for index = 1, 3 do
+    cross()
+    expect.near(opened(), first, 1e-3, `time {index}`)
+  end
+  cross()
+  physical.wheel(f, 3)
+  physical.step()
+  local depth = assert(f.depth, 'the mouse has moved')
+  expect.near(opened(), depth * 0.9, 1e-3, 'before the depth that the wheel gave the cursor')
+  cross()
 end)
 
 test('a resized list fills its panel, and has its own size again once it closes', function()

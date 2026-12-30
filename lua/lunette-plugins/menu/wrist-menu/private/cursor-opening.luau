@@ -19,6 +19,9 @@ export type Handlers = {
   read open: (Click) -> (),
   read dismiss: () -> (),
   read summon: () -> (),
+  -- Metres from the head to the top-left corner of the list, when the surface is a list that stands where a click or
+  -- the binding brought it.
+  read cornerDepth: (interaction.Surface) -> number?,
 }
 
 -- LÖVR's number for the secondary button.
@@ -115,6 +118,9 @@ function cursorOpening.watch(
   local released = false
   local source: frame.InputSource = 'window'
   local travel, farthest = vector.zero, 0
+  -- The depth of the list that the cursor was on last, until it is on something else or the wheel moves it. The cursor
+  -- keeps the depth of what it leaves, so a list that opened before that depth would come nearer each time.
+  local again: number? = nil
 
   local bound = registrations.connect(context, 'desktop/menu/bindings', specs(handlers.summon))
 
@@ -128,6 +134,8 @@ function cursorOpening.watch(
       elseif event.kind == 'move' and not released then
         travel += vector.create(event.dx, event.dy, 0)
         farthest = math.max(farthest, vector.magnitude(travel))
+      elseif event.kind == 'wheel' and interactionService:under 'mouse' == nil then
+        again = nil
       end
     end,
   })
@@ -141,7 +149,7 @@ function cursorOpening.watch(
         return
       end
       if missed.secondary and bound:applies('open-at-cursor', 'keyboardMouse') then
-        local depth = math.clamp((input.depth or DEFAULT_DEPTH) * BEFORE, NEAREST, FARTHEST)
+        local depth = again or math.clamp((input.depth or DEFAULT_DEPTH) * BEFORE, NEAREST, FARTHEST)
         pressed = { head = input.origin, point = input.origin + input.direction * depth }
       elseif missed.primary then
         handlers.dismiss()
@@ -152,6 +160,10 @@ function cursorOpening.watch(
   frameService:onUpdate(context, {
     phase = 'scene',
     run = function(_dt: number): ()
+      local under = interactionService:under 'mouse'
+      if under then
+        again = handlers.cornerDepth(under.panel)
+      end
       local click = pressed
       if click and released then
         pressed = nil
