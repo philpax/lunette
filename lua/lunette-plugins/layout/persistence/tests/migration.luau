@@ -117,7 +117,7 @@ for _, workspaceFile in { false, 'unreadable workspace store' } do
       'the saved file can migrate after restart'
     )
     local migrated = assert(recovered.events.saved)
-    expect.equal(format.read(migrated).version, 5, 'the current format is written')
+    expect.equal(format.read(migrated).version, 6, 'the current format is written')
     expect.equal(format.pendingMigration(format.read(migrated).file), false, 'migration is complete')
     expect.equal(savedEntry(migrated, 'terminal', 2).pose, vocabulary.encodePose(windowPose), 'the moved pose survives')
     expect.truthy(recoveredTags:find('project'):has(returning), 'held general tags restore after migration')
@@ -153,7 +153,7 @@ for version = 1, 4 do
     end
     expect.equal(bridge:migrate({ 'main', 'side' }, persist), true, 'migration commits')
     local loaded = format.read(native.events.saved)
-    expect.equal(loaded.version, 5, 'old readers and writers reject the new version')
+    expect.equal(loaded.version, 6, 'old readers and writers reject the new version')
     expect.equal(#loaded.file.entries, 3, 'the entries survive')
     local window = loaded.file.entries[1]
     expect.equal(window.pose, POSE, 'the pose survives')
@@ -246,7 +246,7 @@ test('a flush failure after replacement leaves migration safe to retry', functio
     return true, nil
   end
   expect.equal(bridge:migrate({ 'main', 'side' }, persist), false, 'replacement is not yet confirmed durable')
-  expect.equal(format.read(native.events.saved).version, 5, 'the replacement is visible on disk')
+  expect.equal(format.read(native.events.saved).version, 6, 'the replacement is visible on disk')
   injected:dispose()
   expect.equal(bridge:migrate({ 'main', 'side' }, persist), true, 'retry confirms durability')
   expect.equal(calls, 2, 'the workspace store sees the original snapshot twice')
@@ -307,7 +307,7 @@ test('unreadable arrangements and newer versions block migration and saves', fun
   for _, text in
     {
       'return {',
-      'return { version = 6, entries = {} }',
+      'return { version = 7, entries = {} }',
       'return { version = 4, entries = { false } }',
       string.format(
         [[return { version = 5, entries = {

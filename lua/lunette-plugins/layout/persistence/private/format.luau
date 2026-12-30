@@ -1,6 +1,7 @@
 -- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 and later poses are
 -- relative to the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity,
--- migrates them unchanged. Version 5 separates general tags from the tags that still need workspace migration.
+-- migrates them unchanged. Version 5 separates general tags from the tags that still need workspace migration. Version 6
+-- adds what recognises a window that its application opens again.
 
 local vocabulary = require '@lunette-contracts/vocabulary'
 
@@ -20,6 +21,10 @@ export type Entry = {
   contentHeight: number?,
   density: number?,
   tags: { string },
+  -- The fingerprint of a window's title, while the window is open or its application can still open it again, and the
+  -- workspace property that the window had. Absent for a title that does not tell the window apart.
+  title: string?,
+  workspace: string?,
   -- The original tags of an entry that still needs workspace migration. An empty list marks an untagged legacy panel.
   legacyTags: { string }?,
   -- A version 1 or 2 input lock, read only to migrate it into the properties store. Never written.
@@ -35,7 +40,7 @@ local quote: (string | number) -> string
 local renderEntry: (Entry) -> string
 local readEntry: (any, number) -> (Entry?, string?)
 
-format.VERSION = 5
+format.VERSION = 6
 
 local function isList(list: { [any]: any }): boolean
   local length, count = #list, 0
@@ -157,6 +162,12 @@ renderEntry = function(entry: Entry): string
     fields[#fields + 1] = 'density = ' .. quote(entry.density)
   end
   fields[#fields + 1] = 'tags = ' .. renderTags(entry.tags)
+  if entry.title then
+    fields[#fields + 1] = 'title = ' .. quote(entry.title)
+  end
+  if entry.workspace then
+    fields[#fields + 1] = 'workspace = ' .. quote(entry.workspace)
+  end
   if entry.legacyTags then
     fields[#fields + 1] = 'legacyTags = ' .. renderTags(entry.legacyTags)
   end
@@ -224,6 +235,15 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'
   end
+  local recognised = version >= 6 and kind == 'window'
+  if recognised then
+    for _, field in { 'title', 'workspace' } do
+      local value = stored[field]
+      if value ~= nil and type(value) ~= 'string' then
+        return refuse(`has a {field} that is not a string`)
+      end
+    end
+  end
   local tags, tagFailure = readTags(stored.tags, 'tag')
   if not tags then
     return refuse(assert(tagFailure))
@@ -249,6 +269,8 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     contentHeight = if current then stored.contentHeight else nil,
     density = if current then stored.density else nil,
     tags = tags,
+    title = if recognised then stored.title else nil,
+    workspace = if recognised then stored.workspace else nil,
     legacyTags = legacyTags,
     -- Only the versions that had an input lock carry one for the migration.
     locked = if version < 3 then version >= 2 and stored.locked == true else nil,

@@ -8,6 +8,7 @@ local migration = require '@lunette-contracts/arrangement-migration'
 local drops = require '@lunette-contracts/drops'
 local frame = require '@lunette-contracts/frame'
 local panels = require '@lunette-contracts/panels'
+local returningWindows = require '@lunette-contracts/returning-windows'
 local rules = require '@lunette-contracts/rules'
 local tags = require '@lunette-contracts/tags'
 local uiHost = require '@lunette-contracts/ui-host'
@@ -29,25 +30,30 @@ local required: plugin.Declaration = {
 
 local function define(): plugin.Definition<Config>
   local made: state.State? = nil
-  local madeFor: string? = nil
-  -- State is reused across activations with the same file, so held slots survive provider outages.
+  local madeFor: Settings? = nil
+  -- State is reused across activations with the same settings, so held slots survive provider outages.
   local function stateFor(settings: Settings): state.State
     local current = made
-    if current and madeFor == settings.file then
+    if
+      current
+      and madeFor
+      and madeFor.file == settings.file
+      and madeFor.recognitionTime == settings.recognitionTime
+    then
       return current
     end
-    local fresh = state.new(settings.file)
-    made, madeFor = fresh, settings.file
+    local fresh = state.new(settings.file, settings.recognitionTime)
+    made, madeFor = fresh, settings
     return fresh
   end
   local defaults = config.schema.parse({}, 'plugin desktop/persistence')
   local function resolve(wanted: unknown): Settings
     return config.schema.resolve(wanted, defaults, 'plugin desktop/persistence')
   end
-  -- The arrangement and migration services publish together and share the same activation.
+  -- The services publish together and share the same activation.
   return adapter.define<<Config>>({
     name = 'desktop/persistence',
-    provides = { arrangementContract.capability, migration.capability },
+    provides = { arrangementContract.capability, migration.capability, returningWindows.capability },
     requires = required,
     init = function(context: plugin.Context, wanted: Config, publish: adapter.Publisher): ()
       local settings = resolve(wanted)
@@ -55,7 +61,7 @@ local function define(): plugin.Definition<Config>
       -- appears. The getter has no connect notification, so the store polls it.
       local uiHostGetter = plugin.connectOptional(context, 'desktop/ui-host', uiHost.capability)
       local frameService: frame.Service = context:require(frame.capability)
-      local service, bridge, queueSave = stateFor(settings):bind(
+      local service, bridge, returns, queueSave = stateFor(settings):bind(
         context,
         context:require(panels.capability),
         context:require(tags.capability),
@@ -79,6 +85,7 @@ local function define(): plugin.Definition<Config>
       })
       publish:provide(arrangementContract.capability, service)
       publish:provide(migration.capability, bridge)
+      publish:provide(returningWindows.capability, returns)
     end,
   }, { schema = schema.default(config.schema)(defaults).inspect(), resolve = resolve })
 end

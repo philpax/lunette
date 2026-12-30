@@ -298,6 +298,8 @@ The `desktop/workspaces` setting `names` creates the initial set. Later sessions
 
 The first window of an application started from Applications opens in the workspace active at launch. Other new panels join the active workspace unless pinned. Mirrors and toolkit panels that reopen on their own return to their saved workspace. The Plugins action brings an open manager panel from another workspace into the active workspace.
 
+When an application opens its windows again after a restart, each window returns to its place, size, and workspace once its title shows which window it is. Browsers and editors usually set such titles within a moment, so a window can open in the active workspace first and then move. A window whose title does not tell it apart, such as a terminal, a browser window on a new tab, or one of two windows on the same page, stays in the active workspace. The `desktop/persistence` setting `recognitionTime` sets how long a window is compared after it opens, and zero turns this off. The [persistence plugin](../../lua/lunette-plugins/layout/persistence/README.md#returning-windows) states which titles count.
+
 The wrist menu, launcher, shared keyboard, notifications, error overlay, and recovery panel stay outside workspaces. The [workspace provider](../../lua/lunette-plugins/workspace/service/README.md) defines membership and migration.
 
 ## Audio backdrop

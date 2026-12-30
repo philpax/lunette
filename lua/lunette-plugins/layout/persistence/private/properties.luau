@@ -18,6 +18,8 @@ local properties = {}
 properties.FILE = 'panel-properties.saved'
 properties.VERSION = 1
 
+local DEFAULTS: panelProperties.PanelProperties =
+  table.freeze { curve = 0, curveAxis = 0, inputLocked = false, transformLocked = false }
 local FIELDS: { [string]: boolean } = { curve = true, curveAxis = true, inputLocked = true, transformLocked = true }
 
 export type Source = {
@@ -37,6 +39,9 @@ export type Store = {
   ) -> (),
   read restore: (Store) -> number,
   read migrateLocks: (Store) -> (boolean, string?),
+  read saved: (Store, panelProperties.PanelId) -> panelProperties.PanelProperties?,
+  -- Gives a panel whose slot changed the properties of its new slot, or the defaults, without writing the file.
+  read adopt: (Store, panelsContract.Panel, panelProperties.PanelProperties?) -> (),
   read save: (Store) -> (boolean, string?),
   read close: (Store) -> (),
 }
@@ -422,6 +427,20 @@ function properties.new(source: Source): Store
     bind = bind,
     restore = restore,
     migrateLocks = migrateLocks,
+    saved = function(_self: Store, id: panelProperties.PanelId): panelProperties.PanelProperties?
+      return entries[panelProperties.encodeId(id)]
+    end,
+    adopt = function(_self: Store, panel: panelsContract.Panel, value: panelProperties.PanelProperties?): ()
+      local id = nativeId(panel)
+      if not id then
+        return
+      end
+      entries[panelProperties.encodeId(id)] = value
+      local previous = applying
+      applying = true
+      applyNative(panel, value or DEFAULTS)
+      applying = previous
+    end,
     save = function(_self: Store): (boolean, string?)
       return writeFile()
     end,

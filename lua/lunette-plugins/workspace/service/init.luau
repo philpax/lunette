@@ -6,6 +6,8 @@ local contract = require '@lunette-contracts/workspaces'
 local panels = require '@lunette-contracts/panels'
 local history = require '@lunette-contracts/history'
 local migration = require '@lunette-contracts/arrangement-migration'
+local returningWindows = require '@lunette-contracts/returning-windows'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local properties = require '@lunette-contracts/panel-properties'
 local frame = require '@lunette-contracts/frame'
 local listeners = require '@lunette-plugins/registration/listeners'
@@ -29,11 +31,9 @@ type Membership = state.Membership
 type Record = visibility.Record
 
 local PINNED: Membership = table.freeze { pinned = true }
-local WINDOW_PROPERTY = 'lunette.workspace'
+local WINDOW_PROPERTY = vocabulary.WORKSPACE_PROPERTY
 
 local function define(): plugin.Definition<Config>
-  -- History survives provider restarts in the same source epoch.
-  local pruned: { [Id]: Workspace } = {}
   return plugin.provider<<Config, Settings, Service>>({
     name = 'desktop/workspaces',
     capability = contract.capability,
@@ -111,8 +111,7 @@ local function define(): plugin.Definition<Config>
         local active = activeId()
         for id, workspace in current.workspaces do
           if id ~= active and not workspace.name and not occupied[id] and not holds[id] then
-            pruned[id] = workspace
-            state.remove(current, id)
+            state.vanish(current, id)
             for key, entry in current.panels do
               if entry.value.workspace == id then
                 current.panels[key] = nil
@@ -307,7 +306,8 @@ local function define(): plugin.Definition<Config>
       local function add(surface: Panel, record: Record, value: Membership): ()
         live[surface] = record
         bySubject[record.subject] = record
-        remember(record, state.resolve(current, value))
+        record.opened = state.resolve(current, value)
+        remember(record, record.opened)
         settle()
       end
 
@@ -398,6 +398,7 @@ local function define(): plugin.Definition<Config>
           window = window,
           returns = panel.workspaceReturns,
           value = value,
+          opened = value,
           alive = function(): boolean
             return not panel.dead and not panel.source.dead
           end,
@@ -479,7 +480,7 @@ local function define(): plugin.Definition<Config>
                 return history.refused 'the panel membership has changed'
               end
               local id = application.to.workspace
-              if id and not current.workspaces[id] and not pruned[id] then
+              if id and not current.workspaces[id] and not table.find(current.vanished, id) then
                 return history.refused 'the workspace was deleted'
               end
               return history.READY
@@ -487,9 +488,7 @@ local function define(): plugin.Definition<Config>
             apply = function(application: history.Application<Membership>, _settled: history.Settled<Membership>): ()
               local id = application.to.workspace
               if id and not current.workspaces[id] then
-                current.workspaces[id] = assert(pruned[id])
-                pruned[id] = nil
-                table.insert(current.recent, 1, id)
+                assert(state.revive(current, id), 'the workspace was deleted')
                 dirty = true
               end
               remember(assert(bySubject[application.subject]), application.to)
@@ -502,6 +501,43 @@ local function define(): plugin.Definition<Config>
               journal = nil
             end
           end)
+        end,
+      }).definition)
+
+      -- A recognised window goes back to its workspace unless the user moved it since it opened.
+      context:child(plugin.consumer<<{}, {}>>({
+        name = 'workspaces/returning-windows',
+        requires = { returningWindows.capability },
+        init = function(child: plugin.Context, _settings: {}): ()
+          child:require(returningWindows.capability):onChanged(child, {
+            run = function(change: returningWindows.Change): ()
+              local record = recordFor(change.panel)
+              if not record then
+                return
+              end
+              record.key = nil
+              local key = identity(change.panel)
+              record.key = key
+              local value = record.value
+              if state.equal(value, record.opened) then
+                local saved = fromDisk(key)
+                local kept = change.workspace
+                if change.recognised and kept == '*' then
+                  value = PINNED
+                elseif change.recognised and kept and state.revive(current, kept) then
+                  value = state.member(kept)
+                  dirty = true
+                elseif not change.recognised and saved and saved.value.pinned then
+                  value = PINNED
+                elseif value.pinned then
+                  value = state.member(activeId())
+                end
+                record.opened = value
+              end
+              remember(record, value)
+              settle()
+            end,
+          })
         end,
       }).definition)
 

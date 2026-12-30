@@ -12,6 +12,8 @@ export type Record = {
   returns: boolean,
   window: lunette.Window?,
   value: state.Membership,
+  -- The membership that the panel opened with.
+  opened: state.Membership,
   hide: () -> plugin.Effect,
   alive: () -> boolean,
   hiding: plugin.Effect?,

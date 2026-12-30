@@ -431,7 +431,7 @@ test('legacy workspace tags transfer once and other tags stay tags', function():
   expect.truthy(ws:memberships(mirror)[main], 'an untagged returning mirror joins the first workspace')
   expect.truthy(tagService:find('editing'):has(reader), 'the unmatched tag survives')
   expect.falsy(tagService:find 'web', 'a migrated tag is not recreated')
-  expect.truthy(native.events.saved:find('version = 5', 1, true), 'the migration upgrades the arrangement')
+  expect.truthy(native.events.saved:find('version = 6', 1, true), 'the migration upgrades the arrangement')
   reader.source.dead = true
   reader:update()
   local nextReader = registry.service:fromWindow(registry.context, native.newWindow(22, 'reader'))

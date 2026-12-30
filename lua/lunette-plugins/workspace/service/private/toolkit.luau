@@ -43,6 +43,7 @@ function toolkit.attach(context: plugin.Context, hooks: Hooks): ()
           key = key,
           returns = key ~= nil,
           value = value,
+          opened = value,
           alive = function(): boolean
             return not panel.dead
           end,

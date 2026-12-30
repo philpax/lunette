@@ -7,7 +7,8 @@ local state = require './state'
 
 local store = {}
 local FILE = 'workspaces.saved'
-local VERSION = 1
+-- Version 2 adds the vanished workspaces.
+local VERSION = 2
 
 local function whole(value: unknown): boolean
   return type(value) == 'number' and value >= 1 and value < 2 ^ 53 and value % 1 == 0
@@ -19,8 +20,21 @@ local function keys(value: { [any]: any }, allowed: { [string]: boolean }): ()
   end
 end
 
+local function issued(id: unknown, nextId: number): boolean
+  local number = if type(id) == 'string' then tonumber(string.match(id, '^w(%d+)$') or '') else nil
+  return number ~= nil and whole(number) and number < nextId and id == 'w' .. number
+end
+
 local function decode(data: { [string]: any }): state.State
-  keys(data, { workspaces = true, recent = true, nextId = true, panels = true, migrated = true, migrationNames = true })
+  keys(data, {
+    workspaces = true,
+    recent = true,
+    nextId = true,
+    panels = true,
+    migrated = true,
+    migrationNames = true,
+    vanished = true,
+  })
   assert(
     type(data.workspaces) == 'table' and type(data.recent) == 'table',
     'the workspace set and activation history are required'
@@ -31,7 +45,7 @@ local function decode(data: { [string]: any }): state.State
     'the panel map and migration state are required'
   )
   local current: state.State =
-    { workspaces = {}, recent = {}, nextId = data.nextId, panels = {}, migrated = data.migrated }
+    { workspaces = {}, recent = {}, nextId = data.nextId, panels = {}, migrated = data.migrated, vanished = {} }
   if data.migrationNames ~= nil then
     assert(type(data.migrationNames) == 'table' and #data.migrationNames > 0, 'the migration names are invalid')
     local migrationNames: { string } = {}
@@ -47,8 +61,7 @@ local function decode(data: { [string]: any }): state.State
   local names: { [string]: boolean } = {}
   local count = 0
   for id, item in data.workspaces do
-    local number = if type(id) == 'string' then tonumber(string.match(id, '^w(%d+)$') or '') else nil
-    assert(number and whole(number) and number < current.nextId and id == 'w' .. number, 'a workspace id is invalid')
+    assert(issued(id, current.nextId), 'a workspace id is invalid')
     assert(type(item) == 'table', 'a workspace is not a record')
     keys(item, { name = true })
     local name = item.name
@@ -73,6 +86,21 @@ local function decode(data: { [string]: any }): state.State
     )
     seen[id] = true
     current.recent[index] = id
+  end
+  if data.vanished ~= nil then
+    assert(type(data.vanished) == 'table', 'the vanished workspaces are invalid')
+    for index, id in data.vanished do
+      assert(
+        whole(index)
+          and index <= #data.vanished
+          and issued(id, current.nextId)
+          and not current.workspaces[id]
+          and not seen[id],
+        'a vanished workspace is invalid'
+      )
+      seen[id] = true
+      current.vanished[index] = id
+    end
   end
   for key, entry in data.panels do
     local identity = if type(key) == 'string' then panelProperties.decodeId(key) else nil
@@ -146,6 +174,7 @@ function store.open(names: { read [number]: string }): (state.State, (state.Stat
       panels = panelData,
       migrated = value.migrated,
       migrationNames = value.migrationNames,
+      vanished = value.vanished,
     })
     if not ok then
       logging.report(`{FILE} could not be written: {tostring(failure)}`, 'warn')

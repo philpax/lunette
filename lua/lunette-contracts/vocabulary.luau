@@ -18,6 +18,9 @@ export type ContentType = 'none' | 'photo' | 'video' | 'game'
 -- Persisted window poses use this property and the `encodePose` string format.
 vocabulary.POSE_PROPERTY = 'lunette.pose'
 
+-- A window's workspace id, `*` for a pinned window, or the empty string for a window in no workspace.
+vocabulary.WORKSPACE_PROPERTY = 'lunette.workspace'
+
 -- Higher-precedence rule sources merge later and win. Configurations can place sources relative to these values.
 export type Precedences = {
   read rules: number,

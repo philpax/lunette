@@ -9,6 +9,7 @@ local vocabulary = require '@lunette-contracts/vocabulary'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local format = require './format'
 local slots = require './slots'
+local titles = require './titles'
 
 local arrangement = {}
 
@@ -63,8 +64,10 @@ function arrangement.answer(
     return nil
   end
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
-  -- Withheld legacy tags do not override configured window tags.
-  local names = if entry.legacyTags and #entry.tags == 0 then nil else entry.tags
+  -- Withheld legacy tags do not override configured window tags. The tags of a window that can be recognised wait until a
+  -- new window turns out to be that window or to keep its slot.
+  local withheld = (entry.legacyTags and #entry.tags == 0) or (entry.title ~= nil and held:fresh(window))
+  local names = if withheld then nil else entry.tags
   if contentWidth and contentHeight and density then
     -- The panel asks the client for its saved content size, and the saved density determines its size in metres.
     return {
@@ -106,6 +109,33 @@ function arrangement.slotOf(held: slots.Slots, panels: panelsContract.Service, t
   return nil
 end
 
+-- Describes a panel, also one whose window closed, which keeps its last title and properties.
+local function describe(target: panelsContract.Panel, key: string, slot: number, names: { string }): Entry
+  -- A panel set to a density by resize or restore keeps its content size. Other panels keep their size in metres.
+  local density = target.density
+  local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
+  local title: string?, workspace: string? = nil, nil
+  if target.kind == 'window' then
+    title = titles.fingerprint(target.source.title, key)
+    local kept = if title then target.source:getProperty(vocabulary.WORKSPACE_PROPERTY) else nil
+    workspace = if type(kept) == 'string' then kept else nil
+  end
+  return {
+    kind = target.kind,
+    key = key,
+    slot = slot,
+    pose = vocabulary.encodePose(target.pose),
+    width = target.width,
+    height = target.height,
+    contentWidth = if atDensity then target.contentWidth else nil,
+    contentHeight = if atDensity then target.contentHeight else nil,
+    density = if atDensity then density else nil,
+    tags = names,
+    title = title,
+    workspace = workspace,
+  }
+end
+
 function arrangement.capturePanel(
   held: slots.Slots,
   panels: panelsContract.Service,
@@ -126,21 +156,27 @@ function arrangement.capturePanel(
       names[#names + 1] = existing.name
     end
   end
-  -- A panel set to a density by resize or restore keeps its content size. Other panels keep their size in metres.
-  local density = target.density
-  local atDensity = density ~= nil and target.contentWidth ~= nil and target.contentHeight ~= nil
-  return {
-    kind = target.kind,
-    key = key,
-    slot = slot,
-    pose = vocabulary.encodePose(target.pose),
-    width = target.width,
-    height = target.height,
-    contentWidth = if atDensity then target.contentWidth else nil,
-    contentHeight = if atDensity then target.contentHeight else nil,
-    density = if atDensity then density else nil,
-    tags = names,
-  }
+  return describe(target, key, slot, names)
+end
+
+-- The entry of a window that closed. Its panel has left its tags, so they come from the slot's last capture.
+function arrangement.closed(file: format.File, target: panelsContract.Panel, key: string, slot: number): Entry
+  local before = arrangement.slotsFor(file)[arrangement.slotKey('window', key, slot)]
+  return describe(target, key, slot, if before then table.clone(before.tags) else {})
+end
+
+-- Forgets what recognises the windows of the given entries. Their slots keep the placement.
+function arrangement.forget(file: format.File, forgotten: { Entry }): format.File
+  local entries = table.clone(file.entries)
+  for _, entry in forgotten do
+    local index = table.find(entries, entry)
+    if index then
+      local updated = table.clone(entry)
+      updated.title, updated.workspace = nil, nil
+      entries[index] = updated
+    end
+  end
+  return { entries = entries }
 end
 
 function arrangement.panelId(held: slots.Slots, panels: panelsContract.Service, target: panelsContract.Panel): NativeId?
@@ -192,7 +228,7 @@ function arrangement.workspaceMigration(file: format.File, workspaceTags: { stri
   return { entries = entries }
 end
 
-local function applyTags(
+function arrangement.applyTags(
   context: plugin.Context,
   tags: tagsContract.Service,
   target: panelsContract.Panel,
@@ -204,10 +240,16 @@ local function applyTags(
   end
 end
 
-function arrangement.capture(held: slots.Slots, panels: panelsContract.Service, tags: tagsContract.Service): format.File
+-- `borrows` tells whether a window occupies the slot of another window that can still come back, whose entry stays.
+function arrangement.capture(
+  held: slots.Slots,
+  panels: panelsContract.Service,
+  tags: tagsContract.Service,
+  borrows: (lunette.Window) -> boolean
+): format.File
   local entries: { Entry } = {}
   for _, target in ipairs(panels:all()) do
-    if not target.dead then
+    if not target.dead and not (target.kind == 'window' and borrows(target.source)) then
       local entry = arrangement.capturePanel(held, panels, tags, target)
       if entry then
         entries[#entries + 1] = entry
@@ -242,17 +284,12 @@ function arrangement.merge(previous: format.File, captured: format.File): format
   return { entries = entries }
 end
 
--- Applies saved pose, size, and tag membership. Tag holds belong to the binding context. The format refuses an entry
+-- Applies saved pose and size. The format refuses an entry
 -- whose pose does not decode. The input lock, curve, and transform lock belong to the properties store. A window entry
 -- with a density asks the client for the saved content size, and the density determines the size in metres. Any other
 -- window fits the saved size in metres. A monitor mirror restores its width, so a change of the host's resolution or
 -- scale between runs keeps its size in metres.
-function arrangement.apply(
-  context: plugin.Context,
-  tags: tagsContract.Service,
-  target: panelsContract.Panel,
-  entry: Entry
-): ()
+function arrangement.place(target: panelsContract.Panel, entry: Entry): ()
   target:setPose(assert(vocabulary.decodePose(entry.pose)))
   local contentWidth, contentHeight, density = entry.contentWidth, entry.contentHeight, entry.density
   local setContentSize = target.setContentSize
@@ -267,7 +304,16 @@ function arrangement.apply(
       target:setSize(nil, entry.height)
     end
   end
-  applyTags(context, tags, target, entry)
+end
+
+function arrangement.apply(
+  context: plugin.Context,
+  tags: tagsContract.Service,
+  target: panelsContract.Panel,
+  entry: Entry
+): ()
+  arrangement.place(target, entry)
+  arrangement.applyTags(context, tags, target, entry)
 end
 
 -- Restores matching live panels and returns entries without a matching panel for caller-side reporting.
@@ -319,7 +365,7 @@ function arrangement.restoreTags(
       local key = if id.kind == 'window' then id.appId else id.key
       local entry = available[arrangement.slotKey(id.kind, key, id.slot)]
       if entry then
-        applyTags(context, tags, target, entry)
+        arrangement.applyTags(context, tags, target, entry)
       end
     end
   end

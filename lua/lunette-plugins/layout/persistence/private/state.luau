@@ -7,6 +7,7 @@ local arrangementContract = require '@lunette-contracts/arrangement'
 local migration = require '@lunette-contracts/arrangement-migration'
 local panelProperties = require '@lunette-contracts/panel-properties'
 local panelsContract = require '@lunette-contracts/panels'
+local returningWindows = require '@lunette-contracts/returning-windows'
 local rulesContract = require '@lunette-contracts/rules'
 local tagsContract = require '@lunette-contracts/tags'
 local frameContract = require '@lunette-contracts/frame'
@@ -14,9 +15,11 @@ local uiHostContract = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local format = require './format'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
+local listeners = require '@lunette-plugins/registration/listeners'
 local slots = require './slots'
 local capture = require './capture'
 local properties = require './properties'
+local returning = require './returning'
 
 local state = {}
 
@@ -29,7 +32,7 @@ export type State = {
     rulesContract.Service,
     frameContract.Service,
     (() -> plugin.Connection<uiHostContract.Service>?)?
-  ) -> (arrangementContract.Service, migration.Service, (vocabulary.Surface) -> ()),
+  ) -> (arrangementContract.Service, migration.Service, returningWindows.Service, (vocabulary.Surface) -> ()),
 }
 
 state.FILE = 'arrangement.state'
@@ -38,7 +41,14 @@ local function report(message: string): ()
   logging.report(message, 'warn')
 end
 
-function state.new(file: string): State
+-- A recognised window that displaces another at its place moves it when they stand closer than this, in metres.
+local COINCIDENT = 0.01
+
+local function windowId(entry: format.Entry): panelProperties.PanelId
+  return { kind = 'window', appId = entry.key, slot = entry.slot }
+end
+
+function state.new(file: string, recognitionTime: number): State
   local directory = lovr.filesystem.getSaveDirectory()
   local path = directory .. '/' .. file
   local text, readFailure = lovr.filesystem.read(path)
@@ -83,6 +93,17 @@ function state.new(file: string): State
     report = report,
   }
 
+  local comeback = returning.new(recognitionTime, held)
+  for _, entry in arrangement.entries do
+    if entry.kind == 'window' and entry.title then
+      comeback:expect { entry = entry, properties = store:saved(windowId(entry)) }
+    end
+  end
+  local function borrows(window: lunette.Window): boolean
+    local slot = held:held(window)
+    return slot ~= nil and comeback:borrows(window, slot)
+  end
+
   local function writeFile(wanted: format.File): (boolean, string?)
     local written, failure = pcall(lunette.saveFile, directory, file, format.render(wanted))
     if not written then
@@ -91,7 +112,7 @@ function state.new(file: string): State
     return true, nil
   end
 
-  -- Each unmatched entry is reported once per loaded or saved arrangement.
+  -- Each unmatched entry is reported once per loaded or saved arrangement, unless its window can still come back.
   local reportedStale: { [format.Entry]: boolean } = setmetatable({} :: { [format.Entry]: boolean }, { __mode = 'k' })
   local applying = false
   local function applyingSaved(run: () -> number): number
@@ -108,7 +129,7 @@ function state.new(file: string): State
     local restored = applyingSaved(function(): number
       local matched, stale = capture.restore(held, context, panels, tags, arrangement)
       for _, entry in ipairs(stale) do
-        if not reportedStale[entry] then
+        if not reportedStale[entry] and not entry.title then
           reportedStale[entry] = true
           report('nothing matched the saved ' .. entry.kind .. " '" .. entry.key .. "'")
         end
@@ -128,8 +149,37 @@ function state.new(file: string): State
       rules: rulesContract.Service,
       frame: frameContract.Service,
       uiHostGetter: (() -> plugin.Connection<uiHostContract.Service>?)?
-    ): (arrangementContract.Service, migration.Service, (vocabulary.Surface) -> ())
+    ): (arrangementContract.Service, migration.Service, returningWindows.Service, (
+      vocabulary.Surface
+    ) -> ())
+      local changed = listeners.new<<returningWindows.Listener>>(context)
+      local function announce(change: returningWindows.Change): ()
+        changed:each('arrangement: a returning window listener', function(listener: returningWindows.Listener): ()
+          listener.run(change)
+        end)
+      end
+      -- Starts to compare a window that took a new slot. A kept slot shows that its window never closed.
+      local function meet(panel: panelsContract.Panel): ()
+        if panel.dead or panel.kind ~= 'window' then
+          return
+        end
+        local window = panel.source
+        local slot = held:hold(window)
+        local arrival = held:arrival(window)
+        local key = held:last(window)
+        if not slot or not key then
+          return
+        elseif arrival == 'kept' then
+          comeback:present(key, slot)
+        elseif arrival == 'new' then
+          comeback:opened(window, key, panel.workspaceTarget ~= nil)
+        end
+      end
+      held:prune()
       store:bind(context, panels, frame, uiHostGetter)
+      for _, panel in panels:all() do
+        meet(panel)
+      end
       rules:addSource(context, {
         name = 'desktop.persist',
         precedence = vocabulary.PRECEDENCE.persisted,
@@ -140,6 +190,7 @@ function state.new(file: string): State
       restore(context, panels, tags)
       panels:onAdded(context, {
         run = function(target: panelsContract.Panel)
+          meet(target)
           applyingSaved(function(): number
             capture.arrived(held, context, panels, tags, arrangement, target)
             return 0
@@ -158,7 +209,7 @@ function state.new(file: string): State
           arrangement = capture.merge(arrangement, { entries = entries })
           table.clear(dropped)
         end
-        arrangement = capture.merge(arrangement, capture.capture(held, panels, tags))
+        arrangement = capture.merge(arrangement, capture.capture(held, panels, tags, borrows))
       end
       local function save(): (boolean, string?)
         pending = false
@@ -181,6 +232,107 @@ function state.new(file: string): State
           report(message)
         end
       end
+      -- A window that is not recognised keeps the slot that it opened in, with the tags that the slot saved.
+      local function settle(window: lunette.Window): ()
+        local panel = panels:forSource(window)
+        local slot = held:held(window)
+        local key = held:last(window)
+        if not panel or panel.dead or not slot or not key then
+          return
+        end
+        local entry = capture.slotsFor(arrangement)[capture.slotKey('window', key, slot)]
+        if entry and entry.title then
+          capture.applyTags(context, tags, panel, entry)
+        end
+      end
+
+      local function recognise(match: returning.Match): ()
+        local window, entry = match.window, match.absent.entry
+        local panel = panels:forSource(window)
+        local before = held:held(window)
+        if not panel or panel.dead or not before then
+          comeback:expect(match.absent)
+          return
+        end
+        local displaced = held:move(window, entry.slot)
+        capture.apply(context, tags, panel, entry)
+        -- The saved pose is the window's own from here on, so a source reload keeps it over the arrangement's order.
+        window:setProperty(vocabulary.POSE_PROPERTY, entry.pose)
+        store:adopt(panel, match.absent.properties)
+        local other = if displaced then panels:forSource(displaced) else nil
+        if other and not other.dead and displaced then
+          if comeback:waits(displaced) then
+            local place = capture.slotsFor(arrangement)[capture.slotKey('window', entry.key, before)]
+            local apart = vector.create(other.pose:getPosition()) - vector.create(panel.pose:getPosition())
+            if place and vector.magnitude(apart) < COINCIDENT then
+              capture.place(other, place)
+            end
+            store:adopt(other, store:saved { kind = 'window', appId = entry.key, slot = before })
+          else
+            -- The user placed this window, so its properties move to its new slot with it.
+            store:adopt(
+              other,
+              panelProperties.propertiesOf {
+                curve = other.curve,
+                curveAxis = other.curveAxis,
+                inputLocked = other.locked,
+                transformLocked = other.transformLocked,
+              }
+            )
+          end
+          announce { panel = other, recognised = false }
+        end
+        announce { panel = panel, recognised = true, workspace = entry.workspace }
+      end
+
+      panels:onRemoved(context, {
+        run = function(target: panelsContract.Panel): ()
+          if target.kind ~= 'window' or not target.source.dead then
+            return
+          end
+          local window = target.source
+          local key, slot = held:last(window)
+          if not key or not slot then
+            return
+          end
+          -- A window that closes this early leaves the slot to the window that saved it.
+          local borrowed = comeback:borrows(window, slot)
+          comeback:settle(window)
+          held:release(window)
+          if borrowed then
+            return
+          end
+          -- A window that cannot be recognised leaves its slot the place that the last save gave it.
+          local entry = capture.closed(arrangement, target, key, slot)
+          if entry.title then
+            dropped[capture.slotKey('window', key, slot)] = nil
+            arrangement = capture.merge(arrangement, { entries = { entry } })
+            comeback:closed(window, entry, store:saved(windowId(entry)))
+          end
+        end,
+      })
+      frame:onUpdate(context, {
+        phase = 'overlay',
+        order = 900,
+        run = function(dt: number): ()
+          local step = comeback:step(dt)
+          if #step.forgotten > 0 then
+            arrangement = capture.forget(arrangement, step.forgotten)
+          end
+          if #step.matches > 0 or #step.settled > 0 then
+            applyingSaved(function(): number
+              for _, match in step.matches do
+                recognise(match)
+              end
+              for _, window in step.settled do
+                settle(window)
+              end
+              return 0
+            end)
+            pending = true
+          end
+        end,
+      })
       frame:onUpdate(context, { phase = 'overlay', order = 1000, run = flush })
       -- Cleanup runs after this context becomes inactive, while its required services remain available.
       context:effect(function(): () -> ()
@@ -241,6 +393,16 @@ function state.new(file: string): State
           return if context:active() then capture.panelId(held, panels, panel) else nil
         end,
       }
+      local returns: returningWindows.Service = {
+        onChanged = function(
+          _service: returningWindows.Service,
+          owner: plugin.Owner,
+          listener: returningWindows.Listener
+        ): plugin.Effect
+          listeners.check('returning windows onChanged', listener)
+          return changed:add(owner, listener)
+        end,
+      }
       return {
         save = function(_service: arrangementContract.Service): (boolean, string?)
           if not context:active() then
@@ -256,11 +418,16 @@ function state.new(file: string): State
         end,
       },
         bridge,
+        returns,
         function(surface: vocabulary.Surface): ()
           if applying then
             return
           end
           pending = true
+          if surface.kind == 'window' and comeback:waits(surface.source) then
+            comeback:settle(surface.source)
+            settle(surface.source)
+          end
           -- Keep the drop pose if the panel closes before the next capture.
           if surface.kind == 'window' or surface.kind == 'monitor' then
             local panel = panels:forSource(surface.source)

@@ -54,7 +54,7 @@ local function withBinding(text: string?, run: BindingCallback): Native
   local native = testing.native()
   local saveFile = lunette.saveFile
   native.events.saved = text
-  local state = persist.new(persist.FILE)
+  local state = persist.new(persist.FILE, 30)
   local session = testing.start { 'theme', 'panels', 'tags', 'rules', 'frame', 'placement' }
   session:use(adapter.define {
     name = 'arrangement-test',
@@ -225,16 +225,37 @@ test('the input lock lives only in versions one and two and migrates into the st
     expect.equal(#invalid.file.entries, 0, 'a missing or nonboolean v2 lock is refused')
     expect.equal(#invalid.skipped, 1, 'the malformed lock is reported')
   end
-  for version = 3, 5 do
+  for version = 3, 6 do
     local current = format.read(text(version, 'locked = true,'))
     expect.equal(current.file.entries[1].locked, nil, `version {version} has no lock to migrate`)
   end
 end)
 
-test('a version six file is refused as from the future', function()
-  local loaded = format.read 'return { version = 6, entries = {} }'
+test('version six keeps what recognises a window, and earlier versions have none', function()
+  local entry: format.Entry = {
+    kind = 'window',
+    key = 'firefox',
+    slot = 1,
+    pose = POSE,
+    tags = {},
+    title = '0123456789abcdef',
+    workspace = 'w3',
+  }
+  local text = format.render { entries = { entry } }
+  local loaded = format.read(text)
+  expect.equal(loaded.file.entries[1].title, '0123456789abcdef', 'the title fingerprint')
+  expect.equal(loaded.file.entries[1].workspace, 'w3', 'the workspace')
+  expect.equal(format.render(loaded.file), text, 'the text is stable')
+  local older = format.read((text:gsub('version = 6', 'version = 5')))
+  expect.equal(older.file.entries[1].title, nil, 'version five has no titles')
+  local malformed = format.read((text:gsub('title = "0123456789abcdef"', 'title = 7')))
+  expect.equal(#malformed.skipped, 1, 'a title that is not a string is refused')
+end)
+
+test('a version seven file is refused as from the future', function()
+  local loaded = format.read 'return { version = 7, entries = {} }'
   expect.equal(loaded.kind, 'fromTheFuture', 'the kind')
-  expect.equal(loaded.found, 6, 'the version')
+  expect.equal(loaded.found, 7, 'the version')
 end)
 
 test('version four keeps content size and density, and earlier poses read unchanged in the default frame', function()
@@ -319,7 +340,7 @@ test('a v2 input lock migrates into the store on first bind', function()
         true,
         'the arrangement migrates after the properties are saved'
       )
-      expect.truthy(native.events.saved:find('version = 5', 1, true), 'the arrangement then writes version five')
+      expect.truthy(native.events.saved:find('version = 6', 1, true), 'the arrangement then writes version six')
     end
   )
 end)
@@ -331,7 +352,7 @@ test('a failed migration write leaves the v2 arrangement untouched', function()
   local native = testing.native()
   native.events.saved = text
   native.events.saveFailure = 'the fixture refuses the first store write'
-  local state = persist.new(persist.FILE)
+  local state = persist.new(persist.FILE, 30)
   local session = testing.start { 'theme', 'panels', 'tags', 'rules', 'frame', 'placement' }
   session:use(adapter.define {
     name = 'arrangement-test',
