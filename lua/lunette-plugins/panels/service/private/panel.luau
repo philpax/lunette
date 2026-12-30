@@ -395,7 +395,13 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   if settings.width or settings.height then
     content.resize(created, settings.width, settings.height)
   else
-    content.resize(created, nil, host.settings.height)
+    local _, high = content.size(created)
+    local opened = host.settings
+    content.resize(
+      created,
+      nil,
+      if created.kind == 'window' and high then math.min(high / opened.density, opened.maximumHeight) else opened.height
+    )
   end
   if contentWidth and contentHeight then
     if created.kind ~= 'window' then

@@ -17,6 +17,11 @@ local SCHEMA = schema.object {
   style = schema.default(STYLE)(STYLE.parse {}),
   priority = schema.default(schema.number())(10),
   height = schema.default(schema.number())(0.8),
+  -- Logical pixels to the metre as a window opens, so that text has one size in every new window, and the height in
+  -- metres that it does not exceed, for which a tall window becomes denser. A window that has no size yet, and a
+  -- monitor mirror, open at `height`.
+  density = schema.default(schema.number { positive = true })(750),
+  maximumHeight = schema.default(schema.number { positive = true })(1.2),
   aspect = schema.default(schema.number())(16 / 9),
   chrome = schema.default(schema.boolean())(false),
   rendering = schema.default(schema.enum<<'plane' | 'layer'>> { 'plane', 'layer' }) 'plane',
