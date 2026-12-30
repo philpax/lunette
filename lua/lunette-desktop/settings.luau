@@ -24,6 +24,7 @@ local desktopKeyboardFocus = require '@lunette-plugins/input/keyboard-focus/conf
 local desktopSimulator = require '@lunette-plugins/input/simulator/config'
 local desktopKeyboard = require '@lunette-plugins/input/keyboard-display/config'
 local desktopMenu = require '@lunette-plugins/menu/wrist-menu/config'
+local desktopLauncher = require '@lunette-plugins/menu/launcher/config'
 local desktopErrors = require '@lunette-plugins/diagnostics/error-display/config'
 local recovery = require '@lunette-plugins/diagnostics/recovery/config'
 local desktopWorkspaces = require '@lunette-plugins/workspace/controller/config'
@@ -65,6 +66,7 @@ local shape: {
   read ['desktop/simulator']: schema.Schema<desktopSimulator.Config?, desktopSimulator.Settings?>,
   read ['desktop/keyboard']: schema.Schema<desktopKeyboard.Config?, desktopKeyboard.Settings?>,
   read ['desktop/menu']: schema.Schema<desktopMenu.Config?, desktopMenu.Settings?>,
+  read ['desktop/launcher']: schema.Schema<desktopLauncher.Config?, desktopLauncher.Settings?>,
   read ['desktop/errors']: schema.Schema<desktopErrors.Config?, desktopErrors.Settings?>,
   read ['diagnostics/recovery']: schema.Schema<recovery.Config?, recovery.Settings?>,
   read ['desktop/workspaces']: schema.Schema<desktopWorkspaces.Config?, desktopWorkspaces.Settings?>,
@@ -110,6 +112,7 @@ local shape: {
     ['desktop/simulator'] = optional<<desktopSimulator.Config, desktopSimulator.Settings>>(desktopSimulator.schema),
     ['desktop/keyboard'] = optional<<desktopKeyboard.Config, desktopKeyboard.Settings>>(desktopKeyboard.schema),
     ['desktop/menu'] = optional<<desktopMenu.Config, desktopMenu.Settings>>(desktopMenu.schema),
+    ['desktop/launcher'] = optional<<desktopLauncher.Config, desktopLauncher.Settings>>(desktopLauncher.schema),
     ['desktop/errors'] = optional<<desktopErrors.Config, desktopErrors.Settings>>(desktopErrors.schema),
     ['diagnostics/recovery'] = optional<<recovery.Config, recovery.Settings>>(recovery.schema),
     ['desktop/workspaces'] = optional<<desktopWorkspaces.Config, desktopWorkspaces.Settings>>(desktopWorkspaces.schema),

@@ -55,6 +55,7 @@ local ENTRIES = {
   'desktop/capture',
   'desktop/bindings',
   'desktop/menu-panel',
+  'desktop/launcher',
   'desktop/errors',
   'diagnostics/recovery',
   'desktop/workspaces',

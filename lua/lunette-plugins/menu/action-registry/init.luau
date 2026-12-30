@@ -12,11 +12,13 @@ export type Config = {}
 export type Settings = {}
 export type Service = contract.Service
 
--- A global action carries `run`, and a panel action carries `panel`. Release clears both so a late call finds nothing.
+-- A global action carries `run` or `submenu`, and a panel action carries `panel`. Release clears them so a late call
+-- finds nothing.
 type Entry = {
   owner: contract.Owner,
   action: snapshot.Metadata,
   run: (() -> ())?,
+  submenu: (() -> unknown)?,
   panel: snapshot.PanelCallbacks?,
   token: contract.Token,
   enabled: boolean,
@@ -53,6 +55,8 @@ local function create(context: plugin.Context): contract.Service
   local globals: { [string]: Entry } = {}
   local panels: { [string]: Entry } = {}
   local changed = listeners.new<<() -> ()>>(context)
+  -- What each listed submenu item runs. Weakly keyed, so a list that its consumer drops is collected.
+  local items: { [contract.Token]: { entry: Entry, run: (contract.Origin) -> () } } = setmetatable({}, { __mode = 'k' }) :: any
 
   local function announce(): ()
     changed:each('menu onChanged', function(run: () -> ()): ()
@@ -87,11 +91,27 @@ local function create(context: plugin.Context): contract.Service
         enabled = entry.enabled and entry.disabledReason == nil,
         disabledReason = entry.disabledReason,
         selected = entry.selected,
+        submenu = entry.submenu ~= nil,
         token = entry.token,
       }
     end
     table.sort(result, precedes)
     return result
+  end
+
+  -- The global action of an id, while it is live, enabled, and the one the caller's token names.
+  local function usable(id: string, expected: contract.Token?): Entry?
+    local entry = globals[id]
+    if
+      not entry
+      or not live(globals, entry)
+      or not entry.enabled
+      or entry.disabledReason ~= nil
+      or (expected ~= nil and not rawequal(expected, entry.token))
+    then
+      return nil
+    end
+    return entry
   end
 
   local function label(operation: string, entry: Entry): string
@@ -181,6 +201,7 @@ local function create(context: plugin.Context): contract.Service
       byId[id] = entry
       return function(): ()
         entry.run = nil
+        entry.submenu = nil
         entry.panel = nil
         if byId[id] == entry then
           byId[id] = nil
@@ -246,11 +267,12 @@ local function create(context: plugin.Context): contract.Service
   return {
     register = function(_self: contract.Service, owner: contract.Owner, action: contract.Action): contract.Registration
       checkRegistrable('menu register', owner)
-      local captured, run = snapshot.action(action)
+      local captured, run, submenu = snapshot.action(action)
       local entry: Entry = {
         owner = owner,
         action = captured,
         run = run,
+        submenu = submenu,
         token = token(),
         enabled = captured.enabled,
         disabledReason = captured.disabledReason,
@@ -294,22 +316,55 @@ local function create(context: plugin.Context): contract.Service
       return listedPanel(surface)
     end,
     invoke = function(_self: contract.Service, id: string, expected: contract.Token?): contract.Result
-      local checked = snapshot.id('invoke', id)
-      local entry = globals[checked]
+      local entry = usable(snapshot.id('invoke', id), expected)
       local run = entry and entry.run
-      if
-        not entry
-        or not run
-        or not live(globals, entry)
-        or not entry.enabled
-        or entry.disabledReason ~= nil
-        or (expected ~= nil and not rawequal(expected, entry.token))
-      then
+      if not entry or not run then
         return { kind = 'unavailable' }
       end
       local failed = label('menu invoke', entry)
       if not protected.call(failed, run) then
         return { kind = 'failed', message = failed .. ': the action callback raised an error' }
+      end
+      return { kind = 'invoked' }
+    end,
+    listItems = function(
+      _self: contract.Service,
+      id: string,
+      expected: contract.Token?
+    ): { read [number]: contract.ItemDescriptor }
+      local entry = usable(snapshot.id('listItems', id), expected)
+      local submenu = entry and entry.submenu
+      local result: { contract.ItemDescriptor } = {}
+      if not entry or not submenu then
+        return result
+      end
+      local listedItems: { snapshot.Item } = {}
+      protected.call(label('menu listItems', entry), function(): ()
+        listedItems = snapshot.items(submenu())
+      end)
+      for _, item in listedItems do
+        local made = token()
+        items[made] = { entry = entry, run = item.run }
+        result[#result + 1] = { id = item.id, label = item.label, group = item.group, token = made }
+      end
+      return result
+    end,
+    invokeItem = function(
+      _self: contract.Service,
+      item: contract.ItemDescriptor,
+      origin: contract.Origin
+    ): contract.Result
+      local found = items[item.token]
+      if not found or usable(found.entry.action.id, found.entry.token) ~= found.entry then
+        return { kind = 'unavailable' }
+      end
+      local failed = label('menu invokeItem', found.entry) .. ': item ' .. item.id
+      local run = found.run
+      local given: contract.Origin = table.freeze { pose = lovr.math.newMat4(origin.pose), close = origin.close }
+      if not protected.call(failed, function(): ()
+        run(given)
+      end) then
+        return { kind = 'failed', message = failed .. ': the item callback raised an error' }
       end
       return { kind = 'invoked' }
     end,

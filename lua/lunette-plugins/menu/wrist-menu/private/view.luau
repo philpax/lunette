@@ -45,6 +45,7 @@ export type ListProps = {
   read height: number,
   read close: () -> (),
   read invoke: (menu.Descriptor) -> (),
+  read submenus: actionList.Submenus,
 }
 
 -- The registered actions among the shortcut ids, in their order.
@@ -144,7 +145,7 @@ view.List = ui.component('WristMenuList', function(props: ListProps): ui.Child
     title = 'Menu',
     detail = time,
     onClose = props.close,
-    actionList.List { snapshot = props.snapshot, invoke = props.invoke },
+    actionList.List { snapshot = props.snapshot, invoke = props.invoke, submenus = props.submenus },
   }
 end)
 

@@ -19,50 +19,80 @@ export type Row =
   }
   | { read kind: 'group', read key: string, read title: string }
 
+-- A row of an action's submenu.
+export type ItemRow =
+  { read kind: 'item', read key: string, read item: menu.ItemDescriptor, read title: string }
+  | { read kind: 'group', read key: string, read title: string }
+
+-- What grouping reads of an action or an item.
+type Named = { read id: string, read label: string, read group: string }
+
+type Group = { name: string, title: string, members: { any } }
+
 local UNGROUPED = 'Other'
 
 local before: (string, string) -> boolean
 
-function rows.rows(snapshot: Snapshot): { Row }
-  local groups: { [string]: { menu.Descriptor } } = {}
-  local names: { string } = {}
-  for _, descriptor in snapshot do
-    local group = descriptor.group
-    local members = groups[group]
-    if not members then
-      members = {}
-      groups[group] = members
-      table.insert(names, group)
+-- The entries by group, groups and their members in order.
+local function grouped(entries: { read [number]: Named }): { Group }
+  local byName: { [string]: Group } = {}
+  local result: { Group } = {}
+  for _, entry in entries do
+    local name = entry.group
+    local group = byName[name]
+    if not group then
+      group = { name = name, title = if name == '' then UNGROUPED else name, members = {} }
+      byName[name] = group
+      table.insert(result, group)
     end
-    table.insert(members, descriptor)
+    table.insert(group.members, entry)
   end
-  table.sort(names, function(first: string, second: string): boolean
-    if (first == '') ~= (second == '') then
-      return second == ''
+  table.sort(result, function(first: Group, second: Group): boolean
+    if (first.name == '') ~= (second.name == '') then
+      return second.name == ''
     end
-    return before(first, second)
+    return before(first.name, second.name)
   end)
-  local result: { Row } = {}
-  for _, name in names do
-    local title = if name == '' then UNGROUPED else name
-    local heading: Row = { kind = 'group', key = rows.groupKey(name), title = title }
-    table.insert(result, heading)
-    local members = groups[name]
-    table.sort(members, function(first: menu.Descriptor, second: menu.Descriptor): boolean
+  for _, group in result do
+    table.sort(group.members, function(first: Named, second: Named): boolean
       if first.label ~= second.label then
         return before(first.label, second.label)
       end
       return first.id < second.id
     end)
-    for _, descriptor in members do
+  end
+  return result
+end
+
+function rows.rows(snapshot: Snapshot): { Row }
+  local result: { Row } = {}
+  for _, group in grouped(snapshot) do
+    local heading: Row = { kind = 'group', key = rows.groupKey(group.name), title = group.title }
+    table.insert(result, heading)
+    for _, member in group.members do
+      local descriptor = member :: menu.Descriptor
       local action: Row = {
         kind = 'action',
         key = rows.key(descriptor.id),
         descriptor = descriptor,
         title = descriptor.label,
-        trailing = if descriptor.enabled then nil else 'Unavailable',
+        trailing = if not descriptor.enabled then 'Unavailable' elseif descriptor.submenu then '›' else nil,
       }
       table.insert(result, action)
+    end
+  end
+  return result
+end
+
+function rows.items(items: { read [number]: menu.ItemDescriptor }): { ItemRow }
+  local result: { ItemRow } = {}
+  for _, group in grouped(items) do
+    local heading: ItemRow = { kind = 'group', key = rows.groupKey(group.name), title = group.title }
+    table.insert(result, heading)
+    for _, member in group.members do
+      local item = member :: menu.ItemDescriptor
+      local row: ItemRow = { kind = 'item', key = rows.key(item.id), item = item, title = item.label }
+      table.insert(result, row)
     end
   end
   return result

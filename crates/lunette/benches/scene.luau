@@ -27,7 +27,6 @@ function scene.prepareEpoch(stable: any): any
   local testing = require '@testing'
   testing.host.useConfiguration 'dev'
   local desktop = require '@lunette-desktop'
-  local demoTerminal = require 'plugins/demo-terminal'
   local uiGallery = require 'plugins/ui-gallery'
   local vrUi = require '@testing/vr-ui'
   local uiPanels = require '@testing/ui-panels'
@@ -63,8 +62,7 @@ function scene.prepareEpoch(stable: any): any
     desktop.compose {
       patches = {
         recorder.entry,
-        { insert = { id = 'dev/demo-terminal', definition = demoTerminal.definition }, after = 'desktop/adoption' },
-        { insert = { id = 'dev/ui-gallery', definition = uiGallery.definition }, after = 'dev/demo-terminal' },
+        { insert = { id = 'dev/ui-gallery', definition = uiGallery.definition }, after = 'desktop/adoption' },
         { insert = { id = 'benchmark/observer', definition = observer } },
       },
     },

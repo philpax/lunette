@@ -94,8 +94,11 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
   if placement == 'right' then
     left, top = anchor.x + anchor.width + GAP, anchor.y
   end
-  -- Overlays stay within the opener's width where they fit, sliding along the edge rather than overhanging it.
-  if left + width > opener.width and width <= opener.width then
+  -- 'beside' stands clear of the whole opener, level with the anchor, as a submenu does. Other overlays stay within the
+  -- opener's width where they fit, sliding along the edge rather than overhanging it.
+  if placement == 'beside' then
+    left, top = opener.width + GAP, anchor.y
+  elseif left + width > opener.width and width <= opener.width then
     left = opener.width - width
   end
   -- On a curved opener the overlay stays flat, tangent to the curve at its centre.

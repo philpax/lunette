@@ -1,4 +1,4 @@
--- The development configuration starts its demonstration terminal and survives a production source reload.
+-- The development configuration starts and survives a production source reload.
 local testing = require '@testing'
 local expect = testing.expect
 
@@ -17,12 +17,12 @@ test('the development configuration starts on load and survives a source reload'
 
   require 'main'
   lovr.load()
-  expect.equal(#events.spawned, 1, 'development startup opens one demonstration terminal')
+  expect.equal(#events.spawned, 0, 'development startup starts no application')
   expect.equal(events.reads, 1, 'the desktop reads its saved arrangement')
 
   local loaded, failure = require('@lunette').reload()
   expect.truthy(loaded, tostring(failure))
-  expect.equal(#events.spawned, 1, 'the reload starts no terminal')
+  expect.equal(#events.spawned, 0, 'nor does the reload')
   expect.equal(native.subscriptionCount 'onProcessExited', 1, 'the reload leaves one process exit subscription')
   lovr.update(0.016)
   expect.equal(lovr.draw(events.pass), false, 'the reloaded desktop draws')

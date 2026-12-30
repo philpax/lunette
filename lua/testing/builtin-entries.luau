@@ -52,6 +52,7 @@ local modules: { [string]: string } = {
   ['desktop/actions'] = '@lunette-plugins/session/menu-actions',
   ['desktop/bindings'] = '@lunette-plugins/input/bindings-panel',
   ['desktop/menu-panel'] = '@lunette-plugins/menu/menu-panel',
+  ['desktop/launcher'] = '@lunette-plugins/menu/launcher',
   ['desktop/capture'] = '@lunette-plugins/input/host-capture',
   ['desktop/errors'] = '@lunette-plugins/diagnostics/error-display',
   ['diagnostics/recovery'] = '@lunette-plugins/diagnostics/recovery',

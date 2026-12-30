@@ -236,10 +236,27 @@ return plugin.consumer<<Config, Settings>> {
       view.Batteries { batteries = batteries, kinds = constructors, size = settings.size },
       { components = components, owner = context }
     )
+    local submenus = actionList.submenus(context, {
+      menus = menuService,
+      frames = frameService,
+      panel = function(): uiHost.Panel?
+        return list
+      end,
+      -- A choice from a submenu closes the list, so what it opens can take the list's place.
+      close = function(): ()
+        setOpened(false)
+      end,
+    })
+    opened:subscribe(function(value: boolean): ()
+      if not value then
+        submenus.dismiss()
+      end
+    end)
     ui.mount(
       list,
       view.List {
         snapshot = snapshot,
+        submenus = submenus,
         time = time,
         width = expanded.width,
         height = expanded.height,

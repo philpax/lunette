@@ -1,0 +1,172 @@
+-- The launcher on the shipped desktop by mouse: pointing at Applications opens its submenu, and the application chosen
+-- there starts where the menu stood.
+local testing = require '@testing'
+local lunette = require '@lunette'
+local panels = require '@lunette-contracts/panels'
+local uiHost = require '@lunette-contracts/ui-host'
+local physical = require './support/physical'
+local wristMenu = require '@testing/wrist-menu'
+local expect = testing.expect
+local test = testing.suite()
+
+local MENU = 'desktop/menu-panel'
+local ROW = 'actions/' .. uiHost.keyOf 'desktop/launcher'
+local ITEMS = ROW .. '/submenu/items'
+local FIRST = ITEMS .. '/row-2/tool-01'
+local LAST = ITEMS .. '/row-32/editor'
+
+local f = physical.boot()
+
+local function applications(): { lunette.Application }
+  local result: { lunette.Application } = {}
+  local function add(id: string, name: string): ()
+    table.insert(result, { id = id, name = name, argv = { id }, categories = { 'Utility' }, terminal = false })
+  end
+  for index = 1, 30 do
+    add(string.format('tool-%02d', index), string.format('Tool %02d', index))
+  end
+  add('editor', 'Writer')
+  return result
+end
+
+local function node(path: string): uiHost.Node
+  return assert(f.ui:node(MENU, path), 'no node at ' .. path)
+end
+
+local function inside(path: string, box: string): boolean
+  local found = f.ui:node(MENU, path)
+  if not found then
+    return false
+  end
+  local inner, outer = found:panelBounds(), node(box):panelBounds()
+  return inner.y >= outer.y and inner.y + inner.height <= outer.y + outer.height
+end
+
+local function open(window: testing.Window): ()
+  table.insert(f.native.events.windows, window)
+  f.native.emit('onWindowOpened', { window = window })
+  physical.run(f, 4)
+end
+
+local function close(window: testing.Window): ()
+  window.dead, window.sink.dead = true, true
+  table.remove(f.native.events.windows, assert(table.find(f.native.events.windows, window)))
+  f.native.emit('onWindowClosed', { window = window })
+  physical.step()
+end
+
+test('an application chosen from the submenu takes the place of the menu, whatever its saved placement', function()
+  local service: panels.Service = (f.owner :: any):require(panels.capability)
+  local function pose(window: testing.Window): Mat4
+    return assert(service:forSource(window :: any), 'the window has a panel').pose
+  end
+  local function apart(first: Mat4, second: Mat4): number
+    local a, b = { first:unpack(true) }, { second:unpack(true) }
+    local furthest = 0
+    for index = 1, 16 do
+      furthest = math.max(furthest, math.abs(a[index] - b[index]))
+    end
+    return furthest
+  end
+
+  f.native.events.applications = applications()
+  physical.step(1.1)
+  physical.step()
+
+  -- A drop saves the arrangement, which holds the editor's place to the left.
+  local editor = f.native.events.windows[2]
+  local saved = lovr.math.newMat4(f.panels.other.pose)
+  physical.titlebar(f, 'window')
+  physical.button(f, 1, true)
+  physical.step()
+  physical.move(f, 40, 0)
+  physical.button(f, 1, false)
+  physical.step()
+  close(editor)
+
+  if not f.ui:panel(MENU) then
+    f.menu:invoke(MENU)
+  end
+  physical.run(f, 4)
+  physical.over(f, node(ROW))
+  physical.run(f, 15)
+  expect.truthy(f.ui:node(MENU, FIRST), 'pointing at the row opens the submenu')
+
+  physical.over(f, node(FIRST))
+  physical.run(f, 60)
+  expect.truthy(f.ui:node(MENU, FIRST), 'it stays open while the cursor is on it')
+  local menuPose = lovr.math.newMat4(assert(f.ui:panel(MENU)):pose())
+  local left = node(FIRST):pose():getPosition()
+  expect.truthy(left > (menuPose:getPosition()), 'the submenu is to the right of the menu')
+
+  for _ = 1, 80 do
+    if inside(LAST, ITEMS) then
+      break
+    end
+    physical.wheel(f, -1)
+  end
+  expect.truthy(inside(LAST, ITEMS), 'the wheel scrolls the submenu')
+  physical.over(f, node(LAST))
+  physical.click(f)
+  physical.run(f, 20)
+
+  local spawned = f.native.events.spawned
+  expect.equal(#spawned, 1, 'one process starts')
+  expect.equal(table.concat((spawned[1] :: any).argv, ' '), 'editor')
+  expect.equal(f.ui:panel(MENU), nil, 'the menu closes')
+
+  local first = f.native.newWindow(3, 'editor', spawned[1])
+  open(first)
+  expect.truthy(apart(pose(first), menuPose) < 1e-3, 'the window stands where the menu was')
+
+  close(first)
+  local later = f.native.newWindow(4, 'editor', spawned[1])
+  open(later)
+  expect.truthy(apart(pose(later), saved) < 1e-3, 'a later window returns to the saved place')
+end)
+
+test('a controller ray opens the submenu on the wrist list, scrolls it, and chooses, which closes the list', function()
+  local function aim(path: string): ()
+    local target = assert(f.ui:node(wristMenu.LIST, path), 'no node at ' .. path)
+    f.controls:aim(
+      { pose = f.ui:placed(target:pose()), width = 1, height = 1, logicalWidth = 1, logicalHeight = 1, visible = true },
+      0.5,
+      0.5,
+      'right'
+    )
+  end
+  local started = #f.native.events.spawned
+  wristMenu.open(f.controls, f.ui)
+  aim(ROW)
+  physical.run(f, 1)
+  aim(ROW)
+  physical.run(f, 15)
+  expect.truthy(f.ui:node(wristMenu.LIST, FIRST), 'pointing at the row opens the submenu')
+
+  aim(FIRST)
+  physical.run(f, 40)
+  expect.truthy(f.ui:node(wristMenu.LIST, FIRST), 'it stays open while the ray is on it')
+  aim(ITEMS)
+  for _ = 1, 200 do
+    if f.ui:node(wristMenu.LIST, LAST) then
+      break
+    end
+    f.controls:axis('right', 0, -0.6)
+    physical.run(f, 1)
+  end
+  f.controls:axis('right', 0, 0)
+  physical.run(f, 1)
+  f.ui:click(f.controls, wristMenu.LIST, LAST)
+  physical.run(f, 4)
+
+  expect.equal(#f.native.events.spawned, started + 1, 'the application starts')
+  expect.falsy(f.ui:pressable(wristMenu.LIST), 'the list closes')
+
+  physical.notices(f)
+  local process = f.native.events.spawned[#f.native.events.spawned]
+  f.native.emit('onProcessExited', { process = process, outcome = 'spawnFailed', message = 'no such program' })
+  physical.step()
+  expect.equal(physical.notices(f), 'no such program', 'a failed start is reported')
+end)
+
+return test

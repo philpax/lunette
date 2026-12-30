@@ -23,9 +23,18 @@ export type PanelCallbacks = {
   read run: (vocabulary.Surface) -> (),
 }
 
+export type Item = {
+  read id: string,
+  read label: string,
+  read group: string,
+  read run: (contract.Origin) -> (),
+}
+
 type Raw = { [unknown]: unknown }
 
-local ACTION_KEYS: { string } = { 'id', 'label', 'group', 'icon', 'enabled', 'disabledReason', 'selected', 'run' }
+local ACTION_KEYS: { string } =
+  { 'id', 'label', 'group', 'icon', 'enabled', 'disabledReason', 'selected', 'run', 'submenu' }
+local ITEM_KEYS: { string } = { 'id', 'label', 'group', 'run' }
 local PANEL_ACTION_KEYS: { string } = { 'id', 'label', 'group', 'icon', 'offers', 'disabledReason', 'run' }
 local STATE_KEYS: { string } = { 'enabled', 'disabledReason', 'selected', 'icon' }
 -- A panel action has no selected state, so an update that sets one is a mistake rather than a no-op.
@@ -96,7 +105,38 @@ local function state(raw: Raw): contract.State
   }
 end
 
-function snapshot.action(value: unknown): (Metadata, () -> ())
+-- The items a submenu answered, checked and copied, each with its callback.
+function snapshot.items(value: unknown): { Item }
+  local raw = plain('listItems', 'the submenu', value)
+  local result: { Item } = {}
+  local seen: { [string]: true } = {}
+  for index, entry in ipairs(raw :: any) do
+    local item = plain('listItems', `item {index}`, entry)
+    plugin.rejectUnknownFields('menu listItems', item, ITEM_KEYS, 2)
+    local id = snapshot.id('listItems', item.id)
+    if seen[id] then
+      error('menu listItems: ' .. id .. ' is listed twice', 2)
+    end
+    seen[id] = true
+    result[#result + 1] = {
+      id = id,
+      label = label('listItems', item.label),
+      group = group('listItems', item.group),
+      run = callback('listItems', 'run', item.run, false) :: (contract.Origin) -> (),
+    }
+  end
+  local count = 0
+  for _ in raw do
+    count += 1
+  end
+  if count ~= #result then
+    error('menu listItems: the submenu is a list of items', 2)
+  end
+  return result
+end
+
+-- The callback of a global action is `run`, or `submenu` in its place.
+function snapshot.action(value: unknown): (Metadata, (() -> ())?, (() -> unknown)?)
   local raw = plain('register', 'action', value)
   plugin.rejectUnknownFields('menu register', raw, ACTION_KEYS, 2)
   local id = snapshot.id('register', raw.id)
@@ -105,7 +145,11 @@ function snapshot.action(value: unknown): (Metadata, () -> ())
   local icon = svg('register', raw.icon)
   local enabled = flag('register', 'enabled', raw.enabled)
   local selected = flag('register', 'selected', raw.selected)
-  local run = callback('register', 'run', raw.run, false)
+  local submenu = callback('register', 'submenu', raw.submenu, true)
+  local run = callback('register', 'run', raw.run, submenu ~= nil)
+  if submenu ~= nil and run ~= nil then
+    error('menu register: ' .. id .. ' has run or submenu, not both', 3)
+  end
   return {
     id = id,
     label = checkedLabel,
@@ -115,7 +159,8 @@ function snapshot.action(value: unknown): (Metadata, () -> ())
     disabledReason = reason('register', raw.disabledReason),
     selected = selected == true,
   },
-    run :: () -> ()
+    run :: (() -> ())?,
+    submenu :: (() -> unknown)?
 end
 
 -- A panel action's reason is a callback, so its metadata has no static reason and starts enabled.

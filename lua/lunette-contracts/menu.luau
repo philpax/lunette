@@ -18,7 +18,24 @@ export type Action = {
   -- A reason disables the action independently of enabled.
   read disabledReason: string?,
   read selected: boolean?,
-  read run: () -> (),
+  -- An action has `run` or `submenu`, never both.
+  read run: (() -> ())?,
+  -- Answers the items of the action's submenu each time it opens.
+  read submenu: (() -> { read [number]: Item })?,
+}
+
+-- One choice in an action's submenu. Items without a group come last.
+export type Item = {
+  read id: string,
+  read label: string,
+  read group: string?,
+  read run: (Origin) -> (),
+}
+
+-- The menu that an item was chosen from: its pose in the workspace frame, copied, and a function that closes it.
+export type Origin = {
+  read pose: Mat4,
+  read close: () -> (),
 }
 
 -- Omitted state fields preserve their current values.
@@ -50,6 +67,16 @@ export type Descriptor = {
   read enabled: boolean,
   read disabledReason: string?,
   read selected: boolean,
+  -- Whether choosing the action opens a submenu, whose items `listItems` answers, instead of invoking it.
+  read submenu: boolean,
+  read token: Token,
+}
+
+-- A submenu item as `listItems` answers it. Its token names the item for `invokeItem`.
+export type ItemDescriptor = {
+  read id: string,
+  read label: string,
+  read group: string,
   read token: Token,
 }
 
@@ -94,6 +121,11 @@ export type Service = {
   read list: (Service) -> { read [number]: Descriptor },
   -- An expected token prevents a stale row from invoking a replacement with the same id.
   read invoke: (Service, string, Token?) -> Result,
+  -- Builds the submenu of an action now. It is empty for an action that is unavailable or has no submenu, and for a
+  -- submenu that raises or answers an invalid item.
+  read listItems: (Service, string, Token?) -> { read [number]: ItemDescriptor },
+  -- Answers `unavailable` once the item's action is gone or disabled.
+  read invokeItem: (Service, ItemDescriptor, Origin) -> Result,
   read registerPanelAction: (Service, Owner, PanelAction) -> Registration,
   -- The actions offered for the surface, sorted like `list`. A dead surface has none.
   read listPanel: (Service, vocabulary.Surface) -> { read [number]: PanelDescriptor },
@@ -105,6 +137,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-menu.capability = plugin.capability<<Service>> { name = 'lunette/menu', version = 4 }
+menu.capability = plugin.capability<<Service>> { name = 'lunette/menu', version = 5 }
 
 return menu

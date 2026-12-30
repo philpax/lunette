@@ -39,6 +39,7 @@ type PanelProps = {
   read width: number,
   read height: number,
   read invoke: (menu.Descriptor) -> (),
+  read submenus: actionList.Submenus,
   read close: () -> (),
 }
 
@@ -49,7 +50,7 @@ local MenuPanel = ui.component('MenuPanel', function(props: PanelProps): ui.Chil
     height = props.height,
     title = 'Menu',
     onClose = props.close,
-    actionList.List { snapshot = props.snapshot, invoke = props.invoke },
+    actionList.List { snapshot = props.snapshot, invoke = props.invoke, submenus = props.submenus },
   }
 end)
 
@@ -66,6 +67,17 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Set from the menu binding until the panel takes keyboard focus.
   local summoned = false
   local control: toggle.Toggle
+  local submenus = actionList.submenus(context, {
+    menus = menus,
+    frames = frames,
+    panel = function(): uiHost.Panel?
+      return panel
+    end,
+    -- A choice from a submenu closes the panel, so what it opens can take the panel's place.
+    close = function(): ()
+      control:set(false)
+    end,
+  })
 
   -- The toggle opens the panel before it registers its own action, so the panel hears of changes from the start.
   menus:onChanged(context, {
@@ -98,6 +110,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         made,
         MenuPanel {
           snapshot = snapshot,
+          submenus = submenus,
           width = settings.width,
           height = settings.height,
           invoke = function(descriptor: menu.Descriptor): ()
@@ -115,6 +128,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     hide = function(): ()
       local current = panel
       panel, summoned = nil, false
+      submenus.dismiss()
       if current then
         current:destroy()
       end
