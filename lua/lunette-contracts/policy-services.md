@@ -24,6 +24,8 @@ A workspace has a stable id and an optional name. A workspace listing carries no
 
 A grouped assignment or pin operation validates all targets before changing any membership. It records one undo entry. A send to a new workspace creates the workspace and assigns its first members without activating it. The deletion destination query reports the workspace that receives the deleted workspace’s members.
 
+A carry moves its panels with every change of the active workspace, before visibility changes, so a switch never hides them. It leaves pinned panels and panels outside workspaces alone, and it keeps the workspaces that its panels came from. A commit keeps each panel where the carry took it and records the changes as one undoable change, which joins the newest history entry when both have the same coalescing key. A cancellation, and the end of the owner, return each panel that is still in the active workspace to the workspace it came from. A panel that was sent elsewhere or pinned meanwhile stays there.
+
 A hold belongs to its owner. It prevents automatic removal until disposal or owner teardown and does not prevent explicit deletion. Activation, membership changes, and changes to the workspace set or names notify listeners. The [shipped provider](../lunette-plugins/workspace/service/README.md) defines the desktop's membership and visibility policy.
 
 ## Rules and placement

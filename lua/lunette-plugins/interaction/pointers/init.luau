@@ -198,8 +198,8 @@ local function build(context: plugin.Context, settings: Settings): Service
         end
       end
     end,
-    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean): ()
-      producer.committed(changes, grouped)
+    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean, key: string?): ()
+      producer.committed(changes, grouped, key)
     end,
     driven = function(methods: { bindings.Method }, routed: boolean): ()
       contexts:hold('session', methods)

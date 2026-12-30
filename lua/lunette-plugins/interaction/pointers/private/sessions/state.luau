@@ -33,8 +33,8 @@ export type Host = {
   read hover: (Session, TargetState) -> (),
   read dropped: (Target, TargetState) -> (),
   -- Runs after a session that changed its target commits, with the changed components' values at its start and at
-  -- the commit.
-  read committed: ({ read [number]: Change }, boolean) -> (),
+  -- the commit, whether the session moved a group, and the key that its history entry coalesces under.
+  read committed: ({ read [number]: Change }, boolean, string?) -> (),
   -- Runs when the input methods that drive live sessions change, or whether a session holds key routing. A session
   -- that the keyboard drives, which holds key routing without an interactor, counts as the mouse and keyboard.
   read driven: ({ bindings.Method }, boolean) -> (),

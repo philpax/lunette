@@ -85,6 +85,8 @@ local LABELS: { [string]: { string } } = {
     'None',
   },
   ['desktop/snapping.suspend'] = { 'Hold Alt during a mouse drag', 'None', 'None' },
+  ['desktop/workspace-menu.carry-adjacent'] = { 'Super+Page Up or Super+Page Down', 'None', 'None' },
+  ['desktop/workspace-menu.carry-by-position'] = { 'Super+1 to Super+9', 'None', 'None' },
   ['desktop/workspace-menu.name'] = { 'Super+N', 'None', 'None' },
   ['desktop/workspace-menu.reorder'] = { 'Super+Shift+Page Up or Super+Shift+Page Down', 'None', 'None' },
   ['desktop/workspace-menu.send-adjacent'] = { 'Super+Ctrl+Page Up or Super+Ctrl+Page Down', 'None', 'None' },

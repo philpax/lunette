@@ -314,6 +314,9 @@ export type Service = {
   read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
   -- Whether the context is active for the input method now.
   read entered: (Service, Context, Method) -> boolean,
+  -- Whether the broker would run a binding of the context for this press now. A session that holds key routing asks it
+  -- before it leaves a press to the broker.
+  read runsIn: (Service, Context, Press) -> boolean,
   read onChanged: (Service, Owner, ChangedListener) -> plugin.Effect,
   -- Asks the owner, at each event, whether it claims the route now, and for whom. The first claim in composition order
   -- decides. An owner that raises claims nothing. While the payload context is active for the mouse, the mouse carries
@@ -334,6 +337,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 9 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 10 }
 
 return bindings

@@ -8,6 +8,7 @@ local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local panels = require '@lunette-contracts/panels'
 local surfaces = require '@lunette-contracts/surfaces'
+local workspaces = require '@lunette-contracts/workspaces'
 local focus = require '@lunette-contracts/focus'
 local uiComponents = require '@lunette-contracts/ui-components'
 local listeners = require '@lunette-plugins/registration/listeners'
@@ -85,6 +86,7 @@ local function build(context: plugin.Context): contract.Service
   local offered = plugin.connectOptional(context, 'selection/surfaces', surfaces.capability)
   local nativePanels = plugin.connectOptional(context, 'selection/panels', panels.capability)
   local focused = plugin.connectOptional(context, 'selection/focus', focus.capability)
+  local spaces = plugin.connectOptional(context, 'selection/workspaces', workspaces.capability)
   local members: { Target } = {}
   table.freeze(members)
   local tool: Target? = nil
@@ -169,12 +171,18 @@ local function build(context: plugin.Context): contract.Service
     return service:targetFor(panel)
   end
 
-  -- This is the enumeration policy shared by Select all and transient, empty-space transforms.
+  -- This is the enumeration policy shared by Select all and transient, empty-space transforms. With workspaces, it is
+  -- the members of the active one, which leaves out pinned panels and those outside workspaces.
   local function allTargets(): { Target }
     local result: { Target } = {}
     local seen: { [Surface]: boolean } = {}
+    local connection = spaces()
+    local active = if connection then connection.service:active().id else nil
+    local function included(surface: Surface): boolean
+      return connection == nil or active == nil or connection.service:memberships(surface)[active] == true
+    end
     local function consider(surface: Surface): ()
-      if isPanel(surface) and not seen[surface] and not surface.transformLocked then
+      if isPanel(surface) and not seen[surface] and not surface.transformLocked and included(surface) then
         local target = forSurface(surface)
         if target and target.supports.pose then
           seen[surface] = true

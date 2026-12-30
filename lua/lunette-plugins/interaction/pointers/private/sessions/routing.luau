@@ -2,7 +2,8 @@
 -- repeats that rule. A coalescing holder gives way: a request for key routing commits it first, and so does a press of
 -- any key other than a modifier, which then follows the normal routing order, so a burst of wheel notches never swallows
 -- a chord or typing that follows it. The frame sends a key's repeats where its press went, so a consumed key still held
--- when the session ends produces no press elsewhere.
+-- when the session ends produces no press elsewhere. A session can pass a press on, which then follows the normal routing
+-- order.
 local contracts = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
@@ -44,6 +45,17 @@ function routing.route(current: State, record: Record): ()
   current.routed = record
 end
 
+local function passes(current: State, record: Record, event: frame.HostKeyEvent): boolean
+  local passKey = record.request.passKey
+  local passed = false
+  if passKey and not event.isRepeat and current.context:owns(record.owner) then
+    protected.call('interaction: session key pass', function(): ()
+      passed = passKey(record.control, event) == true
+    end)
+  end
+  return passed
+end
+
 -- Answers whether the session that holds key routing consumes the press or the repeat.
 function routing.key(current: State, event: frame.HostKeyEvent): boolean
   local coalesced = coalescing(current.routed)
@@ -59,6 +71,8 @@ function routing.key(current: State, event: frame.HostKeyEvent): boolean
     if not event.isRepeat then
       endings.cancel(current, record, 'user' :: contracts.SessionCancelReason)
     end
+  elseif passes(current, record, event) then
+    return false
   elseif onKey and current.context:owns(record.owner) then
     protected.call('interaction: session key', function(): ()
       onKey(record.control, event)

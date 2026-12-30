@@ -207,7 +207,7 @@ function endings.commit(current: State, record: Record): boolean
       local changes = publishGroup(current, record)
       endings.finish(current, record)
       if #changes > 0 and recorded(current, record) then
-        current.host.committed(changes, true)
+        current.host.committed(changes, true, record.request.historyKey)
       end
       notify(current, record, ending)
       return
@@ -225,7 +225,11 @@ function endings.commit(current: State, record: Record): boolean
     current.host.dropped(target, targetState.pick(after, targetState.ALL))
     endings.finish(current, record)
     if #ending.changed > 0 and recorded(current, record) then
-      current.host.committed({ { target = target, before = ending.before, after = ending.after } }, false)
+      current.host.committed(
+        { { target = target, before = ending.before, after = ending.after } },
+        false,
+        record.request.historyKey
+      )
     end
     notify(current, record, ending)
   end)
@@ -259,7 +263,11 @@ local function publish(current: State, waiting: Waiting): ()
     local ending = difference(record.start, record.touched, after)
     current.host.dropped(target, targetState.pick(after, targetState.ALL))
     if #ending.changed > 0 and waiting.records then
-      current.host.committed({ { target = target, before = ending.before, after = ending.after } }, false)
+      current.host.committed(
+        { { target = target, before = ending.before, after = ending.after } },
+        false,
+        record.request.historyKey
+      )
     end
   end)
   local state = taken

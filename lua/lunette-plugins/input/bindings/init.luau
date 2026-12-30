@@ -560,6 +560,17 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return context:active() and current.active(name, method)
     end,
+    runsIn = function(_self: Service, name: contract.Context, press: contract.Press): boolean
+      if type(name) ~= 'string' or not specs.CONTEXTS[name] then
+        error('bindings runsIn: the context is one of the binding contexts, not ' .. tostring(name), 2)
+      elseif not context:active() or (not state.armed and claimed 'keys' == 'host') then
+        return false
+      end
+      local chord = identity.chordString(broker.effective(state, identity.chordOf(press.modifiers)))
+      local index = resolution.matchKey(candidates, outcomes, press.key, chord, current)
+      local record = if index then order[index] else nil
+      return record ~= nil and record.run ~= nil and record.candidate.context == name
+    end,
     onChanged = function(_self: Service, owner: contract.Owner, listener: contract.ChangedListener): plugin.Effect
       context:checkOwner(owner)
       listeners.check('bindings onChanged', listener)

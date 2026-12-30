@@ -8,6 +8,7 @@ local bindings = require '@lunette-contracts/bindings'
 local frameContract = require '@lunette-contracts/frame'
 local laser = require '@lunette-contracts/laser'
 local selectionContract = require '@lunette-contracts/selection'
+local workspaces = require '@lunette-contracts/workspaces'
 local primary = require '@self/private/primary'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local registrations = require '@lunette-plugins/input/binding-registrations'
@@ -113,6 +114,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     local connection = connected()
     return if connection then connection.service else nil
   end
+  local spaces = plugin.connectOptional(context, 'desktop/grab/workspaces', workspaces.capability)
+  -- Tells one grab's history entry from the next.
+  local serial = 0
   local selectionConnection = plugin.connectOptional(context, 'desktop/grab/selection', selectionContract.capability)
   local function selection(): selectionContract.Service?
     local connection = selectionConnection()
@@ -395,9 +399,17 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function start(given: Start): Grab?
     local pointer = given.pointer
+    serial += 1
+    local historyKey = 'desktop/grab/' .. serial
+    local carried: workspaces.Carry? = nil
     local begun = service:begin(context, {
       target = given.target,
       interactor = pointer,
+      historyKey = historyKey,
+      -- The chords of the grab context, such as those that switch workspaces, belong to the bindings service.
+      passKey = function(_control: Control, event: frameContract.HostKeyEvent): boolean
+        return bound:runsIn('grab', event)
+      end,
       onInput = onInput,
       onKey = function(control: Control, event: frameContract.HostKeyEvent): ()
         local grab = grabs[control.session]
@@ -419,13 +431,31 @@ local function init(context: plugin.Context, settings: Settings): ()
           current.hands[lost] = nil
         end
       end,
-      onEnded = function(ended: Control, _ending: interaction.Ending): ()
+      onEnded = function(ended: Control, ending: interaction.Ending): ()
         grabs[ended.session] = nil
         holdContext()
+        local held = carried
+        carried = nil
+        if held and ending.kind == 'commit' then
+          held:commit(historyKey)
+        elseif held then
+          held:cancel()
+        end
       end,
     })
     if not begun then
       return nil
+    end
+    -- The held panels follow the user through a switch of workspace.
+    local connection = spaces()
+    if connection then
+      local surfaces: { Surface } = {}
+      for _, member in given.target.members or { given.target } do
+        if member.surface then
+          surfaces[#surfaces + 1] = member.surface
+        end
+      end
+      carried = connection.service:carry(connection.owner, surfaces)
     end
     local startPose = begun.session.start.pose
     local position = facing.position(given.direct)

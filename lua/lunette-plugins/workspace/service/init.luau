@@ -46,6 +46,8 @@ local function define(): plugin.Definition<Config>
       local live: { [Panel]: Record } = {}
       local bySubject: { [string]: Record } = {}
       local holds: { [Id]: number } = {}
+      -- The membership that each carried panel had when its carry began.
+      local carries: { [{ [Record]: Membership }]: true } = {}
       -- Adoption can run after this provider comes up during a source reload.
       local returning: { [number]: Id } = {}
       local function reserve(window: lunette.Window): ()
@@ -98,6 +100,14 @@ local function define(): plugin.Definition<Config>
         for _, id in returning do
           occupied[id] = true
         end
+        -- A cancelled carry returns its panels, so the workspaces that they came from stay.
+        for origins in carries do
+          for _, origin in origins do
+            if origin.workspace then
+              occupied[origin.workspace] = true
+            end
+          end
+        end
         local active = activeId()
         for id, workspace in current.workspaces do
           if id ~= active and not workspace.name and not occupied[id] and not holds[id] then
@@ -111,27 +121,6 @@ local function define(): plugin.Definition<Config>
             dirty = true
           end
         end
-      end
-
-      local function settle(): ()
-        if not context:active() then
-          return
-        end
-        if refreshing then
-          refreshAgain = true
-          return
-        end
-        refreshing = true
-        repeat
-          refreshAgain = false
-          prune()
-          visibility.apply(live, activeId())
-        until not refreshAgain
-        refreshing = false
-        flush()
-        changed:each('workspaces: change listener', function(run: () -> ()): ()
-          run()
-        end)
       end
 
       local function remember(record: Record, value: Membership): ()
@@ -154,6 +143,46 @@ local function define(): plugin.Definition<Config>
           current.panels[key] = { value = value, returns = record.returns }
           dirty = true
         end
+      end
+
+      -- The workspace that the last settle showed.
+      local shown = activeId()
+      -- Carried panels change workspace before visibility applies, so a switch never hides them.
+      local function follow(): ()
+        local left, active = shown, activeId()
+        if left == active then
+          return
+        end
+        shown = active
+        for origins in carries do
+          for record in origins do
+            if record.alive() and record.value.workspace == left then
+              remember(record, state.member(active))
+            end
+          end
+        end
+      end
+
+      local function settle(): ()
+        if not context:active() then
+          return
+        end
+        if refreshing then
+          refreshAgain = true
+          return
+        end
+        refreshing = true
+        repeat
+          refreshAgain = false
+          follow()
+          prune()
+          visibility.apply(live, activeId())
+        until not refreshAgain
+        refreshing = false
+        flush()
+        changed:each('workspaces: change listener', function(run: () -> ()): ()
+          run()
+        end)
       end
 
       local function recordFor(panel: Panel): Record?
@@ -200,6 +229,79 @@ local function define(): plugin.Definition<Config>
           connection.service:record(connection.owner, { label = label, changes = changes })
         end
         settle()
+      end
+
+      local function carry(owner: plugin.Owner, items: contract.PanelList): contract.Carry
+        local origins: { [Record]: Membership } = {}
+        for _, panel in items do
+          local record = recordFor(panel)
+          if record and record.value.workspace then
+            origins[record] = record.value
+          end
+        end
+        -- A carry that changed nothing ends without a word, because its listeners would lay panels out again.
+        local function changedAny(): boolean
+          for record, origin in origins do
+            if not record.alive() or not state.equal(record.value, origin) then
+              return true
+            end
+          end
+          return false
+        end
+        local function cancel(): ()
+          if not carries[origins] then
+            return
+          end
+          carries[origins] = nil
+          if not changedAny() then
+            return
+          end
+          for record, origin in origins do
+            -- A panel that was sent or pinned meanwhile stays where that put it.
+            if record.alive() and bySubject[record.subject] == record and record.value.workspace == activeId() then
+              remember(record, state.resolve(current, origin))
+            end
+          end
+          settle()
+        end
+        local effect = context:acquire(owner, function(): () -> ()
+          carries[origins] = true
+          return cancel
+        end)
+        return table.freeze {
+          commit = function(_self: contract.Carry, historyKey: string?): ()
+            if not carries[origins] then
+              return
+            end
+            carries[origins] = nil
+            effect:dispose()
+            if not changedAny() then
+              return
+            end
+            local changes: { history.Change } = {}
+            for record, origin in origins do
+              local value = record.value
+              if record.alive() and value.workspace == activeId() and not state.equal(origin, value) then
+                table.insert(
+                  changes,
+                  history.change(historyKind, { subject = record.subject, before = origin, after = value })
+                )
+              end
+            end
+            local connection = journal
+            if connection and #changes > 0 then
+              connection.service:record(connection.owner, {
+                label = if #changes == 1 then 'move panel to workspace' else 'move panels to workspace',
+                changes = changes,
+                coalesce = historyKey,
+              })
+            end
+            settle()
+          end,
+          cancel = function(_self: contract.Carry): ()
+            effect:dispose()
+          end,
+        }
       end
 
       local function add(surface: Panel, record: Record, value: Membership): ()
@@ -621,6 +723,9 @@ local function define(): plugin.Definition<Config>
         end,
         unpin = function(_self: Service, panel: Panel): (boolean, string?)
           return pinMany({ panel }, false)
+        end,
+        carry = function(_self: Service, owner: plugin.Owner, items: contract.PanelList): contract.Carry
+          return carry(owner, items)
         end,
         hold = function(_self: Service, owner: plugin.Owner, id: Id): plugin.Effect
           assert(current.workspaces[id], missing(id))

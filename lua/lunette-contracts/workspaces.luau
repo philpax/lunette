@@ -17,6 +17,15 @@ export type PanelList = { read [number]: Panel }
 export type Memberships = { read [Id]: true }
 export type Listener = { read run: () -> () }
 
+-- Panels that move with the user from one active workspace to the next, such as the panels that a grab holds.
+export type Carry = {
+  -- Keeps the panels where the carry took them. Their changes of workspace are one undoable change, recorded under the
+  -- coalescing key when one is given.
+  read commit: (Carry, historyKey: string?) -> (),
+  -- Returns each panel that is still where the carry took it to the workspace it came from.
+  read cancel: (Carry) -> (),
+}
+
 export type Service = {
   -- The order of a listing carries no meaning.
   read list: (Service) -> { Workspace },
@@ -39,13 +48,16 @@ export type Service = {
   read setPinnedMany: (Service, PanelList, boolean) -> (boolean, string?),
   read pin: (Service, Panel) -> (boolean, string?),
   read unpin: (Service, Panel) -> (boolean, string?),
+  -- Carries the panels that belong to a workspace until the carry ends, and keeps the workspaces they came from. The end
+  -- of the owner cancels it.
+  read carry: (Service, plugin.Owner, PanelList) -> Carry,
   -- Holds an existing workspace against automatic removal, not explicit deletion, for the owner's lifetime.
   read hold: (Service, plugin.Owner, Id) -> plugin.Effect,
   read onChanged: (Service, plugin.Owner, Listener) -> plugin.Effect,
 }
 
 export type Capability = plugin.Capability<Service>
-workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 2 }
+workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 3 }
 
 -- A refusal reason for a panel that belongs only to inactive workspaces.
 function workspaces.otherWorkspaceReason(service: Service, panel: Panel): string?

@@ -6,6 +6,7 @@ local adapter = require '@lunette-plugin/adapter'
 local desktop = require '@lunette-desktop'
 local keys = require '@lunette-contracts/keys'
 local focus = require '@lunette-contracts/focus'
+local history = require '@lunette-contracts/history'
 local interaction = require '@lunette-contracts/interaction'
 local selection = require '@lunette-contracts/selection'
 local panels = require '@lunette-contracts/panels'
@@ -164,6 +165,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
               uiHost.capability,
               components.capability,
               workspaces.capability,
+              history.capability,
             },
             init = function(context: adapter.Context): ()
               f.owner = context

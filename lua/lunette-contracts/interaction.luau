@@ -213,6 +213,12 @@ export type SessionRequest = {
   read edges: ResizeEdges?,
   -- The modifier held at the press that chose this session, which the session exposes.
   read chosenBy: lunette.ModifierName?,
+  -- Answers whether a key press goes on to the bindings broker, which then takes the key's repeats and its release too.
+  -- A session without it consumes every press.
+  read passKey: ((SessionControl, frame.HostKeyEvent) -> boolean)?,
+  -- The coalescing key of the session's history entry, under which its owner can record a further change from `onEnded`,
+  -- so that one undo reverts both.
+  read historyKey: string?,
 }
 
 export type Service = {
@@ -266,7 +272,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 23 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 24 }
 
 interaction.capability = capability
 

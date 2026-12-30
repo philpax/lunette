@@ -66,9 +66,11 @@ function requests.request(request: unknown): contracts.SessionRequest
     'coalesce',
     'edges',
     'chosenBy',
+    'passKey',
+    'historyKey',
   }, 3)
   local fields = request :: { [string]: unknown }
-  for _, callback in { 'onInput', 'onDetached', 'onEnded', 'onKey', 'onText' } do
+  for _, callback in { 'onInput', 'onDetached', 'onEnded', 'onKey', 'onText', 'passKey' } do
     if fields[callback] ~= nil and type(fields[callback]) ~= 'function' then
       error('interaction: a request ' .. callback .. ' is a function, not a ' .. type(fields[callback]), 3)
     end
@@ -80,6 +82,9 @@ function requests.request(request: unknown): contracts.SessionRequest
   end
   if fields.chosenBy ~= nil and type(fields.chosenBy) ~= 'string' then
     error('interaction: a request chosenBy names a modifier, not a ' .. type(fields.chosenBy), 3)
+  end
+  if fields.historyKey ~= nil and type(fields.historyKey) ~= 'string' then
+    error('interaction: a request historyKey is a string, not a ' .. type(fields.historyKey), 3)
   end
   local edges = fields.edges
   if edges ~= nil then

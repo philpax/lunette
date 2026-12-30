@@ -64,7 +64,7 @@ export type Host = {
 export type Producer = {
   -- The history child activation, which registers the kind's handler and connects the producer while it runs.
   read definition: plugin.Definition<{}>,
-  read committed: ({ read [number]: sessions.Change }, boolean) -> (),
+  read committed: ({ read [number]: sessions.Change }, boolean, string?) -> (),
   read seen: (Surface) -> (),
   read removed: (Surface) -> (),
 }
@@ -337,7 +337,7 @@ function manipulationHistory.new(host: Host): Producer
   return table.freeze {
     definition = definition,
     -- An entry is recorded at the commit, with the state the target took.
-    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean): ()
+    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean, key: string?): ()
       local active = current()
       if active == nil then
         return
@@ -361,7 +361,7 @@ function manipulationHistory.new(host: Host): Producer
           end
         end
         if #recorded > 0 then
-          active.service:record(active.owner, { label = label, changes = recorded })
+          active.service:record(active.owner, { label = label, changes = recorded, coalesce = key })
         end
       end)
     end,

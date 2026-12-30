@@ -101,6 +101,34 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
         step(if press.key == 'pageup' then -1 else 1, false)
       end,
     },
+    -- A mouse grab leaves the key chords of its own context to the broker and consumes every other key, so switching
+    -- with a held panel needs bindings there.
+    {
+      name = 'carry-by-position',
+      title = 'Carry to workspace by position',
+      description = 'Switches to one of the first nine workspaces in the list and takes the held panels along.',
+      context = 'grab',
+      keyboardMouse = {
+        label = 'Super+1 to Super+9',
+        inputs = { { kind = 'key', controls = DIGITS, modifiers = { 'lunette' } } },
+      },
+      run = function(press: bindings.Press): ()
+        byDigit(press, false)
+      end,
+    },
+    {
+      name = 'carry-adjacent',
+      title = 'Carry to an adjacent workspace',
+      description = 'Switches to the previous or next workspace in the list and takes the held panels along.',
+      context = 'grab',
+      keyboardMouse = {
+        label = 'Super+Page Up or Super+Page Down',
+        inputs = { { kind = 'key', controls = PAGES, modifiers = { 'lunette' } } },
+      },
+      run = function(press: bindings.Press): ()
+        step(if press.key == 'pageup' then -1 else 1, false)
+      end,
+    },
     {
       name = 'send-by-position',
       title = 'Send panel to workspace by position',
