@@ -49,19 +49,16 @@ local function directionOf(state: scene.Scene): vector
   return vector.normalize(assert(scene.cursor(state), 'the cursor draws'))
 end
 
-test('the same motion turns the cursor as far on any panel as in empty space, slow or fast', function()
+test('the same motion turns the cursor as far on any panel as in empty space, however fast', function()
   local cases: { { name: string, at: vector?, turned: number? } } = {
     { name = 'empty space' },
     { name = 'a near panel', at = vector.pack(0, 0, -0.8) },
     { name = 'a far panel', at = vector.pack(0, 0, -6) },
     { name = 'a panel turned away', at = vector.pack(0, 0, -2), turned = 0.9 },
   }
-  local slowest, fastest = math.huge, 0
   for _, counts in { 1, 8, 40 } do
-    local wanted: number? = nil
     for _, case in cases do
-      -- The shipped speed.
-      local state = scene.boot { config = { speed = {} } }
+      local state = scene.boot()
       if case.at then
         local panel = scene.panel(state, 'ahead', { at = case.at, width = 8, height = 4 })
         panel.pose:rotate(case.turned or 0, 0, 1, 0)
@@ -71,32 +68,10 @@ test('the same motion turns the cursor as far on any panel as in empty space, sl
       scene.move(state, counts, 0, 'capture')
       scene.frame(state, 1 / 75)
       local turned = vector.angle(before, directionOf(state))
-      local expected = wanted or turned
-      wanted = expected
-      expect.near(turned / expected, 1, 0.1, `{counts} counts in {case.name}`)
+      expect.near(turned / (counts * scene.TURN), 1, 0.1, `{counts} counts in {case.name}`)
       scene.close(state)
     end
-    local each = assert(wanted) / counts
-    slowest, fastest = math.min(slowest, each), math.max(fastest, each)
   end
-  expect.truthy(fastest > 3 * slowest, 'a fast mouse turns the cursor farther for each count')
-end)
-
-test('a key pressed after a slow motion in one frame does not make the motion a fast one', function()
-  local turned: { number } = {}
-  for _, typed in { false, true } do
-    local state = scene.boot { config = { speed = {} } }
-    start(state)
-    local before = directionOf(state)
-    scene.move(state, 2, 0, 'capture')
-    if typed then
-      state.native.captureKey('a', 'press')
-    end
-    scene.frame(state, 1 / 75)
-    table.insert(turned, vector.angle(before, directionOf(state)))
-    scene.close(state)
-  end
-  expect.near(turned[2] / turned[1], 1, 0.02, 'the cursor turns as far')
 end)
 
 test('a cursor that leaves a panel keeps its speed, at the depth of the panel it left', function()

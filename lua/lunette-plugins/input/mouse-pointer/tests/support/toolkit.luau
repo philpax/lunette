@@ -8,7 +8,7 @@ local element = uiHost.element
 
 local toolkit = {}
 
--- Radians that the cursor turns per count, however fast the motion.
+-- Radians that the cursor turns per count.
 local TURN = 0.002
 
 export type Scene = {
@@ -23,7 +23,7 @@ export type Scene = {
 function toolkit.boot(config: { [string]: any }?): Scene
   local scene: Scene = { log = {}, activations = 0, scrolls = {} } :: any
   local settings = table.clone(config or { headset = true })
-  settings.speed = { slow = TURN, fast = TURN }
+  settings.speed = TURN
   scene.state = fixture.boot {
     setup = function(service: uiHost.Service, owner: any)
       fixture.registerKinds(service, owner, scene.log)

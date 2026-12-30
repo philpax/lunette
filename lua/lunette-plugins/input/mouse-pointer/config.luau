@@ -5,26 +5,12 @@ local positive = schema.number { positive = true }
 local nonnegative = schema.number { minimum = 0 }
 local policy = schema.enum<<'requested' | 'lunette'>> { 'requested', 'lunette' }
 
-local speed = schema.refine(schema.object {
-  -- Radians per count of a slow mouse and of a fast one. Equal values turn acceleration off.
-  slow = schema.default(positive)(0.0003),
-  fast = schema.default(positive)(0.002),
-  -- Counts per second up to which a mouse is slow, and from which it is fast. The speed rises evenly between them.
-  slowBelow = schema.default(positive)(200),
-  fastAbove = schema.default(positive)(4000),
-})(function(value: { read slowBelow: number, read fastAbove: number }): ()
-  if value.fastAbove <= value.slowBelow then
-    error('fastAbove is not greater than slowBelow', 0)
-  end
-end)
-
 local descriptor = schema.object {
   -- Drives the pointer from the desktop window in a headset session too. Off by default, because the desktop window's
   -- mouse input then reaches the scene whenever the window is used. Host input capture drives the pointer either way.
   headset = schema.default(schema.boolean())(false),
-  -- How far the cursor turns about the head, on panels and off them. Capture delivers the mouse's own counts, without
-  -- the host's pointer acceleration, so the cursor has its own.
-  speed = schema.default(speed)(speed.parse {}),
+  -- Radians that the cursor turns about the head per count of the mouse, on panels and off them.
+  speed = schema.default(positive)(0.0008),
   -- The fraction of the cursor's speed that remains while the precision modifier is held during a manipulation that
   -- the mouse drives.
   precision = schema.default(schema.number { positive = true, maximum = 1 })(0.25),

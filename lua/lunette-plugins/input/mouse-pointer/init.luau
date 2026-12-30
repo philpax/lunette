@@ -81,8 +81,6 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
-  -- Seconds that the last frame with elapsed time took.
-  local frameTime = 1 / 60
   local seat = mouseSeat.seat(context)
   local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
@@ -494,10 +492,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     if holding then
       model.detach(cursor, here)
     end
-    -- A key delivers the motion before it in a frame of its own without elapsed time, so that motion is measured
-    -- against the last frame that had some.
-    frameTime = if dt > 0 then dt else frameTime
-    local turn = model.gain(settings.speed, pendingX, pendingY, frameTime) * precision()
+    local turn = settings.speed * precision()
     model.move(cursor, pendingX * turn, pendingY * turn, here)
     pendingX, pendingY = 0, 0
     local function push(steps: number): ()

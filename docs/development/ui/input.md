@@ -76,7 +76,7 @@ The laser passes every ray it produces, including a tracked hand's pinch ray, th
 
 A pull that begins on a drag control is exempt from the trigger lock: the surface answers `triggerDrags` at the press hit, and the laser leaves the ray live for the whole pull, so a slider or dial follows the hand. A control inside a scrolling ancestor does not inherit the ancestor's drag claim.
 
-The mouse cursor does not pass through the laser's pipeline or its trigger lock, because pressing a mouse button does not move the cursor. The cursor has its own speed and acceleration, as [Manipulation](manipulation.md#cursor) describes, and the mouse precision modifier, which the cursor plugin owns, slows it during every session that the mouse drives, as [Coarse manipulation](manipulation.md#coarse-manipulation) describes.
+The mouse cursor does not pass through the laser's pipeline or its trigger lock, because pressing a mouse button does not move the cursor. The cursor has its own speed, as [Manipulation](manipulation.md#cursor) describes, and the mouse precision modifier, which the cursor plugin owns, slows it during every session that the mouse drives, as [Coarse manipulation](manipulation.md#coarse-manipulation) describes.
 
 Trigger-induced movement is a measured source of selection errors. [Research](research.md#ray-pointing-research) records why the lock needs testing against moving as well as stationary presses. Sticky node margins and target selection through proximity hooks are not current host guarantees; [#70](https://github.com/philpax/lunette/issues/70) tracks that extension.
 

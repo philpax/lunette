@@ -1,4 +1,4 @@
--- Covers the cursor model and the button state: the speed of a slow and a fast mouse, the turn on panels and off them,
+-- Covers the cursor model and the button state: the turn on panels and off them,
 -- continuity across a flat, curved, or overhead panel's edge, motion on a panel turned about its normal, re-anchoring
 -- to an occluding surface, a panel that moves under the cursor, aiming, and the depth held off panels.
 local testing = require '@testing'
@@ -46,21 +46,6 @@ local function onPanel(target: any, x: number, y: number): model.Cursor
   cursor.anchor = { kind = 'panel', surface = target, x = x, y = y }
   return cursor
 end
-
-test('the speed rises evenly from a slow mouse to a fast one, whatever the length of the frame', function()
-  local speed: model.Speed = { slow = 0.001, fast = 0.003, slowBelow = 100, fastAbove = 300 }
-  for _, seconds in { 0.01, 0.04 } do
-    local function gain(rate: number): number
-      return model.gain(speed, rate * seconds * 0.6, -rate * seconds * 0.8, seconds)
-    end
-    expect.near(gain(0), 0.001, 1e-9, 'a still mouse')
-    expect.near(gain(100), 0.001, 1e-9, 'a slow one')
-    expect.near(gain(200), 0.002, 1e-9, 'one between')
-    expect.near(gain(300), 0.003, 1e-9, 'a fast one')
-    expect.near(gain(9000), 0.003, 1e-9, 'and no faster')
-  end
-  expect.near(model.gain(speed, 1, 0, 0), 0.003, 1e-9, 'a frame without elapsed time has a speed')
-end)
 
 test('on a panel the cursor turns by the motion, whatever the panel distance and angle', function()
   local world = sceneWith()

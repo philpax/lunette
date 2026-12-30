@@ -138,8 +138,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
       base(pointer, input, offered)
     end,
   }
-  -- One speed, so a motion of some counts turns the cursor equally far in one frame or in several.
-  settings['desktop/mouse-pointer'] = settings['desktop/mouse-pointer'] or { speed = { slow = 0.002, fast = 0.002 } }
+  settings['desktop/mouse-pointer'] = settings['desktop/mouse-pointer'] or { speed = 0.002 }
   desktop.run {
     settings = settings :: any,
     patches = {

@@ -31,19 +31,8 @@ export type Scene = {
   read panel: (Surface) -> projection.Panel?,
 }
 
--- How far the cursor turns: radians per count of a slow mouse and of a fast one, and the counts per second between
--- which the one gives way to the other.
-export type Speed = {
-  read slow: number,
-  read fast: number,
-  read slowBelow: number,
-  read fastAbove: number,
-}
-
 -- The nearest a cursor's point comes to the head.
 model.NEAREST = 0.05
--- The least time in seconds that a motion is taken to last.
-local SHORTEST = 0.001
 -- The pixels over which the angular size of a panel's pixel is measured.
 local SPAN = 8
 -- The least angular size of a pixel, as a fraction of its size face on, so the cursor does not run away along a panel
@@ -110,13 +99,6 @@ function model.detach(cursor: Cursor, scene: Scene): ()
   if cursor.anchor.kind == 'panel' then
     holdAt(cursor, scene, model.point(cursor, scene))
   end
-end
-
--- Radians per count for a motion of some counts over a time in seconds.
-function model.gain(speed: Speed, dx: number, dy: number, seconds: number): number
-  local rate = math.sqrt(dx * dx + dy * dy) / math.max(seconds, SHORTEST)
-  local along = math.clamp((rate - speed.slowBelow) / (speed.fastAbove - speed.slowBelow), 0, 1)
-  return speed.slow + (speed.fast - speed.slow) * along
 end
 
 -- The pixels that a turn of one radian passes at a pixel of a panel, along the panel's x and its y.

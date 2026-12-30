@@ -63,7 +63,7 @@ export type Scene = {
 
 export type Options = {
   -- The mouse pointer's configuration. It drives a headset session from the desktop window by default.
-  -- Without a `speed` the cursor turns by `scene.TURN` per count, however fast the motion.
+  -- Without a `speed` the cursor turns by `scene.TURN` per count.
   read config: { [string]: any }?,
   -- Whether the user asked for less motion.
   read reducedMotion: boolean?,
@@ -95,7 +95,7 @@ end
 function scene.boot(options: Options?): Scene
   local given: Options = options or {}
   local config = table.clone(given.config or { headset = true })
-  config.speed = config.speed or { slow = scene.TURN, fast = scene.TURN }
+  config.speed = config.speed or scene.TURN
   local native = testing.native()
   native.events.headPose:set(lovr.math.newMat4())
   local result: Scene = { native = native, panels = {}, notified = {} } :: any
