@@ -2,6 +2,7 @@
 -- own space. The switcher makes a new state each time it opens.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
+local workspaces = require '@lunette-contracts/workspaces'
 local contents = require './contents'
 local depth = require './depth'
 local drag = require './drag'
@@ -35,6 +36,8 @@ export type Open = {
   age: number?,
   -- The cell that each pointer hovers.
   read hovered: { [interaction.Pointer]: vector },
+  -- The panels that a choice sends to the chosen workspace, or nil when a choice switches to it.
+  read sending: workspaces.PanelList?,
   press: Press?,
   read depth: depth.Depth,
   -- Withholds fingertips from what stands behind the volume.
@@ -42,7 +45,7 @@ export type Open = {
 }
 
 -- `toRuntime` places the switcher in runtime space, and `eye` is where the user's eye is in the switcher's.
-function state.new(cell: vector, toRuntime: Mat4, eye: vector): Open
+function state.new(cell: vector, toRuntime: Mat4, eye: vector, sending: workspaces.PanelList?): Open
   return {
     control = nil,
     toRuntime = toRuntime,
@@ -54,6 +57,7 @@ function state.new(cell: vector, toRuntime: Mat4, eye: vector): Open
     contents = {},
     age = nil,
     hovered = {},
+    sending = sending,
     press = nil,
     depth = depth.new(),
     suppression = nil,

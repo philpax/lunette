@@ -9,6 +9,7 @@ local gridContract = require '@lunette-contracts/workspace-grid'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local panelsContract = require '@lunette-contracts/panels'
+local selection = require '@lunette-contracts/selection'
 local slideContract = require '@lunette-contracts/workspace-slide'
 local surfaces = require '@lunette-contracts/surfaces'
 local theme = require '@lunette-contracts/theme'
@@ -73,6 +74,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local registry: panelsContract.Service = context:require(panelsContract.capability)
   local toolkit = plugin.connectOptional(context, NAME .. '/toolkit', uiHost.capability)
   local comfort = plugin.connectOptional(context, NAME .. '/accessibility', accessibility.capability)
+  local selections = plugin.connectOptional(context, NAME .. '/selection', selection.capability)
   local slides = plugin.connectOptional(context, NAME .. '/slide', slideContract.capability)
   local workspace = workspaceFrame.follow(context, NAME .. '/workspace-frame')
 
@@ -133,8 +135,33 @@ local function init(context: plugin.Context, settings: Settings): ()
     return if connection then connection.service.settings:get() else accessibility.DEFAULTS
   end
 
+  -- The panels of an open switcher that a choice still sends. One can close or leave workspaces meanwhile.
+  local function sent(sending: workspaces.PanelList): { workspaces.Panel }
+    local result: { workspaces.Panel } = {}
+    for _, panel in sending do
+      if service:canAssign(panel) then
+        table.insert(result, panel)
+      end
+    end
+    return result
+  end
+
   local function statusOf(state: Open): string
     local entry = state.contents[state.cursor]
+    if state.sending then
+      local panels = sent(state.sending)
+      local what = if #panels == 1 then 'the panel' else `{#panels} panels`
+      if not entry then
+        return `Send {what} to a new workspace`
+      end
+      local name = entry.name or 'the unnamed workspace'
+      for _, panel in panels do
+        if not service:memberships(panel)[entry.id] then
+          return `Send {what} to {name}`
+        end
+      end
+      return `Leave {what} in {name}`
+    end
     if not entry then
       return 'New workspace'
     end
@@ -166,6 +193,18 @@ local function init(context: plugin.Context, settings: Settings): ()
   local function choose(state: Open): ()
     local cell = state.cursor
     close()
+    if state.sending then
+      local panels = sent(state.sending)
+      local destination = cells:at(cell)
+      if #panels == 0 then
+        return
+      elseif destination then
+        service:assignMany(panels, destination)
+      else
+        gridContract.assignToNew(service, cells, cell, panels)
+      end
+      return
+    end
     local connection = slides()
     local slide = if connection then connection.service else nil
     local id = cells:at(cell)
@@ -216,7 +255,8 @@ local function init(context: plugin.Context, settings: Settings): ()
     end)
   end
 
-  local function show(): ()
+  -- Opens the switcher to go to a workspace, or to send panels to one.
+  local function show(sending: workspaces.PanelList?): ()
     local view = headView.read(workspace)
     local position = if view then view.position else vector.pack(0, 1.5, 0)
     local forward = if view then view.forward else vector.pack(0, 0, -1)
@@ -224,7 +264,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     local toRuntime =
       lovr.math.newMat4(workspace:shared()):translate(middle):rotate(math.atan2(-forward.x, -forward.z), 0, 1, 0)
     local cell = cells:cell(service:active().id) or vector.zero
-    local state = states.new(cell, toRuntime, vector.pack(0, settings.drop, settings.distance))
+    local state = states.new(cell, toRuntime, vector.pack(0, settings.drop, settings.distance), sending)
     -- Another session can hold key routing, such as a drag of a panel, and the switcher then stays closed.
     local control = pointers:begin(context, {
       target = held,
@@ -262,12 +302,37 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
+  -- The panels that go together with a panel, or nil when they cannot change workspaces.
+  local function together(panel: workspaces.Panel?): workspaces.PanelList?
+    local connection = selections()
+    return if panel then workspaces.together(service, if connection then connection.service else nil, panel) else nil
+  end
+
+  local function pointed(): workspaces.PanelList?
+    local under = pointers:under('mouse', true)
+    return together(if under then under.panel else nil)
+  end
+
   bound = registrations.connect(
     context,
     NAME .. '/bindings',
-    specs.list(toggle, function(): boolean
-      return open ~= nil
-    end)
+    specs.list {
+      toggle = toggle,
+      send = function(): ()
+        local panels = pointed()
+        if open then
+          close()
+        elseif panels then
+          show(panels)
+        end
+      end,
+      sendable = function(): boolean
+        return pointed() ~= nil
+      end,
+      open = function(): boolean
+        return open ~= nil
+      end,
+    }
   )
 
   surface = {
@@ -442,7 +507,23 @@ local function init(context: plugin.Context, settings: Settings): ()
     name = NAME .. '/menu',
     requires = { menu.capability },
     init = function(child: plugin.Context, _settings: {}): ()
-      local action = child:require(menu.capability):register(child, {
+      local menus = child:require(menu.capability)
+      menus:registerPanelAction(child, {
+        id = NAME .. '/send',
+        label = 'Pick in the workspace cube',
+        group = 'Workspace destinations',
+        offers = function(panel: workspaces.Panel): boolean
+          return service:canAssign(panel)
+        end,
+        disabledReason = function(panel: workspaces.Panel): string?
+          return if together(panel) then nil else 'A selected panel cannot change workspaces.'
+        end,
+        run = function(panel: workspaces.Panel): ()
+          close()
+          show(together(panel))
+        end,
+      })
+      local action = menus:register(child, {
         id = NAME,
         label = 'Workspace cube',
         group = menu.TOP,

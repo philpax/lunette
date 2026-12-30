@@ -4,8 +4,18 @@ local bindings = require '@lunette-contracts/bindings'
 
 local specs = {}
 
--- `open` is whether the switcher is open.
-function specs.list(toggle: () -> (), open: () -> boolean): { bindings.Spec }
+export type Hooks = {
+  read toggle: () -> (),
+  -- Opens the switcher to send the panels under the mouse, or closes it.
+  read send: () -> (),
+  -- Whether the mouse is over a panel that can be sent.
+  read sendable: () -> boolean,
+  -- Whether the switcher is open.
+  read open: () -> boolean,
+}
+
+function specs.list(hooks: Hooks): { bindings.Spec }
+  local open = hooks.open
   return {
     {
       name = 'toggle',
@@ -14,7 +24,22 @@ function specs.list(toggle: () -> (), open: () -> boolean): { bindings.Spec }
       context = 'always',
       keyboardMouse = { inputs = { { kind = 'key', controls = { 'o' }, modifiers = { 'lunette' } } } },
       run = function(_press: bindings.Press): ()
-        toggle()
+        hooks.toggle()
+      end,
+    },
+    {
+      name = 'send',
+      title = 'Send through the cube',
+      offered = hooks.sendable,
+      description = 'Opens the cube switcher to pick the workspace that the panel under the cursor or its selected '
+        .. 'group goes to, without switching workspaces.',
+      context = 'always',
+      subject = 'panel',
+      keyboardMouse = {
+        inputs = { { kind = 'key', controls = { 'o' }, modifiers = { 'lunette', 'control' } } },
+      },
+      run = function(_press: bindings.Press): ()
+        hooks.send()
       end,
     },
     -- The open switcher holds key routing, so it receives these keys itself.
@@ -36,7 +61,8 @@ function specs.list(toggle: () -> (), open: () -> boolean): { bindings.Spec }
       name = 'choose',
       offered = open,
       title = 'Choose the tile',
-      description = 'Switches to the workspace at the cursor of the open cube switcher, or creates one in an empty tile.',
+      description = 'Switches or sends to the workspace at the cursor of the open cube switcher, or creates one in an '
+        .. 'empty tile.',
       context = 'key-routing',
       keyboardMouse = {
         label = 'Enter or keypad Enter',

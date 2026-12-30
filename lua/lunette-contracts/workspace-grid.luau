@@ -37,16 +37,43 @@ function grid.isCell(value: unknown): boolean
     and (value :: any).w == 0
 end
 
+-- Why a workspace cannot be created in a cell, or nil when it can.
+local function refusal(cells: Service, cell: vector): string?
+  if not grid.isCell(cell) then
+    return 'the cell must have three bounded integer coordinates'
+  elseif cells:at(cell) then
+    return 'the cell already holds a workspace'
+  end
+  return nil
+end
+
 -- Creates a workspace in a free cell and switches to it at once. Creates nothing when the cell is not free.
 function grid.create(service: workspaces.Service, cells: Service, cell: vector): (workspaces.Workspace?, string?)
-  if not grid.isCell(cell) then
-    return nil, 'the cell must have three bounded integer coordinates'
-  elseif cells:at(cell) then
-    return nil, 'the cell already holds a workspace'
+  local refused = refusal(cells, cell)
+  if refused then
+    return nil, refused
   end
   local workspace = service:create()
   cells:place(workspace.id, cell)
   return workspace, nil
+end
+
+-- Creates a workspace in a free cell for the panels, without switching to it.
+function grid.assignToNew(
+  service: workspaces.Service,
+  cells: Service,
+  cell: vector,
+  panels: workspaces.PanelList
+): (workspaces.Workspace?, string?)
+  local refused = refusal(cells, cell)
+  if refused then
+    return nil, refused
+  end
+  local workspace, reason = service:assignToNew(panels)
+  if workspace then
+    cells:place(workspace.id, cell)
+  end
+  return workspace, reason
 end
 
 return grid

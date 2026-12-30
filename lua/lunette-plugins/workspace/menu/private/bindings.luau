@@ -6,7 +6,6 @@ local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local selection = require '@lunette-contracts/selection'
 local workspaces = require '@lunette-contracts/workspaces'
-local panelActions = require './panel-actions'
 
 local workspaceBindings = {}
 
@@ -28,7 +27,17 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
   local service = hooks.service
   local function pointed(): workspaces.PanelList?
     local under = hooks.interaction:under('mouse', true)
-    return if under then panelActions.members(service, hooks.selection(), under.panel) else nil
+    return if under then workspaces.together(service, hooks.selection(), under.panel) else nil
+  end
+
+  -- Goes to a new workspace at the end of the list, or sends the panels to one. An active workspace that is new itself
+  -- stays, because leaving it would only replace it.
+  local function past(targets: workspaces.PanelList?): ()
+    if targets then
+      service:assignToNew(targets)
+    elseif service:active().name ~= nil or #service:members(service:active().id) > 0 then
+      service:create()
+    end
   end
 
   local function step(direction: number, send: boolean): ()
@@ -46,12 +55,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
           else
             service:activate(nextWorkspace.id)
           end
-        elseif direction == 1 and (active.name ~= nil or #service:members(active.id) > 0) then
-          if targets then
-            service:assignToNew(targets)
-          else
-            service:create()
-          end
+        elseif direction == 1 then
+          past(targets)
         end
         return
       end
@@ -60,15 +65,15 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
 
   local function byDigit(press: bindings.Press, send: boolean): ()
     local index = table.find(DIGITS, press.key)
-    local workspace = if index then hooks.ordered()[index] else nil
-    if not workspace then
+    local targets = if send then pointed() else nil
+    if not index or (send and not targets) then
       return
     end
-    if send then
-      local targets = pointed()
-      if targets then
-        service:assignMany(targets, workspace.id)
-      end
+    local workspace = hooks.ordered()[index]
+    if not workspace then
+      past(targets)
+    elseif targets then
+      service:assignMany(targets, workspace.id)
     else
       service:activate(workspace.id)
     end
@@ -86,8 +91,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     {
       name = 'switch-by-position',
       title = 'Switch workspace',
-      offered = several,
-      description = 'Switches to one of the first nine workspaces in the list.',
+      description = 'Switches to one of the first nine workspaces in the list. A number past its end creates a '
+        .. 'workspace there.',
       context = 'always',
       keyboardMouse = {
         label = 'Super+1 to Super+9',
@@ -115,8 +120,8 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     {
       name = 'carry-by-position',
       title = 'Take to workspace',
-      offered = several,
-      description = 'Switches to one of the first nine workspaces in the list and takes the held panels along.',
+      description = 'Switches to one of the first nine workspaces in the list and takes the held panels along. A '
+        .. 'number past its end creates a workspace there.',
       context = 'grab',
       keyboardMouse = {
         label = 'Super+1 to Super+9',
@@ -142,10 +147,9 @@ function workspaceBindings.install(context: plugin.Context, hooks: Hooks): ()
     {
       name = 'send-by-position',
       title = 'Send to workspace',
-      offered = function(): boolean
-        return several() and sendable()
-      end,
-      description = 'Sends the panel under the cursor or its selected group without switching workspaces.',
+      offered = sendable,
+      description = 'Sends the panel under the cursor or its selected group without switching workspaces. A number '
+        .. 'past the end of the list creates a workspace for them.',
       context = 'always',
       subject = 'panel',
       keyboardMouse = {

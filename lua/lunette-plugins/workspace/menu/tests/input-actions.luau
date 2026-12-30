@@ -36,8 +36,6 @@ test('workspace keys switch by list order, reorder, and stop at an empty unnamed
   local main, notes = named(ws, 'Main'), named(ws, 'Notes')
   env:chord 'pageup'
   expect.equal(ws:active().id, main, 'previous does not wrap')
-  env:chord '9'
-  expect.equal(ws:active().id, main, 'a missing digit destination does not create one')
   env:chord '3'
   expect.equal(ws:active().id, notes, 'digit switches by position')
   env:press { 'lgui', 'lshift', 'pageup' }
@@ -52,6 +50,30 @@ test('workspace keys switch by list order, reorder, and stop at an empty unnamed
   env:chord 'pagedown'
   expect.equal(ws:active().id, blank.id, 'next does not create a second empty unnamed workspace')
   expect.equal(#ws:list(), 4, 'only one workspace was created')
+  env:close()
+end)
+
+test('a number past the end creates a workspace, and sends or takes panels to one', function(): ()
+  local env, ws = start()
+  local main = ws:active().id
+  local mouse = env:mouse()
+  local panel, second = env:window(1), env:window(2, lovr.math.newMat4():translate(0.9, 0, -1))
+  env:select(panel)
+  assert(env.selection:add(env:target(second)))
+  env:point(mouse, vector.pack(0, 0, -1))
+  env:press { 'lgui', 'lctrl', '7' }
+  local sent = assert(next(ws:memberships(panel)))
+  expect.equal(#ws:list(), 4, 'one workspace is created')
+  expect.truthy(sent ~= main and ws:memberships(second)[sent], 'the selected group goes there together')
+  expect.equal(ws:active().id, main, 'without a switch')
+  env:chord '4'
+  expect.equal(ws:active().id, sent, 'it is the fourth in the list')
+  env:chord '9'
+  local blank = ws:active()
+  expect.truthy(blank.id ~= sent and blank.name == nil, 'a number past the end goes to a new workspace')
+  env:chord '9'
+  expect.equal(ws:active().id, blank.id, 'which is not replaced by another one while it is new')
+  expect.equal(#ws:list(), 5)
   env:close()
 end)
 
@@ -159,6 +181,13 @@ test('panel actions mark membership and pin and send the context panel’s selec
     'Current',
     'the panel membership is marked instead of the active workspace'
   )
+  local create = rowsForPanel()['workspaces/send-to-new']
+  expect.equal(create.label, 'New workspace')
+  expect.equal(menus:invokePanel(create.id, panel, create.token).kind, 'invoked')
+  local made = assert(next(ws:memberships(panel)))
+  expect.truthy(made ~= notes and ws:memberships(second)[made], 'a new workspace takes both selected panels')
+  expect.equal(#ws:members(made), 2)
+  expect.equal(ws:active().id, main, 'without a switch')
   env:close()
 end)
 

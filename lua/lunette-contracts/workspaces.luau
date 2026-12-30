@@ -1,6 +1,7 @@
 -- Workspace identity, membership, and activation, independent of tags and switcher layout.
 
 local plugin = require '@lunette-plugin'
+local selection = require '@lunette-contracts/selection'
 local vocabulary = require '@lunette-contracts/vocabulary'
 
 local workspaces = {}
@@ -60,6 +61,31 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 workspaces.capability = plugin.capability<<Service>> { name = 'lunette/workspaces', version = 4 }
+
+-- The panels that an action on a panel applies to: the whole selection when the panel is in it, and otherwise the panel
+-- alone. Nil when one of them cannot change workspaces, because a group action never leaves a member behind.
+function workspaces.together(service: Service, selected: selection.Service?, panel: Panel): PanelList?
+  if not service:canAssign(panel) then
+    return nil
+  end
+  local targets: { read [number]: selection.Target } = if selected then selected:targets() else {}
+  local belongs = false
+  for _, target in targets do
+    belongs = belongs or target.surface == panel
+  end
+  if not belongs then
+    return { panel }
+  end
+  local members: { Panel } = {}
+  for _, target in targets do
+    local member = target.surface
+    if not member or not service:canAssign(member) then
+      return nil
+    end
+    table.insert(members, member)
+  end
+  return members
+end
 
 -- A refusal reason for a panel that belongs only to inactive workspaces.
 function workspaces.otherWorkspaceReason(service: Service, panel: Panel): string?

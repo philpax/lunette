@@ -10,39 +10,6 @@ local panelActions = {}
 type Rows = { [string]: { label: string, registration: menu.Registration } }
 type List = () -> { read [number]: workspaces.Workspace }
 
--- A group operation never drops an ineligible member and changes only the rest of the selection.
-function panelActions.members(
-  service: workspaces.Service,
-  selected: selection.Service?,
-  panel: workspaces.Panel
-): workspaces.PanelList?
-  if not service:canAssign(panel) then
-    return nil
-  end
-  if selected then
-    local targets = selected:targets()
-    local belongs = false
-    for _, target in targets do
-      if target.surface == panel then
-        belongs = true
-        break
-      end
-    end
-    if belongs then
-      local members: { workspaces.Panel } = {}
-      for _, target in targets do
-        local member = target.surface
-        if not member or not service:canAssign(member) then
-          return nil
-        end
-        table.insert(members, member)
-      end
-      return members
-    end
-  end
-  return { panel }
-end
-
 local function allPinned(service: workspaces.Service, members: workspaces.PanelList): boolean
   for _, member in members do
     if not service:isPinned(member) then
@@ -65,9 +32,7 @@ function panelActions.install(
   end
 
   local function disabledReason(panel: workspaces.Panel): string?
-    return if panelActions.members(service, selected(), panel)
-      then nil
-      else 'A selected panel cannot change workspaces.'
+    return if workspaces.together(service, selected(), panel) then nil else 'A selected panel cannot change workspaces.'
   end
 
   for _, pinned in { false, true } do
@@ -79,18 +44,32 @@ function panelActions.install(
         if not offered(panel) then
           return false
         end
-        local members = panelActions.members(service, selected(), panel)
+        local members = workspaces.together(service, selected(), panel)
         return (members ~= nil and allPinned(service, members)) == pinned
       end,
       disabledReason = disabledReason,
       run = function(panel: workspaces.Panel): ()
-        local members = panelActions.members(service, selected(), panel)
+        local members = workspaces.together(service, selected(), panel)
         if members then
           service:setPinnedMany(members, not pinned)
         end
       end,
     })
   end
+
+  menus:registerPanelAction(context, {
+    id = 'workspaces/send-to-new',
+    label = 'New workspace',
+    group = 'Workspace destinations',
+    offers = offered,
+    disabledReason = disabledReason,
+    run = function(panel: workspaces.Panel): ()
+      local members = workspaces.together(service, selected(), panel)
+      if members then
+        service:assignToNew(members)
+      end
+    end,
+  })
 
   local rows: Rows = {}
   local function refresh(): ()
@@ -119,7 +98,7 @@ function panelActions.install(
               return if service:memberships(panel)[id] then 'Current' else nil
             end,
             run = function(panel: workspaces.Panel): ()
-              local members = panelActions.members(service, selected(), panel)
+              local members = workspaces.together(service, selected(), panel)
               if members then
                 service:assignMany(members, id)
               end

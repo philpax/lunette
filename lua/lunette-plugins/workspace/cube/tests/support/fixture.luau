@@ -150,7 +150,13 @@ function fixture.new(options: Options?): Fixture
       if
         call[1] == 'text'
         and type(text) == 'string'
-        and (text == 'New workspace' or string.find(text, '^Stay in ') or string.find(text, '^Switch to '))
+        and (
+          text == 'New workspace'
+          or string.find(text, '^Stay in ')
+          or string.find(text, '^Switch to ')
+          or string.find(text, '^Send ')
+          or string.find(text, '^Leave ')
+        )
       then
         return text
       end

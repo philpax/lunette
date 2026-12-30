@@ -86,6 +86,7 @@ local LABELS: { [string]: { string } } = {
   },
   ['desktop/snapping.suspend'] = { 'Hold Alt during a mouse drag', 'None', 'None' },
   ['desktop/workspace-cube.choose'] = { 'Enter or keypad Enter', 'None', 'None' },
+  ['desktop/workspace-cube.send'] = { 'Super+Ctrl+O', 'None', 'None' },
   ['desktop/workspace-cube.step'] = { 'Arrow keys, WASD, Page Up, or Page Down', 'None', 'None' },
   ['desktop/workspace-cube.toggle'] = { 'Super+O', 'None', 'None' },
   ['desktop/workspace-menu.carry-adjacent'] = { 'Super+Page Up or Super+Page Down', 'None', 'None' },

@@ -2,6 +2,10 @@
 
 The `desktop/workspace-cube` entry shows workspaces as miniatures in a three-dimensional grid of tiles. The cursor starts on the active workspace, and choosing a tile switches to its workspace or creates one in a free tile. The [grid](../grid/README.md) owns the cells, and the [slide](../slide/README.md) animates the switch while it runs. [Desktop configuration](../../../../docs/users/desktop-configuration.md#the-workspace-cube) describes the workflow, and the [bindings reference](../../../../docs/users/bindings/desktop/workspace-cube.md) lists the keys.
 
+## Sending panels
+
+The send binding and the panel context menu open the switcher for the panel, or for the whole selection when the panel is in it. A choice then moves those panels and leaves the active workspace, and nothing slides. The line below the volume names the panels and the destination. A panel that closes while the switcher is open drops out of the choice.
+
 ## Input
 
 The open switcher holds key routing through a session of the interaction service, as a mouse drag of a panel does, so no key reaches an application or another binding. One surface takes every ray in front of the scene, so no hover or press reaches a panel. Fingertips are withheld from other panels, except from the wrist menu, other essential panels, and the recovery panel. The session, the surface, and the withholding end together when the switcher closes, when a step of it raises, and when the plugin stops. Escape, the end of host input capture, and a change of the workspace frame end the session, which closes the switcher.
