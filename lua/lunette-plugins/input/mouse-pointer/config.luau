@@ -14,8 +14,10 @@ local descriptor = schema.object {
   -- The fraction of the cursor's speed that remains while the precision modifier is held during a manipulation that
   -- the mouse drives.
   precision = schema.default(schema.number { positive = true, maximum = 1 })(0.25),
-  -- Logical pixels that one wheel unit scrolls.
+  -- Logical pixels that one wheel unit scrolls in a window and on a monitor mirror.
   scrollScale = schema.default(nonnegative)(15),
+  -- Millimetres of its layout that one wheel unit scrolls in a toolkit panel, such as the menu.
+  toolkitScrollScale = schema.default(nonnegative)(30),
   -- How far one wheel unit pushes a grabbed panel, or the cursor while it carries a drag payload, away or pulls it
   -- nearer, as the exponent of the factor by which its distance changes.
   pushScale = schema.default(nonnegative)(0.1),

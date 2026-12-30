@@ -17,6 +17,7 @@ local TUNING = schema.object {
   reach = schema.default(schema.number())(8),
   grabDeadZone = schema.default(schema.number())(0.006),
   scrollScale = schema.default(schema.number())(900),
+  toolkitScrollScale = schema.default(schema.number())(900),
   scrollDeadZone = schema.default(schema.number())(0.2),
   reachScale = schema.default(schema.number())(1.2),
   reachMinimum = schema.default(schema.number())(0.2),

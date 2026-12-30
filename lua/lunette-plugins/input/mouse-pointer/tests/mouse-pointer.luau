@@ -77,7 +77,7 @@ test('the wheel scrolls the node under the cursor by the scroll scale', function
   frame(scene)
   expect.equal(#scene.scrolls, 1, 'one scroll')
   expect.near(scene.scrolls[1][1], 0, 1e-6, 'no horizontal scroll')
-  expect.near(scene.scrolls[1][2], -30, 1e-6, 'two units up scroll thirty pixels up')
+  expect.near(scene.scrolls[1][2], -60, 1e-6, 'two units up scroll sixty millimetres up')
   frame(scene)
   expect.equal(#scene.scrolls, 1, 'the wheel scrolls once')
   scene.state.fixture:close()

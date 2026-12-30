@@ -40,7 +40,12 @@ function mouse.new(
     kind = 'mouse',
     seat = seat,
     resting = resting,
-    tuning = { scrollScale = settings.scrollScale, scrollDeadZone = 0, reachScale = settings.pushScale },
+    tuning = {
+      scrollScale = settings.scrollScale,
+      toolkitScrollScale = settings.toolkitScrollScale,
+      scrollDeadZone = 0,
+      reachScale = settings.pushScale,
+    },
   })
   return { pointer = pointer, seat = seat }
 end

@@ -531,6 +531,7 @@ local function build(context: plugin.Context, settings: Settings): Service
       y = if consumed then 0 else frame.scrollY or 0,
       dt = frame.dt,
       tuning = state.tuning,
+      scale = if hit and hit.kind == nil then state.tuning.toolkitScrollScale else nil,
     }
     input.scroll(state, pointer, hit, sink, dx, dy, host(state))
     if current() then
@@ -667,6 +668,7 @@ local function build(context: plugin.Context, settings: Settings): Service
     for key, value in TUNING :: any do
       tuning[key] = (overrides :: any)[key] or value
     end
+    tuning.toolkitScrollScale = overrides.toolkitScrollScale or overrides.scrollScale or TUNING.toolkitScrollScale
     return (tuning :: any) :: contracts.Tuning
   end
 

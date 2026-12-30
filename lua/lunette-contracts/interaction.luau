@@ -14,6 +14,8 @@ export type TuningOverride = {
   read reach: number?,
   read grabDeadZone: number?,
   read scrollScale: number?,
+  -- An overridden `scrollScale` by default.
+  read toolkitScrollScale: number?,
   read scrollDeadZone: number?,
   read reachScale: number?,
   read reachMinimum: number?,
@@ -242,7 +244,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 19 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 20 }
 
 interaction.capability = capability
 

@@ -72,6 +72,8 @@ export type Tuning = {
   read reach: number,
   read grabDeadZone: number,
   read scrollScale: number,
+  -- What `scrollScale` is over a toolkit panel, whose content is lunette's own.
+  read toolkitScrollScale: number,
   read scrollDeadZone: number,
   read reachScale: number,
   read reachMinimum: number,

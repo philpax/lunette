@@ -13,6 +13,8 @@ export type Scroll = {
   read y: number,
   read dt: number?,
   read tuning: Tuning,
+  -- What to scale by, instead of the tuning's `scrollScale`.
+  read scale: number?,
 }
 
 -- Rescales a deflection so the response starts at zero at the dead zone's edge.
@@ -89,7 +91,7 @@ end
 -- The vertical axis flips, so a stick pushed up scrolls up.
 function picking.scrollDelta(scroll: Scroll): (number, number)
   local tuning = scroll.tuning
-  local scale = tuning.scrollScale * (scroll.dt or 0)
+  local scale = (scroll.scale or tuning.scrollScale) * (scroll.dt or 0)
   return picking.deadZone(scroll.x, tuning.scrollDeadZone) * scale,
     -picking.deadZone(scroll.y, tuning.scrollDeadZone) * scale
 end
