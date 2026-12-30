@@ -340,6 +340,8 @@ export type Events = {
   unmirrored: number?,
   monitorSelections: number?,
   monitorSelection: lunette.MonitorSelection?,
+  -- What `lunette.applications` answers: empty until a test sets it.
+  applications: { lunette.Application }?,
   dt: number?,
   haptics: number?,
   haptic: { device: string, strength: number, duration: number }?,
@@ -816,6 +818,9 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   end
   lunette.captureWindow = function(_id: number): boolean
     return false
+  end
+  lunette.applications = function(): { lunette.Application }
+    return table.clone(events.applications or {})
   end
   lunette.monitors = function(): { [number | string]: Monitor }
     return events.monitors

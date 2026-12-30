@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::{
+    applications::Application,
     events::{payload_records, subscription_functions},
     lua::{
         Claim, Drag, ErrorEvent, Monitor, Output, Process, ReportError, Seat, Sink, Spawn, Window,
@@ -88,6 +89,7 @@ fn surface() -> Vec<Item> {
     let mut items = vec![
         Item::Handle(collect::<Sink<NullTexture>>()),
         Item::Handle(collect::<Window<NullTexture>>()),
+        Item::Record(Application::RECORD),
         Item::Record(CaptureWindow::RECORD),
         Item::Record(ChildSurface::RECORD),
         Item::Record(Crop::RECORD),

@@ -227,6 +227,21 @@ export type Window = {
   read getProperty: (self: Window, key: string) -> boolean | number | string | nil,
 }
 
+-- An application that a desktop entry describes.
+export type Application = {
+  -- The desktop file id, without `.desktop`.
+  id: string,
+  -- The entry's name in the session's locale.
+  name: string,
+  -- The program and its arguments, with the field codes removed.
+  argv: { string },
+  categories: { string },
+  -- Whether the program expects to run in a terminal.
+  terminal: boolean,
+  -- The working directory the entry asks for.
+  directory: string?,
+}
+
 -- A native window that the host can capture.
 export type CaptureWindow = {
   -- Session-local identity, valid while this window is available.
@@ -981,6 +996,12 @@ export type Lunette = {
   -- Stops sharing the selected native window. The Windows application stays
   -- open.
   read stopCaptureWindow: (id: number) -> boolean,
+  -- The applications that the host's desktop entries describe, sorted by name.
+  -- Reads the latest finished scan and never waits, so the list is empty until
+  -- the first scan finishes. A call that finds the scan old starts another,
+  -- which a later call reads. The list is empty on a host without desktop
+  -- entries.
+  read applications: () -> { Application },
   -- Every registered process, including adopted clients, as of this frame's
   -- snapshot.
   read processes: () -> { Process },
