@@ -287,16 +287,20 @@ end
 -- How far a panel that a dialog blocks moves towards black, so it is plain that it takes no presses.
 local BLOCKED_SCRIM = 0.45
 
--- The panel's settings block, made again when the panel's size, its bend, the theme, or whether a dialog blocks the panel
--- changes. A buffer that a draw used is never written again, so a change makes a new one.
+-- The steps that the opacity of a whole panel takes, so that a slow fade does not make a settings block for each frame.
+local OPACITY_STEPS = 64
+
+-- The panel's settings block, made again when the panel's size, its bend, the theme, its opacity, or whether a dialog
+-- blocks the panel changes. A buffer that a draw used is never written again, so a change makes a new one.
 local function settings(
   packed: pack.Packed,
   panel: records.Panel,
   curve: number,
   colors: uiHost.Colors,
-  blocked: boolean
+  blocked: boolean,
+  opacity: number
 ): Buffer
-  local held = packed.settings
+  local held = if opacity < 1 then packed.faded else packed.settings
   if
     held
     and held.width == panel.width
@@ -304,6 +308,7 @@ local function settings(
     and held.curve == curve
     and held.axis == panel.curveAxis
     and held.blocked == blocked
+    and held.opacity == opacity
     and held.colors == colors
   then
     return held.buffer
@@ -312,7 +317,7 @@ local function settings(
   local buffer = upload.whole({
     panel.width,
     panel.height,
-    0,
+    1 - opacity,
     0,
     curve,
     if curve ~= 0 then 1 else 0,
@@ -331,15 +336,21 @@ local function settings(
     dark[3],
     dark[4] or 1,
   }, shader.PANEL_SLOTS)
-  packed.settings = {
+  local made: pack.Settings = {
     buffer = buffer,
     width = panel.width,
     height = panel.height,
     curve = curve,
     axis = panel.curveAxis,
     blocked = blocked,
+    opacity = opacity,
     colors = colors,
   }
+  if opacity < 1 then
+    packed.faded = made
+  else
+    packed.settings = made
+  end
   if held then
     held.buffer:release()
   end
@@ -447,6 +458,7 @@ local function drawVolumes(
   panel: records.Panel,
   packed: pack.Packed,
   scrim: number,
+  opacity: number,
   protect: (string, () -> ()) -> boolean
 ): ()
   for _, run in packed.volumes do
@@ -457,7 +469,7 @@ local function drawVolumes(
         width = run.width,
         height = run.height,
         depth = primitive.depth,
-        opacity = run.opacity,
+        opacity = run.opacity * opacity,
         scrim = scrim,
         pose = transform,
       }
@@ -530,11 +542,10 @@ end
 -- Releases everything that a packed drawing uploaded, once the panel is gone.
 function renderer.release(packed: pack.Packed): ()
   renderer.forget(packed)
-  local held = packed.settings
-  if held then
+  for _, held in { packed.settings, packed.faded } do
     held.buffer:release()
-    packed.settings = nil
   end
+  packed.settings, packed.faded = nil, nil
 end
 
 local function drawPacked(
@@ -544,19 +555,21 @@ local function drawPacked(
   packed: pack.Packed,
   theme: uiHost.Theme,
   blocked: boolean,
+  opacity: number,
   protect: (string, () -> ()) -> boolean
 ): ()
   local curve, centre = shape.curvature(panel), shape.basis(panel, packed.centre)
-  local panelSettings = settings(packed, panel, curve, theme.colors, blocked)
+  local panelSettings = settings(packed, panel, curve, theme.colors, blocked, opacity)
   pass:setCullMode 'none'
   pass:setBlendMode('alpha', 'alphamultiply')
   drawBoxes(resources, pass, packed, panelSettings, centre, curve, panel.curveAxis)
-  drawVolumes(pass, panel, packed, if blocked then BLOCKED_SCRIM else 0, protect)
+  drawVolumes(pass, panel, packed, if blocked then BLOCKED_SCRIM else 0, opacity, protect)
   drawImages(resources, pass, packed, panelSettings, centre, curve)
   drawGlyphs(resources, pass, packed, panelSettings, centre)
 end
 
--- Draws a packed panel. A blocked panel is drawn under a scrim.
+-- Draws a packed panel. A blocked panel is drawn under a scrim. The opacity fades the whole drawing, and is one unless
+-- given.
 function renderer.draw(
   resources: Resources,
   pass: Pass,
@@ -564,10 +577,12 @@ function renderer.draw(
   packed: pack.Packed,
   theme: uiHost.Theme,
   blocked: boolean?,
-  protect: (string, () -> ()) -> boolean
+  protect: (string, () -> ()) -> boolean,
+  opacity: number?
 ): ()
+  local shown = math.ceil((opacity or 1) * OPACITY_STEPS) / OPACITY_STEPS
   pass:push 'state'
-  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, blocked == true, protect)
+  local ok, failure = (pcall :: any)(drawPacked, resources, pass, panel, packed, theme, blocked == true, shown, protect)
   pass:pop 'state'
   if not ok then
     error(failure, 0)

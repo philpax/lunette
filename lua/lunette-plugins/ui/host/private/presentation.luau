@@ -3,6 +3,7 @@
 -- when they first show.
 
 local uiHost = require '@lunette-contracts/ui-host'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local records = require './records'
@@ -55,20 +56,30 @@ local function ahead(head: Head, distance: number, drop: number): vector
   return vector.pack(point.x, point.y - drop, point.z)
 end
 
-function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
-  local target = record.target
-  local pose = if target then target.pose else nil
-  if not target or target.dead or target.hidden or not pose then
-    return false
-  end
-  -- The panel sits tangent to the target's bottom edge, including when the target is curved.
+-- Writes where the panel hangs from a target at a pose: tangent to the target's bottom edge, including when it is curved.
+function presentation.hang(
+  record: records.Panel,
+  target: vocabulary.Surface,
+  pose: Mat4,
+  theme: uiHost.Theme,
+  into: Mat4
+): ()
   local width, height = target.width or 0, target.height or 0
   local surface = curved.kept(record.targetShape, width, height, target.curve or 0, target.curveAxis or 0)
   local held = if surface == record.targetShape then record.targetEdge else nil
   local edge = held or curved.frame(surface, width / 2, height, 0)
   record.targetShape, record.targetEdge = surface, edge
   local below = record.gap + record.height / 2
-  record.pose:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
+  into:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
+end
+
+function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
+  local target = record.target
+  local pose = if target then target.pose else nil
+  if not target or target.dead or target.hidden or not pose then
+    return false
+  end
+  presentation.hang(record, target, pose, theme, record.pose)
   return true
 end
 

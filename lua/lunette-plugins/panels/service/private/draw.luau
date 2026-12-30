@@ -175,6 +175,7 @@ local function drawSurface(
   target: Drawable,
   pass: Pass,
   style: appearance.Style,
+  pose: Mat4,
   texture: Texture,
   shader: Shader,
   transform: CaptureTransform,
@@ -185,7 +186,7 @@ local function drawSurface(
   pass:setMaterial(texture)
   local transformed = transform ~= 'normal' and transform ~= 'undefined'
   if target.curve ~= 0 or transformed or silhouette.radius(target, style) > 0 or not isFull(crop) then
-    pass:draw(contentMesh(target, transform, crop, style), target.pose)
+    pass:draw(contentMesh(target, transform, crop, style), pose)
     return
   end
   local previous = target.mesh
@@ -193,12 +194,19 @@ local function drawSurface(
   if previous then
     previous:release()
   end
-  pass:plane(lovr.math.mat4(target.pose):scale(target.width, target.height, 1), 'fill', 1, 1)
+  pass:plane(lovr.math.mat4(pose):scale(target.width, target.height, 1), 'fill', 1, 1)
 end
 
 -- A window's popups and subsurfaces are drawn with it, those below its own surface first, and are clipped
 -- to its silhouette as its picking is.
-function draw.content(target: Drawable, pass: Pass, style: appearance.Style, contentShader: (boolean) -> Shader?)
+function draw.content(
+  target: Drawable,
+  pass: Pass,
+  style: appearance.Style,
+  contentShader: (boolean) -> Shader?,
+  at: Mat4?
+): boolean
+  local pose = at or target.pose
   local texture: Texture | false
   local opaque = true
   local transform: CaptureTransform = 'normal'
@@ -223,19 +231,19 @@ function draw.content(target: Drawable, pass: Pass, style: appearance.Style, con
   end
   if not texture then
     draw.clearChildren(target)
-    return
+    return false
   end
 
   local sampled: Texture = texture
   local shader = contentShader(opaque)
   if not shader then
     draw.clearChildren(target)
-    return
+    return false
   end
   if #list == 0 then
     draw.clearChildren(target)
-    passState.withRestore(pass, drawSurface, target, pass, style, sampled, shader, transform, crop)
-    return
+    passState.withRestore(pass, drawSurface, target, pass, style, pose, sampled, shader, transform, crop)
+    return true
   end
   local cache: children.Cache = target.childMeshes or {}
   target.childMeshes = cache
@@ -246,7 +254,7 @@ function draw.content(target: Drawable, pass: Pass, style: appearance.Style, con
     local contour = target.contour
     local drawing: children.Drawing = {
       target = target,
-      pose = target.pose,
+      pose = pose,
       polygon = polygon,
       shapeKey = if contour and contour.key then contour.key else geometry.key(bounds, profile),
       windowWidth = windowWidth,
@@ -256,10 +264,53 @@ function draw.content(target: Drawable, pass: Pass, style: appearance.Style, con
       newMesh = buildMesh,
     }
     children.draw(pass, drawing, list, true, drawn)
-    drawSurface(target, pass, style, sampled, shader, transform, crop)
+    drawSurface(target, pass, style, pose, sampled, shader, transform, crop)
     children.draw(pass, drawing, list, false, drawn)
   end)
   children.prune(cache, drawn)
+  return true
+end
+
+-- Draws the source and its children with the border that the panel draws in place, or a labelled silhouette when no frame
+-- is available.
+function draw.at(
+  target: Drawable,
+  pass: Pass,
+  pose: Mat4,
+  scale: number,
+  opacity: number,
+  paint: appearance.Paint,
+  bordered: boolean,
+  contentShader: (boolean) -> Shader?
+): ()
+  passState.withRestore(pass, function(): ()
+    local at = lovr.math.mat4(pose):scale(scale, scale, scale)
+    if bordered then
+      draw.border(target, pass, paint.style, at, opacity)
+    end
+    pass:setCullMode 'none'
+    pass:setColor(1, 1, 1, opacity)
+    if draw.content(target, pass, paint.style, contentShader, at) then
+      return
+    end
+    local colors = paint.theme.colors
+    local fill, ink = colors.sunken, colors.ink
+    pass:setShader()
+    pass:setMaterial(nil)
+    pass:setBlendMode('alpha', 'alphamultiply')
+    pass:setColor(fill[1], fill[2], fill[3], (fill[4] or 1) * opacity)
+    pass:draw(contentMesh(target, 'normal', FULL_CROP, paint.style), at)
+    local name = if target.kind == 'window' then target.source.title else target.source.name
+    local title = target.title or name
+    if title and title ~= '' then
+      local font = lovr.graphics.getDefaultFont()
+      local size =
+        math.min(target.height * 0.18 / font:getHeight(), target.width * 0.85 / math.max(font:getWidth(title), 1e-6))
+      pass:setFont(font)
+      pass:setColor(ink[1], ink[2], ink[3], (ink[4] or 1) * opacity)
+      pass:text(title, lovr.math.mat4(at):translate(0, 0, 0.001):scale(size, size, size), 0, 'center', 'middle')
+    end
+  end)
 end
 
 -- Releases the meshes of a panel's children.
@@ -271,13 +322,13 @@ function draw.clearChildren(target: { childMeshes: children.Cache? }): ()
   end
 end
 
-local function drawOutline(pass: Pass, mesh: Mesh, pose: Mat4, color: { read [number]: number }): ()
+local function drawOutline(pass: Pass, mesh: Mesh, pose: Mat4, color: { read [number]: number }, opacity: number): ()
   pass:setShader()
   pass:setMaterial(nil)
   pass:setCullMode 'none'
   pass:setDepthTest 'gequal'
-  pass:setDepthWrite(color[4] == 1)
-  pass:setColor(color[1], color[2], color[3], color[4])
+  pass:setDepthWrite(color[4] * opacity == 1)
+  pass:setColor(color[1], color[2], color[3], color[4] * opacity)
   pass:draw(mesh, pose)
 end
 
@@ -309,7 +360,8 @@ local function contourOf(
   }
 end
 
-function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
+-- Draws the border around the panel in place, or around a drawing of it at another transform.
+function draw.border(target: Drawable, pass: Pass, style: appearance.Style, at: Mat4?, opacity: number?): ()
   local header = headerOf(target)
   local color = if header
     then header.borderColor
@@ -349,8 +401,8 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
     end
   end
   local depth = if header then header.borderDepth else style.borderDepth
-  cache.pose:set(target.pose):translate(0, 0, -depth)
-  passState.withRestore(pass, drawOutline, pass, cache.mesh :: Mesh, cache.pose, color)
+  cache.pose:set(at or target.pose):translate(0, 0, -depth)
+  passState.withRestore(pass, drawOutline, pass, cache.mesh :: Mesh, cache.pose, color, opacity or 1)
 end
 
 function draw.clearOutline(target: { outline: Outline? }): ()

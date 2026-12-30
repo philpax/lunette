@@ -83,6 +83,8 @@ export type Packed = {
   centre: Mat4,
   -- The panel's settings as uploaded, and what they were made from.
   settings: Settings?,
+  -- The settings of the panel as it is drawn faded at another pose, which leave those of its own drawing in place.
+  faded: Settings?,
   -- The instance data as uploaded, kept while the packed drawing lasts.
   uploaded: { boxes: Buffer?, images: Buffer?, glyphs: { [number]: Buffer } },
 }
@@ -94,6 +96,7 @@ export type Settings = {
   read curve: number,
   read axis: number,
   read blocked: boolean,
+  read opacity: number,
   read colors: uiHost.Colors,
 }
 
@@ -156,6 +159,7 @@ function pack.new(): Packed
     basis = nil,
     centre = lovr.math.newMat4(),
     settings = nil,
+    faded = nil,
     uploaded = { boxes = nil, images = nil, glyphs = {} },
   }
 end

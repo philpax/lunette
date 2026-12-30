@@ -623,6 +623,39 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     drawSelection(entry, pass, selected)
   end
 
+  local function acquired(): renderer.Resources
+    if not resources then
+      -- A glyph the atlas cannot generate draws nothing and is reported once.
+      resources, releaseResources = renderer.acquire(function(failure: string): ()
+        protected.call('ui: glyph atlas', function(): ()
+          error(failure, 0)
+        end)
+      end)
+    end
+    return assert(resources)
+  end
+
+  -- Draws a panel at a transform of its centre in pass coordinates, and answers whether it drew.
+  local function drawElsewhere(entry: Live, pass: Pass, centre: Mat4, opacity: number): boolean
+    local record, packed = entry.record, entry.packed
+    if record.closing or not record.visible or not record.root or record.width <= 0 or record.height <= 0 then
+      return false
+    end
+    local held = acquired()
+    return protected.call(entry.label, function(): ()
+      layout.place(record)
+      if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
+        renderer.forget(packed)
+      end
+      packed.count = packed.own
+      passState.withRestore(pass, function(): ()
+        -- The packed drawing places itself at the panel's own pose, which this takes back out.
+        pass:transform(lovr.math.mat4(centre):mul(lovr.math.mat4(record.pose):invert()))
+        renderer.draw(held, pass, record, packed, current, false, protected.call, opacity)
+      end)
+    end)
+  end
+
   frameService:onDraw(context, {
     phase = 'scene',
     order = 50,
@@ -630,15 +663,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       if #live == 0 then
         return
       end
-      if not resources then
-        -- A glyph the atlas cannot generate draws nothing and is reported once.
-        resources, releaseResources = renderer.acquire(function(failure: string): ()
-          protected.call('ui: glyph atlas', function(): ()
-            error(failure, 0)
-          end)
-        end)
-      end
-      local held = assert(resources)
+      local held = acquired()
       local selected: { [vocabulary.Surface]: boolean } = {}
       local connection = selectionOf()
       if connection then
@@ -785,6 +810,45 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       suppress(record)
       visibilityChanged(true)
       return effect
+    end,
+    hideSurface = function(self: uiHost.Service, owner: plugin.Owner, surface: vocabulary.Surface): plugin.Effect?
+      context:checkOwner(owner)
+      for _, entry in live do
+        local handle = entry.record.handle
+        if entry.surface == surface and handle and not entry.record.dead then
+          return self:setPanelHidden(owner, handle, true)
+        end
+      end
+      return nil
+    end,
+    drawAt = function(
+      _self: uiHost.Service,
+      surface: vocabulary.Surface,
+      pass: Pass,
+      pose: Mat4,
+      scale: number,
+      opacity: number
+    ): boolean
+      assert(vocabulary.positiveSize(scale), 'ui: drawAt takes a positive finite scale')
+      assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: drawAt takes an opacity from 0 to 1')
+      if opacity == 0 or not context:active() then
+        return false
+      end
+      local centre = lovr.math.mat4(pose):scale(scale, scale, scale)
+      local drew = false
+      for _, entry in live do
+        local record = entry.record
+        if record.dead then
+          continue
+        elseif entry.surface == surface then
+          drew = drawElsewhere(entry, pass, centre, opacity) or drew
+        elseif record.target == surface then
+          local hung = lovr.math.mat4()
+          presentation.hang(record, surface, centre, current, hung)
+          drew = drawElsewhere(entry, pass, hung, opacity) or drew
+        end
+      end
+      return drew
     end,
     onPropertiesChanged = function(
       _self: uiHost.Service,

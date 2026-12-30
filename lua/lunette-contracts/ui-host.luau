@@ -515,6 +515,13 @@ export type Service = {
   read onPanelOpened: (Service, Owner, PanelOpenedListener) -> plugin.Effect,
   -- Each owner can hide a panel independently. Passing false or disposing its effect releases only its own hide.
   read setPanelHidden: (Service, Owner, Panel, boolean) -> plugin.Effect,
+  -- Acquires the same owner-scoped hide by surface identity. Returns nil for a foreign or ended surface.
+  read hideSurface: (Service, Owner, vocabulary.Surface) -> plugin.Effect?,
+  -- Draws a live panel with the panels attached to it, even while an effect hides it, without changing its placement.
+  -- For a surface of another service, it draws only the panels attached to it, such as a window's titlebar. The pose is
+  -- in pass coordinates, scale is a positive finite multiplier, and opacity is in [0, 1]. Inherits the pass's depth
+  -- state. Returns true when it submits a draw, which it does not for a panel that its owner keeps invisible.
+  read drawAt: (Service, vocabulary.Surface, Pass, Mat4, number, number) -> boolean,
   read onPropertiesChanged: (Service, Owner, PropertiesChangedListener) -> plugin.Effect,
   -- Hides every panel that is not essential, including panels made while it holds, until the effect is disposed or
   -- its owner ends. Hidden panels give up their focus and take no input.
@@ -594,7 +601,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 6 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 7 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

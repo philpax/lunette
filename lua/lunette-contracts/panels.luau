@@ -127,6 +127,10 @@ export type Service = {
   read forSource: (Service, Source) -> Panel?,
   read update: (Service) -> (),
   read draw: (Service, Pass) -> (),
+  -- Draws a live panel, even if hidden, without layers or placement changes. The pose is in pass coordinates,
+  -- scale is a positive finite multiplier, and opacity is in [0, 1]. Inherits the pass's depth state.
+  -- Returns true when it submits a draw, including a placeholder when the source has no texture.
+  read drawAt: (Service, vocabulary.Surface, Pass, Mat4, number, number) -> boolean,
   read isInputLocked: (Service, lunette.Sink) -> boolean,
   read onLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onCurveChanged: (Service, Owner, AddedListener) -> plugin.Effect,
@@ -139,7 +143,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 10 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 11 }
 
 panels.capability = capability
 
