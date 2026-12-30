@@ -176,7 +176,7 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
     end,
     mouse = function(_self: RelativeMode, event: frame.HostMouseEvent): boolean
       if event.kind == 'release' then
-        local button = buttons.onHost(event.button)
+        local button = buttons.fromNumber(event.button)
         local sink = button and pressed[button]
         if button and sink then
           -- The host's button outlives the monitor, so its sink still takes the release once the monitor has gone.
@@ -199,7 +199,7 @@ function relativeMode.new(context: plugin.Context, hooks: Hooks): RelativeMode
           report(lunette.relativeMotion().reason or NO_RELATIVE)
         end
       elseif event.kind == 'press' then
-        local button = buttons.onHost(event.button)
+        local button = buttons.fromNumber(event.button)
         if button and not pressed[button] then
           focusService:leadModifiers(sink)
           if sink:button(button, true) then

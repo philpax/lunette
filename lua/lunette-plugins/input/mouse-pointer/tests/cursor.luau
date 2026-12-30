@@ -227,7 +227,8 @@ test('a quick click is reported down for a frame, and a source that ends forgets
   buttons.press(state, 'right', 'capture')
   expect.truthy(buttons.forget(state, 'capture'), 'capture held a button')
   expect.equal(buttons.sample(state).right, nil, 'forgotten')
-  expect.equal(buttons.onHost(4), 'back', 'a captured side button reaches the host')
+  expect.equal(buttons.fromNumber(4), 'back', 'the first side button')
+  expect.equal(buttons.fromNumber(5), 'forward', 'and the second')
 end)
 
 return test

@@ -28,6 +28,19 @@ test('Ctrl+click reaches a window with Ctrl down, also when the click focuses it
   )
 end)
 
+test('the side buttons go back and forward in a window and on a mirror', function()
+  for _, name in { 'window', 'mirror' } do
+    physical.point(f, name :: any)
+    physical.settle(f)
+    physical.click(f, 4)
+    physical.click(f, 5)
+    expect.equal(
+      physical.received(f),
+      string.gsub('N +back button, N -back button, N +forward button, N -forward button', 'N', name)
+    )
+  end
+end)
+
 test('Super+drag over a mirror reaches the host with Super held, wherever keyboard focus is', function()
   physical.focus(f, 'window')
   physical.point(f, 'mirror')

@@ -15,9 +15,10 @@ export type State = {
   changed: boolean,
 }
 
--- LÖVR numbers mouse buttons from 1: primary, secondary, then middle, and captured side buttons follow.
-local BY_NUMBER: { [number]: lunette.PointerButton } = { 'left', 'right', 'middle' }
-local ON_HOST: { [number]: lunette.PointerButton } = { 'left', 'right', 'middle', 'back', 'forward' }
+-- LÖVR numbers mouse buttons from 1: primary, secondary, middle, and then the captured side buttons in evdev order. A
+-- mouse reports its two side buttons as the first pair or as the second, which names them the other way round.
+local BY_NUMBER: { [number]: lunette.PointerButton } =
+  { 'left', 'right', 'middle', 'back', 'forward', 'forward', 'back' }
 
 function buttons.new(): State
   return { held = {}, pressed = {}, changed = false }
@@ -26,11 +27,6 @@ end
 -- The pointer button for a LÖVR mouse button number, or nil for a button the pointer does not map.
 function buttons.fromNumber(number: number): lunette.PointerButton?
   return BY_NUMBER[number]
-end
-
--- The host button for a LÖVR mouse button number, which relative mouse mode sends, side buttons included.
-function buttons.onHost(number: number): lunette.PointerButton?
-  return ON_HOST[number]
 end
 
 function buttons.press(state: State, button: lunette.PointerButton, source: frame.InputSource): ()
