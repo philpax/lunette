@@ -103,8 +103,7 @@ end)
 
 test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis alone", function()
   physical.focus(f, 'window')
-  physical.chord(f, 'lgui', 'a')
-  physical.step()
+  physical.modifiedClick(f)
   physical.settle(f)
   physical.gizmo(f, 'move', 1)
   local before = physical.position(f, 'window')
@@ -113,7 +112,7 @@ test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis
   expect.truthy(moved.x > 0.02, 'to the right')
   expect.near(math.abs(moved.y) + math.abs(moved.z), 0, 1e-5, 'and in no other direction')
   expect.equal(physical.received(f), '', 'the content receives no button')
-  physical.chord(f, 'lgui', 'a')
+  physical.chord(f, 'lgui', 'lshift', 'a')
 end)
 
 test('inspector: a position typed into the Transform section moves the panel there', function()

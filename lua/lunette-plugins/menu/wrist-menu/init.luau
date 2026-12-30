@@ -25,6 +25,7 @@ local kinds = require '@self/private/kinds'
 local renamed = require '@self/private/shortcuts'
 local cursorOpening = require '@self/private/cursor-opening'
 local presence = require '@self/private/presence'
+local selectionActions = require '@self/private/selection-actions'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -101,6 +102,7 @@ return plugin.consumer<<Config, Settings>> {
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
+    selectionActions.connect(context)
     local frameService: frame.Service = context:require(frame.capability)
     local focused: focus.Service = context:require(focus.capability)
     local offered: surfaces.Service = context:require(surfaces.capability)

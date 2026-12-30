@@ -9,7 +9,7 @@ local test = testing.suite()
 
 local PANEL = 'desktop/bindings'
 local SESSION = 'CURSOR AND SESSION'
-local MOVE = 'Move: Super+drag, Drag titlebar, Super+G'
+local MOVE = 'Move: Super+drag, Super+Shift+drag, Drag titlebar, Super+G'
 local f = physical.boot()
 
 local function text(path: string): string?
@@ -60,6 +60,10 @@ test('the list is open at the first start and shows what the mouse and keyboard 
   expect.truthy(has('PANELS', 'Scale: Super+Shift+wheel, Drag corner dot, Super+S'), 'the mouse before the keys')
   expect.truthy(has('PANELS', 'Fit more or less: Shift+drag dot'), 'the same drag with Shift')
   expect.truthy(has('PANELS', 'Nudge the selection: Super+Arrows'), 'a chord that needs a selection')
+  expect.truthy(has('PANELS', 'Select panel: Super+click'), 'the mouse selection gesture')
+  expect.truthy(has('PANELS', 'Toggle panel selection: Super+Shift+click'), 'the additive mouse gesture')
+  expect.truthy(has(SESSION, 'Select all: Super+A'), 'the Select all chord')
+  expect.truthy(has(SESSION, 'Select none: Super+Shift+A'), 'the Select none chord')
   expect.truthy(has(SESSION, 'Open the menu: Right click in space, Super+M'), 'an action on the session')
   expect.truthy(has(SESSION, 'Start or end capture: Super+Shift+Esc'), 'the native capture chord')
   local count = 0

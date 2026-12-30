@@ -112,27 +112,30 @@ function geometry.triangles(polygon: Polygon): ({ { number } }, { number })
   return vertices, indices
 end
 
-function geometry.ring(bounds: Bounds, given: Profile, thickness: number, clip: Bounds?): ({ { number } }, { number })
+function geometry.outset(bounds: Bounds, given: Profile, distance: number): (Bounds, Profile)
   local profile = geometry.profile(bounds, given)
-  if thickness == 0 then
-    return {}, {}
-  end
   local function expand(value: Corner): Corner
-    return corner(if value.x > 0 then value.x + thickness else 0, if value.y > 0 then value.y + thickness else 0)
+    return corner(if value.x > 0 then value.x + distance else 0, if value.y > 0 then value.y + distance else 0)
   end
-  local outerBounds = {
-    x = bounds.x - thickness,
-    y = bounds.y - thickness,
-    width = bounds.width + thickness * 2,
-    height = bounds.height + thickness * 2,
-  }
-  local outer = geometry.perimeter(outerBounds, {
+  return {
+    x = bounds.x - distance,
+    y = bounds.y - distance,
+    width = bounds.width + distance * 2,
+    height = bounds.height + distance * 2,
+  }, {
     topLeft = expand(profile.topLeft),
     topRight = expand(profile.topRight),
     bottomRight = expand(profile.bottomRight),
     bottomLeft = expand(profile.bottomLeft),
-  })
-  return strip(outer, geometry.perimeter(bounds, profile), clip)
+  }
+end
+
+function geometry.ring(bounds: Bounds, given: Profile, thickness: number, clip: Bounds?): ({ { number } }, { number })
+  if thickness == 0 then
+    return {}, {}
+  end
+  local outerBounds, outerProfile = geometry.outset(bounds, given, thickness)
+  return strip(geometry.perimeter(outerBounds, outerProfile), geometry.perimeter(bounds, given), clip)
 end
 
 function geometry.insideRing(

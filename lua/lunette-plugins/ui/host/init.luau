@@ -11,6 +11,9 @@ local vocabulary = require '@lunette-contracts/vocabulary'
 local inspection = require '@lunette-contracts/inspection'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local themeContract = require '@lunette-contracts/theme'
+local selection = require '@lunette-contracts/selection'
+local panelOutline = require '@lunette-plugins/graphics/panel-outline'
+local geometry = require '@lunette-plugins/graphics/rounded-geometry'
 local config = require '@self/config'
 local records = require '@self/private/records'
 local registry = require '@self/private/registry'
@@ -29,6 +32,7 @@ local outlets = require '@self/private/outlets'
 local placements = require '@self/private/placements'
 local pack = require '@self/private/rendering/pack'
 local renderer = require '@self/private/rendering/renderer'
+local shape = require '@self/private/shape'
 local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
@@ -130,6 +134,7 @@ type Live = {
   -- The creation options of a top-level panel; an overlay panel has none and no public handle.
   options: uiHost.PanelOptions?,
   packed: pack.Packed,
+  selectionOutline: panelOutline.Cache?,
   -- What an error in the panel's draw is reported under.
   label: string,
 }
@@ -141,6 +146,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   local interactionService = context:require(interaction.capability)
   local traverse: traversal.Traversal
   local themeService = context:require(themeContract.capability)
+  local selectionOf = plugin.connectOptional(context, 'ui-host/selection-outline', selection.capability)
   local current = themeService:current()
   local kinds = registry.new(context)
   local contributions = outlets.new()
@@ -341,6 +347,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
+          panelOutline.release(entry.selectionOutline)
           renderer.release(entry.packed)
           table.remove(live, index)
           break
@@ -497,7 +504,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       run = function(dt: number): ()
         local panels: { records.Panel } = {}
         for _, entry in live do
-          panels[#panels + 1] = entry.record
+          if not interactionService:pointingSuppressed(entry.surface) then
+            panels[#panels + 1] = entry.record
+          end
         end
         touch.update(touching, panels, env, router, dt, function(hand: 'left' | 'right', near: boolean): ()
           interactionService:reportNear(context, hand, near)
@@ -510,7 +519,35 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     return registry.visuals(kinds, name)
   end
 
-  local function drawPanel(entry: Live, pass: Pass, held: renderer.Resources, drawn: { records.Panel }): ()
+  local function clearSelection(entry: Live): ()
+    local held = entry.selectionOutline
+    entry.selectionOutline = nil
+    panelOutline.release(held)
+  end
+
+  local function drawSelection(entry: Live, pass: Pass, selected: { [vocabulary.Surface]: boolean }): ()
+    if not entry.surface.selectable or not selected[entry.surface] then
+      clearSelection(entry)
+      return
+    end
+    local record = entry.record
+    local opacity = record.opacity.value * (if record.fade then record.fade.value else 1)
+    local x, y, z = workspace:shared():mul(record.pose:getPosition())
+    entry.selectionOutline = panelOutline.draw(pass, entry.selectionOutline, shape.surface(record), {
+      bounds = { x = 0, y = 0, width = record.width, height = record.height },
+      profile = geometry.uniform(current.radii.panel),
+      margin = 0,
+      elevation = 0,
+    }, entry.packed.centre, vector.pack(x, y, z), current.colors, math.clamp(opacity, 0, 1))
+  end
+
+  local function drawPanel(
+    entry: Live,
+    pass: Pass,
+    held: renderer.Resources,
+    drawn: { records.Panel },
+    selected: { [vocabulary.Surface]: boolean }
+  ): ()
     local record, packed = entry.record, entry.packed
     -- A grab can move the target during pointing, after its attachment was placed for hit testing.
     if record.presentation == 'attach' and not presentation.attach(record, current) then
@@ -527,6 +564,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end
     end
     renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
+    drawSelection(entry, pass, selected)
   end
 
   frameService:onDraw(context, {
@@ -545,6 +583,15 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         end)
       end
       local held = assert(resources)
+      local selected: { [vocabulary.Surface]: boolean } = {}
+      local connection = selectionOf()
+      if connection then
+        for _, target in connection.service:targets() do
+          if target.surface then
+            selected[target.surface] = true
+          end
+        end
+      end
       renderer.beginFrame(held)
       passState.withRestore(pass, function(): ()
         pass:transform(workspace:shared())
@@ -555,7 +602,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         for _, entry in live do
           local record = entry.record
           if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
-            protected.call(entry.label, drawPanel, entry, pass, held, drawn)
+            protected.call(entry.label, drawPanel, entry, pass, held, drawn, selected)
+          else
+            clearSelection(entry)
           end
         end
       end)

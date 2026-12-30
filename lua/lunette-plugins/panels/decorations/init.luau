@@ -1,6 +1,5 @@
--- Gives native panels without their own chrome a titlebar: a toolkit panel attached below the window or monitor
--- panel, which moves it when grabbed and offers its close request, its monitor actions, and the panel's context menu,
--- inside a joined outline. The menu control opens the context menu for every input method, and the context menu
+-- Gives each window or monitor a titlebar: an attached toolkit panel with a joined outline. The titlebar moves its
+-- panel when grabbed and offers selection, close, monitor actions, and the panel's context menu. The menu control opens the context menu for every input method, and the context menu
 -- binding opens it from the mouse.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'

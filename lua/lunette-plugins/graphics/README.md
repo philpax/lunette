@@ -9,4 +9,6 @@ Graphics provides caller-owned drawing mechanisms without plugin leaves, an acti
 - [Rounded geometry](rounded-geometry.luau), `@lunette-plugins/graphics/rounded-geometry`, computes silhouettes, clipping, containment, and outlines from supplied values without acquiring graphics resources.
 - [Rounded drawing](rounded-drawing.luau), `@lunette-plugins/graphics/rounded-drawing`, submits rounded faces and borders to the supplied pass. Each drawing owner registers its cache's `clear` with resource cleanup; eviction releases replaced meshes.
 
+- [Panel outline](panel-outline.luau), `@lunette-plugins/graphics/panel-outline`, draws an accent ring with contrasting edges around a flat or curved contour. The caller supplies the panel pose, runtime-space centre, and the theme colours. The caller releases its cache when the outline is no longer drawn.
+
 The [ownership contract](../../lunette-plugin/ownership.md) defines context cleanup. [Panel and UI guarantees](../../lunette-contracts/panels-and-ui.md) define clipping and presentation limits. [Shipped plugins](../README.md) defines public imports.

@@ -33,7 +33,8 @@ end
 -- The least and the greatest brightness, as the sum of the channels, across the middle of the readout's line.
 local function spread(image: Image): (number, number)
   local least, most = math.huge, 0
-  local left, top = pixel(-0.03, LINE + TEXT / 2)
+  -- Sample below the selection outline, which is already present before manipulation.
+  local left, top = pixel(-0.03, LINE + TEXT * 0.35)
   local right, bottom = pixel(0.03, LINE - TEXT / 2)
   for y = top, bottom do
     for x = left, right do

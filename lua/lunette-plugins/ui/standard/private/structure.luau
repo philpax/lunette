@@ -8,6 +8,7 @@ local shapes = require './props'
 local settings = require './settings'
 local bending = require './bending'
 local contextMenu = require './context-menu'
+local selectionControl = require './selection-control'
 
 local optional = schema.optional
 
@@ -27,7 +28,8 @@ function structure.register(
   owner: any,
   menus: contextMenu.Menus,
   openers: settings.Openers,
-  bender: bending.Bending
+  bender: bending.Bending,
+  selectPanel: selectionControl.Control
 ): { [string]: uiHost.Constructor }
   local constructors: { [string]: uiHost.Constructor } = {}
 
@@ -117,6 +119,7 @@ function structure.register(
         content,
         element('lunette/header', {
           key = 'header',
+          selectionControl = true,
           title = props.title,
           detail = props.detail,
           onBack = props.onBack,
@@ -203,6 +206,7 @@ function structure.register(
   service:registerKind(owner, {
     name = 'lunette/header',
     props = schema.object {
+      selectionControl = optional(schema.boolean()),
       title = optional(schema.string()),
       detail = optional(schema.string()),
       onBack = optional(shapes.activate),
@@ -219,10 +223,16 @@ function structure.register(
     semantics = function(props: uiHost.Props, state: { read [string]: any }): uiHost.Semantics
       return { name = props.title }
     end,
-    expand = function(props: uiHost.Props, children: { read [number]: uiHost.Element }): uiHost.Child
+    expand = function(
+      props: uiHost.Props,
+      children: { read [number]: uiHost.Element },
+      state: { read [string]: any },
+      act: uiHost.Actions
+    ): uiHost.Child
       return {
         element('lunette/header-band', {
           key = 'band',
+          if props.selectionControl then selectPanel(state, act) else nil,
           if props.onBack
             then element('lunette/button', {
               key = 'back',
@@ -235,12 +245,25 @@ function structure.register(
           element('lunette/row', {
             align = 'baseline',
             gap = 'md',
-            element('lunette/text', { key = 'title', text = props.title or '', style = 'heading', color = 'bandInk' }),
+            minWidth = 0,
+            shrink = 1,
+            element('lunette/text', {
+              key = 'title',
+              text = props.title or '',
+              style = 'heading',
+              color = 'bandInk',
+              shrink = 1,
+              maxLines = 1,
+            }),
             if props.detail
-              then element(
-                'lunette/text',
-                { key = 'detail', text = props.detail, style = 'readout', color = 'headerMuted' }
-              )
+              then element('lunette/text', {
+                key = 'detail',
+                text = props.detail,
+                style = 'readout',
+                color = 'headerMuted',
+                shrink = 1,
+                maxLines = 1,
+              })
               else nil,
           }),
           element('lunette/spacer', { key = 'spacer' }),

@@ -10,6 +10,8 @@ A secondary click on empty space opens the list at the mouse cursor, facing the 
 
 The list shows every registered action. The [history provider](../../session/history/README.md) registers Undo and Redo, each labelled with the change it would apply, the [workspace frame provider](../../session/workspace-frame/README.md) registers the recenter action and the lying-down toggle beside it, and the [host capture plugin](../../input/host-capture/README.md) registers the host input capture action. The menu button and the shortcut buttons are visible controls. The host capture action is among the default shortcuts, so its button shows the capture state on the gauntlet.
 
+While a [selection provider](../../manipulation/selection/README.md) runs, the list offers Select all, Select none, and Select panels. Select all selects the eligible visible panels. Select none clears membership. Select panels toggles the mode that turns presses on eligible panels into selection changes. The list stays interactive in this mode. Leaving the mode keeps the selection.
+
 A shortcut under an action id that a later version renamed, such as `desktop/playspace/recenter`, shows the renamed action. When the ids come from saved settings, the plugin rewrites them under the new id once, at the start of the session; ids configured in `main.luau` are mapped when read and never saved, so editing that configuration later still takes effect.
 
 On the wrist, the gauntlet and the list fade with the angle between the gauntlet's face and the direction to the head: they are opaque within `facing.visible`, transparent past `facing.hidden`, and ease between them. A faded panel takes no presses, so a hand passing behind the wrist does not catch it. A torn-off list stays opaque.

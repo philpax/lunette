@@ -7,6 +7,7 @@ local layer = require './layer'
 local shape = require './shape'
 local drawing = require './draw'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local panelOutline = require '@lunette-plugins/graphics/panel-outline'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local appearance = require './appearance'
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -34,6 +35,7 @@ export type Host = {
   read acquire: (Owner, () -> () -> ()) -> plugin.Effect,
   read settings: Settings,
   read paint: () -> appearance.Paint,
+  read selected: (vocabulary.Surface) -> boolean,
   -- The activation's colour conversion shader for opaque or premultiplied captured content.
   read contentShader: (boolean) -> Shader?,
   -- Called once a panel is dead and its claim released.
@@ -96,6 +98,7 @@ type PanelData = {
   meshTransform: string?,
   meshCrop: drawing.Crop?,
   outline: drawing.Outline?,
+  selectionOutline: panelOutline.Cache?,
   childMeshes: children.Cache?,
   contour: silhouette.Cache?,
   frame: frame.Record?,
@@ -165,22 +168,23 @@ local function drawPanel(target: State, pass: Pass, paint: appearance.Paint, fon
     drawing.chrome(target, pass, paint.style, font)
   end
   local host = target.host
-  if
-    not host.active()
-    or target.dead
-    or target.hidden
-    or target.source.dead
-    or host.paint() ~= paint
-    or target.granted
-  then
+  if not host.active() or target.dead or target.hidden or target.source.dead or host.paint() ~= paint then
     return
   end
-  if target.chrome or frame.joined(target.frame) then
-    drawing.border(target, pass, paint.style)
-  else
-    drawing.clearOutline(target)
+  if not target.granted then
+    if target.chrome or frame.joined(target.frame) then
+      drawing.border(target, pass, paint.style)
+    else
+      drawing.clearOutline(target)
+    end
+    drawing.content(target, pass, paint.style, host.contentShader)
   end
-  drawing.content(target, pass, paint.style, host.contentShader)
+  if host.selected(target) then
+    local centre = host.pointToRuntime(vector.pack(target.pose:getPosition()))
+    drawing.selection(target, pass, paint, target.chrome, centre)
+  else
+    drawing.clearSelection(target)
+  end
 end
 
 function panel.new(host: Host, owner: Owner, source: Source, options: Options?): State
@@ -437,6 +441,9 @@ function panel.release(target: State): boolean
       drawing.clearOutline(target)
     end,
     function(): ()
+      drawing.clearSelection(target)
+    end,
+    function(): ()
       drawing.clearChildren(target)
     end,
     function(): ()
@@ -496,6 +503,7 @@ local function settle(target: State): ()
   end
   target.hidden = hidden
   if hidden then
+    drawing.clearSelection(target)
     layer.release(target)
   end
   target.host.hiddenChanged(target)

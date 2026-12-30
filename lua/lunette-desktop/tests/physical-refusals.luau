@@ -6,6 +6,7 @@ local expect = testing.expect
 local test = testing.suite()
 
 local f = physical.boot()
+local NAMES: { physical.Name } = { 'window', 'other', 'mirror' }
 
 local LOCKED = 'The transform lock is on.'
 local BUSY = 'Another manipulation holds the panel.'
@@ -71,6 +72,7 @@ test('Super gestures on a locked window reach no client', function()
   expect.equal(physical.received(f), '', 'no button, wheel, or modifier')
   expect.equal(physical.notices(f), LOCKED, 'and the reason shows')
   lock('window', false)
+  physical.chord(f, 'lgui', 'lshift', 'a')
 end)
 
 test('a gesture on a panel that another manipulation holds reaches no client', function()
@@ -85,6 +87,7 @@ test('a gesture on a panel that another manipulation holds reaches no client', f
   expect.equal(physical.received(f), '', 'no part of it')
   expect.equal(physical.notices(f), BUSY, 'and the reason shows')
   holder:cancel 'user'
+  physical.chord(f, 'lgui', 'lshift', 'a')
 end)
 
 test('the keys and the click that follow a refused keyboard manipulation reach nothing', function()
@@ -122,60 +125,73 @@ end)
 
 test('a nudge of a locked panel says why', function()
   physical.focus(f, 'window')
-  physical.chord(f, 'lgui', 'a')
+  physical.modifiedClick(f)
   lock('window', true)
   later()
   physical.chord(f, 'lgui', 'right')
   expect.equal(physical.received(f), '', 'the window receives nothing')
   expect.equal(physical.notices(f), LOCKED, 'and the reason shows')
   lock('window', false)
-  physical.chord(f, 'lgui', 'a')
+  physical.chord(f, 'lgui', 'lshift', 'a')
 end)
 
-test('over empty space a gesture and a chord say that there is no panel, and keep keyboard focus', function()
+test('an empty-space click needs no target, and empty-space drags and chords need eligible panels', function()
   physical.focus(f, 'window')
-  physical.away(f)
-  local gestures: { () -> () } = {
-    function(): ()
-      physical.click(f)
-    end,
-    function(): ()
-      physical.chord(f, 'g')
-      physical.type(f, '1')
-      physical.chord(f, 'return')
-    end,
-    function(): ()
-      physical.chord(f, 'a')
-    end,
-  }
-  for index, run in gestures do
-    later()
-    leader()
-    run()
-    expect.equal(physical.received(f), '', `gesture {index} reaches nothing`)
-    expect.equal(physical.notices(f), MISSING, `gesture {index} says why`)
+  local bindingsPanel = assert(f.ui:panel 'desktop/bindings')
+  bindingsPanel:setTransformLocked(true)
+  for _, name in NAMES do
+    lock(name, true)
   end
+  expect.equal(#f.selection:allTargets(), 0, 'there is no eligible target')
+  physical.away(f)
+  later()
+  physical.modifiedClick(f)
+  expect.equal(physical.notices(f), '', 'clearing an empty selection does not refuse')
+  physical.chord(f, 'lgui', 'a')
+  expect.equal(physical.notices(f), '', 'selecting all with no eligible target does not refuse')
+  physical.press(f, 'lgui')
+  physical.button(f, 1, true)
+  physical.step()
+  expect.equal(physical.notices(f), '', 'the press waits for the drag dead zone')
+  physical.move(f, 30, 0)
+  physical.button(f, 1, false)
+  physical.release(f, 'lgui')
+  physical.step()
+  expect.equal(physical.notices(f), MISSING, 'the drag has no eligible panels')
+  later()
+  physical.chord(f, 'lgui', 'g')
+  physical.type(f, '1')
+  physical.chord(f, 'return')
+  expect.equal(physical.notices(f), MISSING, 'the chord has no eligible panels either')
+  expect.equal(physical.received(f), '', 'the gesture and chord reach no client')
   physical.type(f, 'q')
   expect.equal(physical.received(f), 'window +q, window -q', 'the window still has the keyboard')
+  for _, name in NAMES do
+    lock(name, false)
+  end
+  bindingsPanel:setTransformLocked(false)
 end)
 
 test('trying again for the same reason shows no further notification, and another reason shows', function()
   physical.focus(f, 'mirror')
-  physical.away(f)
+  lock('mirror', true)
   later()
   for attempt = 1, 4 do
     leader()
-    physical.click(f)
-    expect.equal(physical.notices(f), if attempt == 1 then MISSING else '', `attempt {attempt}`)
-    -- Longer in all than the time in which a refusal shows none, and shorter each.
+    physical.click(f, 2)
+    expect.equal(physical.notices(f), if attempt == 1 then LOCKED else '', `attempt {attempt}`)
+    -- Each attempt refreshes the quiet period, and the total time exceeds it.
     physical.step(1)
     physical.step(1)
   end
-  physical.focus(f, 'mirror')
-  lock('mirror', true)
-  leader()
-  physical.click(f)
-  expect.equal(physical.notices(f), LOCKED, 'the lock is news')
+  physical.focus(f, 'window')
+  local holder =
+    assert(f.interaction:begin(f.owner :: any, { target = assert(f.selection:forSurface(f.panels.window)) }))
+  physical.press(f, 'lgui')
+  physical.wheel(f, 1)
+  physical.release(f, 'lgui')
+  expect.equal(physical.notices(f), BUSY, 'a different reason is not suppressed')
+  holder:cancel 'user'
   lock('mirror', false)
   physical.close(f)
 end)

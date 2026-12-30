@@ -90,7 +90,7 @@ fn the_source_tree_checks_strictly_and_respects_plugin_ownership() -> Result<(),
 }
 
 /// The category libraries and shared modules that any plugin may import.
-const LIBRARIES: [&str; 25] = [
+const LIBRARIES: [&str; 26] = [
     "lua/lunette-plugins/diagnostics/protected-call.luau",
     "lua/lunette-plugins/diagnostics/desktop-logging.luau",
     "lua/lunette-plugins/graphics/pass-state.luau",
@@ -99,6 +99,7 @@ const LIBRARIES: [&str; 25] = [
     "lua/lunette-plugins/graphics/curved-surface.luau",
     "lua/lunette-plugins/graphics/rounded-geometry.luau",
     "lua/lunette-plugins/graphics/rounded-drawing.luau",
+    "lua/lunette-plugins/graphics/panel-outline.luau",
     "lua/lunette-plugins/input/binding-registrations.luau",
     "lua/lunette-plugins/registration/listeners.luau",
     "lua/lunette-plugins/registration/registry.luau",

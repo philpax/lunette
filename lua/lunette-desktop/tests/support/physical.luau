@@ -7,6 +7,7 @@ local desktop = require '@lunette-desktop'
 local keys = require '@lunette-contracts/keys'
 local focus = require '@lunette-contracts/focus'
 local interaction = require '@lunette-contracts/interaction'
+local selection = require '@lunette-contracts/selection'
 local panels = require '@lunette-contracts/panels'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
@@ -34,6 +35,7 @@ export type Fixture = {
   monitor: any,
   focus: focus.Service,
   interaction: interaction.Service,
+  selection: selection.Service,
   menu: menu.Service,
   notifications: notifications.Service,
   frames: workspaceFrame.Service,
@@ -151,6 +153,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
             requires = {
               focus.capability,
               interaction.capability,
+              selection.capability,
               panels.capability,
               menu.capability,
               notifications.capability,
@@ -161,6 +164,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
               f.owner = context
               f.focus = context:require(focus.capability)
               f.interaction = context:require(interaction.capability)
+              f.selection = context:require(selection.capability)
               f.menu = context:require(menu.capability)
               f.notifications = context:require(notifications.capability)
               f.frames = context:require(workspaceFrame.capability)
@@ -274,6 +278,19 @@ function physical.click(f: Fixture, button: number?): ()
   physical.button(f, button or 1, true)
   physical.step()
   physical.button(f, button or 1, false)
+  physical.step()
+end
+
+function physical.modifiedClick(f: Fixture, additive: boolean?): ()
+  physical.press(f, 'lgui')
+  if additive then
+    physical.press(f, 'lshift')
+  end
+  physical.click(f)
+  if additive then
+    physical.release(f, 'lshift')
+  end
+  physical.release(f, 'lgui')
   physical.step()
 end
 

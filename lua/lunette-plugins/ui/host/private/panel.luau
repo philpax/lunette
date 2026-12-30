@@ -404,6 +404,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     fields.contentHeight = if measured then record.height else nil
     fields.curve, fields.curveAxis = record.curve, record.curveAxis
     fields.grabbable = record.grabbable
+    fields.selectable = record.presentation == 'world' and record.grabbable and not record.essential
     fields.placementKey = record.placementKey
     -- Input lock stays off the surface: the host routers refuse content only, so a header and its Settings control
     -- remain usable. A transform lock is a surface property the shared grab path reads.

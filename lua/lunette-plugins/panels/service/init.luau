@@ -8,6 +8,8 @@ local panel = require '@self/private/panel'
 local listeners = require '@lunette-plugins/registration/listeners'
 local inspection = require '@lunette-contracts/inspection'
 local theme = require '@lunette-contracts/theme'
+local selection = require '@lunette-contracts/selection'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local appearance = require '@self/private/appearance'
 local frame = require '@self/private/frame'
 local clientPixels = require '@lunette-plugins/graphics/client-pixels'
@@ -101,6 +103,7 @@ end
 
 local function build(context: plugin.Context, settings: Settings): Service
   local themes = context:require(theme.capability)
+  local selectionOf = plugin.connectOptional(context, 'panels/selection-outline', selection.capability)
   local paint = appearance.prepare(themes:current(), settings)
   -- Panel poses are relative to the workspace frame, and drawing, picking, and layers are in runtime space.
   local workspace = workspaceFrame.follow(context, 'panels/workspace-frame')
@@ -127,6 +130,18 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     settings = settings,
     paint = currentPaint,
+    selected = function(surface: vocabulary.Surface): boolean
+      local connection = selectionOf()
+      if not connection then
+        return false
+      end
+      for _, target in connection.service:targets() do
+        if target.surface == surface then
+          return true
+        end
+      end
+      return false
+    end,
     contentShader = function(opaque: boolean): Shader?
       return state.shaders.choose(opaque)
     end,

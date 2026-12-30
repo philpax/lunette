@@ -13,6 +13,7 @@ The contexts are listed from most to least specific, matching the [context order
 - During a manipulation: while a manipulation of a panel is in progress. Applies to the bindings of the input method that drives the manipulation.
 - While grabbing: while a grab holds a panel. Applies to the bindings of the input method that grabs.
 - While carrying a drag payload: while the mouse cursor carries a drag payload, such as an application pulled from the launcher.
+- While selecting panels: while Select panels mode is on.
 - With a selection: while a panel is selected.
 - While a toolkit panel has focus: while a toolkit panel holds session focus. A controller input in this context applies only while that hand's ray points at no surface and no ray drives a manipulation.
 - Always: whenever the input method reaches lunette.

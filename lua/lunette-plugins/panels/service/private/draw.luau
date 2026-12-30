@@ -1,6 +1,7 @@
 -- Drawing uses panel state and callbacks supplied by the host to avoid a dependency cycle.
 
 local lunette = require '@lunette'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local appearance = require './appearance'
 local shape = require './shape'
 local silhouette = require './silhouette'
@@ -8,6 +9,8 @@ local frame = require './frame'
 local geometry = require '@lunette-plugins/graphics/rounded-geometry'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local children = require './children'
+local curved = require '@lunette-plugins/graphics/curved-surface'
+local panelOutline = require '@lunette-plugins/graphics/panel-outline'
 
 local draw = {}
 
@@ -49,6 +52,7 @@ export type Drawable = {
   meshTransform: string?,
   meshCrop: Crop?,
   outline: Outline?,
+  selectionOutline: panelOutline.Cache?,
   childMeshes: children.Cache?,
 } & Source
 
@@ -277,10 +281,36 @@ local function drawOutline(pass: Pass, mesh: Mesh, pose: Mat4, color: { read [nu
   pass:draw(mesh, pose)
 end
 
-function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
+local function headerOf(target: Drawable): vocabulary.FrameStyle?
   local attachment = target.frame
-  local joined = frame.joined(attachment)
-  local header = if joined and attachment then attachment.style else nil
+  return if attachment and frame.joined(attachment) then attachment.style else nil
+end
+
+-- A joined header extends the contour below the panel and supplies its lower corners.
+local function contourOf(
+  width: number,
+  height: number,
+  radius: number,
+  headerHeight: number,
+  headerRadius: number
+): (geometry.Bounds, geometry.Profile)
+  local bodyBounds = { x = 0, y = 0, width = width, height = height }
+  local body = geometry.profile(bodyBounds, geometry.uniform(radius))
+  if headerHeight == 0 then
+    return bodyBounds, body
+  end
+  local bottom =
+    geometry.profile({ x = 0, y = 0, width = width, height = headerHeight }, geometry.uniform(headerRadius))
+  return { x = 0, y = 0, width = width, height = height + headerHeight }, {
+    topLeft = body.topLeft,
+    topRight = body.topRight,
+    bottomRight = bottom.bottomRight,
+    bottomLeft = bottom.bottomLeft,
+  }
+end
+
+function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
+  local header = headerOf(target)
   local color = if header
     then header.borderColor
     else if target.highlighted then style.borderHighlightColor else style.borderColor
@@ -305,21 +335,7 @@ function draw.border(target: Drawable, pass: Pass, style: appearance.Style): ()
     or cache.headerRadius ~= headerRadius
     or cache.thickness ~= thickness
   then
-    local bodyBounds: geometry.Bounds = { x = 0, y = 0, width = target.width, height = target.height }
-    local body = geometry.profile(bodyBounds, geometry.uniform(radius))
-    -- A joined header extends the outline below the panel, so the outline takes the header's lower corners.
-    local bounds: geometry.Bounds = { x = 0, y = 0, width = target.width, height = target.height + headerHeight }
-    local profile = body
-    if header then
-      local bottom =
-        geometry.profile({ x = 0, y = 0, width = target.width, height = headerHeight }, geometry.uniform(headerRadius))
-      profile = {
-        topLeft = body.topLeft,
-        topRight = body.topRight,
-        bottomRight = bottom.bottomRight,
-        bottomLeft = bottom.bottomLeft,
-      }
-    end
+    local bounds, profile = contourOf(target.width, target.height, radius, headerHeight, headerRadius)
     local points, triangles = geometry.ring(bounds, profile, thickness)
     local vertices, indices =
       shape.mapTriangles(target.width, target.height, target.curve, target.curveAxis, points, triangles)
@@ -343,6 +359,40 @@ function draw.clearOutline(target: { outline: Outline? }): ()
   if cache and cache.mesh then
     cache.mesh:release()
   end
+end
+
+function draw.selection(target: Drawable, pass: Pass, paint: appearance.Paint, chrome: boolean, worldCentre: vector): ()
+  local header = headerOf(target)
+  local style = paint.style
+  local radius = if target.granted then 0 else silhouette.radius(target, style)
+  local bounds, profile = contourOf(
+    target.width,
+    target.height,
+    radius,
+    if header then header.headerHeight else 0,
+    if header then header.headerRadius else 0
+  )
+  target.selectionOutline = panelOutline.draw(
+    pass,
+    target.selectionOutline,
+    curved.surface(target.width, target.height, target.curve, target.curveAxis),
+    {
+      bounds = bounds,
+      profile = profile,
+      margin = math.max(0, if header then header.borderThickness elseif chrome then style.borderThickness else 0),
+      elevation = 0,
+    },
+    target.pose,
+    worldCentre,
+    paint.theme.colors,
+    1
+  )
+end
+
+function draw.clearSelection(target: { selectionOutline: panelOutline.Cache? }): ()
+  local held = target.selectionOutline
+  target.selectionOutline = nil
+  panelOutline.release(held)
 end
 
 -- Chrome titles remain separate from a target-owned joined outline.
