@@ -52,7 +52,7 @@ local BUTTONS: { [bindings.MouseControl]: string } = { primary = '', secondary =
 local WHERE: { [bindings.SurfaceClass]: string } = {
   titlebar = ' titlebar',
   ['frame-edge'] = ' frame edge',
-  handle = ' handle',
+  handle = ' corner dot',
   empty = ' empty space',
 }
 
@@ -148,16 +148,25 @@ local function describe(input: bindings.Input, modifier: lunette.ModifierName): 
   return nil
 end
 
-function notation.of(described: bindings.Described, modifier: lunette.ModifierName): string
+-- Each of a binding's inputs on its own, or only those of one kind.
+function notation.list(
+  described: bindings.Described,
+  modifier: lunette.ModifierName,
+  kind: ('mouse' | 'key')?
+): { string }
   local parts: { string } = {}
   for _, input in described.inputs do
-    local text = describe(input, modifier)
+    local text = if kind == nil or input.kind == kind then describe(input, modifier) else nil
     if text and not table.find(parts, text) then
-      -- A mouse gesture after a key reads on in the same phrase.
-      parts[#parts + 1] = if #parts > 0 and input.kind == 'mouse' then string.lower(text) else text
+      parts[#parts + 1] = text
     end
   end
-  return table.concat(parts, ' or ')
+  return parts
+end
+
+-- A binding's inputs in one phrase.
+function notation.of(described: bindings.Described, modifier: lunette.ModifierName): string
+  return table.concat(notation.list(described, modifier), ' or ')
 end
 
 return notation

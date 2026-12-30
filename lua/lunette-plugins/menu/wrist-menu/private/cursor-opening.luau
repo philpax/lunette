@@ -44,7 +44,7 @@ local function specs(summon: () -> ()): { bindings.Spec }
   return {
     {
       name = 'open-at-cursor',
-      title = 'Open the menu here',
+      title = 'Open the menu',
       description = "Opens the wrist menu's list at the mouse cursor.",
       context = 'always',
       keyboardMouse = {

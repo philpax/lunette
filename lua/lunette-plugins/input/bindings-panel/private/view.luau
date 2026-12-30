@@ -7,8 +7,8 @@ local content = require './content'
 local view = {}
 
 -- Lengths in multiples of the text size, so that the columns fit their text at every text scale. A column holds the
--- longest shipped input beside its title.
-local COLUMN = 21.5
+-- longest shipped title beside the longest shipped input.
+local TITLE = 12.5
 local INPUT = 10.4
 
 -- `capturing` is whether capture is on or a start waits.
@@ -19,7 +19,7 @@ export type Props = {
   read detail: vocabulary.Store<string>,
   read columns: { read [number]: vocabulary.Store<content.Group> },
   read status: vocabulary.Store<Status>,
-  -- The rows that every column keeps room for.
+  -- The lines that every column keeps room for.
   read height: vocabulary.Store<number>,
   -- The theme's text size in metres.
   read size: vocabulary.Store<number>,
@@ -33,28 +33,32 @@ type ColumnProps = { read group: vocabulary.Store<content.Group>, read height: n
 local Column = ui.component('BindingsColumn', function(props: ColumnProps): ui.Child
   local c = ui.useComponents()
   local group = ui.useStore(props.group)
-  local rows: { ui.Child } = {}
+  local lines: { ui.Child } = {}
   for index = 1, props.height do
-    local row = group.rows[index]
-    -- An empty row keeps its line, so the panel keeps its size when a view has fewer bindings.
-    rows[index] = c.Row {
+    local line = group.lines[index]
+    -- An empty line keeps its place, so the panel keeps its size when a view has fewer bindings.
+    lines[index] = c.Row {
       key = tostring(index),
       gap = 'md',
       align = 'baseline',
       c.Row {
+        key = 'title',
+        width = TITLE * props.size,
+        shrink = 0,
+        c.Text { key = 'text', text = if line and line.title then line.title else ' ', wrap = false, maxLines = 1 },
+      },
+      c.Row {
         key = 'input',
         width = INPUT * props.size,
         shrink = 0,
-        c.Text { key = 'text', text = if row then row.input else ' ', style = 'value', color = 'accent', wrap = false },
+        c.Text { key = 'text', text = if line then line.input else ' ', style = 'value', color = 'accent', wrap = false },
       },
-      c.Text { key = 'title', text = if row then row.title else ' ', wrap = false, maxLines = 1 },
     }
   end
   return c.Column {
-    width = COLUMN * props.size,
     gap = 'sm',
     c.Text { key = 'title', text = string.upper(group.title), style = 'section', color = 'muted' },
-    c.Column { key = 'rows', gap = 'xs', rows },
+    c.Column { key = 'lines', gap = 'xs', lines },
   }
 end)
 

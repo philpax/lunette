@@ -33,7 +33,7 @@ local CASES: { { read wanted: string, read inputs: { bindings.Input } } } = {
       key { '-', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'kp-', 'kp.', 'kp0', 'kp5' },
     },
   },
-  { wanted = 'Enter or click', inputs = { key { 'kpenter', 'return' }, mouse('primary', 'tap') } },
+  { wanted = 'Enter or Click', inputs = { key { 'kpenter', 'return' }, mouse('primary', 'tap') } },
   { wanted = 'Drag titlebar', inputs = { mouse('primary', 'drag', nil, { 'titlebar' }) } },
   { wanted = 'Right click titlebar', inputs = { mouse('secondary', 'tap', nil, { 'titlebar' }) } },
   { wanted = 'Click empty space', inputs = { mouse('primary', 'tap', nil, { 'empty' }) } },
@@ -47,6 +47,11 @@ test('each input reads in a few characters', function()
   for _, case in CASES do
     expect.equal(notation.of({ label = 'unused', inputs = case.inputs }, 'logo'), case.wanted, case.wanted)
   end
+end)
+
+test('each of several inputs reads on its own, once', function()
+  local described = { label = '', inputs = { key { 'return' }, mouse('primary', 'tap'), key { 'return' } } }
+  expect.equal(table.concat(notation.list(described, 'logo'), '|'), 'Enter|Click')
 end)
 
 test('the lunette modifier reads as the key that the configuration chose', function()

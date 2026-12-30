@@ -8,6 +8,8 @@ local expect = testing.expect
 local test = testing.suite()
 
 local PANEL = 'desktop/bindings'
+local SESSION = 'CURSOR AND SESSION'
+local MOVE = 'Move: Super+drag, Drag titlebar, Super+G'
 local f = physical.boot()
 
 local function text(path: string): string?
@@ -15,19 +17,21 @@ local function text(path: string): string?
   return if node then node.props.text else nil
 end
 
--- The rows that the panel shows, as `input: title`, by column title.
+-- The actions that the panel shows, as `title: input, input`, by column title.
 local function shown(): { [string]: { string } }
   local columns: { [string]: { string } } = {}
-  for column = 1, 3 do
+  for column = 1, 2 do
     local at = `body/columns/{column}`
-    local rows: { string } = {}
-    for row = 1, 40 do
-      local input = text(`{at}/rows/{row}/input/text`)
-      if input and input ~= ' ' then
-        rows[#rows + 1] = `{input}: {text(`{at}/rows/{row}/title`)}`
+    local actions: { string } = {}
+    for line = 1, 40 do
+      local title, input = text(`{at}/lines/{line}/title/text`), text(`{at}/lines/{line}/input/text`)
+      if title and title ~= ' ' then
+        actions[#actions + 1] = `{title}: {input}`
+      elseif input and input ~= ' ' then
+        actions[#actions] ..= `, {input}`
       end
     end
-    columns[assert(text(at .. '/title'), 'the panel has three columns')] = rows
+    columns[assert(text(at .. '/title'), 'the panel has two columns')] = actions
   end
   return columns
 end
@@ -51,11 +55,12 @@ test('the list is open at the first start and shows what the mouse and keyboard 
   physical.focus(f, 'window')
   wait(0.2)
   expect.truthy(visible(), 'the panel is open')
-  expect.truthy(has('MOUSE', 'Drag titlebar: Move'), 'a mouse gesture')
-  expect.truthy(has('PANELS', 'Super+G: Move'), 'a chord that acts on a panel')
-  expect.truthy(has('PANELS', 'Super+Arrows: Nudge the selection'), 'a chord that needs a selection')
-  expect.truthy(has('SESSION', 'Super+M: Open the menu'), 'a chord that acts on the session')
-  expect.truthy(has('SESSION', 'Super+Shift+Esc: Start or end capture'), 'the native capture chord')
+  expect.truthy(has('PANELS', MOVE), 'one action has all of its inputs')
+  expect.equal(shown()['PANELS'][1], MOVE, 'and those with the most inputs come first')
+  expect.truthy(has('PANELS', 'Scale: Super+Shift+wheel, Drag corner dot, Super+S'), 'the mouse before the keys')
+  expect.truthy(has('PANELS', 'Nudge the selection: Super+Arrows'), 'a chord that needs a selection')
+  expect.truthy(has(SESSION, 'Open the menu: Right click in space, Super+M'), 'an action on the session')
+  expect.truthy(has(SESSION, 'Start or end capture: Super+Shift+Esc'), 'the native capture chord')
   local count = 0
   for _, rows in shown() do
     for _, row in rows do
@@ -64,13 +69,15 @@ test('the list is open at the first start and shows what the mouse and keyboard 
       expect.falsy(string.find(row, 'Look around', 1, true), 'a simulator binding is left out')
     end
   end
-  expect.truthy(count >= 20, 'the panel lists the bindings')
-  for column = 1, 3 do
-    for row = 1, 40 do
-      local at = `body/columns/{column}/rows/{row}/input`
-      local space, input = f.ui:node(PANEL, at), f.ui:node(PANEL, at .. '/text')
-      if space and input then
-        expect.truthy(input.bounds.width <= space.bounds.width, `'{input.props.text}' fits beside its title`)
+  expect.truthy(count >= 18, 'the panel lists the bindings')
+  for column = 1, 2 do
+    for line = 1, 40 do
+      for _, part in { 'title', 'input' } do
+        local at = `body/columns/{column}/lines/{line}/{part}`
+        local space, words = f.ui:node(PANEL, at), f.ui:node(PANEL, at .. '/text')
+        if space and words then
+          expect.truthy(words.bounds.width <= space.bounds.width, `'{words.props.text}' fits its cell`)
+        end
       end
     end
   end
@@ -82,34 +89,34 @@ test('a titlebar drag shows only the keys that act on a drag, and its end brings
   physical.button(f, 1, true)
   wait(0.15)
   physical.step(0.01)
-  expect.truthy(has('PANELS', 'Super+G: Move'), 'a press shorter than a drag changes nothing')
+  expect.truthy(has('PANELS', MOVE), 'a press shorter than a drag changes nothing')
   physical.move(f, 10, 0)
   wait(0.4)
-  expect.truthy(has('HOLD', 'Shift: Slow down'), 'a held modifier')
-  expect.truthy(has('MOUSE', 'Wheel: Nearer or farther'), 'the wheel')
-  expect.truthy(has('KEYS', 'Esc: Cancel'), 'the cancel key')
-  expect.falsy(has('KEYS', 'X Y Z: Lock to an axis'), 'an axis key, which a drag ignores')
+  expect.truthy(has('HOLD', 'Slow down: Shift'), 'a held modifier')
+  expect.truthy(has('PRESS', 'Nearer or farther: Wheel'), 'the wheel')
+  expect.truthy(has('PRESS', 'Cancel: Esc'), 'the cancel key')
+  expect.falsy(has('PRESS', 'Lock to an axis: X Y Z'), 'an axis key, which a drag ignores')
   expect.equal(text 'body/status/keys', 'Keys go to lunette', 'a manipulation takes every key')
   local after, tall = assert(f.ui:panel(PANEL)):size()
   expect.near(after, width, 1e-6, 'the panel keeps its width')
   expect.near(tall, height, 1e-6, 'and its height')
   physical.button(f, 1, false)
   wait(0.2)
-  expect.truthy(has('PANELS', 'Super+G: Move'), 'the list is back')
+  expect.truthy(has('PANELS', MOVE), 'the list is back')
 end)
 
 test('a keyboard move shows the axis and value keys', function()
   physical.focus(f, 'window')
   physical.chord(f, 'lgui', 'g')
   wait(0.4)
-  expect.truthy(has('KEYS', 'X Y Z: Lock to an axis'), 'the axis keys')
-  expect.truthy(has('KEYS', '0-9 - .: Type an exact amount'), 'the value keys')
-  expect.truthy(has('MOUSE', 'Right click: Cancel'), 'the mouse button that cancels')
+  expect.truthy(has('PRESS', 'Lock to an axis: X Y Z'), 'the axis keys')
+  expect.truthy(has('PRESS', 'Type an exact amount: 0-9 - .'), 'the value keys')
+  expect.truthy(has('PRESS', 'Cancel: Right click, Esc'), 'the key and the mouse button that cancel')
   expect.equal(text 'body/status/keys', 'Keys go to lunette', 'the move takes every key from the focused window')
   physical.press(f, 'escape')
   physical.release(f, 'escape')
   wait(0.2)
-  expect.truthy(has('PANELS', 'Super+G: Move'), 'the list is back')
+  expect.truthy(has('PANELS', MOVE), 'the list is back')
 end)
 
 test('a wheel notch that moves a panel leaves the list as it is', function()
@@ -118,7 +125,7 @@ test('a wheel notch that moves a panel leaves the list as it is', function()
   physical.wheel(f, 1)
   for _ = 1, 20 do
     physical.step(0.05)
-    expect.truthy(has('PANELS', 'Super+G: Move'), 'the list stays')
+    expect.truthy(has('PANELS', MOVE), 'the list stays')
   end
   physical.release(f, 'lgui')
 end)
@@ -186,7 +193,7 @@ test('Super+/ and the wrist menu close and open the list, and the desktop saves 
   wait(0.2)
   expect.truthy(visible(), 'the action opens it')
   expect.equal(saved(), nil, 'and saves that it is open, as configured')
-  expect.truthy(has('PANELS', 'Super+G: Move'), 'with its content')
+  expect.truthy(has('PANELS', MOVE), 'with its content')
 end)
 
 test('a controller held at the waist points over the list at every titlebar ahead', function()
@@ -205,7 +212,7 @@ test('a controller held at the waist points over the list at every titlebar ahea
       expect.truthy(along < 0 or along > 1 or math.abs(y) > height / 2, `a hand {ahead} m ahead and {drop} m down`)
     end
   end
-  expect.truthy(width > 2 * height, 'the list is wide rather than tall')
+  expect.truthy(width > height, 'the list is wide rather than tall')
 end)
 
 return test

@@ -1,6 +1,7 @@
--- Chooses which mouse and keyboard bindings the panel shows and groups them into columns. While the user moves, rotates,
--- or otherwise manipulates a panel with the mouse or the keyboard, those are the bindings that act on the manipulation;
--- otherwise they are the bindings that start one, work on a panel, or work on the session.
+-- Chooses which mouse and keyboard bindings the panel shows, and puts them into columns by what they do: each action once,
+-- with every input that does it. While the user moves, rotates, or otherwise manipulates a panel with the mouse or the
+-- keyboard, those are the bindings that act on the manipulation; otherwise they are the bindings that start one, work on a
+-- panel, or work on the session.
 
 local bindings = require '@lunette-contracts/bindings'
 local notation = require './notation'
@@ -8,10 +9,11 @@ local notation = require './notation'
 local content = {}
 
 -- The columns of every view.
-content.COLUMNS = 3
+content.COLUMNS = 2
 
-export type Row = { read id: string, read input: string, read title: string }
-export type Group = { read id: string, read title: string, read rows: { read [number]: Row } }
+-- One line of a column. The first line of an action has its title, and each further input a line without one.
+export type Line = { read title: string?, read input: string }
+export type Group = { read id: string, read title: string, read lines: { read [number]: Line } }
 export type View = {
   -- What the view is for, beside the panel's title, or an empty string.
   read detail: string,
@@ -22,14 +24,6 @@ export type View = {
 -- The others are also active for a wheel notch or a nudge, which is over before its bindings could be read.
 content.CERTAIN = table.freeze { 'keyboard-manipulation', 'grab', 'payload' } :: { bindings.Context }
 content.PASSING = table.freeze { 'key-routing', 'session' } :: { bindings.Context }
-
-type Kind = 'mouse' | 'key'
-
-local function kindOf(listed: bindings.Listed): Kind?
-  local described = listed.keyboardMouse
-  local first = if described then described.inputs[1] else nil
-  return if first and (first.kind == 'mouse' or first.kind == 'key') then first.kind else nil
-end
 
 local function held(listed: bindings.Listed): boolean
   local described = listed.keyboardMouse
@@ -46,30 +40,23 @@ end
 type Column = {
   read id: string,
   read title: string,
-  read takes: (listed: bindings.Listed, kind: Kind) -> boolean,
+  read takes: (listed: bindings.Listed) -> boolean,
 }
 
 -- The first column that takes a binding shows it.
 local GENERAL: { Column } = {
   {
-    id = 'mouse',
-    title = 'Mouse',
-    takes = function(_listed: bindings.Listed, kind: Kind): boolean
-      return kind == 'mouse'
-    end,
-  },
-  {
     id = 'panels',
     title = 'Panels',
-    takes = function(listed: bindings.Listed, _kind: Kind): boolean
+    takes = function(listed: bindings.Listed): boolean
       return listed.subject == 'panel'
     end,
   },
   {
     id = 'session',
-    title = 'Session',
+    title = 'Cursor and session',
     -- A modifier held on its own shows in every chord that uses it.
-    takes = function(listed: bindings.Listed, _kind: Kind): boolean
+    takes = function(listed: bindings.Listed): boolean
       return not held(listed)
     end,
   },
@@ -77,51 +64,83 @@ local GENERAL: { Column } = {
 
 local MANIPULATION: { Column } = {
   {
-    id = 'mouse',
-    title = 'Mouse',
-    takes = function(_listed: bindings.Listed, kind: Kind): boolean
-      return kind == 'mouse'
+    id = 'actions',
+    title = 'Press',
+    takes = function(listed: bindings.Listed): boolean
+      return not held(listed)
     end,
   },
   {
     id = 'hold',
     title = 'Hold',
-    takes = function(listed: bindings.Listed, _kind: Kind): boolean
-      return held(listed)
-    end,
-  },
-  {
-    id = 'keys',
-    title = 'Keys',
-    takes = function(_listed: bindings.Listed, _kind: Kind): boolean
+    takes = function(_listed: bindings.Listed): boolean
       return true
     end,
   },
 }
 
+type Action = { read title: string, read mouse: { string }, read keys: { string }, read place: number }
+
+-- The lines of a column's actions. Those with the most inputs come first, because they are the ones that users reach for
+-- in different ways, and the others keep the order in which plugins registered them.
+local function linesOf(actions: { Action }): { Line }
+  table.sort(actions, function(first: Action, second: Action): boolean
+    local many, few = #first.mouse + #first.keys, #second.mouse + #second.keys
+    if many ~= few then
+      return many > few
+    end
+    return first.place < second.place
+  end)
+  local lines: { Line } = {}
+  for _, action in actions do
+    local title: string? = action.title
+    for _, inputs in { action.mouse, action.keys } do
+      for _, input in inputs do
+        lines[#lines + 1] = { title = title, input = input }
+        title = nil
+      end
+    end
+  end
+  return lines
+end
+
+local function join(inputs: { string }, more: { string }): ()
+  for _, input in more do
+    if not table.find(inputs, input) then
+      table.insert(inputs, input)
+    end
+  end
+end
+
+-- Bindings with one title in one column are one action.
 local function grouped(listing: bindings.Listing, columns: { Column }, shown: (bindings.Context) -> boolean): { Group }
-  local rows: { [string]: { Row } } = {}
-  for _, column in columns do
-    rows[column.id] = {}
+  local found: { { Action } } = {}
+  local named: { { [string]: Action } } = {}
+  for index in columns do
+    found[index], named[index] = {}, {}
   end
   for _, listed in listing.bindings do
-    local kind = kindOf(listed)
     local described = listed.keyboardMouse
-    if kind and described and usable(listed) and shown(listed.context) then
-      for _, column in columns do
-        if column.takes(listed, kind) then
-          table.insert(
-            rows[column.id],
-            { id = listed.id, input = notation.of(described, listing.modifier), title = listed.title }
-          )
+    if described and usable(listed) and shown(listed.context) then
+      for index, column in columns do
+        if column.takes(listed) then
+          local actions = found[index]
+          local action = named[index][listed.title]
+          if not action then
+            action = { title = listed.title, mouse = {}, keys = {}, place = #actions }
+            named[index][listed.title] = action
+            actions[#actions + 1] = action
+          end
+          join(action.mouse, notation.list(described, listing.modifier, 'mouse'))
+          join(action.keys, notation.list(described, listing.modifier, 'key'))
           break
         end
       end
     end
   end
   local groups: { Group } = {}
-  for _, column in columns do
-    groups[#groups + 1] = { id = column.id, title = column.title, rows = rows[column.id] }
+  for index, column in columns do
+    groups[index] = { id = column.id, title = column.title, lines = linesOf(found[index]) }
   end
   return groups
 end
@@ -146,11 +165,11 @@ function content.manipulation(listing: bindings.Listing, entered: (bindings.Cont
   }
 end
 
--- The rows of the longest column, which the panel keeps room for in every view, so that it does not change size.
+-- The lines of the longest column, which the panel keeps room for in every view, so that it does not change size.
 function content.height(view: View): number
   local longest = 0
   for _, group in view.groups do
-    longest = math.max(longest, #group.rows)
+    longest = math.max(longest, #group.lines)
   end
   return longest
 end

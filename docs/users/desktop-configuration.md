@@ -206,7 +206,7 @@ With the `desktop/keyboard-focus` entry's `rule` setting at `click` in place of 
 
 ### List of bindings
 
-A panel low in front of the user lists what the mouse and keyboard do. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
+A panel low in front of the user lists what the mouse and keyboard do, each action once with every input that does it. During a manipulation that the mouse or the keyboard drives, it lists the keys and gestures that act on that manipulation. A line below the list says whether the mouse and keyboard are captured and what the keys go to.
 
 The panel is open at the first start. Super+/, the Mouse and keyboard action in the wrist menu, and the panel's close button open and close it. A closed panel stays closed at the next start, and a moved one returns to where it was left. The `desktop/bindings` entry's `distance` and `drop` settings set where it first opens.
 
