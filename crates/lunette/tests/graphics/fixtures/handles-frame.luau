@@ -97,7 +97,7 @@ test("a frame draws around a panel only while a session shapes it, outside the p
     testing.expect.truthy(after > before + 0.3, `the {edge.name} edge draws while a session shapes the panel`)
   end
   local radius = BAND * 1.25 / 2
-  local handleX, handleY = 0.1 + BAND + radius, -0.06 - BAND - radius
+  local handleX, handleY = 0.1 + BAND / 4 + radius, -0.06 - BAND / 4 - radius
   testing.expect.truthy(
     brightest(shaped, handleX, handleY) > brightest(plain, handleX, handleY) + 0.3,
     'the scale handle draws beyond the bottom-right corner'

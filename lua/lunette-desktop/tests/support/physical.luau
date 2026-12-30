@@ -352,11 +352,12 @@ end
 function physical.handle(f: Fixture, name: Name): ()
   local panel = f.panels[name]
   local w, h = panel.width :: number, panel.height :: number
-  -- The shipped frame is one degree thick from the head, and the grip is centred five eighths of that beyond it.
+  -- The shipped frame is one degree thick from the head, and only the grip reaches farther than that from the
+  -- panel's right edge, so the cursor goes there.
   local band = math.tan(math.rad(1)) * vector.magnitude(physical.position(f, name) - vector.create(0, 1.5, 0))
   -- What hangs below the panel is its decorations' own, so the cursor searches downwards.
   for down = 1, 24 do
-    local x, y, z = panel.pose:mul(w / 2 + band * 1.625, -h / 2 - down * 0.004, 0)
+    local x, y, z = panel.pose:mul(w / 2 + band * 1.2, -h / 2 - down * 0.004, 0)
     approach(f, vector.create(x, y, z), 0.002, function(): boolean
       return true
     end)

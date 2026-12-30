@@ -32,6 +32,8 @@ type Environment = {
 
 -- The frame's thickness at a panel one metre from the head, at the default angle of one degree.
 local BAND = math.tan(math.rad(1))
+-- How far the grip's centre lies beyond the corner along each axis: the outline's thickness and the grip's radius.
+local GRIP = BAND / 4 + BAND * 1.25 / 2
 
 local function start(): Environment
   local native = testing.native()
@@ -270,8 +272,7 @@ test('a mouse drag of the grip with Shift scales the panel and keeps its content
   shift(true)
   local panel, source = window(env, 4)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
-  -- The handle's centre lies one thickness and one radius beyond the corner along each axis.
-  local offset = BAND + BAND * 1.25 / 2
+  local offset = GRIP
   local u, v = 0.8 + offset, 0.6 + offset
   -- A drag away from the centre to half as far again.
   drag(env, pointer, panel, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
@@ -292,7 +293,7 @@ test('a drag of the grip without Shift resizes in both dimensions, by the mouse 
     local env = start()
     local panel, source = window(env, 10 + index)
     local pointer = env.service:newPointer(env.pointers, { kind = kind })
-    local offset = BAND + BAND * 1.25 / 2
+    local offset = GRIP
     drag(env, pointer, panel, 0.8 + offset, 0.6 + offset, 0.05, 0.05)
     expect.equal(requested(source), '900x700', 'a larger content size with the ' .. kind)
     release(env, pointer, panel, 0.8 + offset + 0.05, 0.6 + offset + 0.05)
@@ -305,7 +306,7 @@ test('Escape during a mouse drag of a handle returns the panel to where it start
   shift(true)
   local panel = window(env, 4)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
-  local offset = BAND + BAND * 1.25 / 2
+  local offset = GRIP
   drag(env, pointer, panel, 0.8 + offset, 0.6 + offset, 0.2, 0.15)
   expect.truthy(panel.width > 0.81, 'the drag scales the panel')
   lovr.keypressed('escape', 0, false)
@@ -410,7 +411,7 @@ test('a monitor mirror offers its scale handle and no resize handles', function(
   pointer:update(aim(panel, edge, true), all)
   expect.falsy(pointer.session, 'the edge of a mirror is no handle')
   pointer:update(aim(panel, edge, false), all)
-  local offset = BAND + BAND * 1.25 / 2
+  local offset = GRIP
   drag(env, pointer, panel, 0.8 + offset, 0.6 + offset, 0.1, 0.1)
   local capsules, spheres = drawn(env)
   expect.equal(capsules, 0, 'a mirror draws no resize edges')

@@ -25,7 +25,7 @@ test('the frame divides into edges and corners around the panel and leaves the p
   expect.equal(geometry.region(frame, -0.01, -0.01), 'top-left')
   expect.equal(geometry.region(frame, 1.01, -0.01), 'top-right')
   expect.equal(geometry.region(frame, -0.01, 0.51), 'bottom-left')
-  expect.equal(geometry.region(frame, 1.01, 0.51), 'bottom-right')
+  expect.equal(geometry.region(frame, 1.002, 0.502), 'bottom-right', 'between the panel and the scale handle')
   expect.equal(geometry.region(frame, -0.03, 0.25), nil, 'beyond the frame')
 end)
 
@@ -39,7 +39,9 @@ end)
 test('the scale handle lies beyond the bottom-right corner, and is all that a fixed panel can drag', function()
   local frame = shape { resizable = false }
   local u, v, radius = geometry.scaleHandle(frame)
-  expect.truthy(u > 1.02 and v > 0.52, 'beyond the corner of the frame')
+  local outline = 2 * geometry.LINE * frame.band
+  expect.near(u - radius, 1 + outline, 1e-6, 'right against the outline')
+  expect.near(v - radius, 0.5 + outline, 1e-6, 'and below it')
   expect.equal(geometry.region(frame, u, v), 'scale')
   expect.equal(geometry.region(frame, u + radius * 0.9, v), 'scale', 'within its radius')
   expect.equal(geometry.region(frame, 1.01, 0.25), nil, 'a panel that does not resize has no edges')

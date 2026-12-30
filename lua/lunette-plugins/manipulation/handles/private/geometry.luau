@@ -82,10 +82,11 @@ local function bottom(shape: Shape): number
   return shape.height + shape.below
 end
 
--- The scale handle's centre and radius, beyond the frame's bottom-right corner along the diagonal.
+-- The scale handle's centre and radius, beyond the bottom-right corner of the drawn outline along the diagonal. It covers
+-- most of the frame's own corner, which resizes as it does.
 function geometry.scaleHandle(shape: Shape): (number, number, number)
   local radius = shape.band * SCALE_DIAMETER / 2
-  local offset = shape.band + radius
+  local offset = 2 * geometry.LINE * shape.band + radius
   return shape.width + offset, bottom(shape) + offset, radius
 end
 
