@@ -88,6 +88,7 @@ use crate::{
     config::CompositorConfig,
     output::OutputRegistry,
     pacing::FramePacer,
+    popup_grabs::PopupGrabs,
     protocol::{
         ContentType, Event, ImportedBuffer, OutputId, PixelSize, ProcessId, SurfaceId,
     },
@@ -135,6 +136,8 @@ pub struct Application {
     pub relative_pointer_state: RelativePointerManagerState,
     pub wayvr_tasks: TaskQueue<WayVRTask>,
     pub popup_manager: PopupManager,
+    /// The popups that hold a grab, and the seat that each grabbed.
+    pub popup_grabs: PopupGrabs,
     #[allow(dead_code)]
     pub viewporter: ViewporterState,
     pub display_handle: DisplayHandle,
@@ -666,11 +669,12 @@ impl XdgShellHandler for Application {
 
         let Ok(mut grab) = self
             .popup_manager
-            .grab_popup::<Application>(root_focus, popup, &seat, serial)
+            .grab_popup::<Application>(root_focus.clone(), popup.clone(), &seat, serial)
         else {
             log::debug!("xdg_popup.grab denied");
             return;
         };
+        self.popup_grabs.remember(popup, root_focus, seat.clone());
 
         if let Some(keyboard) = seat.get_keyboard() {
             if keyboard.is_grabbed()

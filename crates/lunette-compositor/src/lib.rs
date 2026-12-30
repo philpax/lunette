@@ -22,6 +22,7 @@ pub mod keymap;
 pub mod listener;
 pub(crate) mod output;
 pub(crate) mod pacing;
+pub(crate) mod popup_grabs;
 pub mod satellite;
 pub(crate) mod seat;
 pub(crate) mod selection;
