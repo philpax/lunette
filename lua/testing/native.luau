@@ -233,6 +233,8 @@ export type Controller = {
   axisY: number,
   trigger: number?,
   skeleton: { { number } }?,
+  -- Whether the controller is switched off while the runtime goes on reporting its last pose as tracked.
+  silent: boolean?,
 }
 -- Generated sink methods retain even arguments they do not interpret.
 export type InputCall = { [number]: unknown, kind: string? }
@@ -1273,6 +1275,7 @@ installLovr = function(events: Events)
     end
     return events.headPose
   end
+  local noise = 0
   lovr.headset = {
     getRecenterStatus = function(): string
       return 'unsupported'
@@ -1334,7 +1337,9 @@ installLovr = function(events: Events)
       if state then
         local x, y, z = state.pose:getPosition()
         local angle, ax, ay, az = state.pose:getOrientation()
-        return x, y, z, angle, ax, ay, az
+        -- No two samples of a real controller are equal, however still it lies.
+        noise = (noise + 1e-10) % 1e-7
+        return x, y, z, angle + (if state.silent then 0 else noise), ax, ay, az
       end
       local x, y, z = pose(device):getPosition()
       local angle, ax, ay, az = pose(device):getOrientation()

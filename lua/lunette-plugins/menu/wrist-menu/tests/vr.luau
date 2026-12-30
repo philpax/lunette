@@ -379,6 +379,30 @@ local function dragHeader(env: Environment, dx: number): ()
   running:step()
 end
 
+test('a controller that is switched off takes the menu away, though the runtime still reports its last pose', function()
+  local env = boot()
+  local controllers = env.running.native.events.controllers
+  click(env, 'open')
+  for _ = 1, 40 do
+    env.running:step(0.05)
+  end
+  expect.truthy(shown(env) and shown(env, LIST), 'a controller that lies still keeps it')
+  controllers[env.hand].silent = true
+  for _ = 1, 10 do
+    env.running:step(0.05)
+  end
+  expect.truthy(shown(env), 'a few missed samples do not count')
+  for _ = 1, 15 do
+    env.running:step(0.05)
+  end
+  expect.falsy(shown(env) or shown(env, LIST), 'the gauntlet and its list go')
+  controllers[env.hand].silent = false
+  env.running:step()
+  env.running:step()
+  expect.truthy(shown(env), 'and the gauntlet is back when the controller is')
+  env.running:close()
+end)
+
 test('the open list sits to the right of the gauntlet, as if expanded out of it', function()
   local env = boot()
   click(env, 'open')

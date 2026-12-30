@@ -23,6 +23,7 @@ local battery = require '@self/private/battery'
 local kinds = require '@self/private/kinds'
 local renamed = require '@self/private/shortcuts'
 local cursorOpening = require '@self/private/cursor-opening'
+local presence = require '@self/private/presence'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -141,6 +142,7 @@ return plugin.consumer<<Config, Settings>> {
     list:setPlacementKey(nil)
     local device: Device = if settings.hand == 'left' then 'hand/left' else 'hand/right'
     local tracked = false
+    local wristDevice = presence.new()
     -- Set while the open list is away from the wrist.
     local detached = false
     -- Set while the list is away from the wrist because a click or the menu binding brought it there, not because the
@@ -363,7 +365,15 @@ return plugin.consumer<<Config, Settings>> {
           end
         end
         local headset = lovr.headset
-        tracked = headset ~= nil and headset.isTracked(device)
+        -- The desktop simulator's hands keep one pose until the mouse moves them.
+        local moving = headset ~= nil and headset.isActive()
+        tracked = headset ~= nil
+          and presence.update(
+            wristDevice,
+            headset.isTracked(device),
+            { headset.getPose(device) },
+            if moving then dt else 0
+          )
         if not tracked then
           showGauntlet(false)
           showMeters(false)
