@@ -91,6 +91,40 @@ test('the scale factor slider previews a scale and commits it on release', funct
   env:close()
 end)
 
+test('the density slider returns to its centre, so its changes add up, and the window keeps its width', function()
+  local env = fixture.new()
+  env:open()
+  local function slider(): uiHost.Node
+    return assert(env:node 'content/density-slider', 'the density slider')
+  end
+  local function turn(position: number): string
+    slider().props.onChange(position)
+    env.running:step()
+    expect.near(env.window.width, 0.8, 1e-6, 'the preview keeps the width')
+    slider().props.onCommit(position)
+    local asked = env.source.requests[#env.source.requests]
+    env.source:answer(asked.width, asked.height)
+    env.running:step()
+    env.running:step()
+    expect.near(env.window.width, 0.8, 1e-6, 'and so does the release')
+    expect.equal(slider().props.value, 0, 'the slider stays at its centre')
+    return `{asked.width}x{asked.height}`
+  end
+  expect.equal(turn(1), '1600x1200', 'the right end doubles the content')
+  expect.equal(turn(0.5), `{math.round(1600 * 2 ^ 0.5)}x{math.round(1200 * 2 ^ 0.5)}`, 'the next goes on from there')
+  expect.equal(#env.history:view().entries, 2, 'and each is one change in the history')
+  slider().props.onChange(-1)
+  env.running:step()
+  slider().props.onChange(0)
+  env.running:step()
+  expect.equal(
+    env.service:sessionOf(assert(env.service:targetFor(env.window :: any))),
+    nil,
+    'the centre reverts a drag'
+  )
+  env:close()
+end)
+
 test('an entry that is not a number is marked, and the lock and the target disable what they refuse', function()
   local env = fixture.new { monitor = true }
   env:open()
@@ -130,7 +164,9 @@ test('an entry that is not a number is marked, and the lock and the target disab
   expect.truthy(content.props.disabled, 'which is not editable')
   expect.equal(content.props.disabledReason, "This panel's content size is fixed.", 'because it is fixed')
   local density = assert(env.host:find(`{section}/{fixture.ENTRIES.density}`))
-  expect.falsy(density.props.disabled, 'a density scales the mirror, so it stays editable')
+  expect.truthy(density.props.disabled, 'and a density changes the content size, so it is fixed too')
+  local width = assert(env.host:find(`{section}/{fixture.ENTRIES.width}`))
+  expect.falsy(width.props.disabled, 'while the width scales the mirror')
   env:close()
 end)
 

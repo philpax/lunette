@@ -65,6 +65,7 @@ function requests.request(request: unknown): contracts.SessionRequest
     'onText',
     'coalesce',
     'edges',
+    'chosenBy',
   }, 3)
   local fields = request :: { [string]: unknown }
   for _, callback in { 'onInput', 'onDetached', 'onEnded', 'onKey', 'onText' } do
@@ -76,6 +77,9 @@ function requests.request(request: unknown): contracts.SessionRequest
     if fields[flag] ~= nil and type(fields[flag]) ~= 'boolean' then
       error('interaction: a request ' .. flag .. ' is a boolean, not a ' .. type(fields[flag]), 3)
     end
+  end
+  if fields.chosenBy ~= nil and type(fields.chosenBy) ~= 'string' then
+    error('interaction: a request chosenBy names a modifier, not a ' .. type(fields.chosenBy), 3)
   end
   local edges = fields.edges
   if edges ~= nil then

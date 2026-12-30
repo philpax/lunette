@@ -95,7 +95,9 @@ function endings.cancel(current: State, record: Record, reason: contracts.Sessio
   return true
 end
 
--- The components that the session touched and that differ between its start and a state, with their values at both.
+-- The components that the session touched and that differ between its start and a state, with their values at both. The
+-- width that a session gave with a content size sets the density, so it goes with a changed content size even where it is
+-- the width the target had. Undone without it, the content would return at the new density.
 local function difference(record: Record, after: contracts.TargetState): Commit
   local changed: { Component } = {}
   local names: { [Component]: boolean } = {}
@@ -104,6 +106,9 @@ local function difference(record: Record, after: contracts.TargetState): Commit
       changed[#changed + 1] = component
       names[component] = true
     end
+  end
+  if names.contentSize and record.touched.scale then
+    names.scale = true
   end
   return table.freeze {
     kind = 'commit' :: 'commit',

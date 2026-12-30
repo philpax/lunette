@@ -280,6 +280,9 @@ export type Session = {
   -- The edges that a resize drag moves, as its request names them, so an assist snaps those edges. Nil for a session
   -- that drags no edge.
   read edges: ResizeEdges?,
+  -- The modifier that chose the session over another that the same gesture starts without it. It has its usual meaning
+  -- during a manipulation, such as slowing the cursor, only once the user has let go of it.
+  read chosenBy: lunette.ModifierName?,
 }
 
 -- Press bookkeeping remains private to the interaction provider.

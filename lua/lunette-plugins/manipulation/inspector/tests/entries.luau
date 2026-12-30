@@ -80,9 +80,28 @@ test('the entries read the window and round-trip each field in a turned and offs
   expect.equal(env:shown 'density', '666.67', 'and the density follows')
   enter(env, 'factor', '0.5')
   expect.near(env.window.width, 0.4, 1e-6, 'a factor scales from the width when the popup opened')
-  enter(env, 'density', '1600')
-  expect.near(env.window.width, 0.5, 1e-6, 'a density sets the width that keeps the content size')
-  expect.equal(env:shown 'contentWidth', '800', 'which it keeps')
+  env:enter('density', '1600')
+  local asked = env.source.requests[#env.source.requests]
+  expect.equal(
+    `{asked.width}x{asked.height}`,
+    '640x480',
+    'a density asks the client for the content size that gives it'
+  )
+  env.running:step()
+  expect.near(env.window.width, 0.4, 1e-6, 'and keeps the width while the client catches up')
+  env.source:answer(640, 480)
+  env.running:step()
+  env.running:step()
+  expect.near(env.window.width, 0.4, 1e-6, 'and once it has')
+  expect.equal(env:shown 'density', '1600', 'the entry shows the density')
+  env:enter('contentWidth', '800')
+  env.source:answer(800, 480)
+  env.running:step()
+  env.running:step()
+  env:enter('contentHeight', '600')
+  env.source:answer(800, 600)
+  env.running:step()
+  env.running:step()
   env:enter('contentWidth', '1000')
   expect.equal(env.source.requests[#env.source.requests].width, 1000, 'a content width asks the client to resize')
   expect.equal(env.source.requests[#env.source.requests].height, 600, 'and keeps the height')

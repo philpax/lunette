@@ -1,6 +1,6 @@
 # Handles
 
-The `desktop/handles` entry places handles on the frame attached around a panel, so the content's clip does not cut their hit areas. The frame's edges and corners resize the content: an edge changes one dimension, and a corner changes both. The grip, a dot against the outline beyond the panel's bottom-right corner, scales the panel uniformly, so a user can scale with the mouse alone. It covers most of the frame's own corner, so every corner also reaches a little way along the edges that meet there. On a curved panel, the edge handles follow the curved edges. The frame runs below a surface attached to the panel's bottom edge, such as a titlebar, so the bottom edge stays reachable. A target that cannot resize, such as a monitor mirror, shows only the grip, and a panel under the transform lock shows no handles.
+The `desktop/handles` entry places handles on the frame attached around a panel, so the content's clip does not cut their hit areas. The frame's edges and corners resize the content: an edge changes one dimension, and a corner changes both. The grip, a dot against the outline beyond the panel's bottom-right corner, scales the panel uniformly, so a user can scale with the mouse alone. With Shift held at the press, it changes the density: the panel keeps its size in metres while its content size grows as the pointer moves outwards. The factor is the one that the same drag scales by, held within the content size that the target allows. It covers most of the frame's own corner, so every corner also reaches a little way along the edges that meet there. On a curved panel, the edge handles follow the curved edges. The frame runs below a surface attached to the panel's bottom edge, such as a titlebar, so the bottom edge stays reachable. A target that cannot resize, such as a monitor mirror, shows only the grip, which scales it with or without Shift, and a panel under the transform lock shows no handles.
 
 A resize keeps the panel's centre where it is, so the content grows on both sides and the dragged edge or corner follows the pointer at the panel's density. Centring the growth keeps the pose out of a resize, so a client that commits its size after the drag ends changes nothing but the size.
 
@@ -12,6 +12,6 @@ The outline is a quarter of the frame's thickness and lies directly against the 
 
 A frame directs its grab to its panel, so a chord that acts on the panel under the cursor acts on it over the frame too.
 
-Controllers, hands, and the mouse cursor drag the handles through the same pointer path as any other control. A handle drag is a press of a visible control, so the plugin registers a binding only for the mouse's scale with Shift.
+Controllers, hands, and the mouse cursor drag the handles through the same pointer path as any other control. A controller or a hand has no Shift, and changes the density through the [inspector](../inspector/README.md).
 
 [Contract guarantees](../../../lunette-contracts/docs/manipulation.md) · [Workflow](../../../../docs/users/desktop-configuration.md#moving-and-shaping-panels)

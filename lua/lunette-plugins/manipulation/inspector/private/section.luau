@@ -9,6 +9,7 @@ local selectionContract = require '@lunette-contracts/selection'
 local history = require '@lunette-contracts/history'
 local transform = require '@lunette-contracts/transform'
 local uiComponents = require '@lunette-contracts/ui-components'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local ui = require '@lunette-plugins/ui/react'
 local fields = require './fields'
 local edit = require './edit'
@@ -36,6 +37,8 @@ local ANGLE_SNAP = 5
 -- The scale factor slider's range, about the width the panel had when the popup opened.
 local FACTOR_LOW = 0.5
 local FACTOR_HIGH = 2
+-- How many times the density slider doubles or halves the density from its centre to either end.
+local DOUBLINGS = 1
 
 local LOCKED = 'The transform lock is on.'
 local UNSUPPORTED: { [interaction.Component]: string } = {
@@ -44,6 +47,13 @@ local UNSUPPORTED: { [interaction.Component]: string } = {
   contentSize = "This panel's content size is fixed.",
   curvature = 'This panel cannot bend.',
 }
+
+-- The limits of the target's content size, which hold a density.
+local function limitsOf(target: Target): vocabulary.ContentLimits?
+  local surface = target.surface
+  local limits = if surface then surface.contentLimits else nil
+  return if surface and limits then limits(surface) else nil
+end
 
 local function reasonFor(target: Target, field: Field): string?
   if target.transformLocked then
@@ -113,7 +123,7 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
 
     local function submit(field: Field, text: string): ()
       local value = fields.parse(text)
-      local proposal = if value then fields.propose(target:state(), field, value, reference) else nil
+      local proposal = if value then fields.propose(target:state(), field, value, reference, limitsOf(target)) else nil
       if proposal == nil then
         setInvalidField(field, true)
         return
@@ -131,7 +141,7 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
         edits:revert()
         return
       end
-      local proposal = fields.propose(start or target:state(), field, value, reference)
+      local proposal = fields.propose(start or target:state(), field, value, reference, limitsOf(target))
       if proposal then
         edits:preview(proposal)
       end
@@ -140,7 +150,7 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
     end
 
     local function release(field: Field, value: number): ()
-      local proposal = fields.propose(edits:start() or target:state(), field, value, reference)
+      local proposal = fields.propose(edits:start() or target:state(), field, value, reference, limitsOf(target))
       if proposal then
         edits:commit(proposal)
       end
@@ -150,6 +160,11 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
     -- shows the drag meanwhile.
     local function settled(field: Field): number
       return fields.read(edits:start() or current, field, reference) or 0
+    end
+
+    -- The density at a position of its slider, whose centre is the density that the drag started from.
+    local function densityAt(position: number): number
+      return settled 'density' * 2 ^ position
     end
 
     local function entry(field: Field, prefix: string, unit: string?): ui.Child
@@ -214,6 +229,7 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
     local content = current.contentSize
     local unit = if pixels(target) then 'px' else nil
     local scaleReason = reasonFor(target, 'factor')
+    local densityReason = reasonFor(target, 'density')
     local selection = host.selection()
     local selected = selection ~= nil and selection:selected(target)
     local historyService = host.history()
@@ -306,6 +322,24 @@ function section.component(host: Host): (props: uiComponents.SettingsSectionProp
             key = 'density',
             gap = 'xs',
             entry('density', 'Density', if unit then 'px/m' else '/m'),
+          },
+          c.Slider {
+            key = 'density-slider',
+            label = 'Change density',
+            value = 0,
+            min = -DOUBLINGS,
+            max = DOUBLINGS,
+            detents = { { value = 0, label = '1×' } },
+            relative = true,
+            showHeading = false,
+            disabled = densityReason ~= nil,
+            disabledReason = densityReason,
+            onChange = function(position: number): ()
+              preview('density', densityAt(position))
+            end,
+            onCommit = function(position: number): ()
+              release('density', densityAt(position))
+            end,
           }
         )
         else nil,

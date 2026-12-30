@@ -97,7 +97,8 @@ export type Service = {
   read Dropdown: Constructor,
   -- Values.
   -- `showHeading = false` omits the label row and detent names, for a slider whose heading sits beside a numeric
-  -- entry; the label remains the accessible name.
+  -- entry; the label remains the accessible name. A `relative` slider returns to its `value` on release, so each drag
+  -- is a change from there and the changes add up without a limit.
   read Slider: Constructor,
   -- A signed angle in degrees on a 0 to 180 dial, with an optional snap angle the magnitude always rounds to. A centre
   -- button flips the sign unless `negatable = false`. `showHeading = false` omits the label row, for a control whose

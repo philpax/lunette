@@ -102,6 +102,8 @@ local function init(context: plugin.Context, settings: Settings): ()
   local diverged = false
   -- The manipulation that the mouse drives, and where in the workspace frame the cursor's ray starts until it ends.
   local steadied: { read session: interaction.Session, read start: vector }? = nil
+  -- The latest manipulation that the mouse drove while Shift was up.
+  local released: interaction.Session? = nil
   -- The cursor where relative mouse mode started, where it shows again when the mode ends.
   local saved: model.Cursor? = nil
   -- A scene computes each surface's panel geometry once, so the steps of one update share it.
@@ -267,13 +269,19 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   -- The fraction of the cursor's speed that applies now: the precision fraction while the modifier is held during a
-  -- manipulation that the mouse drives, and all of it otherwise.
+  -- manipulation that the mouse drives, and all of it otherwise. A Shift that chose the manipulation is held for that,
+  -- so it slows the cursor once the user has let go of it and presses it again.
   local function precision(): number
     if not driving() or not bound:applies('precision', 'keyboardMouse') then
       return 1
     end
     local shift = frameService:isKeyDown 'lshift' or frameService:isKeyDown 'rshift'
-    return if shift then settings.precision else 1
+    local session = (mouse :: mouseSeat.Mouse).pointer.session :: interaction.Session
+    if not shift then
+      released = session
+      return 1
+    end
+    return if session.chosenBy == 'shift' and released ~= session then 1 else settings.precision
   end
 
   relativeMouse = relativeMode.new(context, {

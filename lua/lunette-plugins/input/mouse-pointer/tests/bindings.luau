@@ -137,4 +137,32 @@ test('the precision modifier slows the cursor only during a manipulation that th
   scene.close(state)
 end)
 
+test('a Shift that chose the manipulation slows the cursor only once it is let go of and pressed again', function()
+  local state = scene.boot()
+  local panel = scene.panel(state, 'ahead', { at = vector.pack(0, 0, -2), width = 3 })
+  start(state)
+  local native = state.native
+  native.captureKey('lshift', 'press', { shift = true })
+  local control = assert(state.interaction:begin(state.owner, {
+    target = assert(state.interaction:targetFor(panel :: any)),
+    interactor = assert(state.interaction:pointerOf 'mouse'),
+    onInput = function() end,
+    chosenBy = 'shift',
+  }))
+  local function turned(): number
+    local before = yawOf(scene.cursor(state))
+    scene.move(state, 100, 0, 'capture')
+    scene.frame(state)
+    return yawOf(scene.cursor(state)) - before
+  end
+  expect.near(turned(), 100 * ANGULAR, 1e-5, 'the Shift that chose it leaves the speed')
+  native.captureKey('lshift', 'release')
+  expect.near(turned(), 100 * ANGULAR, 1e-5, 'and so does letting go of it')
+  native.captureKey('lshift', 'press', { shift = true })
+  expect.near(turned(), 100 * ANGULAR * 0.25, 1e-5, 'pressing it again slows the cursor')
+  native.captureKey('lshift', 'release')
+  control:cancel 'user'
+  scene.close(state)
+end)
+
 return test

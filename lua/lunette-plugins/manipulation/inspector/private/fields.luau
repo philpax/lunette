@@ -3,12 +3,14 @@
 -- position and the angles are in the frame. The scale factor is relative to a reference width, the width the panel
 -- had when its popup opened.
 local vocabulary = require '@lunette-contracts/vocabulary'
+local density = require '@lunette-plugins/manipulation/density'
 local facing = require '@lunette-plugins/manipulation/facing'
 
 local fields = {}
 
 type TargetState = vocabulary.TargetState
 type Component = vocabulary.Component
+type ContentLimits = vocabulary.ContentLimits
 
 export type Field =
   'x'
@@ -23,12 +25,12 @@ export type Field =
   | 'contentHeight'
   | 'density'
 
--- The component of a target's state that a field changes, which the target supports or not. Density changes the width
--- in metres and keeps the content size, so it is a scale.
+-- The component of a target's state that a field changes, which the target supports or not. Density changes the content
+-- size and keeps the width in metres.
 function fields.component(field: Field): Component
   if field == 'x' or field == 'y' or field == 'z' or field == 'yaw' or field == 'pitch' or field == 'roll' then
     return 'pose'
-  elseif field == 'contentWidth' or field == 'contentHeight' then
+  elseif field == 'contentWidth' or field == 'contentHeight' or field == 'density' then
     return 'contentSize'
   end
   return 'scale'
@@ -68,14 +70,6 @@ local function angles(pose: Mat4): (number, number, number)
   return math.deg(yaw), math.deg(pitch), math.deg(roll)
 end
 
-local function density(state: TargetState): number?
-  local size, scale = state.contentSize, state.scale
-  if size == nil or scale == nil or scale <= 0 then
-    return nil
-  end
-  return size.width / scale
-end
-
 -- The value a field shows for a state, or nil where the state has no such component. The factor needs a positive
 -- reference width.
 function fields.read(state: TargetState, field: Field, reference: number?): number?
@@ -107,13 +101,19 @@ function fields.read(state: TargetState, field: Field, reference: number?): numb
     end
     return if field == 'contentWidth' then size.width else size.height
   end
-  return density(state)
+  return density.of(state)
 end
 
 -- The exact proposal that entering a value in a field makes from a state, or nil for a value the field does not take:
 -- a value that is not finite, a size, factor, or density that is not positive, or a field whose component the state
--- lacks. A pose keeps its scale, and an angle keeps the other two angles.
-function fields.propose(state: TargetState, field: Field, value: number, reference: number?): TargetState?
+-- lacks. A pose keeps its scale, and an angle keeps the other two angles. The limits hold a density.
+function fields.propose(
+  state: TargetState,
+  field: Field,
+  value: number,
+  reference: number?,
+  limits: ContentLimits?
+): TargetState?
   if not finite(value) then
     return nil
   end
@@ -166,11 +166,8 @@ function fields.propose(state: TargetState, field: Field, value: number, referen
       },
     }
   end
-  local size = state.contentSize
-  if size == nil or state.scale == nil then
-    return nil
-  end
-  return { scale = size.width / value }
+  local current = density.of(state)
+  return if current then density.scaled(state, value / current, limits) else nil
 end
 
 -- A field's value as its entry shows it, at the field's precision without trailing zeros.

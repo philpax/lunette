@@ -277,6 +277,72 @@ test('a drag of the grip scales the panel and keeps its content size', function(
   env.close()
 end)
 
+-- Holds or releases Shift on the physical keyboard.
+local function shift(env: Environment, down: boolean): ()
+  env.native.events.held.lshift = if down then true else nil
+  if down then
+    lovr.keypressed('lshift', 0, false)
+  else
+    lovr.keyreleased('lshift', 0)
+  end
+end
+
+test(
+  'a Shift drag of the grip changes how much fits and keeps the width, and undo asks for the earlier size',
+  function()
+    local env = start()
+    local panel, source = window(env, 20)
+    local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+    local u, v = 0.8 + GRIP, 0.6 + GRIP
+    shift(env, true)
+    drag(env, pointer, panel, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
+    expect.equal(assert(pointer.session).chosenBy, 'shift', 'the session says that Shift chose it')
+    expect.equal(requested(source), '1200x900', 'the content grows by the ratio of distances from the centre')
+    env.session:update(0.016)
+    expect.near(panel.width, 0.8, 1e-9, 'the panel keeps its width while the client catches up')
+    shift(env, false)
+    release(env, pointer, panel, u, v)
+    source:answer(1200, 900)
+    env.panels:update()
+    env.session:update(0.016)
+    expect.near(panel.width, 0.8, 1e-9, 'and once it has')
+    expect.near(panel.height, 0.6, 1e-9, 'in both dimensions')
+    expect.equal(panel.contentWidth, 1200, 'with more content in it')
+    local entries = env.history:view().entries
+    expect.equal(#entries, 1, 'the change enters the history')
+    expect.equal(entries[1].label, 'change density of Fixture window')
+    expect.equal(env.history:undo().kind, 'applied')
+    expect.equal(requested(source), '800x600', 'and undo asks for the earlier size')
+    source:answer(800, 600)
+    env.panels:update()
+    expect.near(panel.width, 0.8, 1e-9, 'at the same width')
+    env.close()
+  end
+)
+
+test('a Shift drag stops at the size that the client allows, and scales a mirror, whose content is fixed', function()
+  local env = start()
+  local panel, source = window(env, 21)
+  source.maxWidth, source.maxHeight = 1000, 2000
+  local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  local u, v = 0.8 + GRIP, 0.6 + GRIP
+  shift(env, true)
+  drag(env, pointer, panel, u, v, u - 0.4, v - 0.3)
+  expect.equal(requested(source), '1000x750', 'the proportions stay at the limit')
+  release(env, pointer, panel, u, v)
+  panel:destroy(env.owner)
+  local monitor = env.native.newMonitor 'mirror'
+  monitor.logicalWidth, monitor.logicalHeight = 1600, 1200
+  local mirror =
+    env.panels:fromMonitor(env.owner, monitor, { pose = lovr.math.newMat4():translate(0, 0, -1), width = 0.8 })
+  env.session:update(0.016)
+  drag(env, pointer, mirror, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
+  expect.near(mirror.width, 1.2, 1e-6, 'the mirror scales')
+  shift(env, false)
+  release(env, pointer, mirror, u, v)
+  env.close()
+end)
+
 test('a drag beside the grip resizes in both dimensions, by the mouse and by a controller', function()
   for index, kind: interaction.InteractorKind in { 'mouse', 'controller' } :: { interaction.InteractorKind } do
     local env = start()

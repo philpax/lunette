@@ -70,6 +70,37 @@ test('handles: the grip scales a window, and the client keeps its size', functio
   physical.chord(f, 'lgui', 'z')
 end)
 
+test('handles: the grip with Shift fits more in a window of the same size, at the full speed of the cursor', function()
+  local panel, source = f.panels.window, f.window
+  physical.focus(f, 'window')
+  physical.handle(f, 'window')
+  local width, before, content = panel.width, #source.requests, source.width
+  physical.press(f, 'lshift')
+  physical.button(f, 1, true)
+  physical.step()
+  local cursor = assert(f.cursor)
+  physical.move(f, 60, 0)
+  local after = assert(f.cursor)
+  local turned = math.atan2(after.x, -after.z) - math.atan2(cursor.x, -cursor.z)
+  expect.near(turned, 60 * 0.002, 0.005, 'the Shift that chose the drag does not slow it')
+  physical.button(f, 1, false)
+  physical.step()
+  physical.release(f, 'lshift')
+  local asked = source.requests[#source.requests]
+  expect.truthy(#source.requests > before and asked.width > content * 1.02, 'the client is asked for a larger size')
+  expect.near(panel.width, width, 1e-9, 'the panel keeps its width meanwhile')
+  source:answer(asked.width, asked.height)
+  physical.step()
+  physical.step()
+  expect.near(panel.width, width, 1e-9, 'and once the client has the size')
+  physical.chord(f, 'lgui', 'z')
+  asked = source.requests[#source.requests]
+  expect.equal(asked.width, content, 'undo asks for the size it had')
+  source:answer(asked.width, asked.height)
+  physical.step()
+  expect.near(panel.width, width, 1e-9, 'at the same width')
+end)
+
 test("gizmo: a drag of an arrow moves the selected panel along that arrow's axis alone", function()
   physical.focus(f, 'window')
   physical.chord(f, 'lgui', 'a')

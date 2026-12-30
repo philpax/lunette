@@ -1,6 +1,6 @@
 -- Draws a frame around a panel that a manipulation session can scale while the user attends to it, marks the panel or the
 -- frame that keys go to, and offers the frame's handles for pointing: the frame's edges and corners resize the panel's
--- content, and the dot beyond its bottom-right corner scales the panel uniformly. A press of the primary control on a
+-- content, and the dot beyond its bottom-right corner scales the panel uniformly, or with Shift changes its density. A press of the primary control on a
 -- handle starts a session that the drag drives and the release commits, so snapping, cancellation, and undo apply. See
 -- README.md.
 local lunette = require '@lunette'
@@ -16,6 +16,7 @@ local selectionContract = require '@lunette-contracts/selection'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
 local passState = require '@lunette-plugins/graphics/pass-state'
 local curved = require '@lunette-plugins/graphics/curved-surface'
+local density = require '@lunette-plugins/manipulation/density'
 local config = require '@self/config'
 local geometry = require '@self/private/geometry'
 
@@ -59,8 +60,8 @@ type Frame = {
 type Outline = { read panel: Surface, read shape: geometry.Shape, read built: geometry.Built }
 
 -- A drag of one handle. The pointer is measured against the panel's shape and pose at the start, which a resize does
--- not move, so the panel's growth does not feed back into the drag. The content size and the content units per metre
--- at the start turn the pointer's travel into a content size.
+-- not move, so the panel's growth does not feed back into the drag. The content size and the density at the start turn the
+-- pointer's travel into a content size.
 type Drag = {
   frame: Frame,
   region: geometry.Region,
@@ -68,8 +69,9 @@ type Drag = {
   built: geometry.Built,
   pose: Mat4,
   from: vector,
-  content: interaction.ContentSize?,
-  density: number?,
+  start: interaction.TargetState,
+  -- Whether the scale handle changes the density rather than the width.
+  dense: boolean,
 }
 
 local SPECS: { bindings.Spec } = {
@@ -85,6 +87,26 @@ local SPECS: { bindings.Spec } = {
         {
           kind = 'mouse',
           controls = { 'primary' },
+          gestures = { 'drag' },
+          surfaces = { 'handle' },
+        },
+      },
+    },
+  },
+  {
+    name = 'density',
+    title = 'Fit more or less',
+    description = "Changes how much content fits in the panel, which keeps its size, by the dot at its frame's "
+      .. 'bottom-right corner.',
+    context = 'always',
+    subject = 'panel',
+    keyboardMouse = {
+      label = 'Shift+drag the dot',
+      inputs = {
+        {
+          kind = 'mouse',
+          controls = { 'primary' },
+          modifiers = { 'shift' },
           gestures = { 'drag' },
           surfaces = { 'handle' },
         },
@@ -484,14 +506,22 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     if drag.region == 'scale' then
       local width = geometry.scale(drag.shape, drag.from, point)
-      if width then
+      if width and drag.dense then
+        local limits = drag.frame.panel.contentLimits
+        local held = if limits then limits(drag.frame.panel) else nil
+        local proposal = density.scaled(drag.start, width / drag.shape.width, held)
+        if proposal then
+          -- The width stays, so there is no edge to snap.
+          control:propose(proposal, 'exact')
+        end
+      elseif width then
         control:propose { scale = math.max(width, pointer.tuning.resizeMinimum) }
       end
       return
     end
-    local content, density = drag.content, drag.density
-    if content and density then
-      local width, height = geometry.resize(drag.region, drag.from, point, content, density)
+    local content, units = drag.start.contentSize, density.of(drag.start)
+    if content and units then
+      local width, height = geometry.resize(drag.region, drag.from, point, content, units)
       control:propose {
         contentSize = { width = math.max(width, LEAST_CONTENT), height = math.max(height, LEAST_CONTENT) },
       }
@@ -511,15 +541,18 @@ local function init(context: plugin.Context, settings: Settings): ()
         return
       end
       local start = target:state()
-      local content, scale, pose = start.contentSize, start.scale, record.panel.pose
-      if region ~= 'scale' and (not target.supports.contentSize or content == nil or scale == nil) then
+      local pose = record.panel.pose
+      local resizes = target.supports.contentSize and density.of(start) ~= nil
+      if region ~= 'scale' and not resizes then
         return
       end
+      local shift = frames:isKeyDown 'lshift' or frames:isKeyDown 'rshift'
+      local dense = region == 'scale' and resizes and pointer.kind == 'mouse' and shift
       if pose == nil then
         return
       end
-      local held = lovr.math.newMat4(pose)
-      local from = sample(record.shape, record.built, held, input)
+      local placed = lovr.math.newMat4(pose)
+      local from = sample(record.shape, record.built, placed, input)
       if from == nil then
         return
       end
@@ -529,6 +562,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         interactor = pointer,
         -- Assists snap the edges that the drag moves.
         edges = geometry.edges(region),
+        chosenBy = if dense then 'shift' else nil,
         onInput = onInput,
         onEnded = function(ended: Control, _ending: interaction.Ending): ()
           drags[ended.session] = nil
@@ -542,10 +576,10 @@ local function init(context: plugin.Context, settings: Settings): ()
         region = region,
         shape = record.shape,
         built = record.built,
-        pose = held,
+        pose = placed,
         from = from,
-        content = content,
-        density = if content and scale then content.width / scale else nil,
+        start = start,
+        dense = dense,
       }
     end,
   })

@@ -138,6 +138,8 @@ local function mouse(input: bindings.MouseInput, modifiers: string): string
   -- A modifier or a button's name leaves no room in the column for the longer words.
   if where == WHERE.empty and (modifiers ~= '' or controls[1] ~= 'primary') then
     where = ' in space'
+  elseif where == WHERE.handle and modifiers ~= '' then
+    where = ' dot'
   end
   return if modifiers == '' then capitalised(text) .. where else modifiers .. text .. where
 end

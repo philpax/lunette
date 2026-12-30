@@ -241,6 +241,9 @@ function sessions.new(host: Host): Sessions
         local edges = given.request.edges
         return if edges then table.freeze { horizontal = edges.horizontal, vertical = edges.vertical } else nil
       end,
+      chosenBy = function(given: Record): unknown
+        return given.request.chosenBy
+      end,
     }
     local view = setmetatable({}, {
       __index = function(_view: unknown, key: unknown): unknown

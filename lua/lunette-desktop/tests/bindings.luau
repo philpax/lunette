@@ -46,6 +46,7 @@ local LABELS: { [string]: { string } } = {
     'Pinch the same panel with both hands',
   },
   ['desktop/grab.yaw-axis'] = { 'None', 'Thumbstick left and right', 'None' },
+  ['desktop/handles.density'] = { 'Shift+drag the dot', 'None', 'None' },
   ['desktop/handles.scale'] = { 'Drag the corner dot', 'None', 'None' },
   ['desktop/launcher.open'] = { 'Super+D', 'None', 'None' },
   ['desktop/menu.summon'] = { 'Super+M', 'None', 'None' },

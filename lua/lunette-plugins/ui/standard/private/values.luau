@@ -225,6 +225,8 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
       max = optional(schema.number()),
       step = optional(schema.number()),
       detents = optional(schema.array(shapes.detent)),
+      -- The value that the filled part of the rail starts at, the least one by default.
+      from = optional(schema.number()),
       onPreview = optional(schema.callback(function(_value: number) end)),
       onFinish = optional(schema.callback(function(_value: number) end)),
       onCancel = optional(shapes.activate),
@@ -305,8 +307,10 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
     local enabled = tokens.enabled(props)
     -- Rails are square-cut.
     draw:box({ x = thumbWidth / 2, y = railY, width = span, height = rail }, { fill = theme.colors.rail })
-    if t > 0 then
-      draw:box({ x = thumbWidth / 2, y = railY, width = span * t, height = rail }, {
+    local from = fraction(props, props.from or props.min or 0)
+    if t ~= from then
+      local start = thumbWidth / 2 + span * math.min(from, t)
+      draw:box({ x = start, y = railY, width = span * math.abs(t - from), height = rail }, {
         fill = if enabled then theme.colors.accent else theme.colors.muted,
       })
     end
@@ -542,9 +546,10 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
     })
   end)
 
-  -- Slider props: label, value, min, max, step, detents, unit, onChange, and onCommit. While a drag is in progress,
-  -- the dragged value is shown and reported through onChange; onCommit reports the released value. After a
-  -- release the slider keeps showing the released value until the value prop changes.
+  -- Slider props: label, value, min, max, step, detents, unit, relative, onChange, and onCommit. While a drag is in
+  -- progress, the dragged value is shown and reported through onChange; onCommit reports the released value. After a
+  -- release the slider keeps showing the released value until the value prop changes, and a relative one returns to the
+  -- value prop at once.
   constructors.Slider = service:registerKind(owner, {
     name = 'lunette/slider',
     props = shapes.disableable {
@@ -561,6 +566,7 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
       -- A slider whose label is shown elsewhere, such as beside a numeric entry, omits its heading and detent names.
       -- The accessible name stays from the label.
       showHeading = optional(schema.boolean()),
+      relative = optional(schema.boolean()),
     },
     role = 'slider',
     semantics = function(props: uiHost.Props, state: { read [string]: any }): uiHost.Semantics
@@ -629,6 +635,7 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
           max = props.max,
           step = props.step,
           detents = props.detents,
+          from = if props.relative then props.value else nil,
           disabled = not enabled,
           disabledReason = props.disabledReason,
           onPreview = function(value: number)
@@ -636,7 +643,11 @@ function values.register(service: uiHost.Service, owner: any): { [string]: uiHos
             act.emit('onChange', value)
           end,
           onFinish = function(value: number)
-            act.setState { preview = false, pending = value, pendingFrom = props.value }
+            act.setState {
+              preview = false,
+              pending = if props.relative then false else value,
+              pendingFrom = props.value,
+            }
             act.emit('onChange', value)
             act.emit('onCommit', value)
           end,

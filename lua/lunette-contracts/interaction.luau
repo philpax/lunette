@@ -136,7 +136,8 @@ export type Stage = {
   read run: (Session, TargetState) -> TargetState,
 }
 
--- A commit names the components whose value it changed, with their values at the start and at the commit.
+-- A commit names the components whose value it changed, with their values at the start and at the commit. The values
+-- include a width given with a changed content size, whether or not the width changed.
 export type Ending =
   {
     read kind: 'commit',
@@ -203,6 +204,8 @@ export type SessionRequest = {
   read coalesce: boolean?,
   -- The edges that a resize drag moves, such as a frame handle's, which the session exposes to assists.
   read edges: ResizeEdges?,
+  -- The modifier held at the press that chose this session, which the session exposes.
+  read chosenBy: lunette.ModifierName?,
 }
 
 export type Service = {

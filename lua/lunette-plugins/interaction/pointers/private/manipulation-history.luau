@@ -156,10 +156,13 @@ end
 
 local function labelOf(surface: Surface, values: Values): string
   local verbs: { string } = {}
+  -- A content size with a width is a change of density.
+  local dense = values.scale ~= nil and values.contentSize ~= nil
   for _, component in ORDER do
-    if (values :: { [string]: unknown })[component] ~= nil then
-      table.insert(verbs, VERBS[component])
+    if (values :: { [string]: unknown })[component] == nil or (dense and component == 'scale') then
+      continue
     end
+    table.insert(verbs, if dense and component == 'contentSize' then 'change density of' else VERBS[component])
   end
   local name = 'panel'
   if surface.kind == 'window' then

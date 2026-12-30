@@ -60,6 +60,39 @@ test('a stepped slider pulses at each step, and haptics off silences it', functi
   state.fixture:close()
 end)
 
+test('a relative slider reports where it was released and returns to its value', function()
+  local state = fixture.boot { standard = true, width = 0.4, height = 0.2 }
+  local c = assert(state.components)
+  local committed: { number } = {}
+  fixture.show(
+    state,
+    c.Panel {
+      c.Body {
+        key = 'body',
+        c.Slider {
+          key = 'change',
+          label = 'Change',
+          value = 0,
+          min = -1,
+          max = 1,
+          relative = true,
+          onCommit = function(value: number)
+            table.insert(committed, value)
+          end,
+        },
+      },
+    }
+  )
+  for count = 1, 2 do
+    sweep(state, 'body/change/track', { 0.5, 0.7, 1 })
+    state.fixture:step()
+    expect.equal(#committed, count, 'each release commits a change')
+    expect.near(committed[count], 1, 1e-9, 'of as much as it was dragged')
+    expect.equal(assert(state.panel:find 'body/change/track').props.value, 0, 'and the slider is at its value again')
+  end
+  state.fixture:close()
+end)
+
 test('the slider handle grows while the slider is hovered and dragged', function()
   local state = fixture.boot { standard = true, width = 0.4, height = 0.2 }
   local c = assert(state.components)

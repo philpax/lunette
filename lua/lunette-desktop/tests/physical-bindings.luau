@@ -58,6 +58,7 @@ test('the list is open at the first start and shows what the mouse and keyboard 
   expect.truthy(has('PANELS', MOVE), 'one action has all of its inputs')
   expect.equal(shown()['PANELS'][1], MOVE, 'and those with the most inputs come first')
   expect.truthy(has('PANELS', 'Scale: Super+Shift+wheel, Drag corner dot, Super+S'), 'the mouse before the keys')
+  expect.truthy(has('PANELS', 'Fit more or less: Shift+drag dot'), 'the same drag with Shift')
   expect.truthy(has('PANELS', 'Nudge the selection: Super+Arrows'), 'a chord that needs a selection')
   expect.truthy(has(SESSION, 'Open the menu: Right click in space, Super+M'), 'an action on the session')
   expect.truthy(has(SESSION, 'Start or end capture: Super+Shift+Esc'), 'the native capture chord')
