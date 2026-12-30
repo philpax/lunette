@@ -22,7 +22,7 @@ The shipped tree contains independent plugin leaves in responsibility categories
 - [Storage](storage/README.md): Saved settings and versioned files.
 - [UI](ui/README.md): The UI host, standard kinds, components, notifications, and accessibility.
 - [Window](window/README.md): Rules, placement, and adoption.
-- [Workspace](workspace/README.md): Panel tags and workspace visibility.
+- [Workspace](workspace/README.md): Panel tags, workspace visibility, and the list and cube switchers.
 
 ## Public imports
 

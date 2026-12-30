@@ -6,6 +6,7 @@ local lunette = require '@lunette'
 local panels = require '@lunette-contracts/panels'
 local plugin = require '@lunette-plugin'
 local contract = require '@lunette-contracts/workspaces'
+local frame = require '@lunette-contracts/frame'
 
 type Surface = interaction.Surface
 
@@ -38,13 +39,16 @@ end
 function workspaces.attach(context: plugin.Context, input: interaction.Service, hooks: Hooks): ()
   context:child(plugin.consumer<<{}, {}>>({
     name = 'desktop/keyboard-focus/workspaces',
-    requires = { contract.capability, panels.capability, focus.capability },
+    requires = { contract.capability, panels.capability, focus.capability, frame.capability },
     init = function(child: plugin.Context, _settings: {}): ()
       local ws, native = child:require(contract.capability), child:require(panels.capability)
       local keys = child:require(focus.capability)
       local active = ws:active().id
       local last: { [contract.Id]: Surface } = setmetatable({}, { __mode = 'v' }) :: any
       local fallback: focus.TargetHandle? = nil
+      -- The workspace whose panels another plugin still hides after the switch, such as while they slide in. Focus goes
+      -- to it once they show.
+      local waiting: contract.Id? = nil
       local function giveNative(sink: lunette.Sink): boolean
         local before = fallback
         if before and not before.dead then
@@ -83,7 +87,49 @@ function workspaces.attach(context: plugin.Context, input: interaction.Service, 
           last[active] = surface
         end
       end
+      -- Gives focus to the content under the mouse, or to the workspace's last focused panel.
+      local function restore(id: contract.Id): boolean
+        local mouse = input:pointerOf 'mouse'
+        local under = input:under('mouse', true)
+        if
+          under
+          and under.part == 'content'
+          and eligible(under.surface, id)
+          and hooks.give(mouse, under.surface, giveNative)
+        then
+          remember()
+          return true
+        end
+        local saved = last[id]
+        if saved and member(ws, saved) and eligible(saved, id) and hooks.give(mouse, saved, giveNative) then
+          remember()
+          return true
+        end
+        return false
+      end
+      local function held(id: contract.Id): boolean
+        for _, panel in ws:members(id) do
+          if panel.hidden then
+            return true
+          end
+        end
+        return false
+      end
       keys:onChanged(child, { run = remember })
+      child:require(frame.capability):onUpdate(child, {
+        phase = 'overlay',
+        run = function(_dt: number): ()
+          local id = waiting
+          if id == nil then
+            return
+          elseif id ~= active or keys:focused() ~= nil then
+            waiting = nil
+          elseif not held(id) then
+            waiting = nil
+            restore(id)
+          end
+        end,
+      })
       native:onHiddenChanged(child, {
         run = function(panel: panels.Panel): ()
           if panel.hidden and keys:focusedSink() == panel.source.sink then
@@ -110,27 +156,16 @@ function workspaces.attach(context: plugin.Context, input: interaction.Service, 
             remember()
             return
           end
+          waiting = nil
           local preservingFocus = previous ~= nil and (surface == nil or member(ws, surface) == nil)
           hooks.reset(preservingFocus)
           if preservingFocus then
             return
           end
-          local mouse = input:pointerOf 'mouse'
-          local under = input:under('mouse', true)
-          if
-            under
-            and under.part == 'content'
-            and eligible(under.surface, id)
-            and hooks.give(mouse, under.surface, giveNative)
-          then
-            remember()
+          if restore(id) then
             return
           end
-          local saved = last[id]
-          if saved and member(ws, saved) and eligible(saved, id) and hooks.give(mouse, saved, giveNative) then
-            remember()
-            return
-          end
+          waiting = if held(id) then id else nil
           if previous and not previous.dead and keys:focused() == previous then
             previous:blur()
           end

@@ -59,6 +59,9 @@ local errors = require '@lunette-plugins/diagnostics/error-display'
 local recovery = require '@lunette-plugins/diagnostics/recovery'
 local workspaces = require '@lunette-plugins/workspace/service'
 local workspaceMenu = require '@lunette-plugins/workspace/menu'
+local workspaceGrid = require '@lunette-plugins/workspace/grid'
+local workspaceSlide = require '@lunette-plugins/workspace/slide'
+local workspaceCube = require '@lunette-plugins/workspace/cube'
 local defaultRules = require '@lunette-plugins/window/configured-rules'
 local arrangement = require '@lunette-plugins/layout/persistence'
 local placementMemory = require '@lunette-plugins/layout/placement-memory'
@@ -136,6 +139,9 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/persistence', definition = arrangement.definition },
   { id = 'desktop/workspaces', definition = workspaces.definition },
   { id = 'desktop/workspace-menu', definition = workspaceMenu.definition },
+  { id = 'desktop/workspace-grid', definition = workspaceGrid.definition },
+  { id = 'desktop/workspace-slide', definition = workspaceSlide.definition },
+  { id = 'desktop/workspace-cube', definition = workspaceCube.definition },
   { id = 'desktop/monitors', definition = monitors.definition },
   { id = 'desktop/placement-memory', definition = placementMemory.definition },
   { id = 'desktop/arrange', definition = arrange.definition },

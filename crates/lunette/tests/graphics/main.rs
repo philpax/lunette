@@ -19,7 +19,7 @@ use crate::{owner::Owner, state::Roots};
 
 /// The fixtures, each run as a trial on a fresh state. `pixels` runs after the failure fixtures
 /// in the harness trial.
-const FIXTURES: [&str; 21] = [
+const FIXTURES: [&str; 22] = [
     "multiview-overlay-copy",
     "aurora-baseline",
     "aurora-bands",
@@ -41,6 +41,7 @@ const FIXTURES: [&str; 21] = [
     "gizmo",
     "chords-readout",
     "cursor-image",
+    "workspace-cube",
 ];
 
 fn main() -> ExitCode {

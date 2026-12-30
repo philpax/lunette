@@ -275,6 +275,18 @@ Switching while a grab holds a panel takes the panel along. The switching shortc
 
 The [bindings reference](bindings/README.md) lists the workspace shortcuts. The display order belongs to `desktop/workspace-menu`, which can be disabled independently of workspace membership. Next creates an unnamed workspace at the end of the list unless the last workspace is unnamed and empty. Previous stops at the start. The adjacent switch keys nudge depth instead while a panel is selected. Send shortcuts use the panel under the cursor and keep the active workspace. If Ctrl is configured as the lunette modifier, send shortcuts are unavailable and the panel context menu still offers the destinations. A wheel burst that starts over a panel does not switch workspaces when the cursor moves into empty space.
 
+### The workspace cube
+
+The workspace cube shows every workspace as a miniature in a three-dimensional grid. Workspace cube in the wrist menu opens it in front of the user, and so does Super+O. It stays where it opened. The volume around the cursor shows in full, and the grid continues beyond it in every direction.
+
+A drag on a tile moves the cursor across the grid with a controller's trigger or grip, a pinch, a fingertip, or the mouse. The wheel or the thumbstick moves it farther or nearer, and a pinching hand does so by moving away or towards the user. Letting go chooses the tile at the cursor, so a click on a tile chooses that tile. A fingertip lets go by drawing back. The arrow keys, Page Up, and Page Down move the cursor one tile, and Enter chooses. The line below the grid says what a choice does. A tile with a workspace switches to it. An outlined tile with a plus sign creates a workspace there. Escape, Super+O, and a press outside the grid close the cube without a change. During a drag with one hand, a press outside the grid with the other hand does the same.
+
+After a choice, the old workspace slides out and the new one slides in from its side of the grid. Reduced motion makes the switch instant. The `desktop/workspace-slide` entry sets the distance and the duration, and disabling it makes every switch instant.
+
+Each workspace keeps its place in the grid across restarts. A workspace created elsewhere takes the nearest free place. The `desktop/workspace-cube` entry sets the size and distance of the grid, how far tiles in front of the cursor fade, and how far the scene behind it darkens. Each part can be disabled on its own. The [cube](../../lua/lunette-plugins/workspace/cube/README.md) and [grid](../../lua/lunette-plugins/workspace/grid/README.md) plugins describe their limits.
+
+### Workspace settings and membership
+
 The `desktop/workspaces` setting `names` creates the initial set. Later sessions use the saved workspaces and restore the active one. The [desktop example](../../examples/desktop/main.luau) configures the initial names.
 
 The first window of an application started from Applications opens in the workspace active at launch. Other new panels join the active workspace unless pinned. Mirrors and toolkit panels that reopen on their own return to their saved workspace. The Plugins action brings an open manager panel from another workspace into the active workspace.

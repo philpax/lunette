@@ -28,6 +28,14 @@ A carry moves its panels with every change of the active workspace, before visib
 
 A hold belongs to its owner. It prevents automatic removal until disposal or owner teardown and does not prevent explicit deletion. Activation, membership changes, and changes to the workspace set or names notify listeners. The [shipped provider](../lunette-plugins/workspace/service/README.md) defines the desktop's membership and visibility policy.
 
+## Workspace grid
+
+The grid gives each workspace one cell with integer coordinates in three dimensions, and a cell holds at most one workspace. It is a contract of its own, so a session without a spatial arrangement carries no positions, and the workspace contract holds none. A workspace without a cell takes the free cell nearest the active workspace. A workspace that was just created is active before it has a cell, and takes the free cell nearest the workspace that was active before it. Equal distances resolve in a fixed order. A workspace that no longer exists gives up its cell. Listeners run after the mapping holds its new value. Consumers read a cell when they need it, because a removed workspace has none.
+
+## Workspace slide
+
+The slide performs a switch and animates it. The active workspace changes before the operation returns. The provider changes no pose, records no undo entry, and saves nothing for the animation. While it runs, the incoming panels are hidden through owner-scoped effects and take no input, and keyboard focus reaches the incoming workspace as they show. The provider shows the final state at once when it cannot animate, when another switch begins, and when it stops. A consumer connects to the slide optionally and switches through the workspace contract without it.
+
 ## Rules and placement
 
 Rule sources merge in ascending precedence; higher precedence wins conflicts. [Vocabulary](vocabulary.luau) names shipped positions. Source names reject live collisions. Unsupported match keys raise; unresolved property keys pass through. Rules remain independent of panels and tags.
