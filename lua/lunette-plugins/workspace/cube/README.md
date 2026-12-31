@@ -25,7 +25,7 @@ A press on a tile is a press of a visible control, so the switcher registers no 
 - Tiles between the eye and the cursor thin by the `thinning` option, and what stands on them fades faster than their plates. The tile at the cursor has an opaque backing, so the tile behind it does not show through.
 - The scene darkens by the `dim` option. The switcher draws over it whatever its depth, because a panel at arm's length would otherwise stand inside the volume.
 
-The defaults come from offscreen renders and have not been tried in a headset.
+The defaults were chosen from offscreen renders and kept after a trial in a headset.
 
 ## Cost
 
