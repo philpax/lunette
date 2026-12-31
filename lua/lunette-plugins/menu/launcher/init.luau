@@ -50,11 +50,12 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  local function launch(application: applications.Application, origin: menu.Origin): ()
+  -- `pose` is where the first window opens, or nil where the ordinary rules place it.
+  local function launch(application: applications.Application, pose: Mat4?): boolean
     local command = catalog.command(application, installed:list(), settings.terminal)
     if not command then
       warn(`Could not start {application.name}`, 'It runs in a terminal, and no terminal emulator was found.')
-      return
+      return false
     end
     local hold = holdWorkspace
     local handoff = if hold then hold() else nil
@@ -70,10 +71,19 @@ local function init(context: plugin.Context, settings: Settings): ()
     launches.add(pending, process.id, {
       name = application.name,
       ids = { string.lower(application.id), string.lower(program) },
-      pose = origin.pose,
+      pose = pose,
       handoff = handoff,
     })
-    origin.close()
+    return true
+  end
+
+  local function openTerminal(pose: Mat4?): ()
+    local terminal = catalog.terminal(installed:list(), settings.terminal)
+    if terminal then
+      launch(terminal, pose)
+    else
+      warn('Could not open a terminal', 'No terminal emulator was found.')
+    end
   end
 
   local function items(): { menu.Item }
@@ -84,7 +94,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         label = application.name,
         group = catalog.category(application.categories),
         run = function(origin: menu.Origin): ()
-          launch(application, origin)
+          if launch(application, origin.pose) then
+            origin.close()
+          end
         end,
       }
     end
@@ -117,7 +129,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       uiComponents.capability,
     },
     init = function(child: plugin.Context, _settings: {}): ()
-      panel.attach(child, NAME)
+      panel.attach(child, NAME, openTerminal)
     end,
   }).definition)
 

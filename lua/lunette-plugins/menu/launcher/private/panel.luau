@@ -59,8 +59,8 @@ local View = ui.component('Launcher', function(props: ViewProps): ui.Child
   }
 end)
 
--- Opens the panel for the menu action whose items it lists.
-function panel.attach(context: plugin.Context, action: string): ()
+-- Opens the panel for the menu action whose items it lists. `openTerminal` takes the place where the panel would open.
+function panel.attach(context: plugin.Context, action: string, openTerminal: (Mat4?) -> ()): ()
   local host: uiHost.Service = context:require(uiHost.capability)
   local components: uiComponents.Service = context:require(uiComponents.capability)
   local menus: menu.Service = context:require(menu.capability)
@@ -207,6 +207,20 @@ function panel.attach(context: plugin.Context, action: string): ()
         else
           open()
         end
+      end,
+    },
+    {
+      name = 'terminal',
+      title = 'Open a terminal',
+      description = 'Opens a terminal at the mouse cursor, or ahead of the head when the cursor is out of view.',
+      context = 'always',
+      keyboardMouse = {
+        label = 'Super+Enter',
+        inputs = { { kind = 'key', controls = { 'return', 'kpenter' }, modifiers = { 'lunette' } } },
+      },
+      run = function(_press: bindings.Press): ()
+        close()
+        openTerminal((place()))
       end,
     },
   })

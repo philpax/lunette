@@ -6,7 +6,9 @@ A window is matched to its launch by the process that lunette attributes it to, 
 
 The open binding shows the same list on a panel of its own at the mouse cursor, or ahead of the head where the cursor is out of view, with the keys in its text field. The panel is there for one choice: choosing an application, Escape, a press elsewhere, and the binding again each close it, and the application's first window takes its place. The panel needs the toolkit; without it the submenu remains. The launcher is outside workspace membership.
 
-An application that expects a terminal runs in the `terminal` setting's command, to which its own command is appended. Without the setting, the launcher uses the first listed application in the `TerminalEmulator` category and appends `-e`.
+The terminal binding opens a terminal where the panel would open, in the active workspace. Applications in the menu starts the same terminal without a keyboard.
+
+The `terminal` setting names the terminal. An application that expects one runs in the setting's command, to which its own command is appended, and the binding runs that command without its last flag. Without the setting, the launcher uses the first listed application in the `TerminalEmulator` category, and appends `-e` for an application that expects a terminal.
 
 ```luau
 ['desktop/launcher'] = { terminal = { 'foot', '-e' } },

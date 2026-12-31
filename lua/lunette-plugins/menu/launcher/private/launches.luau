@@ -11,7 +11,8 @@ export type Launch = {
   read name: string,
   -- The application ids, in lower case, that tell its window when another process connects for it.
   read ids: { string },
-  read pose: Mat4,
+  -- Where the first window opens, or nil where the ordinary rules place it.
+  read pose: Mat4?,
   age: number,
   -- The window that took the place, which keeps it when its properties are resolved again.
   window: number?,
@@ -31,7 +32,7 @@ export type Ended = { read name: string, read reason: string?, left: number }
 export type Started = {
   read name: string,
   read ids: { string },
-  read pose: Mat4,
+  read pose: Mat4?,
   read handoff: placement.LaunchHandoff?,
 }
 

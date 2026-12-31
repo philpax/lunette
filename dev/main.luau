@@ -8,6 +8,8 @@ local inputProbe = require './plugins/input-probe'
 
 desktop.run {
   settings = {
+    -- The terminal that Super+Enter opens.
+    ['desktop/launcher'] = { terminal = { 'ghostty', '-e' } },
     -- Keymaps to try the keyboard's keymap dropdown with. The first is the desktop's own.
     keyboard = {
       keymaps = {

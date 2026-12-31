@@ -30,6 +30,20 @@ test('a terminal application runs inside the configured or the first listed term
   expect.equal(table.concat(assert(catalog.command(applications[1], applications, nil)), ' '), 'editor --new')
 end)
 
+test('the terminal to open by itself is the configured one without its command flag, or the first listed', function()
+  local shell = application('zsh-here', { 'TerminalEmulator' }, true)
+  local listed = { application('editor', {}), shell, application('foot', { 'System', 'TerminalEmulator' }) }
+  local function opened(terminal: { string }?): string
+    local found = catalog.terminal(listed, terminal)
+    return if found then `{found.id}: {table.concat(found.argv, ' ')}` else 'none'
+  end
+  expect.equal(opened(), 'foot: foot --new', 'one that needs a terminal itself does not count')
+  expect.equal(opened { '/usr/bin/foot', '-e' }, 'foot: /usr/bin/foot', 'the listed application names the window')
+  expect.equal(opened { 'wezterm', 'start', '--' }, 'wezterm: wezterm start', 'an unlisted one')
+  expect.equal(opened { 'kitty' }, 'kitty: kitty')
+  expect.equal(catalog.terminal({}, nil), nil, 'there is none')
+end)
+
 local function started(name: string, x: number): launches.Started
   return { name = name, ids = { string.lower(name) }, pose = lovr.math.newMat4():translate(x, 0, 0) }
 end
