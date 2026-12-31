@@ -31,7 +31,7 @@ function generations.expectReleased(native: testing.Native, processes: number, l
   local events = native.events
   expect.equal(generations.programs(events.spawned), processes, label .. ' spawns no program')
   expect.truthy(events.closed == 0 and live(events.windows) == #events.windows, label .. ' closes no window')
-  for name, count in { onWindowOpened = 3, onMonitorAdded = 1, onError = 2 } do
+  for name, count in { onWindowOpened = 4, onMonitorAdded = 1, onError = 2 } do
     expect.equal(native.subscriptionCount(name), count, label .. ' leaves the expected ' .. name .. ' subscriptions')
   end
   expect.equal(live(events.seats), 2, label .. ' releases the previous seats, of the two lasers')

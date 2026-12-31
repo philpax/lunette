@@ -11,6 +11,7 @@ local lunette = require '@lunette'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local config = require '@self/config'
+local opening = require '@self/private/opened'
 local workspaces = require '@self/private/workspaces'
 
 type Surface = interaction.Surface
@@ -66,6 +67,9 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Whether the focused toolkit panel took focus by itself, as a menu does when it opens. It then keeps the keys on every
   -- frame, until the mouse moves onto another panel's content or presses something.
   local opened = false
+  -- The panel that the cursor rested on when a window that opened took the keys. Motion within it takes nothing back, so
+  -- the new window keeps the keys until the mouse goes somewhere else.
+  local resting: Surface? = nil
   -- Whether the mouse has pressed something in this frame, so a target that takes focus now took it from the press.
   local pressing = false
 
@@ -147,6 +151,12 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     moved = false
     local under = service:under 'mouse'
+    if resting then
+      if under and under.surface == resting and focus:focused() ~= nil then
+        return
+      end
+      resting = nil
+    end
     if not under or under.part ~= 'content' or under.surface == trail[#trail] or not give(pointer, under.surface) then
       reclaim()
       return
@@ -226,7 +236,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   workspaces.attach(context, service, {
     reset = function(preservingFocus: boolean): ()
       table.clear(trail)
-      moved = false
+      moved, resting = false, nil
       if not preservingFocus then
         given, holding, entered, spared, opened = nil, nil, nil, nil, false
       end
@@ -239,6 +249,29 @@ local function init(context: plugin.Context, settings: Settings): ()
       return true
     end,
   })
+
+  if settings.opened then
+    opening.attach(context, {
+      busy = function(): boolean
+        local pointer = service:pointerOf 'mouse'
+        return frames:isTyping() or (pointer ~= nil and pointer.session ~= nil)
+      end,
+      kept = function(): boolean
+        return opened and focus:focused() ~= nil
+      end,
+      give = function(surface: Surface, native: (lunette.Sink) -> boolean): boolean
+        if not give(service:pointerOf 'mouse', surface, native) then
+          return false
+        end
+        local under = service:under 'mouse'
+        entered, spared, opened = nil, frameUnder(), false
+        resting = if under and under.surface ~= surface then under.surface else nil
+        moved = false
+        table.insert(trail, surface)
+        return true
+      end,
+    })
+  end
 
   local bound = registrations.connect(
     context,
@@ -271,7 +304,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   )
 
   local function pressed(): ()
-    pressing, opened, spared = true, false, nil
+    pressing, opened, spared, resting = true, false, nil, nil
     entered = frameUnder()
   end
   service:onEdge(context, {

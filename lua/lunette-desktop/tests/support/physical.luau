@@ -105,17 +105,17 @@ local function record(f: Fixture, name: string, sink: any): ()
   end
 end
 
--- Records the native focus that a seat gives and takes, by the name of the sink.
+-- Records the native focus that a seat gives and takes, by the name of the sink. A window that a test opens has none.
 local function watch(f: Fixture, seat: any, names: { [any]: string }): ()
   local setFocus = seat.setFocus
   function seat.setFocus(self: any, sink: any): boolean
     local before = self.focus
     if before ~= sink then
       if before then
-        table.insert(f.changes, names[before] .. ' out')
+        table.insert(f.changes, (names[before] or 'opened window') .. ' out')
       end
       if sink then
-        table.insert(f.changes, names[sink] .. ' in')
+        table.insert(f.changes, (names[sink] or 'opened window') .. ' in')
       end
     end
     return setFocus(self, sink)

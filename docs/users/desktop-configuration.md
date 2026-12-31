@@ -183,7 +183,8 @@ What lies under the mouse cursor decides where the keyboard goes, without a clic
 | A titlebar, frame, or handle of any panel | To lunette. Super with a bound key acts on that panel, also on a mirror. Every other key goes nowhere. |
 | Empty space, a notification, the virtual keyboard, the wrist gauntlet, or an input-locked panel | Where they went last, unless that was a mirror's picture. The keys are then lunette's, and typing goes nowhere until the cursor reaches a panel again. |
 
-- Only the mouse moves the keys. A panel that opens, closes, or moves under a still cursor does not take them, and neither does pointing with a controller or a hand. Pressing a panel with a controller does.
+- A window that opens takes the keys, whatever started its application, and keeps them until the mouse moves onto another panel or clicks. An application that opens several windows as it starts gives them to the first. An open menu keeps the keys. The `desktop/keyboard-focus` entry's `opened` setting turns this off.
+- Otherwise only the mouse moves the keys. A panel that closes or moves under a still cursor does not take them, and neither does pointing with a controller or a hand. Pressing a panel with a controller does.
 - While a key or a mouse button is held, the keys stay. They move at the release.
 - The menu opens with the keys and keeps them until the mouse moves onto another panel. When it closes, the keys return to the panel that had them.
 - A half-typed text field waits while the mouse is elsewhere.
