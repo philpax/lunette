@@ -3,6 +3,7 @@ local expect = testing.expect
 
 local children = require '../private/children'
 local geometry = require '@lunette-plugins/graphics/rounded-geometry'
+local shape = require '../private/shape'
 
 local test = testing.suite()
 
@@ -43,7 +44,7 @@ end
 test('a child inside the window covers its own rectangle and samples its whole crop', function()
   local crop = { x = 0.25, y = 0, width = 0.5, height = 0.5 }
   local vertices, indices =
-    children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(100, 50, 200, 100, crop))
+    children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(100, 50, 200, 100, crop), 0)
   assert(vertices and indices, 'the child is drawn')
   expect.equal(#indices % 3, 0, 'whole triangles')
   local left, top, right, bottom = extent(vertices)
@@ -59,7 +60,7 @@ test('a child inside the window covers its own rectangle and samples its whole c
 end)
 
 test('a child reaching past the window is cut at the window edge, and samples only what remains', function()
-  local vertices = children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(900, 400, 200, 200))
+  local vertices = children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(900, 400, 200, 200), 0)
   assert(vertices, 'the part inside the window is drawn')
   local left, top, right, bottom = extent(vertices)
   expect.near(left, 1.8, 1e-9, 'left')
@@ -82,14 +83,14 @@ test('a child wholly outside the window, or without area, draws nothing', functi
       child(10, 10, 0, 50),
     }
   do
-    expect.equal(children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, outside), nil, 'nothing to draw')
+    expect.equal(children.geometry(PANEL, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, outside, 0), nil, 'nothing to draw')
   end
-  expect.equal(children.geometry(PANEL, SQUARE, 0, 0, child(0, 0, 10, 10)), nil, 'a window without size')
+  expect.equal(children.geometry(PANEL, SQUARE, 0, 0, child(0, 0, 10, 10), 0), nil, 'a window without size')
 end)
 
 test("a child in a rounded corner keeps inside the panel's contour", function()
   local rounded = geometry.perimeter({ x = 0, y = 0, width = 2, height = 1 }, geometry.uniform(0.2))
-  local vertices = children.geometry(PANEL, rounded, WINDOW_WIDTH, WINDOW_HEIGHT, child(0, 0, 100, 100))
+  local vertices = children.geometry(PANEL, rounded, WINDOW_WIDTH, WINDOW_HEIGHT, child(0, 0, 100, 100), 0)
   assert(vertices, 'most of the child is inside')
   local left, top = extent(vertices)
   expect.near(left, 0, 1e-9, 'the child reaches the left edge below the rounding')
@@ -102,11 +103,67 @@ end)
 
 test('a child on a curved panel lies on the arc', function()
   local curved = { width = 2, height = 1, curve = 0.5, curveAxis = 0 }
-  local vertices = children.geometry(curved, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(0, 0, 1000, 500))
+  local vertices = children.geometry(curved, SQUARE, WINDOW_WIDTH, WINDOW_HEIGHT, child(0, 0, 1000, 500), 0)
   assert(vertices, 'the child is drawn')
   local radius = 1 / curved.curve
   for _, vertex in vertices do
     expect.near(vertex[1] ^ 2 + (radius - vertex[3]) ^ 2, radius ^ 2, 1e-9, 'on the cylinder')
+  end
+end)
+
+-- The point of a mesh's triangle at a texture coordinate, and the triangle's unit normal.
+local function at(vertices: Vertices, indices: { number }, u: number, v: number): (vector?, vector?)
+  for index = 1, #indices, 3 do
+    local a, b, c = vertices[indices[index]], vertices[indices[index + 1]], vertices[indices[index + 2]]
+    local area = (b[7] - a[7]) * (c[8] - a[8]) - (c[7] - a[7]) * (b[8] - a[8])
+    if math.abs(area) > 1e-12 then
+      local s = ((u - a[7]) * (c[8] - a[8]) - (c[7] - a[7]) * (v - a[8])) / area
+      local t = ((b[7] - a[7]) * (v - a[8]) - (u - a[7]) * (b[8] - a[8])) / area
+      if s >= -1e-9 and t >= -1e-9 and s + t <= 1 + 1e-9 then
+        local p, q, r = vector.pack(a[1], a[2], a[3]), vector.pack(b[1], b[2], b[3]), vector.pack(c[1], c[2], c[3])
+        return p + (q - p) * s + (r - p) * t, vector.normalize(vector.cross(q - p, r - p))
+      end
+    end
+  end
+  return nil, nil
+end
+
+test('a child stays its distance in front of a bent window, wherever it starts and ends', function()
+  local separation = children.SEPARATION
+  local rounded = geometry.perimeter({ x = 0, y = 0, width = 2, height = 1 }, geometry.uniform(0.05))
+  -- A page that fills the window, one inside a margin, menus of several widths, and one cut by the edge.
+  local placed = {
+    child(0, 0, 1000, 500),
+    child(26, 23, 948, 451),
+    child(613, 40, 377, 430),
+    child(101, 77, 213, 180),
+    child(860, 10, 300, 200),
+  }
+  for _, curve in { 0.4, 1.5, -1.5, 3 } do
+    for _, axis in { 0, math.pi / 5, math.pi / 2 } do
+      local target = { width = 2, height = 1, curve = curve, curveAxis = axis }
+      local window, windowIndices = shape.rounded(2, 1, curve, axis, rounded)
+      for number, one in placed do
+        local vertices, indices = children.geometry(target, rounded, WINDOW_WIDTH, WINDOW_HEIGHT, one, separation)
+        assert(vertices and indices, 'the child is drawn')
+        for index = 1, #indices, 3 do
+          local a, b, c = vertices[indices[index]], vertices[indices[index + 1]], vertices[indices[index + 2]]
+          for _, weight in { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1 / 3, 1 / 3, 1 / 3 }, { 0.5, 0.5, 0 } } do
+            local function mixed(field: number): number
+              return a[field] * weight[1] + b[field] * weight[2] + c[field] * weight[3]
+            end
+            local u = (one.x + mixed(7) * one.width) / WINDOW_WIDTH
+            local v = (one.y + mixed(8) * one.height) / WINDOW_HEIGHT
+            local below, normal = at(window, windowIndices, u, v)
+            if below and normal then
+              local height = vector.dot(vector.pack(mixed(1), mixed(2), mixed(3)) - below, normal)
+              local where = `curve {curve}, axis {axis}, child {number}`
+              expect.truthy(height > separation * 0.95 and height < separation * 1.05, `{where}: {height} m apart`)
+            end
+          end
+        end
+      end
+    end
   end
 end)
 

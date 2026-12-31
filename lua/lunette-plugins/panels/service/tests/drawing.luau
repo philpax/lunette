@@ -231,7 +231,9 @@ local function sampled(native: Native, panel: Drawable): ({ string }, { number }
       if material then
         names[#names + 1] = material.name
         local pose = lovr.math.mat4(call.transform):mul(if call[1] == 'plane' then call[2] else call[3])
-        local _, _, z = pose:getPosition()
+        -- A child's mesh carries its distance from the window.
+        local vertices = if call[1] == 'draw' then call[2].vertices else nil
+        local _, _, z = pose:mul(0, 0, if vertices then vertices[1][3] else 0, 1)
         depths[#depths + 1] = z
       end
     end
