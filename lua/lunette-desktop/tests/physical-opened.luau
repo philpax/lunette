@@ -146,7 +146,9 @@ test('Super+Enter opens the configured terminal at the cursor, and its window ha
   for _ = 1, 20 do
     physical.step()
   end
-  physical.point(f, 'other')
+  physical.away(f)
+  local eyes = vector.create(0, 1.5, 0)
+  local at = eyes + assert(f.cursor) * assert(f.depth)
   local before = #events.spawned
   physical.chord(f, 'lgui', 'return')
   physical.run(f, 2)
@@ -155,8 +157,12 @@ test('Super+Enter opens the configured terminal at the cursor, and its window ha
   expect.equal(table.concat(started.argv, ' '), 'abc', 'the listed terminal, without a command')
   local window = open('abc', started, true)
   expect.truthy(has(window), 'it has the keys')
-  local x = panelOf(window).pose:getPosition()
-  expect.truthy(math.abs(x - physical.position(f, 'other').x) < 0.7, 'it stands by the cursor')
+  local pose = panelOf(window).pose
+  local centre = vector.create(pose:getPosition())
+  expect.near(vector.angle(centre - eyes, at - eyes), 0, 1e-3, 'its centre is at the cursor')
+  expect.near(vector.magnitude(centre - eyes) / vector.magnitude(at - eyes), 0.9, 1e-3, 'a little before its depth')
+  local fx, fy, fz = pose:mul(0, 0, 1, 0)
+  expect.near(vector.angle(vector.create(fx, fy, fz), eyes - centre), 0, 1e-3, 'and it faces the head')
   close(window)
   physical.close(f)
 end)

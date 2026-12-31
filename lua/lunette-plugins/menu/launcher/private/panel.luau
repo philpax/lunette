@@ -20,6 +20,9 @@ local panel = {}
 
 -- The content size in metres at a scale of one, and the scale, which are those of the menu's list away from the wrist.
 local WIDTH, HEIGHT, SCALE = 0.42, 0.6, 1.25
+-- How far ahead of the head a terminal opens where there is no cursor in view, in metres. An application's window is
+-- several times larger than the list, so it stands farther away.
+local WINDOW_AHEAD = 2
 
 type ViewProps = {
   read rows: { actionList.ItemRow },
@@ -84,8 +87,9 @@ function panel.attach(context: plugin.Context, action: string, openTerminal: (Ma
     end
   end
 
-  -- Where the panel opens, in the workspace frame, and how far from the head its corner is when that is the cursor.
-  local function place(): (Mat4?, number?)
+  -- Where the panel opens, in the workspace frame, and how far from the head its corner is when that is the cursor. A
+  -- window, whose size is not known yet, has its centre at the cursor instead.
+  local function place(window: boolean?): (Mat4?, number?)
     local headset = lovr.headset
     if not headset or not headset.isTracked 'head' then
       return nil, nil
@@ -97,10 +101,13 @@ function panel.attach(context: plugin.Context, action: string, openTerminal: (Ma
       local along = depth.at(aim.depth)
       local head, corner =
         workspace:pointToFrame(aim.origin), workspace:pointToFrame(aim.origin + aim.direction * along)
+      if window then
+        return summoning.pose(head, corner, 0, 0), along
+      end
       return summoning.pose(head, corner, WIDTH * SCALE, HEIGHT * SCALE), along
     end
     local _, _, _, clear = picking.pick(offered:all(), vector.create(x, y, z), summoning.sight(eyes), math.huge)
-    return summoning.ahead(workspace:toFrame(eyes), clear), nil
+    return summoning.ahead(workspace:toFrame(eyes), clear, if window then WINDOW_AHEAD else nil), nil
   end
 
   local function open(): ()
@@ -220,7 +227,7 @@ function panel.attach(context: plugin.Context, action: string, openTerminal: (Ma
       },
       run = function(_press: bindings.Press): ()
         close()
-        openTerminal((place()))
+        openTerminal((place(true)))
       end,
     },
   })

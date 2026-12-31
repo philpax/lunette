@@ -8,8 +8,9 @@ type Surface = interaction.Surface
 
 -- The limits of the depth that a panel opens at, in metres from the head, and the depth for a cursor that reports none.
 local NEAREST, FARTHEST = 0.6, 8
-local DEFAULT_DEPTH = 1.2
--- Metres ahead of the head at which a panel opens away from the cursor, or nearer where a panel stands before that.
+local DEFAULT_DEPTH = 2
+-- Metres ahead of the head at which a panel opens away from the cursor unless the caller names another distance, or nearer
+-- where a panel stands before that.
 local AHEAD = 1.5
 -- The widest angle from the line of sight at which something counts as in view.
 local IN_VIEW = math.rad(35)
@@ -33,9 +34,9 @@ end
 
 -- The pose of a panel ahead of the head, upright and facing it, before a panel at the distance `clear` on the line of
 -- sight.
-function summoning.ahead(head: Mat4, clear: number?): Mat4
+function summoning.ahead(head: Mat4, clear: number?, farthest: number?): Mat4
   local sight = summoning.sight(head)
-  local depth = math.clamp((clear or math.huge) * BEFORE, NEAREST, AHEAD)
+  local depth = math.clamp((clear or math.huge) * BEFORE, NEAREST, farthest or AHEAD)
   local at = vector.create(head:getPosition()) + sight * depth
   local yaw, pitch = math.atan2(-sight.x, -sight.z), math.asin(math.clamp(sight.y, -1, 1))
   return lovr.math.newMat4():translate(at):rotate(yaw, 0, 1, 0):rotate(pitch, 1, 0, 0)

@@ -31,7 +31,7 @@ test('the recenter binding moves the cursor to the direction the head faces', fu
   state.native.captureKey('lgui', 'release')
   scene.frame(state)
   expect.near(yawOf(scene.cursor(state)), -0.5, 1e-6, 'the cursor is ahead of the turned head')
-  expect.near(vector.magnitude(assert(scene.cursor(state))), 1.5, 1e-6, 'at the depth it had')
+  expect.near(vector.magnitude(assert(scene.cursor(state))), 2, 1e-6, 'at the depth it had')
   scene.close(state)
 end)
 
