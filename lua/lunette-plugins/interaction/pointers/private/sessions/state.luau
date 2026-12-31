@@ -63,6 +63,8 @@ export type Record = {
   kind: contracts.InteractorKind?,
   start: TargetState,
   last: TargetState,
+  -- The state whose bend a scale keeps: the start, or the state after the session last resized or bent the target.
+  reference: TargetState,
   touched: { [Component]: boolean },
   interactors: { Pointer },
   interactorView: { read [number]: Pointer },

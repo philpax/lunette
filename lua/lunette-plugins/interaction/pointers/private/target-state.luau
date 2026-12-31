@@ -4,7 +4,9 @@ local contracts = require '@lunette-contracts/interaction'
 local targetState = {}
 
 type Component = contracts.Component
+type Target = contracts.Target
 type TargetState = contracts.TargetState
+type Curvature = contracts.Curvature
 
 targetState.COMPONENTS = table.freeze { 'pose', 'scale', 'contentSize', 'curvature' } :: { Component }
 
@@ -103,6 +105,22 @@ function targetState.pick(state: TargetState, wanted: { read [Component]: boolea
       then table.freeze { curve = curvature.curve, axis = curvature.axis }
       else nil,
   }
+end
+
+-- The curvature that keeps the angle a target turns through while its width goes from the reference's to `scale`, or nil
+-- for a target that is flat or does not bend. A curve is the inverse of a radius in metres, so a target scaled at the
+-- curve it had would wrap farther round as it grew. `bent` is whether the session has changed the curve already: until
+-- then the reference's own width gives nil too, because a two-handed grab gives the width with every pose, and a
+-- session that has not scaled leaves the curve alone.
+function targetState.scaledBend(target: Target, reference: TargetState, scale: number, bent: boolean): Curvature?
+  local bend, width = reference.curvature, reference.scale
+  if bend == nil or width == nil or bend.curve == 0 or not target.supports.curvature then
+    return nil
+  elseif scale == width and not bent then
+    return nil
+  end
+  -- The ratio is exactly one at the reference's width, which then has exactly the reference's curve.
+  return table.freeze { curve = bend.curve * (width / scale), axis = bend.axis }
 end
 
 return targetState

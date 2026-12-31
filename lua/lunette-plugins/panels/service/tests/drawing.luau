@@ -448,6 +448,25 @@ test('an untilted positive window keeps its layer', function()
   session:close()
 end)
 
+test('a window that a scale bends anew keeps its layer', function()
+  local native, session, panels, owner, window = start { rendering = 'layer' }
+  local panel = panels:fromWindow(owner, window, { width = 1, curve = 0.5 })
+  panels:update()
+  local claim = panel.claim
+  local curves: { number } = {}
+  grantLayer(panel, {}, curves)
+  panels:update()
+  for _, width in { 1.25, 2 } do
+    panel:setSize(width)
+    panel:setCurve(0.5 / width)
+    expect.equal(panel.claim, claim, 'the claim holds through the change')
+    panels:update()
+    expect.near(curves[#curves], 0.5 / width, 1e-12, 'and the layer takes the new curve')
+  end
+  expect.equal(#native.events.claims, 1, 'so no other layer is claimed')
+  session:close()
+end)
+
 test('a flat window keeps and drives its layer whatever its axis', function()
   local native, session, panels, owner, window = start { rendering = 'layer' }
   local panel = panels:fromWindow(owner, window, { height = 1, curveAxis = math.pi / 4 })

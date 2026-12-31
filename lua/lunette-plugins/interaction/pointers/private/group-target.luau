@@ -12,6 +12,8 @@ export type Member = {
   read start: TargetState,
   posed: boolean,
   scaled: boolean,
+  -- Whether a scale has changed the member's curve, which keeps its bend.
+  bent: boolean,
 }
 
 type Frame = {
@@ -54,7 +56,7 @@ local function capture(targets: { read [number]: Target }, pivot: vector?): Fram
     else
       scalable = false
     end
-    members[#members + 1] = { target = target, start = start, posed = false, scaled = false }
+    members[#members + 1] = { target = target, start = start, posed = false, scaled = false, bent = false }
   end
   local centre = pivot or (if #members > 0 then sum / #members else vector.zero)
   local scale = if scalable and vocabulary.positiveSize(width) then width else nil
@@ -113,7 +115,11 @@ local function apply(frame: Frame, proposal: TargetState): ()
     local memberWidth = if width then assert(member.start.scale) * factor else nil
     member.posed = member.posed or pose ~= nil or offset ~= vector.zero
     member.scaled = member.scaled or width ~= nil
-    member.target:apply { pose = if member.posed then memberPose else nil, scale = memberWidth }
+    local bend = if memberWidth
+      then targetState.scaledBend(member.target, member.start, memberWidth, member.bent)
+      else nil
+    member.bent = member.bent or bend ~= nil
+    member.target:apply { pose = if member.posed then memberPose else nil, scale = memberWidth, curvature = bend }
   end
   frame.pose = lovr.math.newMat4(nextPose)
   frame.scale = nextWidth
@@ -218,7 +224,8 @@ function groupTarget.new(targets: { read [number]: Target }, pivot: vector?): (T
       end,
       restore = function(): ()
         for _, member in assert(live).members do
-          local restore = targetState.pick(member.start, { pose = member.posed, scale = member.scaled })
+          local touched = { pose = member.posed, scale = member.scaled, curvature = member.bent }
+          local restore = targetState.pick(member.start, touched)
           if member.posed or member.scaled then
             member.target:apply(member.target:limit(restore))
           end

@@ -85,6 +85,9 @@ type PanelFields = {
   read setContentSize: ((Surface, number, number, number?) -> ())?,
   read contentLimits: ((Surface) -> vocabulary.ContentLimits)?,
   read abandonResize: ((Surface) -> ())?,
+  -- How many times larger the panel shows its content than a panel at its usual size does, which is the density that
+  -- windows open at, or the width that a mirror opened at. A scale changes it, and a resize does not.
+  read magnification: (Panel) -> number,
   -- Sets the curve and, when given, the axis. A commit notifies listeners, and a preview does not. Answers whether
   -- anything changed.
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
@@ -143,7 +146,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 11 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 12 }
 
 panels.capability = capability
 

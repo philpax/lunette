@@ -63,6 +63,10 @@ local CONTENT_LIMITS: vocabulary.ContentLimits = table.freeze {
   whole = false,
 }
 
+-- A scale changes the curve that a surface reports, which rounds. A curve within this share of the reported one is that
+-- curve, such as one that a session restores or commits, so the panel keeps the exact curve it was given.
+local CURVE_ROUNDING = 1e-12
+
 -- Builds the panel record, its handle, and its surface.
 function panel.new(
   provider: Provider,
@@ -245,6 +249,14 @@ function panel.new(
       assert(type(gap) == 'number' and gap >= 0 and gap < math.huge, 'ui: a gap is a non-negative length')
       record.gap = gap
     end,
+    setScale = function(_self: uiHost.Panel, scale: number): ()
+      assert(record.presentation == 'attach', 'ui: only an attached panel takes a scale from its owner')
+      assert(vocabulary.positiveSize(scale), 'ui: a scale is a positive finite factor')
+      if scale ~= record.scale and not record.dead then
+        record.scale = scale
+        record.sync()
+      end
+    end,
     setOpacity = function(_self: uiHost.Panel, opacity: number): ()
       assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: an opacity is from 0 to 1')
       record.opacity.target = opacity
@@ -331,7 +343,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       return u, v, if distance then distance * record.scale else nil
     end,
     -- A scale changes the panel's physical size: the width it asks for, in world metres, sets a uniform scale factor
-    -- and keeps the layout.
+    -- and keeps the layout. The panel's own curve is in layout metres, so the scale keeps its bend too.
     setSize = function(_self: vocabulary.Surface, width: number?, _height: number?): ()
       if record.dead or not width or not (width > 0) or width == math.huge or not (record.width > 0) then
         return
@@ -356,7 +368,10 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
         record.maxWidth, record.maxHeight = nil, nil
         record.width, record.height = width, height
         if metres then
-          record.scale = metres / width
+          -- A change of density keeps the size in metres, and so the radius.
+          local scale = metres / width
+          record.curve *= scale / record.scale
+          record.scale = scale
         end
         record.revision += 1
         record.sync()
@@ -370,10 +385,13 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     -- An attached panel takes its curve from its target, so it does not bend.
     setCurvature = if record.presentation == 'attach'
       then nil
-      else function(_self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean): ()
-        if not record.dead then
-          record.setCurve(record, curvature.curve, curvature.axis, commit)
+      else function(self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean): ()
+        if record.dead then
+          return
         end
+        local shown = self.curve or 0
+        local kept = math.abs(curvature.curve - shown) <= CURVE_ROUNDING * math.abs(shown)
+        record.setCurve(record, if kept then record.curve else curvature.curve * record.scale, curvature.axis, commit)
       end,
     resizing = false,
     triggerGrabs = function(_self: vocabulary.Surface, x: number, y: number): boolean
@@ -414,7 +432,8 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     local measured = record.width > 0 and record.height > 0
     fields.contentWidth = if measured then record.width else nil
     fields.contentHeight = if measured then record.height else nil
-    fields.curve, fields.curveAxis = record.curve, record.curveAxis
+    -- The surface's curve is in the metres of its width, as every reader of the two expects.
+    fields.curve, fields.curveAxis = record.curve / record.scale, record.curveAxis
     fields.grabbable = record.grabbable
     fields.selectable = record.presentation == 'world' and record.grabbable and not record.essential
     fields.placementKey = record.placementKey

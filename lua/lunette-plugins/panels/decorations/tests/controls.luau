@@ -77,6 +77,8 @@ local function boot(chrome: boolean?, persistence: boolean?): Environment
     closeRequests = 0,
   } :: any
   local window = native.newWindow(7)
+  -- A metre of the panel is the density that windows open at, so the titlebar is at its usual size.
+  window.width, window.height = 750, 375
   function window.close(self: testing.Window): boolean
     env.closeRequests += 1
     return true

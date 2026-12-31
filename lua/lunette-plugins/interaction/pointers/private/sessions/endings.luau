@@ -170,7 +170,8 @@ local function publishGroup(current: State, record: Record): { state.Change }
   for _, member in group.remaining() do
     local target = member.target
     local after = targetState.checked(target:state(), "a group member's state")
-    local ending = difference(member.start, { pose = member.posed, scale = member.scaled }, after)
+    local touched = { pose = member.posed, scale = member.scaled, curvature = member.bent }
+    local ending = difference(member.start, touched, after)
     keep(target, ending)
     if #ending.changed > 0 then
       changes[#changes + 1] = { target = target, before = ending.before, after = ending.after }

@@ -224,7 +224,8 @@ export type Layout =
     read textStyle: (props: Props, theme: Theme) -> lunette.LayoutTextStyle,
   }
 
--- The bend the panel is drawn at: the curve it was given, clamped by the shared half-turn limit, and the axis.
+-- The bend the panel is drawn at: the curve it was given, clamped by the shared half-turn limit, and the axis. The curve
+-- and the size are in the metres of the panel's surface, which include its scale.
 export type Bend = {
   read curve: number,
   read axis: number,
@@ -438,7 +439,8 @@ export type PanelOptions = {
   read presentation: ('world' | 'follow' | 'dialog' | 'attach')?,
   -- Bends the panel as a cylinder of radius 1 / |curve| metres: towards the viewer when positive, and away when negative,
   -- as a band wraps a wrist. Zero is flat. The arc wraps at most half a turn either side of the centre line, and a
-  -- tighter curve is drawn and hit at that limit.
+  -- tighter curve is drawn and hit at that limit. The metres are those of the layout, as the panel's width is, so a
+  -- scale keeps the bend; the panel's surface reports the curve in the metres that the scale gives.
   read curve: number?,
   -- Radians the cylinder's axis turns anticlockwise from the panel's vertical; zero bends the panel's width.
   read curveAxis: number?,
@@ -504,8 +506,11 @@ export type Panel = {
   read setSize: (Panel, number?, number?) -> (),
   -- Whether the grip and a header's trigger drag move a world or attached panel.
   read setGrabbable: (Panel, boolean) -> (),
-  -- Sets the gap between an attached panel and its target.
+  -- Sets the gap in metres between an attached panel and its target.
   read setGap: (Panel, number) -> (),
+  -- Scales an attached panel, which starts at a scale of one. It stays as wide as its target, so its layout gets wider
+  -- or narrower instead. The gap does not scale. A panel of another presentation scales through its surface.
+  read setScale: (Panel, number) -> (),
   -- Sets or clears the name placement memory remembers the panel by. A grabbable world panel starts with its own name.
   read setPlacementKey: (Panel, string?) -> (),
   read destroy: (Panel) -> (),
@@ -608,7 +613,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 8 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 9 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

@@ -71,6 +71,7 @@ type PanelData = {
   sizeAxis: content.SizeAxis,
   sourceAspect: number,
   density: number?,
+  openedWidth: number,
   seenWidth: number?,
   seenHeight: number?,
   contentWidth: number?,
@@ -128,6 +129,7 @@ type PanelMethods = {
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
   read hide: (Panel, Owner) -> plugin.Effect,
   read setLocked: (Panel, Owner, boolean) -> boolean,
+  read magnification: (Panel) -> number,
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
   read setTransformLocked: (Panel, Owner, boolean) -> boolean,
   read close: (Panel, Owner) -> boolean,
@@ -151,6 +153,12 @@ local function checkAxis(axis: unknown, level: number): number
     error('panels: a curve axis is a finite angle, not ' .. tostring(axis), level)
   end
   return curved.normalizeAxis(axis :: number)
+end
+
+-- Whether a composition layer can hold a window's shape: a flat window whatever its axis, or an untilted positive curve
+-- where the compositor has cylinder layers. Any other shape draws in the scene.
+local function layerable(target: State): boolean
+  return target.curve == 0 or (target.curve > 0 and target.curveAxis == 0 and target.host.layerCurve())
 end
 
 -- Draws a panel that is alive and shown, with its outline and its title in a chrome of its own.
@@ -230,8 +238,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       return false
     end
     created.curve, created.curveAxis = value, angle
-    -- The next update re-decides whether the layer or the scene draws the curve.
-    if created.claim then
+    -- A layer that can hold the new curve takes it at the next update, so a panel that a scale bends anew every frame
+    -- does not change between the layer and the scene.
+    if created.claim and not layerable(created) then
       layer.release(created)
     end
     if commit then
@@ -327,6 +336,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       host.lockChanged(created)
       return true
     end,
+    magnification = function(_self: Panel): number
+      return content.magnification(created)
+    end,
     setCurve = function(_self: Panel, curve: number, axis: number?, commit: boolean?): boolean
       return bend(curve, axis, commit == true)
     end,
@@ -381,6 +393,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     sizeAxis = 'fixed',
     sourceAspect = host.settings.aspect,
     density = nil,
+    openedWidth = 0,
     seenWidth = nil,
     seenHeight = nil,
     contentWidth = nil,
@@ -434,6 +447,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     content.request(created, contentWidth, contentHeight, metres)
   end
   content.follow(created)
+  created.openedWidth = created.width
   return created
 end
 
@@ -661,16 +675,11 @@ function panel.claim(target: State)
   if target.dead or target.hidden or target.source.dead or target.host.settings.rendering ~= 'layer' then
     return
   end
-  -- The layer holds an untilted positive curve, and a flat window whatever its axis. A negative or tilted curve,
-  -- or a compositor without cylinder layers, draws in the scene.
-  if target.kind == 'window' then
-    local curve, axis = target.curve, target.curveAxis
-    if curve < 0 or (curve > 0 and (axis ~= 0 or not target.host.layerCurve())) then
-      if target.claim then
-        layer.release(target)
-      end
-      return
+  if target.kind == 'window' and not layerable(target) then
+    if target.claim then
+      layer.release(target)
     end
+    return
   end
   local described: drawing.Source = target
   if described.kind == 'window' and #described.source:getChildSurfaces() > 0 then

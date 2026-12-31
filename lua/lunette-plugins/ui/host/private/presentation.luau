@@ -22,6 +22,9 @@ local FOLLOW_RATE = 6
 local NEAREST, BEFORE = 0.6, 0.9
 -- Metres below eye level at which a panel opens that does not say where.
 local DROP = 0.05
+-- A target that scales with its attachment leaves the attachment's layout width alone but for rounding, which would
+-- otherwise lay it out again on every frame.
+local WIDTH_ROUNDING = 1e-6
 
 export type Head = { position: vector, forward: vector }
 
@@ -94,7 +97,7 @@ function presentation.hang(
   local held = if surface == record.targetShape then record.targetEdge else nil
   local edge = held or curved.frame(surface, width / 2, height, 0)
   record.targetShape, record.targetEdge = surface, edge
-  local below = record.gap + record.height / 2
+  local below = record.gap + record.height * record.scale / 2
   into:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
 end
 
@@ -121,7 +124,10 @@ function presentation.place(
       return
     end
     local target = record.target
-    record.minWidth = if target then target.width or record.minWidth else record.minWidth
+    local width = if target and target.width then target.width / record.scale else nil
+    if width and math.abs(width - (record.minWidth or 0)) > WIDTH_ROUNDING then
+      record.minWidth = width
+    end
   elseif record.presentation == 'world' then
     -- A world panel made without a pose opens ahead of the head, as a dialog without a parent does, and then stays
     -- where it opened until it is moved.

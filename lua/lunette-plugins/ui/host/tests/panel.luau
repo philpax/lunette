@@ -474,6 +474,36 @@ test('an attached panel hangs below a flat target, flush with its bottom edge', 
   state.fixture:close()
 end)
 
+test('an attached panel that its owner scales stays as wide as its target and flush with its bottom edge', function()
+  local state = fixture.boot { width = 0.3, height = 0.2 }
+  local target: any = {
+    dead = false,
+    pose = lovr.math.newMat4():translate(0, 1, -1),
+    width = 0.4,
+    height = 0.3,
+  }
+  local title =
+    state.service:newPanel(state.owner, { name = 'titlebar', presentation = 'attach', target = target, height = 0.04 })
+  title:setScale(2)
+  state.fixture:step()
+  local surface = assert(title:surface())
+  expect.near(assert(surface.width), 0.4, 1e-6, 'the width of the target')
+  expect.near(assert(surface.height), 0.08, 1e-6, 'and twice the height')
+  expect.near((title:size()), 0.2, 1e-6, 'so its layout is half as wide')
+  local _, y = title:pose():getPosition()
+  expect.near(y, 1 - 0.15 - 0.04, 1e-6, 'the top edge meets the bottom edge')
+  for _, wrong in { 0, -1, math.huge, 0 / 0 } do
+    expect.raises(function(): ()
+      title:setScale(wrong)
+    end, 'positive finite factor')
+  end
+  expect.raises(function(): ()
+    state.panel:setScale(2)
+  end, 'only an attached panel')
+  title:destroy()
+  state.fixture:close()
+end)
+
 test('an attached panel stays tangent to a curved, tilted target at its bottom edge', function()
   local curved = require '@lunette-plugins/graphics/curved-surface'
   local state = fixture.boot { width = 0.3, height = 0.2 }

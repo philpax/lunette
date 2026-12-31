@@ -214,7 +214,8 @@ local function init(context: plugin.Context, settings: Settings): ()
       pose = pose,
       width = scale,
       height = height * scale / width,
-      curve = surface.curve or 0,
+      -- A scale keeps the bend, so the radius follows the width.
+      curve = (surface.curve or 0) * width / scale,
       curveAxis = surface.curveAxis or 0,
     }, sceneOf(session, surface), { head = eyes }, session.subspace, tuning(distance))
     active[session] = if #snapped.guides > 0 then snapped.guides else nil

@@ -92,9 +92,10 @@ function sessions.new(host: Host): Sessions
         return record.live and not record.ending and endings.settle(current, record)
       end
       record.proposing = true
-      local ok, result = pcall(pipeline.propose, {
+      local ok, result, shaped = pcall(pipeline.propose, {
         session = record.view,
         target = target,
+        reference = record.reference,
         touched = record.touched,
         kind = kind,
         constraints = table.clone(record.constraints),
@@ -107,6 +108,9 @@ function sessions.new(host: Host): Sessions
         error(result, 0)
       elseif result then
         record.last = result
+        if shaped then
+          record.reference = result
+        end
         if record.live and current.host.observed() then
           current.host.hover(record.view, targetState.pick(result, targetState.ALL))
         end
@@ -356,6 +360,7 @@ function sessions.new(host: Host): Sessions
       kind = nil,
       start = start,
       last = targetState.pick(start, targetState.ALL),
+      reference = start,
       touched = {},
       interactors = {},
       interactorView = EMPTY,

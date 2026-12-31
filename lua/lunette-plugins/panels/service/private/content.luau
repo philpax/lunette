@@ -28,6 +28,8 @@ type SizedFields = {
   sourceAspect: number,
   -- Content units per metre across, at a density.
   density: number?,
+  -- The width in metres that the panel opened at, before an owner or a scale changed it.
+  openedWidth: number,
   -- The content size that the size in metres was last computed from.
   seenWidth: number?,
   seenHeight: number?,
@@ -37,7 +39,7 @@ type SizedFields = {
   -- or the interaction service stops waiting for it.
   requested: Request?,
   resizing: boolean,
-  read host: { read settings: { read aspect: number } },
+  read host: { read settings: { read aspect: number, read density: number } },
 }
 
 export type Sized = SizedFields & Source
@@ -80,6 +82,19 @@ function content.size(target: Sized): (number?, number?)
     return width, height
   end
   return nil, nil
+end
+
+-- How many times larger the panel shows its content than a panel at its usual size does. A window's usual size is the
+-- density that windows open at, so a resize at a constant density leaves this alone, and a window has the same answer
+-- after a restart, whatever size it opened at. Mirrors share no density, because each shows a whole monitor at the width
+-- that its creator chose, so a mirror's usual size is that width.
+function content.magnification(target: Sized): number
+  if target.kind == 'monitor' then
+    return target.width / target.openedWidth
+  end
+  -- The content size that the size in metres was computed from, rather than one that the client has since committed.
+  local width = target.contentWidth
+  return if width then target.width * target.host.settings.density / width else 1
 end
 
 -- Sets the size in metres from the creator, an owner, or a scale. Both dimensions fix the panel. One dimension keeps

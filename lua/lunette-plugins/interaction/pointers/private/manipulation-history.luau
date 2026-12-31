@@ -113,10 +113,16 @@ local function stateOf(values: Values): TargetState
 end
 
 -- A width in metres computed from a content size and a density can differ from the width that set the density in its
--- last place, so a scale compares within a relative tolerance far below any change a user makes.
-local SCALE_TOLERANCE = 1e-9
+-- last place, and so can the curve of a toolkit panel, which follows its scale. Both compare within a relative
+-- tolerance far below any change a user makes.
+local TOLERANCE = 1e-9
 
--- Whether the target holds every component that the values name: exactly, apart from the scale's tolerance.
+local function near(first: number, second: number): boolean
+  return math.abs(first - second) <= TOLERANCE * math.max(math.abs(first), math.abs(second))
+end
+
+-- Whether the target holds every component that the values name: exactly, apart from the tolerance of a scale and a
+-- curve.
 local function holds(values: Values, current: TargetState): boolean
   local pose = values.pose
   if pose then
@@ -139,11 +145,11 @@ local function holds(values: Values, current: TargetState): boolean
     end
   end
   local scale, held = values.scale, current.scale
-  if scale ~= nil and (held == nil or math.abs(scale - held) > SCALE_TOLERANCE * math.max(scale, held)) then
+  if scale ~= nil and (held == nil or not near(scale, held)) then
     return false
   end
   local curvature, bent = values.curvature, current.curvature
-  return curvature == nil or (bent ~= nil and bent.curve == curvature.curve and bent.axis == curvature.axis)
+  return curvature == nil or (bent ~= nil and near(bent.curve, curvature.curve) and bent.axis == curvature.axis)
 end
 
 -- The values of the components that `applied` names, as the target holds them.
@@ -161,8 +167,14 @@ local function labelOf(surface: Surface, values: Values): string
   local verbs: { string } = {}
   -- A content size with a width is a change of density.
   local dense = values.scale ~= nil and values.contentSize ~= nil
+  -- A curvature with a width is the scale's own, which keeps the bend.
+  local scaled = values.scale ~= nil and not dense
   for _, component in ORDER do
-    if (values :: { [string]: unknown })[component] == nil or (dense and component == 'scale') then
+    if
+      (values :: { [string]: unknown })[component] == nil
+      or (dense and component == 'scale')
+      or (scaled and component == 'curvature')
+    then
       continue
     end
     table.insert(verbs, if dense and component == 'contentSize' then 'change density of' else VERBS[component])
