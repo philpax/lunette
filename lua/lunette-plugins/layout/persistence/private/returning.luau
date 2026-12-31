@@ -1,6 +1,7 @@
--- Recognises the windows that an application opens again, by titles that tell them apart. An application often sets a
--- window's title after it opens the window, so a new window is compared until it has been open for a while. Until then it
--- borrows the slot that it opened in, and the entry of an absent window in that slot stays as it was.
+-- Recognises the windows that an application opens again, by titles that tell them apart, and by size where a title has
+-- changed. An application often sets a window's title after it opens the window, so a new window is compared until it has
+-- been open for a while. Until then it borrows the slot that it opened in, and the entry of an absent window in that slot
+-- stays as it was.
 
 local lunette = require '@lunette'
 local panelProperties = require '@lunette-contracts/panel-properties'
@@ -15,8 +16,8 @@ local returning = {}
 local QUITTING = 10
 -- How often windows that closed on their own are looked for, in seconds.
 local INTERVAL = 1
--- How long an application opens no window before its last unrecognised window is taken for the last absent one, in
--- seconds.
+-- How long an application opens no window before the windows whose titles nothing recognised are told apart in other ways,
+-- in seconds.
 local QUIET = 3
 
 -- When a window closed in this session, its process, and the newest window that was open then. An older window of the same
@@ -185,11 +186,42 @@ function returning.new(limit: number, held: slots.Slots): Returning
     return found
   end
 
-  -- The last absent window, for the last window that nothing recognised once the application opens no more. The title of
-  -- such a window can have changed, or a browser can have put a new tab in front.
+  -- Whether the window is among those that its application opened again, now that it opens no more. The title of a window
+  -- that is still unrecognised can have changed, or a browser can have put a new tab in front.
+  local function leftOver(entry: Waiting): boolean
+    local key = entry.key
+    return entry.early and returned[key] ~= nil and clock - (latest[key] or clock) >= QUIET
+  end
+
+  -- The absent window whose content had the size of the given one. A browser opens each window at the size that it had,
+  -- also when the page in it has another title now. A size that two windows share tells neither apart.
+  local function sized(entry: Waiting): Absent?
+    if not leftOver(entry) then
+      return nil
+    end
+    local width, height = entry.window.width, entry.window.height
+    for _, other in waiting do
+      local window = other.window
+      if other ~= entry and other.key == entry.key and window.width == width and window.height == height then
+        return nil
+      end
+    end
+    local found: Absent? = nil
+    for _, candidate in expected(entry.key) do
+      if candidate.entry.contentWidth == width and candidate.entry.contentHeight == height then
+        if found then
+          return nil
+        end
+        found = candidate
+      end
+    end
+    return found
+  end
+
+  -- The last absent window, for the last window that nothing recognised.
   local function remaining(entry: Waiting): Absent?
     local key = entry.key
-    if not entry.early or returned[key] == nil or clock - (latest[key] or clock) < QUIET then
+    if not leftOver(entry) then
       return nil
     end
     for _, other in waiting do
@@ -276,7 +308,7 @@ function returning.new(limit: number, held: slots.Slots): Returning
           continue
         end
         local alone = entry.launched and not companion(window, key)
-        local found = if alone then nil else find(window, key) or remaining(entry)
+        local found = if alone then nil else find(window, key) or sized(entry) or remaining(entry)
         if found then
           absent[key][found.entry.slot] = nil
           waiting[id] = nil

@@ -185,6 +185,25 @@ function arrangement.closed(file: format.File, target: panelsContract.Panel, key
   return describe(target, key, slot, if before then table.clone(before.tags) else {}, before)
 end
 
+-- Whether a window that can be recognised shows another page, or is in another workspace, than its slot's entry says. A
+-- title that does not tell the window apart changes nothing, because a page has one for a moment while it loads.
+function arrangement.outdated(
+  available: { [string]: Entry },
+  window: lunette.Window,
+  key: string,
+  slot: number
+): boolean
+  local title = titles.fingerprint(window.title, key)
+  if not title then
+    return false
+  end
+  local entry = available[arrangement.slotKey('window', key, slot)]
+  local workspace = window:getProperty(vocabulary.WORKSPACE_PROPERTY)
+  return entry == nil
+    or entry.title ~= title
+    or entry.workspace ~= (if type(workspace) == 'string' then workspace else nil)
+end
+
 -- Forgets what recognises the windows of the given entries. Their slots keep the placement.
 function arrangement.forget(file: format.File, forgotten: { Entry }): format.File
   local entries = table.clone(file.entries)

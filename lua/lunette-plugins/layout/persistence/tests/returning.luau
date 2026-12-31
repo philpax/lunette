@@ -5,6 +5,7 @@ local returningWindows = require '@lunette-contracts/returning-windows'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local workspaces = require '@lunette-contracts/workspaces'
 local format = require '../private/format'
+local titles = require '../private/titles'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -136,6 +137,23 @@ test('a quit before the windows are recognised keeps the saved entries', functio
   again.session:update()
   expect.near(x(window), 1, 1e-5, 'the saved place survives')
   again.session:close()
+end)
+
+test('another page is saved within a while, but not the title of a page that loads', function(): ()
+  local desk = start()
+  local panel = desk.open(1, titled 'News')
+  desk.session:update(31)
+  local function title(): string?
+    return assert(desk.saved()[1]).title
+  end
+  expect.equal(title(), titles.fingerprint(titled 'News', 'firefox'), 'the window is saved once it has settled')
+  retitle(panel, titled 'Sport')
+  desk.session:update(31)
+  expect.equal(title(), titles.fingerprint(titled 'Sport', 'firefox'), 'no drop or quit is needed')
+  retitle(panel, BLANK)
+  desk.session:update(31)
+  expect.equal(title(), titles.fingerprint(titled 'Sport', 'firefox'), 'a loading page is no news')
+  desk.session:close()
 end)
 
 test('an application that restarts gets its windows back, but not one that closed on its own', function(): ()

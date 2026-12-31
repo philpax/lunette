@@ -42,9 +42,10 @@ local function start(saved: string?): Desk
   }
 end
 
-local function open(desk: Desk, id: number, title: string): testing.Window
+local function open(desk: Desk, id: number, title: string, size: Look?): testing.Window
   local window = desk.native.newWindow(id, 'firefox', desk.process)
-  window.title, window.width, window.height = title, WIDTH, HEIGHT
+  window.title = title
+  window.width, window.height = if size then size.across else WIDTH, if size then size.down else HEIGHT
   table.insert(desk.native.events.windows, window)
   desk.native.emit('onWindowOpened', { window = window })
   return window
@@ -231,6 +232,25 @@ test('the last window is recognised by elimination, but not one of two', functio
   desk.session:update(4)
   answer(desk)
   same(look(desk, windows[3]), looks['Page 3'], 'the last window')
+  desk.session:close()
+end)
+
+test('windows whose titles changed are told apart by the sizes that they open at', function(): ()
+  local before = start()
+  local looks = furnish(before, 5)
+  local saved = leave(before)
+  local desk = start(saved)
+  local windows: { [number]: testing.Window } = {}
+  for position, page in { 5, 3, 1, 4, 2 } do
+    local title = titled(if page <= 2 then 'Page ' .. page else 'Changed ' .. page)
+    windows[page] = open(desk, position, title, looks['Page ' .. page])
+  end
+  desk.session:update()
+  desk.session:update(4)
+  answer(desk)
+  for page, window in windows do
+    same(look(desk, window), looks['Page ' .. page], `page {page}`)
+  end
   desk.session:close()
 end)
 

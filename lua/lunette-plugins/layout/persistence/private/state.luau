@@ -48,6 +48,11 @@ local RETURNING = vocabulary.PRECEDENCE.persisted
 -- A recognised window that displaces another at its place moves it when they stand closer than this, in metres.
 local COINCIDENT = 0.01
 
+-- How often the arrangement is saved for windows that show another page, moved to another workspace, or closed, in
+-- seconds. Such changes come with no drop, and lunette can end without a quit. A save takes several milliseconds of a
+-- frame, so it does not follow every page.
+local SAVE_INTERVAL = 30
+
 local function windowId(entry: format.Entry): panelProperties.PanelId
   return { kind = 'window', appId = entry.key, slot = entry.slot }
 end
@@ -219,6 +224,9 @@ function state.new(file: string, recognitionTime: number): State
         end,
       })
       local pending = false
+      -- Whether the arrangement holds changes that the file does not.
+      local unsaved = false
+      local checked = 0
       local dropped: { [string]: format.Entry } = {}
       -- A failed arrangement write leaves the latest capture available for restore and retry.
       local function capturePlacement(): ()
@@ -233,7 +241,7 @@ function state.new(file: string, recognitionTime: number): State
         arrangement = capture.merge(arrangement, capture.capture(held, panels, tags, arrangement, borrows))
       end
       local function save(): (boolean, string?)
-        pending = false
+        pending, unsaved = false, false
         if declined then
           return false, declined
         end
@@ -252,6 +260,21 @@ function state.new(file: string, recognitionTime: number): State
         if not written and message then
           report(message)
         end
+      end
+      local function outdated(): boolean
+        if unsaved then
+          return true
+        end
+        local available = capture.slotsFor(arrangement)
+        for _, window in held:windows() do
+          local key, slot = held:last(window)
+          if key and slot and not comeback:waits(window) and not borrows(window) then
+            if capture.outdated(available, window, key, slot) then
+              return true
+            end
+          end
+        end
+        return false
       end
       -- A window that is not recognised keeps the slot that it opened in, with the tags that the slot saved.
       local function settle(window: lunette.Window): ()
@@ -332,6 +355,7 @@ function state.new(file: string, recognitionTime: number): State
             dropped[capture.slotKey('window', key, slot)] = nil
             arrangement = capture.merge(arrangement, { entries = { entry } })
             comeback:closed(window, entry, store:saved(windowId(entry)))
+            unsaved = true
           end
         end,
       })
@@ -342,6 +366,7 @@ function state.new(file: string, recognitionTime: number): State
           local step = comeback:step(dt)
           if #step.forgotten > 0 then
             arrangement = capture.forget(arrangement, step.forgotten)
+            unsaved = true
           end
           if #step.matches > 0 or #step.settled > 0 or step.finished then
             applyingSaved(function(): number
@@ -359,6 +384,11 @@ function state.new(file: string, recognitionTime: number): State
               end
             end
             pending = true
+          end
+          checked += dt
+          if checked >= SAVE_INTERVAL and not declined then
+            checked = 0
+            pending = pending or outdated()
           end
         end,
       })
