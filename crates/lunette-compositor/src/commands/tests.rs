@@ -25,6 +25,7 @@ use crate::{
         WindowSnapshot,
     },
     satellite::XwaylandSatellite,
+    spawn::ApplicationEnvironment,
     test_client::TestClient,
     testing::TestCompositor,
 };
@@ -554,6 +555,36 @@ fn a_spawned_client_is_told_the_display_that_was_bound() {
 
     assert_eq!(value("WAYLAND_DISPLAY"), Some(OsString::from("wayland-20")));
     assert_eq!(value("DISPLAY"), Some(OsString::from(":20")));
+}
+
+#[test]
+fn applications_alone_start_from_the_environment_given_for_them() {
+    let base = ApplicationEnvironment::parse(b"PATH=/usr/bin\0").expect("well formed");
+    let mut compositor = TestCompositor::with_config(CompositorConfig {
+        application_environment: Some(base.clone()),
+        ..with_display()
+    });
+    compositor.send(Command::Spawn(SpawnCommand {
+        process: ProcessId::new(1).expect("non-zero"),
+        argv: Argv::from_list(vec![OsString::from("foot")]).expect("non-empty"),
+        env: Vec::new(),
+        cwd: None,
+        output: None,
+        xwayland: false,
+    }));
+    compositor.step();
+
+    let bases: Vec<_> = compositor
+        .spawns()
+        .requested()
+        .into_iter()
+        .map(|plan| plan.base)
+        .collect();
+    assert_eq!(
+        bases,
+        [None, Some(base)],
+        "the bridge can be on lunette's own path alone"
+    );
 }
 
 #[test]

@@ -52,6 +52,7 @@ fn managed(inspector: &FakeInspector) -> (Processes, FakeSpawner, ProcessId, Pid
         SpawnRequest {
             process: id,
             argv: &argv,
+            base: None,
             env: &[],
             cwd: None,
             display: &display,
@@ -160,6 +161,7 @@ fn denied_managed_registration_retains_the_child_without_later_attribution() {
         SpawnRequest {
             process: id,
             argv: &argv,
+            base: None,
             env: &[],
             cwd: None,
             display: &plans,

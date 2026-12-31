@@ -7,7 +7,7 @@ use lunette_protocol::{
     KeymapDefaults, OutputMode, OutputScale, PixelSize, RefreshRate, selection::HostSelectionSource,
 };
 
-use crate::{listener::WaylandEnv, satellite::XwaylandSatellite};
+use crate::{listener::WaylandEnv, satellite::XwaylandSatellite, spawn::ApplicationEnvironment};
 
 /// The default seat's name, which clients see on `wl_seat.name`.
 pub(crate) const SEAT_NAME: &str = "lunette";
@@ -29,6 +29,9 @@ pub struct CompositorConfig {
     pub display: Option<WaylandEnv>,
     /// Where to find xwayland-satellite. When absent, X11 clients are disabled.
     pub satellite: Option<XwaylandSatellite>,
+    /// The environment that applications start from. Absent lets them inherit
+    /// lunette's own.
+    pub application_environment: Option<ApplicationEnvironment>,
     /// The desktop's own keyboard layout, which a seat that names none inherits.
     /// The binary reads it from the environment; nothing in this crate does.
     pub keymap_defaults: KeymapDefaults,
@@ -47,6 +50,7 @@ impl Default for CompositorConfig {
             host_selection: None,
             display: None,
             satellite: None,
+            application_environment: None,
             keymap_defaults: KeymapDefaults::default(),
         }
     }

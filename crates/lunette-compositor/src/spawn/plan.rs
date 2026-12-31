@@ -21,7 +21,10 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     protocol::{Argv, ProcessId},
-    spawn::system::{DisplayEnvironment, SpawnError, SpawnPlan},
+    spawn::{
+        environment::ApplicationEnvironment,
+        system::{DisplayEnvironment, SpawnError, SpawnPlan},
+    },
 };
 
 /// The environment variable carrying a spawned client's authentication token.
@@ -35,6 +38,7 @@ pub(crate) const TOKEN_BYTES: usize = 32;
 pub(crate) struct SpawnRequest<'a> {
     pub(crate) process: ProcessId,
     pub(crate) argv: &'a Argv,
+    pub(crate) base: Option<&'a ApplicationEnvironment>,
     pub(crate) env: &'a [(OsString, OsString)],
     pub(crate) cwd: Option<&'a Path>,
     pub(crate) display: &'a DisplayEnvironment,
@@ -141,13 +145,14 @@ pub(crate) fn build_plan(request: &SpawnRequest<'_>, token: &AuthToken) -> Spawn
 
     SpawnPlan {
         argv,
+        base: request.base.cloned(),
         env,
         cwd: request.cwd.map(Path::to_path_buf),
     }
 }
 
 /// Returns non-empty display variables for a spawned child. An empty
-/// `WAYLAND_DISPLAY` or `DISPLAY` is omitted, so the child inherits
+/// `WAYLAND_DISPLAY` or `DISPLAY` is omitted, so the child keeps
 /// any existing value and does not try to use an empty socket or display name.
 fn display_variables(display: &DisplayEnvironment) -> Vec<(OsString, OsString)> {
     [

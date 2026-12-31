@@ -30,7 +30,10 @@ use smithay::reexports::rustix::{
 };
 use tracing::{debug, warn};
 
-use crate::protocol::{Argv, Pid, ProcessOutcome, ProcessSignal, SignalNumber, Stream};
+use crate::{
+    protocol::{Argv, Pid, ProcessOutcome, ProcessSignal, SignalNumber, Stream},
+    spawn::environment::ApplicationEnvironment,
+};
 
 /// Bounds each non-blocking output read to limit compositor work.
 /// Unread output remains in the pipe, so continued child output
@@ -82,8 +85,11 @@ impl fmt::Debug for dyn ChildProcess {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnPlan {
     pub argv: Argv,
-    /// Applied to the inherited environment in order; later pairs
-    /// with the same name override earlier pairs.
+    /// The environment that the child starts from. Absent lets it inherit
+    /// lunette's own.
+    pub base: Option<ApplicationEnvironment>,
+    /// Applied to the environment that the child starts from, in order; later
+    /// pairs with the same name override earlier pairs.
     pub env: Vec<(OsString, OsString)>,
     pub cwd: Option<PathBuf>,
 }
@@ -109,6 +115,9 @@ impl ProcessSpawner for SystemSpawner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        if let Some(base) = &plan.base {
+            command.env_clear().envs(base.variables());
+        }
         for (key, value) in &plan.env {
             command.env(key, value);
         }

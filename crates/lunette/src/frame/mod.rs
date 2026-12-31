@@ -19,6 +19,7 @@ use lunette_compositor::{
     config::CompositorConfig,
     listener::{WaylandEnv, WaylandSocket},
     satellite::XwaylandSatellite,
+    spawn::ApplicationEnvironment,
     thread::{self, CompositorHandle, PanicPolicy, StartError, TrySendError},
 };
 use lunette_lovr::raw::lovrGraphicsIsInitialized;
@@ -44,6 +45,8 @@ pub struct Startup {
     pub display: WaylandEnv,
     /// Where to find xwayland-satellite. Absent means X11 clients are not served.
     pub satellite: Option<XwaylandSatellite>,
+    /// The environment that applications start from. Absent lets them inherit lunette's own.
+    pub application_environment: Option<ApplicationEnvironment>,
     /// How the import barrier's open questions are answered for this run.
     pub barriers: BarrierPolicy,
     /// The host's own screens, or `None` when lunette cannot reach them.
@@ -596,6 +599,7 @@ fn start(startup: Startup, graphics: &Graphics) -> Result<CompositorHandle, Star
         socket,
         display: name,
         satellite,
+        application_environment,
         barriers: _,
         // Lifted out by `FrameDriver::new`, because it outlives this start.
         host: _,
@@ -608,6 +612,7 @@ fn start(startup: Startup, graphics: &Graphics) -> Result<CompositorHandle, Star
         dmabuf: graphics.device.dmabuf_support(),
         display: Some(name),
         satellite,
+        application_environment,
         host_selection: clipboard.map(|source| Box::new(source) as _),
         keymap_defaults,
         ..CompositorConfig::default()
