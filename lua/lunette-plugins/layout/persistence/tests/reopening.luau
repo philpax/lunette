@@ -254,6 +254,31 @@ test('windows whose titles changed are told apart by the sizes that they open at
   desk.session:close()
 end)
 
+test('a window that was saved on a blank page returns by the size that it opens at', function(): ()
+  local before = start()
+  local looks = furnish(before, 5)
+  for _, window in before.native.events.windows do
+    if window.title == titled 'Page 3' or window.title == titled 'Page 5' then
+      window.title = BLANK
+    end
+  end
+  before.session:update(31)
+  local saved = leave(before)
+  local desk = start(saved)
+  local windows: { [number]: testing.Window } = {}
+  for position, page in { 5, 3, 1, 4, 2 } do
+    local blank = page == 3 or page == 5
+    windows[page] = open(desk, position, if blank then BLANK else titled('Page ' .. page), looks['Page ' .. page])
+  end
+  desk.session:update()
+  desk.session:update(4)
+  answer(desk)
+  for page, window in windows do
+    same(look(desk, window), looks['Page ' .. page], `page {page}`)
+  end
+  desk.session:close()
+end)
+
 test('windows on the same page each take one of its places', function(): ()
   local before = start()
   local first, second = open(before, 1, titled 'Same'), open(before, 2, titled 'Same')

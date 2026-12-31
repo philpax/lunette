@@ -123,7 +123,9 @@ local function describe(
 ): Entry
   local title: string?, workspace: string? = nil, nil
   if target.kind == 'window' then
-    title = titles.fingerprint(target.source.title, key)
+    -- A window that shows a new tab or a page that loads keeps what the page before it saved, so that its size and its
+    -- workspace still bring it back. The slot's entry has a title only while it belongs to this window.
+    title = titles.fingerprint(target.source.title, key) or (if before then before.title else nil)
     local kept = if title then target.source:getProperty(vocabulary.WORKSPACE_PROPERTY) else nil
     workspace = if type(kept) == 'string' then kept else nil
   end
@@ -186,18 +188,18 @@ function arrangement.closed(file: format.File, target: panelsContract.Panel, key
 end
 
 -- Whether a window that can be recognised shows another page, or is in another workspace, than its slot's entry says. A
--- title that does not tell the window apart changes nothing, because a page has one for a moment while it loads.
+-- title that does not tell the window apart is no other page, because a page has one for a moment while it loads.
 function arrangement.outdated(
   available: { [string]: Entry },
   window: lunette.Window,
   key: string,
   slot: number
 ): boolean
-  local title = titles.fingerprint(window.title, key)
+  local entry = available[arrangement.slotKey('window', key, slot)]
+  local title = titles.fingerprint(window.title, key) or (if entry then entry.title else nil)
   if not title then
     return false
   end
-  local entry = available[arrangement.slotKey('window', key, slot)]
   local workspace = window:getProperty(vocabulary.WORKSPACE_PROPERTY)
   return entry == nil
     or entry.title ~= title
