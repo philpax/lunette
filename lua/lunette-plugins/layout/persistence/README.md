@@ -20,7 +20,7 @@ Applications often set a title after the window opens, so a window is compared f
 
 A window that opens once its application has started opens in front of the application's other windows, and it leaves the slots of absent windows free. The first window that the launcher starts stays where it was launched until its application opens another window.
 
-A window that can be recognised saves its content size and its density, whether or not it was resized, because its entry applies to that window alone. While a client has yet to answer a size request, a save keeps the sizes that were asked for.
+A window that can be recognised saves its content size and its density, whether or not it was resized, because its entry applies to that window alone. While a client has yet to answer a size request, a save keeps the sizes that were asked for and the pose that belongs to them.
 
 A window that closes together with its application can come back. A window that closes while its application keeps running cannot, and neither can the windows that an application leaves out when it opens others again.
 

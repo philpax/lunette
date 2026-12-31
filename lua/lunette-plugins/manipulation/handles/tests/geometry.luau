@@ -2,6 +2,7 @@
 -- panel that does not resize, and the content size or width that a drag gives. Native vectors hold single-precision
 -- components, so points and sizes compare within a single-precision tolerance.
 local testing = require '@testing'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local geometry = require '../private/geometry'
 local expect = testing.expect
 local test = testing.suite()
@@ -69,26 +70,86 @@ test('the outline lies against the edge of the panel, with no gap and without co
   expect.near(left[1].x, -radius, 1e-6, 'left of the left edge')
 end)
 
-test('a drag changes the content by twice its travel, about the centre, and a corner changes both', function()
+test('a drag changes the content by its travel, and a corner changes both dimensions', function()
   local content = { width = 800, height = 600 }
   local from = vector.create(1.01, 0.25, 0)
   local width, height = geometry.resize('right', from, from + vector.create(0.05, 0.3, 0), content, 1000)
-  expect.near(width, 900, 1e-4, 'the right edge widens by twice its travel')
+  expect.near(width, 850, 1e-4, 'the right edge widens by its travel')
   expect.equal(height, 600, 'an edge leaves the other dimension')
   width, height = geometry.resize('left', from, from + vector.create(0.05, 0, 0), content, 1000)
-  expect.near(width, 700, 1e-4, 'the left edge dragged right narrows')
+  expect.near(width, 750, 1e-4, 'the left edge dragged right narrows')
   width, height = geometry.resize('top-left', from, from - vector.create(0.05, 0.05, 0), content, 1000)
-  expect.near(width, 900, 1e-4, 'the corner widens')
-  expect.near(height, 700, 1e-4, 'and heightens')
+  expect.near(width, 850, 1e-4, 'the corner widens')
+  expect.near(height, 650, 1e-4, 'and heightens')
 end)
 
-test('the scale handle scales by the ratio of distances from the centre', function()
-  local frame = shape()
-  local centre = vector.create(0.5, 0.25, 0)
-  local from = centre + vector.create(0.6, 0.3, 0)
-  expect.near(geometry.scale(frame, from, centre + vector.create(1.2, 0.6, 0)) :: number, 2, 1e-4, 'twice as far')
-  expect.equal(geometry.scale(frame, centre, from), nil, 'a drag from the centre has no ratio')
+test('each region moves its own edges, and the scale handle moves those of its corner', function()
+  local edges = geometry.edges 'top'
+  expect.equal(edges.horizontal, nil, 'an edge leaves the other dimension about its middle')
+  expect.equal(edges.vertical, 'top')
+  edges = geometry.edges 'scale'
+  expect.equal(edges.horizontal, 'right', 'the scale handle keeps the left edge')
+  expect.equal(edges.vertical, 'bottom', 'and the top one')
 end)
+
+-- The scale handle's centre, in the frame that the panel has at the start, once the panel has scaled about its top-left
+-- corner by a factor, with what hangs below it.
+local function handleAt(frame: geometry.Shape, factor: number): vector
+  local scaled = shape {
+    width = frame.width * factor,
+    height = frame.height * factor,
+    below = frame.below * factor,
+    curve = frame.curve / factor,
+    axis = frame.axis,
+  }
+  local pose = curved.anchored({
+    pose = lovr.math.newMat4(),
+    width = frame.width,
+    height = frame.height,
+    curve = frame.curve,
+    axis = frame.axis,
+    edges = geometry.edges 'scale',
+  }, scaled.width, scaled.height, scaled.curve)
+  local handle = geometry.build(scaled, 4).handle
+  local x, y, z = pose:mul(handle.x, handle.y, handle.z)
+  return vector.create(x, y, z)
+end
+
+test('a drag of the scale handle scales the panel to where the handle meets the ray', function()
+  for label, frame in
+    {
+      flat = shape(),
+      hung = shape { below = 0.1 },
+      bent = shape { curve = 1.2 },
+      away = shape { curve = -1.2 },
+      tilted = shape { curve = 0.9, axis = 0.7 },
+    }
+  do
+    local built = geometry.build(frame, 4)
+    local u, v = geometry.scaleHandle(frame)
+    local eye = vector.create(0.2, 0.1, 1.5)
+    local track = assert(geometry.track(frame, built, vector.create(u, v, 0), eye))
+    for _, factor in { 0.4, 0.8, 1, 1.3, 1.9 } do
+      local handle = handleAt(frame, factor)
+      local given = geometry.scale(track, eye, vector.normalize(handle - eye))
+      expect.near(given, factor, 2e-3, `{label}: the factor whose handle the ray meets`)
+    end
+  end
+end)
+
+test(
+  'a drag of the scale handle past the still corner keeps a positive factor, and an eye on it has no drag',
+  function()
+    local frame = shape()
+    local built = geometry.build(frame, 4)
+    local u, v = geometry.scaleHandle(frame)
+    local eye = vector.create(0, 0, 1)
+    local track = assert(geometry.track(frame, built, vector.create(u, v, 0), eye))
+    local beyond = vector.normalize(vector.create(-2, 1, 0) - eye)
+    expect.truthy(geometry.scale(track, eye, beyond) > 0, 'the panel never turns inside out')
+    expect.equal(geometry.track(frame, built, vector.create(u, v, 0), built.handle), nil, 'an eye at the handle')
+  end
+)
 
 test('a ray from in front meets the frame beyond the panel, and one from behind a flat panel does not', function()
   local frame = shape()

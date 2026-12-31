@@ -4,6 +4,7 @@ local input = require '../private/input'
 local motion = require '../private/motion'
 local presentation = require '../private/presentation'
 local fixture = require '@testing/ui-host'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -173,6 +174,41 @@ test('a size from a two-handed grab scales the panel, and hits follow the scale'
   expect.near(distance, 1, 1e-6, 'the distance is in world metres')
   surface:setSize(0)
   expect.near(record.scale, 2, 1e-9, 'a size of zero is ignored')
+end)
+
+test('an anchored resize keeps the opposite corner of a panel in place, at once and at any scale', function()
+  local _, record, handle, surface = made()
+  surface:setSize(0.4)
+  handle:setCurve(0.8, 0.3)
+  handle:setPose(lovr.math.newMat4():translate(0.2, 1.3, -1):rotate(0.5, 0, 1, 0))
+  local function corner(): vector
+    local shape = curved.surface(surface.width, surface.height, surface.curve, surface.curveAxis)
+    local x, y, z = curved.point(shape, shape.width, shape.height)
+    return vector.pack(surface.pose:mul(x, y, z))
+  end
+  local still = corner()
+  local start = { surface.pose:unpack(true) }
+  local anchor = {
+    pose = lovr.math.newMat4(surface.pose),
+    width = surface.width,
+    height = surface.height,
+    curve = surface.curve,
+    axis = surface.curveAxis,
+    edges = { horizontal = 'left', vertical = 'top' },
+  }
+  for _, size in { { 0.31, 0.12 }, { 0.07, 0.04 }, { 0.5, 0.45 } } do
+    surface:setContentSize(size[1], size[2], nil, anchor)
+    expect.near(surface.width, size[1] * record.scale, 1e-9, 'the panel takes the size at its scale')
+    expect.near(vector.magnitude(corner() - still), 0, 1e-6, 'the bottom-right corner stays')
+  end
+  surface:setContentSize(0.2, 0.1, nil, anchor)
+  for index, element in { surface.pose:unpack(true) } do
+    expect.equal(element, start[index], 'the size at the start has the pose at the start')
+  end
+  surface:setContentSize(0.3, 0.1)
+  for index, element in { surface.pose:unpack(true) } do
+    expect.equal(element, start[index], 'a size without an anchor leaves the pose')
+  end
 end)
 
 test('a resize reflows the layout into the new size at the scale the panel keeps', function()

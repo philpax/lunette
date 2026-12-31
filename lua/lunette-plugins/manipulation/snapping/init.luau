@@ -173,23 +173,24 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   -- A resize drag's proposal with its moved edges snapped to the other panels' edges and centres, or nil when it is
-  -- not one. The resize keeps the target's centre, so the content size alone changes.
+  -- not one. The session keeps the opposite edges in place, so the content size alone changes. A drag that scales the
+  -- target moves edges too, and proposes no content size, so it does not align.
   local function alignResize(session: Session, state: TargetState): TargetState?
     local size, edges, start = state.contentSize, session.edges, session.start
     local surface = session.target.surface
-    local pose, units = start.pose, density(session)
-    if state.pose or not size or not edges or not surface or not pose or not units then
+    local pose, content, units = start.pose, start.contentSize, density(session)
+    if state.pose or not size or not edges or not surface or not pose or not content or not units then
       return nil
     end
     local eyes = eyesOf(session)
     local distance = if eyes then vector.magnitude(facing.position(pose) - eyes) else 1
     local resized = alignment.resize({
       pose = pose,
-      width = size.width / units,
-      height = size.height / units,
+      width = content.width / units,
+      height = content.height / units,
       curve = surface.curve or 0,
       curveAxis = surface.curveAxis or 0,
-    }, sceneOf(session, surface), edges, tuning(distance))
+    }, size.width / units, size.height / units, sceneOf(session, surface), edges, tuning(distance))
     active[session] = if #resized.guides > 0 then resized.guides else nil
     return {
       pose = nil,

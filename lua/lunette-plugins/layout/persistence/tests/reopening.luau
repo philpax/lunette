@@ -174,6 +174,42 @@ test('a save before the clients answer keeps the sizes that were asked of them',
   again.session:close()
 end)
 
+test(
+  'a save while a client is late in a drag keeps the size that was asked with the place that belongs to it',
+  function(): ()
+    local before = start()
+    furnish(before, 1)
+    local window = before.native.events.windows[1]
+    local panel = panelOf(before, window)
+    local width, height, across, down = panel.width, panel.height, window.width, window.height
+    local corner = vector.pack(panel.pose:mul(-width / 2, height / 2, 0))
+    local anchor = {
+      pose = lovr.math.newMat4(panel.pose),
+      width = width,
+      height = height,
+      curve = 0,
+      axis = 0,
+      edges = { horizontal = 'right', vertical = 'bottom' },
+    } :: vocabulary.Anchor
+    assert(panel.setContentSize)(panel, across + 300, down + 200, nil, anchor)
+    -- The client has drawn a size on the way, and has yet to answer when lunette ends.
+    window.width, window.height = across + 100, down + 50
+    before.panels:update()
+    expect.truthy(panel.resizing, 'the client is late')
+    local desk = start(leave(before))
+    local again = open(desk, 1, titled 'Page 1')
+    desk.session:update()
+    answer(desk)
+    expect.equal(again.width, across + 300, 'the client is asked for the size of the drag')
+    expect.equal(again.height, down + 200, 'in both dimensions')
+    local restored = panelOf(desk, again)
+    expect.near(restored.width, width * (across + 300) / across, 1e-9, 'at the density of the panel')
+    local kept = vector.pack(restored.pose:mul(-restored.width / 2, restored.height / 2, 0))
+    expect.near(vector.magnitude(kept - corner), 0, 1e-6, 'and its still corner is where the drag left it')
+    desk.session:close()
+  end
+)
+
 test('windows that are never recognised share out the places that are left', function(): ()
   local before = start()
   local looks = furnish(before, 6)

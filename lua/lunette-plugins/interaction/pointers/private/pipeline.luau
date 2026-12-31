@@ -17,6 +17,8 @@ export type Run = {
   read target: contracts.Target,
   -- The state whose bend a scale keeps.
   read reference: TargetState,
+  -- Where the edges that a size leaves in place lie, for a session that moves edges.
+  read anchor: contracts.Anchor?,
   -- The components the session has applied, which the run extends.
   read touched: { [contracts.Component]: boolean },
   read kind: contracts.ProposalKind,
@@ -103,7 +105,14 @@ function pipeline.propose(run: Run, proposal: TargetState): (TargetState?, boole
       run.touched[component] = true
     end
   end
-  target:apply(state)
+  -- The pose follows from the size that the target takes, which a client can commit long after this. A proposal with a
+  -- pose of its own places the target itself.
+  local sized = state.pose == nil and (state.scale ~= nil or state.contentSize ~= nil)
+  local anchor = if sized then run.anchor else nil
+  if anchor then
+    run.touched.pose = true
+  end
+  target:apply(state, anchor)
   if not run.live() then
     return nil, false
   end

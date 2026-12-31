@@ -334,11 +334,11 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return nil
     end,
-    update = function(_self: Service)
+    update = function(_self: Service, dt: number?)
       state.layerCurve = supportsLayerCurve()
       currentPaint()
       for _, target in ipairs(livePanels(state)) do
-        target:update()
+        target:update(dt)
       end
     end,
     draw = function(_self: Service, pass: Pass)

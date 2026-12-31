@@ -159,7 +159,7 @@ function groupTarget.new(targets: { read [number]: Target }, pivot: vector?): (T
       end
       return { pose = pose, scale = if width then limitScale(live or capture(targets, pivot), width) else nil }
     end,
-    apply = function(_self: Target, proposal: TargetState): ()
+    apply = function(_self: Target, proposal: TargetState, _anchor: contracts.Anchor?): ()
       apply(assert(live, 'interaction: a group applies through a live session'), proposal)
     end,
   }

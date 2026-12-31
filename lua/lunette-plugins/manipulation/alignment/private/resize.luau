@@ -1,8 +1,10 @@
--- Alignment of a resize that keeps the target's centre: each edge that the resize moves meets an edge or the centre of
--- another panel. A side edge aligns within the plane of a parallel flat panel, and a top or bottom edge along the
--- frame's up with any panel and within the plane of a parallel flat panel that is not upright. A curved target's edge
--- moves along its arc, so the size that aligns it is found by successive secants of the edge's position. The size is
--- pulled towards that one as a pose is towards its alignment.
+-- Alignment of a resize that keeps the edges opposite the moving ones in place: each edge that the resize moves meets an
+-- edge or the centre of another panel. A side edge aligns within the plane of a parallel flat panel, and a top or bottom
+-- edge along the frame's up with any panel and within the plane of a parallel flat panel that is not upright. A curved
+-- target's edge moves along its arc, so the size that aligns it is found by successive secants of the edge's position. The
+-- size is pulled towards that one as a pose is towards its alignment.
+local vocabulary = require '@lunette-contracts/vocabulary'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local shape = require './shape'
 local alignments = require './alignments'
 local position = require './position'
@@ -13,12 +15,10 @@ type Shape = shape.Shape
 type Panel = shape.Panel
 type Guide = shape.Guide
 type Alignment = alignments.Alignment
+type Anchor = vocabulary.Anchor
 
--- The edges that a resize moves; an absent one stays where the centre and the other dimension put it.
-export type Edges = {
-  read horizontal: ('left' | 'right')?,
-  read vertical: ('top' | 'bottom')?,
-}
+-- The edges that a resize moves, while the opposite ones stay in place.
+export type Edges = vocabulary.ResizeEdges
 
 -- The snapped size in metres, and a guide for each alignment of a moved edge that holds at it.
 export type Resized = {
@@ -43,26 +43,48 @@ local SAME = 1e-3
 
 -- The private implementation below the public function.
 local edgePoint: (Shape, Side) -> vector
-local edgeAlong: (Panel, number, number, Side, vector) -> number
+local edgeAlong: (Anchor, number, number, Side, vector) -> number
 local candidates: (Shape, { Shape }, { number }, boolean, number) -> { Candidate }
 local shared: ({ Candidate }, Near, vector) -> number
-local solve: (Panel, Side, boolean, Candidate, number) -> number?
+local solve: (Anchor, number, number, Side, boolean, Candidate) -> number?
 
-local function sized(target: Panel, width: number, height: number): Panel
-  return { pose = target.pose, width = width, height = height, curve = target.curve, curveAxis = target.curveAxis }
+local function anchorOf(target: Panel, edges: Edges): Anchor
+  return {
+    pose = target.pose,
+    width = target.width,
+    height = target.height,
+    curve = target.curve,
+    axis = target.curveAxis,
+    edges = edges,
+  }
 end
 
--- Snaps the moved edges of a resize of the target to the nearby panels' shapes, whose reach `nearness` scales. The
--- target's width and height are the proposed size, about its unchanged centre. The side edge snaps first, and the top
--- or bottom edge then snaps at the snapped width. Each takes the alignment that needs the smallest move within reach.
+-- The shape that an anchored target has at a size.
+local function sized(anchor: Anchor, width: number, height: number): Shape
+  local pose = curved.anchored(anchor, width, height, anchor.curve)
+  return shape.of({ pose = pose, width = width, height = height, curve = anchor.curve, curveAxis = anchor.axis }, pose)
+end
+
+-- The shape that a resize of the target to a size gives it.
+function resize.shape(target: Panel, width: number, height: number, edges: Edges): Shape
+  return sized(anchorOf(target, edges), width, height)
+end
+
+-- Snaps the moved edges of a resize of the target to the nearby panels' shapes, whose reach `nearness` scales. The target
+-- is the panel at the start of the resize, and the width and height are the proposed size. The side edge snaps first,
+-- and the top or bottom edge then snaps at the snapped width. Each takes the alignment that needs the smallest move
+-- within reach.
 function resize.snap(
   target: Panel,
+  proposedWidth: number,
+  proposedHeight: number,
   others: { Shape },
   nearness: { number },
   edges: Edges,
   tuning: shape.Tuning
 ): Resized
-  local width, height = target.width, target.height
+  local width, height = proposedWidth, proposedHeight
+  local anchor = anchorOf(target, edges)
   local here = shape.of(target, target.pose)
   local moved: { { side: Side, list: { Candidate } } } = {}
   local function snapOne(side: Side?, horizontal: boolean): ()
@@ -71,8 +93,7 @@ function resize.snap(
     end
     local list = candidates(here, others, nearness, horizontal, tuning.distance)
     table.insert(moved, { side = side, list = list })
-    local proposed = sized(target, width, height)
-    local point = edgePoint(shape.of(proposed, target.pose), side)
+    local point = edgePoint(sized(anchor, width, height), side)
     local near: { Near } = {}
     for _, candidate in list do
       local gap = candidate.value - vector.dot(point, candidate.direction)
@@ -85,7 +106,7 @@ function resize.snap(
     end)
     for _, entry in near do
       local start = if horizontal then width else height
-      local size = solve(proposed, side, horizontal, entry.candidate, start)
+      local size = solve(anchor, width, height, side, horizontal, entry.candidate)
       if size then
         local gap = math.abs(entry.gap)
         local part = if gap > 0 then shape.pull(gap, shared(list, entry, point), tuning.hold) / gap else 1
@@ -101,7 +122,7 @@ function resize.snap(
   end
   snapOne(edges.horizontal, true)
   snapOne(edges.vertical, false)
-  local final = shape.of(sized(target, width, height), target.pose)
+  local final = sized(anchor, width, height)
   local guides: { Guide } = {}
   for _, entry in moved do
     local point = edgePoint(final, entry.side)
@@ -134,8 +155,8 @@ function edgePoint(given: Shape, side: Side): vector
 end
 
 -- The position along a unit direction of the midpoint of one of the target's edges at a size.
-function edgeAlong(target: Panel, width: number, height: number, side: Side, direction: vector): number
-  return vector.dot(edgePoint(shape.of(sized(target, width, height), target.pose), side), direction)
+function edgeAlong(anchor: Anchor, width: number, height: number, side: Side, direction: vector): number
+  return vector.dot(edgePoint(sized(anchor, width, height), side), direction)
 end
 
 -- The reach of the nearest value, which it shares with the nearest value on the moved edge's other side along the same
@@ -188,16 +209,22 @@ function candidates(
   return list
 end
 
--- The dimension at which the moved edge meets the candidate's value, or nil where it does not move along the
--- candidate's direction or no positive size reaches the value.
-function solve(target: Panel, side: Side, horizontal: boolean, candidate: Candidate, start: number): number?
+-- The dimension at which the moved edge meets the candidate's value from a proposed size, or nil where it does not move
+-- along the candidate's direction or no positive size reaches the value.
+function solve(
+  anchor: Anchor,
+  width: number,
+  height: number,
+  side: Side,
+  horizontal: boolean,
+  candidate: Candidate
+): number?
   local direction, value = candidate.direction, candidate.value
   local function at(size: number): number
-    local width = if horizontal then size else target.width
-    local height = if horizontal then target.height else size
-    return edgeAlong(target, width, height, side, direction) - value
+    local across, down = if horizontal then size else width, if horizontal then height else size
+    return edgeAlong(anchor, across, down, side, direction) - value
   end
-  local size = start
+  local size = if horizontal then width else height
   for _ = 1, SECANTS do
     local miss = at(size)
     if math.abs(miss) < shape.HOLDS then

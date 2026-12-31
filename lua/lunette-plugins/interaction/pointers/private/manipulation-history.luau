@@ -163,7 +163,8 @@ local function taken(applied: Values, current: TargetState): Values
   }
 end
 
-local function labelOf(surface: Surface, values: Values): string
+-- The pose of an anchored change follows from its size, so the label leaves it out.
+local function labelOf(surface: Surface, values: Values, anchored: boolean): string
   local verbs: { string } = {}
   -- A content size with a width is a change of density.
   local dense = values.scale ~= nil and values.contentSize ~= nil
@@ -174,6 +175,7 @@ local function labelOf(surface: Surface, values: Values): string
       (values :: { [string]: unknown })[component] == nil
       or (dense and component == 'scale')
       or (scaled and component == 'curvature')
+      or (anchored and component == 'pose')
     then
       continue
     end
@@ -369,7 +371,7 @@ function manipulationHistory.new(host: Host): Producer
           known[subject], seen[subject] = surface, true
           recorded[#recorded + 1] = history.change(KIND, { subject = subject, before = before, after = after })
           if not grouped then
-            label = labelOf(surface, after)
+            label = labelOf(surface, after, change.anchored == true)
           end
         end
         if #recorded > 0 then

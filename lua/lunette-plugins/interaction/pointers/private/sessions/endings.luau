@@ -109,7 +109,8 @@ function endings.cancel(current: State, record: Record, reason: contracts.Sessio
     -- A restore passes only the target's limits.
     ok, failure = pcall(function(): ()
       local restore = targetState.pick(record.start, record.touched)
-      target:apply(targetState.checked(target:limit(restore), "a target's limit"))
+      -- With the anchor, the edges stay in place until the client has the size at the start again, whose pose is the start's.
+      target:apply(targetState.checked(target:limit(restore), "a target's limit"), record.anchor)
     end)
   end
   endings.finish(current, record)
@@ -227,7 +228,7 @@ function endings.commit(current: State, record: Record): boolean
     endings.finish(current, record)
     if #ending.changed > 0 and recorded(current, record) then
       current.host.committed(
-        { { target = target, before = ending.before, after = ending.after } },
+        { { target = target, before = ending.before, after = ending.after, anchored = record.anchor ~= nil } },
         false,
         record.request.historyKey
       )
@@ -265,7 +266,7 @@ local function publish(current: State, waiting: Waiting): ()
     current.host.dropped(target, targetState.pick(after, targetState.ALL))
     if #ending.changed > 0 and waiting.records then
       current.host.committed(
-        { { target = target, before = ending.before, after = ending.after } },
+        { { target = target, before = ending.before, after = ending.after, anchored = record.anchor ~= nil } },
         false,
         record.request.historyKey
       )

@@ -3,6 +3,8 @@
 -- curve puts the cylinder's centre on the viewer's side, so the panel bends towards them; a negative curve puts it
 -- behind. The axis lies in the panel plane, turned anticlockwise from the panel's vertical by the surface's axis.
 
+local vocabulary = require '@lunette-contracts/vocabulary'
+
 local curved = {}
 
 export type Surface = {
@@ -16,6 +18,8 @@ export type Surface = {
 
 -- The arc wraps at most half a turn to either side of the centre line, so a panel wraps its cylinder once at most.
 local HALF_TURN = math.pi
+-- A move in metres or a turn in radians below this is the rounding of a size that did not change.
+local ROUNDING = 1e-9
 
 -- The panel's extent across the cylinder's axis.
 function curved.across(width: number, height: number, axis: number): number
@@ -231,6 +235,41 @@ function curved.frame(surface: Surface, u: number, v: number, elevation: number)
     .newMat4()
     :translate(px, py, radius - (radius - elevation) * math.cos(angle))
     :rotate(-angle, -math.sin(axis), math.cos(axis), 0)
+end
+
+-- The point of a surface that stays in place while the edges move: its position in the bend's frame, across the axis,
+-- along it, and out of the panel, and its angle about the axis.
+local function still(surface: Surface, edges: vocabulary.ResizeEdges): (number, number, number, number)
+  local x = if edges.horizontal == 'left' then 1 elseif edges.horizontal == 'right' then 0 else 0.5
+  local y = if edges.vertical == 'top' then 1 elseif edges.vertical == 'bottom' then 0 else 0.5
+  local across, along = curved.bendOf(surface, x * surface.width, y * surface.height)
+  local curve = surface.curve
+  if curve == 0 then
+    return across, along, 0, 0
+  end
+  local radius, angle = 1 / curve, across * curve
+  return radius * math.sin(angle), along, radius - radius * math.cos(angle), angle
+end
+
+local function settled(value: number): number
+  return if math.abs(value) < ROUNDING then 0 else value
+end
+
+-- The pose of an anchored panel at a size in metres and a curve: the one that leaves the still point, and the way that the
+-- surface faces there, as the anchor has them. A panel that keeps its radius therefore slides along its cylinder and
+-- turns with it, and one that keeps its angle keeps its orientation. The anchor's own size gives its exact pose.
+function curved.anchored(anchor: vocabulary.Anchor, width: number, height: number, curve: number): Mat4
+  local axis = anchor.axis
+  local before = curved.surface(anchor.width, anchor.height, anchor.curve, axis)
+  local after = curved.surface(width, height, curve, axis)
+  local fromAcross, fromAlong, fromOut, fromAngle = still(before, anchor.edges)
+  local toAcross, toAlong, toOut, toAngle = still(after, anchor.edges)
+  local angle = settled(toAngle - fromAngle)
+  local c, s = math.cos(angle), math.sin(angle)
+  local x, y = turn(axis, fromAcross - (toAcross * c + toOut * s), fromAlong - toAlong, true)
+  local z = fromOut - (toOut * c - toAcross * s)
+  local pose = lovr.math.newMat4(anchor.pose):translate(settled(x), settled(y), settled(z))
+  return if angle == 0 then pose else pose:rotate(angle, -math.sin(axis), math.cos(axis), 0)
 end
 
 return curved

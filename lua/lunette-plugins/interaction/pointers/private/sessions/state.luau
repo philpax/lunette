@@ -16,7 +16,13 @@ type TargetState = contracts.TargetState
 type Component = contracts.Component
 type Constraint = contracts.Constraint
 
-export type Change = { read target: Target, read before: TargetState, read after: TargetState }
+-- A committed change of one target. An `anchored` one moved the target only to keep the edges that its size left in place.
+export type Change = {
+  read target: Target,
+  read before: TargetState,
+  read after: TargetState,
+  read anchored: boolean?,
+}
 
 -- What sessions need from the pointers of the same activation.
 export type Host = {
@@ -65,6 +71,8 @@ export type Record = {
   last: TargetState,
   -- The state whose bend a scale keeps: the start, or the state after the session last resized or bent the target.
   reference: TargetState,
+  -- Where the edges that a size leaves in place lie, for a session that moves edges.
+  anchor: contracts.Anchor?,
   touched: { [Component]: boolean },
   interactors: { Pointer },
   interactorView: { read [number]: Pointer },

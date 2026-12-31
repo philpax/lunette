@@ -3,6 +3,7 @@
 local testing = require '@testing'
 local interaction = require '@lunette-contracts/interaction'
 local surfaces = require '@lunette-contracts/surfaces'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local snapping = require '../../'
 
 export type Panel = {
@@ -20,7 +21,7 @@ export type Panel = {
   -- A resizable panel's content size, at a thousand units a metre.
   contentWidth: number?,
   contentHeight: number?,
-  setContentSize: ((Panel, number, number, number?) -> ())?,
+  setContentSize: ((Panel, number, number, number?, interaction.Anchor?) -> ())?,
 }
 export type Options = {
   read config: snapping.Config?,
@@ -118,9 +119,12 @@ return function(options: Options?): Fixture
   function f:resizable(name: string, x: number, y: number, z: number): Panel
     local result = self:panel(name, x, y, z)
     result.contentWidth, result.contentHeight = 1000, 500
-    function result:setContentSize(width: number, height: number, _metres: number?)
+    function result:setContentSize(width: number, height: number, _metres: number?, anchor: interaction.Anchor?)
       self.contentWidth, self.contentHeight = width, height
       self.width, self.height = width / 1000, height / 1000
+      if anchor then
+        self.pose:set(curved.anchored(anchor, self.width, self.height, self.curve or 0))
+      end
     end
     return result
   end

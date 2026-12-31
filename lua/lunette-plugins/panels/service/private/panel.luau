@@ -78,6 +78,8 @@ type PanelData = {
   contentHeight: number?,
   requested: content.Request?,
   resizing: boolean,
+  anchor: vocabulary.Anchor?,
+  anchorRest: number,
   priority: number,
   title: string?,
   chrome: boolean,
@@ -119,12 +121,13 @@ type PanelMethods = {
   read setPose: (vocabulary.Surface, Mat4) -> (),
   read setSize: (vocabulary.Surface, number?, number?) -> (),
   read setCurvature: (vocabulary.Surface, vocabulary.Curvature, boolean) -> (),
-  read setContentSize: ((vocabulary.Surface, number, number, number?) -> ())?,
+  read setContentSize: ((vocabulary.Surface, number, number, number?, vocabulary.Anchor?) -> ())?,
   read contentLimits: ((vocabulary.Surface) -> vocabulary.ContentLimits)?,
   read abandonResize: ((vocabulary.Surface) -> ())?,
+  read awaited: (Panel) -> contracts.Awaited?,
   read raycast: (vocabulary.Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read sink: (vocabulary.Surface) -> lunette.Sink?,
-  read update: (Panel) -> (),
+  read update: (Panel, number?) -> (),
   read draw: (Panel, Pass) -> (),
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
   read hide: (Panel, Owner) -> plugin.Effect,
@@ -237,7 +240,11 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     if not changed and not commit then
       return false
     end
-    created.curve, created.curveAxis = value, angle
+    if changed then
+      created.curve, created.curveAxis = value, angle
+      -- A bend keeps the panel's centre in place, so an anchor's edges no longer lie where it has them.
+      created.anchor = nil
+    end
     -- A layer that can hold the new curve takes it at the next update, so a panel that a scale bends anew every frame
     -- does not change between the layer and the scene.
     if created.claim and not layerable(created) then
@@ -264,6 +271,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     end,
     setPose = function(_self: vocabulary.Surface, pose: Mat4)
       created.pose:set(pose)
+      created.anchor = nil
     end,
     setSize = function(_self: vocabulary.Surface, width: number?, height: number?)
       content.resize(created, width, height)
@@ -274,8 +282,14 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     end,
     -- A monitor mirror's content size is fixed, so it scales and does not resize.
     setContentSize = if source.kind == 'window'
-      then function(_self: vocabulary.Surface, width: number, height: number, metres: number?)
-        content.request(created, width, height, metres)
+      then function(
+        _self: vocabulary.Surface,
+        width: number,
+        height: number,
+        metres: number?,
+        anchor: vocabulary.Anchor?
+      )
+        content.request(created, width, height, metres, anchor)
       end
       else nil,
     contentLimits = if source.kind == 'window'
@@ -288,6 +302,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
         content.abandon(created)
       end
       else nil,
+    awaited = function(_self: Panel): contracts.Awaited?
+      return content.awaited(created)
+    end,
     raycast = function(
       _self: vocabulary.Surface,
       origin: vector,
@@ -305,8 +322,8 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       end
       return created.source.sink
     end,
-    update = function(_self: Panel)
-      panel.update(created)
+    update = function(_self: Panel, dt: number?)
+      panel.update(created, dt or 0)
     end,
     draw = function(_self: Panel, pass: Pass)
       if created.dead or created.hidden or created.source.dead then
@@ -400,6 +417,8 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     contentHeight = nil,
     requested = nil,
     resizing = false,
+    anchor = nil,
+    anchorRest = 0,
     priority = priority,
     title = settings.title,
     chrome = chrome,
@@ -698,7 +717,7 @@ function panel.claim(target: State)
   end
 end
 
-function panel.update(target: State)
+function panel.update(target: State, dt: number)
   if target.dead then
     return
   end
@@ -709,6 +728,7 @@ function panel.update(target: State)
   target.host.paint()
   content.followAspect(target)
   content.follow(target)
+  content.rest(target, dt)
   if target.hidden then
     if target.claim then
       layer.release(target)

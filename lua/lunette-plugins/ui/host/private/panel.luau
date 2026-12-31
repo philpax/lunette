@@ -352,10 +352,17 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       record.sync()
     end,
     -- A resize reflows the layout into a fixed layout size at the current scale, or at the scale that a width in metres
-    -- gives the new size. An attached panel takes its size from its target, so it does not resize.
+    -- gives the new size. The size is final at once, and so is the pose that an anchor gives it. An attached panel takes
+    -- its size from its target, so it does not resize.
     setContentSize = if record.presentation == 'attach'
       then nil
-      else function(_self: vocabulary.Surface, width: number, height: number, metres: number?): ()
+      else function(
+        self: vocabulary.Surface,
+        width: number,
+        height: number,
+        metres: number?,
+        anchor: vocabulary.Anchor?
+      ): ()
         if
           record.dead
           or not vocabulary.positiveSize(width)
@@ -375,6 +382,9 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
         end
         record.revision += 1
         record.sync()
+        if anchor and setPose then
+          setPose(curved.anchored(anchor, self.width :: number, self.height :: number, self.curve or 0))
+        end
       end,
     contentLimits = if record.presentation == 'attach'
       then nil

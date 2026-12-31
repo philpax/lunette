@@ -222,7 +222,9 @@ export type Target = {
   read state: (Target) -> TargetState,
   -- Answers the proposal within the target's own limits, which run after every constraint stage.
   read limit: (Target, TargetState) -> TargetState,
-  read apply: (Target, TargetState) -> (),
+  -- An anchor names the edges that a scale or a content size leaves in place. A pose given with a content size takes
+  -- effect with it, once the target takes the size.
+  read apply: (Target, TargetState, Anchor?) -> (),
   -- Runs once a session that changed the target commits, with the committed values of the components it changed, for
   -- a target whose owner keeps a change only on commit, such as a curve that a properties store saves. Absent where
   -- the applied state is all there is to keep.
@@ -262,14 +264,26 @@ export type Constraint = {
   read free: Freedom?,
 }
 
--- A read-only view of one live manipulation of one target, which any plugin can observe. Only the owner that began the
--- session changes it, through the control that `begin` answers. `live` turns false at its commit or cancellation.
--- The edges of a target that a resize drag moves. An absent one does not move with the drag.
+-- The edges of a target that a resize or a scale moves, while the opposite ones stay in place. A dimension without one
+-- grows and shrinks about its middle.
 export type ResizeEdges = {
   read horizontal: ('left' | 'right')?,
   read vertical: ('top' | 'bottom')?,
 }
 
+-- A panel's place and shape that every later size is placed from, so that the edges opposite the moving ones stay where
+-- this shape has them, whatever sizes the panel takes on the way. The width and height are in metres.
+export type Anchor = {
+  read pose: Mat4,
+  read width: number,
+  read height: number,
+  read curve: number,
+  read axis: number,
+  read edges: ResizeEdges,
+}
+
+-- A read-only view of one live manipulation of one target, which any plugin can observe. Only the owner that began the
+-- session changes it, through the control that `begin` answers. `live` turns false at its commit or cancellation.
 export type Session = {
   read target: Target,
   read live: boolean,
@@ -282,8 +296,8 @@ export type Session = {
   read keyRouting: boolean,
   -- What the session's own constraints leave free together. It changes when the owner sets new constraints.
   read subspace: Subspace,
-  -- The edges that a resize drag moves, as its request names them, so an assist snaps those edges. Nil for a session
-  -- that drags no edge.
+  -- The edges that a resize or a scale drag moves, as its request names them, so an assist snaps those edges. Nil for a
+  -- session that drags no edge.
   read edges: ResizeEdges?,
   -- The modifier that chose the session over another that the same gesture starts without it. It has its usual meaning
   -- during a manipulation, such as slowing the cursor, only once the user has let go of it.
@@ -405,9 +419,10 @@ type SurfaceFields = {
   read contentLimits: ((Surface) -> ContentLimits)?,
   -- Requests a content size and keeps the size of one content unit, so the size in metres follows the content. A
   -- window panel follows the size its client commits, which can differ from the request. A width in metres sets the
-  -- size of one content unit from the requested width instead. Absent where the content size is fixed, such as a
-  -- monitor mirror's.
-  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  -- size of one content unit from the requested width instead. An anchor places the surface at each size that it takes
+  -- from then on, until something else poses, sizes, or bends it, or a moment after the client has answered. Absent where
+  -- the content size is fixed, such as a monitor mirror's.
+  read setContentSize: ((Surface, number, number, number?, Anchor?) -> ())?,
   -- Whether a requested content size still awaits the client's answer, which is the commit that acknowledges the
   -- request, whatever size it carries.
   read resizing: boolean?,
@@ -449,7 +464,7 @@ type MovableFields = {
   read contentWidth: number?,
   read contentHeight: number?,
   read contentLimits: ((Surface) -> ContentLimits)?,
-  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  read setContentSize: ((Surface, number, number, number?, Anchor?) -> ())?,
   read resizing: boolean?,
   read abandonResize: ((Surface) -> ())?,
 }

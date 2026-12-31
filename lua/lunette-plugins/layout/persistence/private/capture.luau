@@ -131,21 +131,23 @@ local function describe(
   end
   -- A panel set to a density by resize or restore keeps its content size, and so does a window that can be recognised,
   -- because its entry applies to that window alone. Other panels keep their size in metres.
-  local width, height = target.width, target.height
+  local pose, width, height = target.pose, target.width, target.height
   local contentWidth, contentHeight = target.contentWidth, target.contentHeight
   local density = target.density
     or (if title and contentWidth and vocabulary.positiveSize(width) then contentWidth / width else nil)
-  if target.resizing and before and before.contentWidth then
-    -- The client has yet to answer, so the panel's sizes do not belong together. The slot's entry holds what was asked.
-    width, height = before.width or width, before.height or height
-    contentWidth, contentHeight, density = before.contentWidth, before.contentHeight, before.density
+  local awaited = target:awaited()
+  if awaited then
+    -- The client has yet to answer, so the panel's sizes and its pose do not belong together. What was asked does.
+    pose, width, height = awaited.pose, awaited.width, awaited.height
+    contentWidth, contentHeight = awaited.contentWidth, awaited.contentHeight
+    density = contentWidth / width
   end
   local atDensity = density ~= nil and contentWidth ~= nil and contentHeight ~= nil
   return {
     kind = target.kind,
     key = key,
     slot = slot,
-    pose = vocabulary.encodePose(target.pose),
+    pose = vocabulary.encodePose(pose),
     width = width,
     height = height,
     contentWidth = if atDensity then contentWidth else nil,

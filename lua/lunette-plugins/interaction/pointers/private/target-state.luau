@@ -7,6 +7,7 @@ type Component = contracts.Component
 type Target = contracts.Target
 type TargetState = contracts.TargetState
 type Curvature = contracts.Curvature
+type Anchor = contracts.Anchor
 
 targetState.COMPONENTS = table.freeze { 'pose', 'scale', 'contentSize', 'curvature' } :: { Component }
 
@@ -121,6 +122,28 @@ function targetState.scaledBend(target: Target, reference: TargetState, scale: n
   end
   -- The ratio is exactly one at the reference's width, which then has exactly the reference's curve.
   return table.freeze { curve = bend.curve * (width / scale), axis = bend.axis }
+end
+
+-- The anchor of a session that moves edges: the target's place and shape at its start, or nil for a target without a
+-- surface, a pose, or a size. The height comes from the content, so that the content size at the start has exactly the pose
+-- at the start, even where the surface had another shape than its content.
+function targetState.anchor(target: Target, start: TargetState, edges: contracts.ResizeEdges?): Anchor?
+  local surface, pose, width, size = target.surface, start.pose, start.scale, start.contentSize
+  if edges == nil or surface == nil or pose == nil or width == nil then
+    return nil
+  end
+  local height = if size then width * size.height / size.width else surface.height
+  if height == nil then
+    return nil
+  end
+  return table.freeze {
+    pose = lovr.math.newMat4(pose),
+    width = width,
+    height = height,
+    curve = surface.curve or 0,
+    axis = surface.curveAxis or 0,
+    edges = table.freeze { horizontal = edges.horizontal, vertical = edges.vertical },
+  }
 end
 
 return targetState

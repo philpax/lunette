@@ -1,9 +1,11 @@
 -- A panel's content size and the density that relates it to the size in metres: the size that the source reports, the
 -- size in metres that the creator, an owner, or a scale sets, and the content size that a window panel asks of its
--- client and follows once the client commits.
+-- client and follows once the client commits, with the pose that an anchored request gives each size.
 
 local lunette = require '@lunette'
+local panels = require '@lunette-contracts/panels'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 
 local content = {}
 
@@ -16,12 +18,18 @@ export type Request = { read width: number, read height: number, read metres: nu
 -- both dimensions, so a resize keeps the size of one content unit.
 export type SizeAxis = 'width' | 'height' | 'fixed' | 'density'
 
+-- How long, in seconds, a request's anchor outlasts the client's answer. A client can answer with the size that it had
+-- and draw the new one a few frames later, while a size that it takes later than this is its own.
+local ANCHOR_REST = 2
+
 type Source =
   { read kind: 'window', read source: lunette.Window }
   | { read kind: 'monitor', read source: lunette.Monitor }
 
 type SizedFields = {
   read dead: boolean,
+  read pose: Mat4,
+  read curve: number,
   width: number,
   height: number,
   sizeAxis: SizeAxis,
@@ -39,6 +47,10 @@ type SizedFields = {
   -- or the interaction service stops waiting for it.
   requested: Request?,
   resizing: boolean,
+  -- What places the panel at each size that its client commits, and the seconds since the client answered. The panel
+  -- drops it once something else poses, sizes, or bends the panel, or some time after the answer.
+  anchor: vocabulary.Anchor?,
+  anchorRest: number,
   read host: { read settings: { read aspect: number, read density: number } },
 }
 
@@ -111,6 +123,7 @@ function content.resize(target: Sized, width: number?, height: number?)
     error(`panels: a panel is at least as large as nothing, and {width}x{height} is not`, 3)
   end
   content.abandon(target)
+  target.anchor = nil
   local aspect = content.sourceAspect(target)
   target.sourceAspect = aspect
   if width and height then
@@ -167,8 +180,9 @@ end
 
 -- Asks a window's client for a content size in whole logical pixels within its size hints and puts the panel at a
 -- density, so its size in metres follows the size the client commits. `metres` sets the density from the requested
--- width; otherwise the panel keeps the density of its current width.
-function content.request(target: Sized, width: number, height: number, metres: number?): ()
+-- width; otherwise the panel keeps the density of its current width. `anchor` places the panel at the sizes that follow,
+-- and without one the panel keeps its pose.
+function content.request(target: Sized, width: number, height: number, metres: number?, anchor: vocabulary.Anchor?): ()
   if not vocabulary.positiveSize(width) or not vocabulary.positiveSize(height) then
     error(`panels: a content size is positive and finite, and {width}x{height} is not`, 3)
   end
@@ -198,6 +212,7 @@ function content.request(target: Sized, width: number, height: number, metres: n
     table.freeze { width = wanted, height = high, metres = if metres then metres * wanted / width else nil }
   target.requested = request
   target.resizing = true
+  target.anchor, target.anchorRest = anchor, 0
   source.source:resize(wanted, high)
   content.follow(target)
 end
@@ -210,7 +225,7 @@ end
 
 -- Stops waiting for the requested content size, as a new size in metres does, and as the interaction service asks once
 -- its resize deadline passes, so a client that never answers stops holding the panel's resizes. The panel still
--- follows whatever the client commits later at its density.
+-- follows whatever the client commits later at its density and its anchor.
 function content.abandon(target: Sized): ()
   target.requested, target.resizing = nil, false
 end
@@ -219,9 +234,11 @@ end
 -- carries, and keeps a panel at a density in step with its content. A request's width in metres applies exactly when
 -- the size it asked for arrives, so the state a session restores reads back unchanged; another size takes the size in
 -- metres that the density gives it. A panel has the width that a request gives while it waits, whatever size the client
--- shows meanwhile, so a change of content size alone does not make it shrink and grow again.
+-- shows meanwhile, so a change of content size alone does not make it shrink and grow again. An anchored panel takes the
+-- pose that belongs to a new content size with that size, and an answer that changes no size leaves the pose alone.
 function content.follow(target: Sized): ()
   local contentWidth, contentHeight = content.size(target)
+  local committed = contentWidth ~= target.contentWidth or contentHeight ~= target.contentHeight
   target.contentWidth, target.contentHeight = contentWidth, contentHeight
   local request = target.requested
   local waiting = request ~= nil and configuring(target)
@@ -245,6 +262,39 @@ function content.follow(target: Sized): ()
   else
     target.width, target.height = contentWidth / density, contentHeight / density
   end
+  local anchor = target.anchor
+  if anchor and committed then
+    target.pose:set(curved.anchored(anchor, target.width, target.height, target.curve))
+  end
+end
+
+-- Counts the seconds since the client answered an anchored request, and ends the anchor once they are over.
+function content.rest(target: Sized, dt: number): ()
+  if target.anchor and not configuring(target) then
+    target.anchorRest += dt
+    if target.anchorRest >= ANCHOR_REST then
+      target.anchor = nil
+    end
+  end
+end
+
+-- What the panel has asked its client for, with the size in metres and the pose that it takes if the client commits
+-- exactly that, or nil while it waits for nothing.
+function content.awaited(target: Sized): panels.Awaited?
+  local request, density = target.requested, target.density
+  if request == nil or density == nil then
+    return nil
+  end
+  local width = request.metres or request.width / density
+  local height = request.height * width / request.width
+  local anchor = target.anchor
+  return table.freeze {
+    contentWidth = request.width,
+    contentHeight = request.height,
+    width = width,
+    height = height,
+    pose = if anchor then curved.anchored(anchor, width, height, target.curve) else lovr.math.newMat4(target.pose),
+  }
 end
 
 return content

@@ -1,8 +1,8 @@
 -- Draws a frame around a panel that a manipulation session can scale while the user attends to it, marks the panel or the
 -- frame that keys go to, and offers the frame's handles for pointing: the frame's edges and corners resize the panel's
--- content, and the dot beyond its bottom-right corner scales the panel uniformly, or with Shift changes its density. A press of the primary control on a
--- handle starts a session that the drag drives and the release commits, so snapping, cancellation, and undo apply. See
--- README.md.
+-- content, and the dot beyond its bottom-right corner scales the panel uniformly, or with Shift changes its density. The
+-- edges opposite the dragged ones stay in place. A press of the primary control on a handle starts a session that the drag
+-- drives and the release commits, so snapping, cancellation, and undo apply. See README.md.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
@@ -59,9 +59,10 @@ type Frame = {
 -- The outline of a panel that keys go to and that has no frame, such as a dialog or one under the transform lock.
 type Outline = { read panel: Surface, read shape: geometry.Shape, read built: geometry.Built }
 
--- A drag of one handle. The pointer is measured against the panel's shape and pose at the start, which a resize does
--- not move, so the panel's growth does not feed back into the drag. The content size and the density at the start turn the
--- pointer's travel into a content size.
+-- A drag of one handle. The pointer is measured against the panel's shape and pose at the start, so neither the panel's
+-- growth nor its motion feeds back into the drag. A bent panel slides along the cylinder that it has at the start, so its
+-- dragged edge stays on the surface that the pointer is measured on. The content size and the density at the start turn
+-- the pointer's travel into a content size.
 type Drag = {
   frame: Frame,
   region: geometry.Region,
@@ -69,6 +70,8 @@ type Drag = {
   built: geometry.Built,
   pose: Mat4,
   from: vector,
+  -- The track of a drag of the scale handle.
+  track: geometry.Track?,
   start: interaction.TargetState,
   -- Whether the scale handle changes the density rather than the width.
   dense: boolean,
@@ -186,7 +189,7 @@ local function hanging(panel: Surface, attached: { Surface }?): number
   return below
 end
 
--- A ray in runtime space, in the panel's own frame: its origin and its direction from the panel's centre.
+-- A ray in runtime space, in the panel's own frame: its origin from the panel's centre, and its direction.
 local function toPanel(
   follower: workspaceFrame.Follower,
   pose: Mat4,
@@ -500,23 +503,25 @@ local function init(context: plugin.Context, settings: Settings): ()
       control:commit()
       return
     end
-    local point = sample(drag.shape, drag.built, drag.pose, input)
-    if point == nil then
-      return
-    end
-    if drag.region == 'scale' then
-      local width = geometry.scale(drag.shape, drag.from, point)
-      if width and drag.dense then
+    local track = drag.track
+    if track then
+      local origin, direction = toPanel(follower, drag.pose, input.origin, input.direction)
+      local factor = geometry.scale(track, origin, vector.normalize(direction))
+      if drag.dense then
         local limits = drag.frame.panel.contentLimits
         local held = if limits then limits(drag.frame.panel) else nil
-        local proposal = density.scaled(drag.start, width / drag.shape.width, held)
+        local proposal = density.scaled(drag.start, factor, held)
         if proposal then
           -- The width stays, so there is no edge to snap.
           control:propose(proposal, 'exact')
         end
-      elseif width then
-        control:propose { scale = math.max(width, pointer.tuning.resizeMinimum) }
+      else
+        control:propose { scale = math.max(drag.shape.width * factor, pointer.tuning.resizeMinimum) }
       end
+      return
+    end
+    local point = sample(drag.shape, drag.built, drag.pose, input)
+    if point == nil then
       return
     end
     local content, units = drag.start.contentSize, density.of(drag.start)
@@ -556,12 +561,20 @@ local function init(context: plugin.Context, settings: Settings): ()
       if from == nil then
         return
       end
+      local track: geometry.Track? = nil
+      if region == 'scale' then
+        track =
+          geometry.track(record.shape, record.built, from, (toPanel(follower, placed, input.origin, input.direction)))
+        if track == nil then
+          return
+        end
+      end
       edge.consume()
       local control = service:begin(context, {
         target = target,
         interactor = pointer,
-        -- Assists snap the edges that the drag moves.
-        edges = geometry.edges(region),
+        -- The opposite edges stay in place, and assists snap the ones that the drag moves. A change of density moves none.
+        edges = if dense then nil else geometry.edges(region),
         chosenBy = if dense then 'shift' else nil,
         onInput = onInput,
         onEnded = function(ended: Control, _ending: interaction.Ending): ()
@@ -578,6 +591,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         built = record.built,
         pose = placed,
         from = from,
+        track = track,
         start = start,
         dense = dense,
       }
@@ -592,6 +606,30 @@ local function init(context: plugin.Context, settings: Settings): ()
       refresh()
     end,
   })
+
+  -- Gives a frame the shape that its panel has now. Pointers run after the update that shapes the frames, so a drag that
+  -- scales a panel, or resizes a toolkit panel, would otherwise draw the frame of the size before at the new pose.
+  local function fit(record: Frame): ()
+    local kept, panel = record.shape, record.panel
+    local width, height, curve, axis = panel.width, panel.height, panel.curve or 0, panel.curveAxis or 0
+    if
+      width == nil
+      or height == nil
+      or (width == kept.width and height == kept.height and curve == kept.curve and axis == kept.axis)
+    then
+      return
+    end
+    local shape: geometry.Shape = table.freeze {
+      width = width,
+      height = height,
+      curve = curve,
+      axis = axis,
+      below = kept.below,
+      band = kept.band,
+      resizable = kept.resizable,
+    }
+    record.shape, record.built = shape, geometry.build(shape, CURVE_SEGMENTS)
+  end
 
   -- The regions to highlight on a frame: those its pointers hover and the one each drag holds.
   local function active(record: Frame): { [geometry.Region]: boolean }
@@ -661,6 +699,7 @@ local function init(context: plugin.Context, settings: Settings): ()
         pass:transform(follower:shared())
         for _, record in byPanel do
           if record.visible and not record.panel.dead and record.panel.hidden ~= true then
+            fit(record)
             drawFrame(pass, record, quiet, typed, lit)
           end
         end
