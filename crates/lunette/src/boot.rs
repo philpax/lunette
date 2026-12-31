@@ -35,6 +35,8 @@ use mlua_sys as lua;
 use tracing::{debug, error, info, warn};
 
 pub(crate) use crate::boot::gc::GcBudget;
+#[cfg(target_os = "linux")]
+use crate::termination;
 use crate::{
     boot::gc::{GcScheduler, Report as GcReport},
     runtime_probe::RuntimeProbe,
@@ -454,6 +456,12 @@ unsafe fn run_steps(
                     session.as_ref(),
                     trace_started.map(|started| started.elapsed().as_secs_f64()),
                 );
+
+                // SAFETY: a frame has completed on this thread, so `boot.lua` has loaded the event module.
+                #[cfg(target_os = "linux")]
+                unsafe {
+                    termination::deliver();
+                }
 
                 // SAFETY: `os_sleep` yields to the platform and does not access Lua state.
                 unsafe { raw::os_sleep(0.0) };

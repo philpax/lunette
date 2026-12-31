@@ -4,6 +4,8 @@
 //! compositor's listener, because the session's listener at its documented path is under
 //! test.
 
+use std::os::unix::process::ExitStatusExt;
+
 use pretty_assertions::assert_eq;
 
 use crate::session::{Running, code, stderr, stdout};
@@ -12,6 +14,40 @@ mod session;
 
 fn start() -> Running {
     Running::start("lunctl", |_, _| ())
+}
+
+/// The quit handler vetoes the first quit and asks for a status of its own, which shows that it ran.
+#[test]
+fn a_termination_signal_runs_the_quit_handler() {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let mut session = start();
+        session.wait_until_answering();
+        let armed = session
+            .lunctl(&["function lovr.quit() lovr.quit = nil lovr.event.quit(5) return true end"]);
+        assert_eq!(code(&armed), 0, "stderr was:\n{}", stderr(&armed));
+
+        session.signal(signal);
+
+        let status = session.wait_for_exit(|_| ());
+        assert_eq!(
+            status.code(),
+            Some(5),
+            "signal {signal} ended with {status}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_signal_ends_a_session_that_hangs_as_it_quits() {
+    let mut session = start();
+    session.wait_until_answering();
+    let armed = session.lunctl(&["function lovr.quit() while true do end end"]);
+    assert_eq!(code(&armed), 0, "stderr was:\n{}", stderr(&armed));
+
+    session.signal(libc::SIGINT);
+
+    let status = session.wait_for_exit(|session| session.signal(libc::SIGINT));
+    assert_eq!(status.signal(), Some(libc::SIGINT), "ended with {status}");
 }
 
 /// One session serves every case. Each failing chunk is followed by a successful one, so the

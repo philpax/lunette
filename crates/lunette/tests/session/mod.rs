@@ -190,6 +190,31 @@ impl Running {
         }
     }
 
+    /// Sends the session a signal.
+    pub fn signal(&self, signal: libc::c_int) {
+        let pid = libc::pid_t::try_from(self.child.id())
+            .unwrap_or_else(|error| panic!("the child's process id: {error}"));
+        // SAFETY: the child has not been waited for, so its process id is not reused.
+        let sent = unsafe { libc::kill(pid, signal) };
+        assert_eq!(sent, 0, "the signal should reach the session");
+    }
+
+    /// Waits for the session to end by itself, and calls `prompt` between the polls.
+    pub fn wait_for_exit(&mut self, prompt: impl Fn(&Self)) -> ExitStatus {
+        let deadline = Instant::now() + SHUTDOWN_BOUND;
+        loop {
+            if let Some(status) = self.try_wait() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the session did not stop within {SHUTDOWN_BOUND:?}"
+            );
+            prompt(self);
+            thread::sleep(POLL);
+        }
+    }
+
     fn try_wait(&mut self) -> Option<ExitStatus> {
         self.child
             .try_wait()

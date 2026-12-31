@@ -66,6 +66,7 @@ use crate::{
     cli::{self, Cli},
     runtime_manifest::LoaderConfig,
     runtime_probe::{OpenVrConfig, SystemRuntimeProbe},
+    termination,
 };
 
 pub(super) fn run() -> ExitCode {
@@ -281,6 +282,7 @@ pub(super) fn run() -> ExitCode {
         audio,
         Rc::new(input_capture),
     );
+    termination::install();
     boot::run(
         SessionPaths {
             config: config_directory,
