@@ -21,7 +21,8 @@
 //! advertises it, and passes the pixel to the importer as a one-pixel
 //! `wl_shm` image. lunette adds `new_surface`, `destroyed`, `app_id_changed`,
 //! the fractional-scale and content-type globals, and the state lunette
-//! tracks for windows in each handler.
+//! tracks for windows in each handler. A popup is constrained to its window's
+//! geometry, which its position is relative to, where upstream uses the surface.
 
 use smithay::backend::allocator::Buffer;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -87,7 +88,7 @@ use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::{
     config::CompositorConfig,
-    output::OutputRegistry,
+    output::{OutputRegistry, logical_size},
     pacing::FramePacer,
     popup_grabs::PopupGrabs,
     protocol::{
@@ -271,7 +272,11 @@ impl Application {
             return;
         };
 
-        let root_size = Self::surface_logical_size(&root_surface)
+        let root_size = self
+            .windows
+            .by_wl_surface(&root_surface)
+            .map(|window| logical_size(window.size()))
+            .or_else(|| Self::surface_logical_size(&root_surface))
             .unwrap_or_else(|| self.output_logical_size(&root_surface));
 
         let mut target = Rectangle::from_size(root_size);

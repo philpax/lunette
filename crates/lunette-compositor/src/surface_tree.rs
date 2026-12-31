@@ -43,6 +43,7 @@ impl Application {
             let children = children_of(
                 window.toplevel.wl_surface(),
                 [size.width, size.height],
+                window.surface_origin(),
                 &self.popup_manager,
                 &mut self.surfaces,
             );
@@ -57,10 +58,12 @@ impl Application {
     }
 }
 
-/// The children of the window whose surface is `root`, bottom first.
+/// The children of the window whose surface is `root`, bottom first. The surface
+/// starts at `origin` in the window's coordinates.
 fn children_of(
     root: &WlSurface,
     extent: [u32; 2],
+    origin: Point<i32, Logical>,
     popups: &PopupManager,
     surfaces: &mut SurfaceRegistry,
 ) -> Vec<ChildSurface> {
@@ -70,7 +73,7 @@ fn children_of(
     // surface where it stacks, which divides the children below it from those
     // above.
     let mut stacking = Stacking::Below;
-    for rendered in collect_rendered_surface_tree_at(root, Point::from((0, 0)), true) {
+    for rendered in collect_rendered_surface_tree_at(root, origin, true) {
         if rendered.surface.id() == root.id() {
             stacking = Stacking::Above;
             continue;
@@ -80,7 +83,7 @@ fn children_of(
 
     // Popups are drawn over the window's whole tree. The hit test takes the
     // first popup that accepts a point, so they are drawn last to first.
-    let context = build_hit_context(root, popups, extent);
+    let context = build_hit_context(root, popups, extent, origin);
     for popup in context.popup_roots.iter().rev() {
         let origin = point(popup.surface_origin);
         for rendered in collect_rendered_surface_tree_at(&popup.surface, origin, true) {

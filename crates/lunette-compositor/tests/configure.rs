@@ -241,42 +241,42 @@ fn a_commit_that_acknowledges_a_configure_settles_it() {
 }
 
 /// A client that draws its own shadow commits a surface larger than its window geometry, which is
-/// what a configure sizes. Asking for the surface's size would grow the window at every request.
+/// what a configure sizes. A window reported with its shadow would grow by it at every request.
 #[test]
-fn a_request_for_the_size_of_a_surface_with_a_shadow_keeps_that_size() {
+fn a_request_for_the_size_of_a_window_with_a_shadow_keeps_that_size() {
     let (mut compositor, mut client) = with_one_window();
     let window = only_window(&compositor).window;
     client.set_size_hints((300, 200), (2000, 1000));
-    client.set_window_geometry((26, 26, 748, 548));
-    client.attach_buffer(&mut compositor, REQUESTED);
+    client.set_window_geometry((26, 26, 800, 600));
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
 
     let shown = only_window(&compositor);
     assert_eq!(shown.size, REQUESTED);
-    assert_eq!(shown.min_size, Some(PixelSize::new(352, 252)));
-    assert_eq!(shown.max_size, Some(PixelSize::new(2052, 1052)));
+    assert_eq!(shown.min_size, Some(PixelSize::new(300, 200)));
+    assert_eq!(shown.max_size, Some(PixelSize::new(2000, 1000)));
 
     compositor.send(configure(window));
     client.settle(&mut compositor, |driver| {
-        driver.toplevel_size == Some((748, 548))
+        driver.toplevel_size == Some((800, 600))
     });
     client.acknowledge_toplevel_configure();
-    client.attach_buffer(&mut compositor, REQUESTED);
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
     let answered = only_window(&compositor);
     assert_eq!(answered.size, REQUESTED);
     assert_eq!(answered.acknowledged, ResizeRequest::new(1));
 }
 
 #[test]
-fn a_new_window_limit_keeps_the_size_of_a_surface_with_a_shadow() {
+fn a_new_window_limit_keeps_the_size_of_a_window_with_a_shadow() {
     let (mut compositor, mut client) = with_one_window();
-    client.set_window_geometry((26, 26, 748, 548));
-    client.attach_buffer(&mut compositor, REQUESTED);
+    client.set_window_geometry((26, 26, 800, 600));
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
 
     compositor.send(Command::SetWindowLimit {
         limit: PixelSize::new(6000, 4000),
     });
     client.settle(&mut compositor, |driver| {
-        driver.toplevel_size == Some((748, 548))
+        driver.toplevel_size == Some((800, 600))
     });
 }
 

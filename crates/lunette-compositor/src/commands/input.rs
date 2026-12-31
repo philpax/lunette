@@ -441,8 +441,13 @@ impl Application {
         let toplevel = window.toplevel.wl_surface().clone();
 
         let size = window.size();
-        let context =
-            hit_test::build_hit_context(&toplevel, &self.popup_manager, [size.width, size.height]);
+        let surface_origin = window.surface_origin();
+        let context = hit_test::build_hit_context(
+            &toplevel,
+            &self.popup_manager,
+            [size.width, size.height],
+            surface_origin,
+        );
 
         #[expect(
             clippy::cast_possible_truncation,
@@ -451,7 +456,10 @@ impl Application {
         let client_pos = Vec2::new(position.x as f32, position.y as f32);
 
         match context.hit_target_at(client_pos)? {
-            WvrHitTarget::Toplevel { .. } => Some((toplevel, Vec2::ZERO)),
+            WvrHitTarget::Toplevel { .. } => {
+                let origin = Vec2::new(surface_origin.x as f32, surface_origin.y as f32);
+                Some((toplevel, origin))
+            }
             WvrHitTarget::Surface {
                 surface, origin, ..
             }

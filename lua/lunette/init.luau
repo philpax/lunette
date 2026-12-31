@@ -159,9 +159,10 @@ export type Window = {
   -- clients. Nil when attribution is unavailable. A closed window retains its
   -- last-known association.
   read process: Process?,
-  -- The size the client last committed in surface coordinates, which pointer
-  -- positions use, not the size last asked of it. The texture can be larger
-  -- when the client scales it down.
+  -- The size of the window that the client last committed in surface
+  -- coordinates, which pointer positions use, not the size last asked of it.
+  -- The texture can be larger when the client scales it down or draws a shadow
+  -- around the window, which `getSourceCrop` leaves out.
   read width: number,
   read height: number,
   -- The least size a resize request asks of the client, in surface coordinates:
@@ -203,8 +204,9 @@ export type Window = {
   -- across frames.
   read getTexture: (self: Textured) -> Texture | false,
   -- The part of the texture the window shows, as `x, y, width, height`
-  -- fractions of the texture's size. A client crops with `wp_viewport`; an
-  -- uncropped window answers `0, 0, 1, 1`.
+  -- fractions of the texture's size. A client crops with `wp_viewport`, and a
+  -- shadow that it draws around the window is left out; a window that fills its
+  -- texture answers `0, 0, 1, 1`.
   read getSourceCrop: (self: Window) -> (number, number, number, number),
   -- Returns a persistent texture copy, updated whenever the surface is damaged.
   read stabilize: (self: Window) -> Texture | false,

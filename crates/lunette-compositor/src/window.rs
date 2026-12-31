@@ -9,7 +9,8 @@
 //! `tick_events`, where `size_constraints` comes from.
 
 use smithay::{
-    utils::{Logical, Size},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface},
@@ -44,7 +45,8 @@ impl Window {
     }
 
     /// The least and the greatest size a configure asks of the client: the
-    /// limits `clamp_configure_size` holds a request within.
+    /// limits `clamp_configure_size` holds a request within, so what Lua reads
+    /// is what the compositor sends.
     pub(crate) fn configure_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
         // Clamping the smallest and the largest sizes there are yields the
         // limits themselves, because the minimum is at least one pixel and
@@ -55,39 +57,16 @@ impl Window {
         )
     }
 
-    /// The limits as sizes of the surface, which is what the snapshot reports
-    /// and what Lua asks for.
-    fn surface_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
-        let (min_size, max_size) = self.configure_limits();
-        (min_size + self.margins, max_size + self.margins)
+    /// Records where the window geometry starts in the surface, and answers
+    /// whether that changed.
+    pub(crate) fn remember_geometry_origin(&mut self, origin: Point<i32, Logical>) -> bool {
+        replace_if_changed(&mut self.geometry_origin, origin)
     }
 
-    /// Records how far the surface extends beyond the window geometry, and
-    /// answers whether the limits that the snapshot publishes changed.
-    pub(crate) fn remember_margins(&mut self, surface: Size<i32, Logical>) -> bool {
-        let geometry = with_states(self.toplevel.wl_surface(), |states| {
-            states
-                .cached_state
-                .get::<SurfaceCachedState>()
-                .current()
-                .geometry
-        });
-        // A geometry can also cover subsurfaces that lie outside the surface.
-        let margins = geometry.map_or_else(Size::default, |geometry| {
-            Size::new(
-                (surface.w - geometry.size.w).max(0),
-                (surface.h - geometry.size.h).max(0),
-            )
-        });
-        replace_if_changed(&mut self.margins, margins)
-    }
-
-    /// The window geometry that makes the client's surface as large as `size`.
-    pub(crate) fn geometry_for(&self, size: Size<i32, Logical>) -> Size<i32, Logical> {
-        Size::new(
-            (size.w - self.margins.w).max(1),
-            (size.h - self.margins.h).max(1),
-        )
+    /// Where the window's own surface starts in the window's coordinates, whose
+    /// origin is the corner of the window geometry.
+    pub(crate) fn surface_origin(&self) -> Point<i32, Logical> {
+        Point::default() - self.geometry_origin
     }
 
     /// Records a size request before its configure is sent.
@@ -148,7 +127,7 @@ impl Window {
     /// The decoration mode is kept per surface by `Application`, which
     /// passes it in.
     pub(crate) fn snapshot(&self, server_side_decorations: bool) -> WindowSnapshot {
-        let (min_size, max_size) = self.surface_limits();
+        let (min_size, max_size) = self.configure_limits();
         WindowSnapshot {
             window: self.id,
             surface: self.surface,
@@ -194,6 +173,12 @@ impl WindowManager {
         self.windows
             .values_mut()
             .find(|window| window.surface == surface)
+    }
+
+    pub(crate) fn by_wl_surface(&self, surface: &WlSurface) -> Option<&Window> {
+        self.windows
+            .values()
+            .find(|window| window.toplevel.wl_surface() == surface)
     }
 
     pub(crate) fn by_toplevel_mut(&mut self, toplevel: &ToplevelSurface) -> Option<&mut Window> {

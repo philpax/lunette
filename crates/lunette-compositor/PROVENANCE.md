@@ -41,4 +41,5 @@ These fixes must survive an upstream refresh:
 - Tell a client that a surface is on an output once the surface has content, not as it is created.
 - Create the single-pixel-buffer global before handling that buffer type.
 - Settle a pending size request when the client answers a later configure.
+- Place popups and pointer positions relative to the window geometry, not the surface.
 - Leave the bounds that a client is told alone when requesting a size, because they are its monitor's size and a window can be larger.

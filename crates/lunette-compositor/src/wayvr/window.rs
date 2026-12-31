@@ -11,14 +11,14 @@
 //! output, the title and app id, the toplevel states, the content-type hint,
 //! the source crop, whether current imported content maps the window, the
 //! popups and subsurfaces the snapshot reports, the latest size request and
-//! the latest one the client answered, and the margins around the client's
-//! window geometry. The answer to a later configure settles a pending one.
+//! the latest one the client answered, and where the window geometry starts.
+//! The sizes are those of the geometry. The answer to a later configure settles a pending one.
 //! `crate::window` holds lunette's methods over them.
 
 use std::rc::Rc;
 
 use slotmap::{DenseSlotMap, new_key_type};
-use smithay::utils::{Logical, Serial, Size};
+use smithay::utils::{Logical, Point, Serial, Size};
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
 use crate::protocol::{
@@ -40,10 +40,9 @@ pub struct Window {
     pub bounds: Size<i32, Logical>,
     pub size_x: u32,
     pub size_y: u32,
-    /// What the client's surface holds beyond its window geometry, such as the
-    /// shadow it draws. A configure sizes the geometry, and lunette reports
-    /// the surface.
-    pub margins: Size<i32, Logical>,
+    /// Where the window geometry starts in the client's surface. What lies
+    /// outside the geometry, such as a shadow, is not part of the window.
+    pub geometry_origin: Point<i32, Logical>,
     pub toplevel: Rc<ToplevelSurface>,
     pub process: Option<ProcessId>,
 
@@ -86,7 +85,7 @@ impl Window {
             max_size: max_size.clamp(Size::new(160, 160), bounds),
             size_x: 0,
             size_y: 0,
-            margins: Size::default(),
+            geometry_origin: Point::default(),
             toplevel,
             process,
             pending_configure: None,

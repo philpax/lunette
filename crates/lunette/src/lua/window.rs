@@ -163,8 +163,9 @@ handle! {
         Ok(this.known.borrow().process.map(|id| Process::new(Rc::clone(&this.session), id)))
     }
 
-    /// The size the client last committed in surface coordinates, which pointer positions use, not
-    /// the size last asked of it. The texture can be larger when the client scales it down.
+    /// The size of the window that the client last committed in surface coordinates, which pointer
+    /// positions use, not the size last asked of it. The texture can be larger when the client scales
+    /// it down or draws a shadow around the window, which `getSourceCrop` leaves out.
     field width(_lua, this) -> u32 {
         this.refresh();
         Ok(this.known.borrow().size.width)
@@ -247,7 +248,8 @@ handle! {
     method getTexture(lua, this: Textured) -> MaybeTexture { get_texture(lua, this) }
 
     /// The part of the texture the window shows, as `x, y, width, height` fractions of the
-    /// texture's size. A client crops with `wp_viewport`; an uncropped window answers `0, 0, 1, 1`.
+    /// texture's size. A client crops with `wp_viewport`, and a shadow that it draws around the window
+    /// is left out; a window that fills its texture answers `0, 0, 1, 1`.
     method getSourceCrop(_lua, this) -> (f64, f64, f64, f64) { Ok(source_crop(this)) }
 
     /// Returns a persistent texture copy, updated whenever the surface is damaged.

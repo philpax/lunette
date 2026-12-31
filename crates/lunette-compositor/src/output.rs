@@ -508,13 +508,12 @@ impl Application {
                 continue;
             }
             window.refresh_constraints(limit);
-            let committed = logical_size(window.size());
             let kept = window
                 .pending_configure
-                .map_or_else(|| window.geometry_for(committed), |pending| pending.size);
+                .map_or_else(|| logical_size(window.size()), |pending| pending.size);
             // A window that has committed nothing yet chooses its own first
             // size, so it is not asked for one.
-            if !committed.is_empty() || window.pending_configure.is_some() {
+            if !kept.is_empty() {
                 let fills = window.states.contains(&ToplevelState::Fullscreen)
                     || window.states.contains(&ToplevelState::Maximized);
                 window.request_size(if fills { monitor } else { kept }, limit);

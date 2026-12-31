@@ -11,7 +11,8 @@
 //! conversions, and the rendered image fields are left out, and the transforms
 //! are always built without server-side decorations. The toplevel is listed
 //! among the window's surfaces where it stacks, so a subsurface placed below it
-//! does not take a point the toplevel accepts.
+//! does not take a point the toplevel accepts. Points and popups are relative to
+//! the window geometry, so the toplevel's surface starts at `toplevel_origin`.
 
 use glam::{Affine2, Vec2};
 use smithay::{
@@ -299,12 +300,13 @@ pub fn build_hit_context(
     toplevel: &WlSurface,
     _popup_manager: &PopupManager,
     inner_extent: [u32; 2],
+    toplevel_origin: Point<i32, Logical>,
 ) -> WvrHitContext {
     let (mouse_transform, uv_range) = compute_transforms(inner_extent, false);
 
     // lunette: the toplevel is listed where it stacks, so a subsurface placed
     // below it takes only the points the toplevel does not accept.
-    let surfaces = collect_rendered_surface_tree_at(toplevel, Point::from((0, 0)), true).into();
+    let surfaces = collect_rendered_surface_tree_at(toplevel, toplevel_origin, true).into();
 
     let mut popup_roots = Vec::new();
 

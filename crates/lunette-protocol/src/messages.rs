@@ -307,8 +307,9 @@ pub struct WindowSnapshot {
     pub output: OutputId,
     pub title: Option<String>,
     pub app_id: Option<String>,
-    /// The size of the last committed content in surface coordinates: the
-    /// buffer after its transform, scale, and `wp_viewport`.
+    /// The size of the window in the last commit, in surface coordinates: the
+    /// buffer after its transform, scale, and `wp_viewport`, without what the
+    /// client draws outside its window geometry, such as a shadow.
     pub size: PixelSize,
     pub min_size: Option<PixelSize>,
     pub max_size: Option<PixelSize>,
@@ -320,7 +321,8 @@ pub struct WindowSnapshot {
     pub states: ToplevelStates,
     /// The client's content-type hint.
     pub content_type: ContentType,
-    /// The part of the buffer the surface shows, after `wp_viewport` cropping.
+    /// The part of the buffer that shows the window, after `wp_viewport`
+    /// cropping and without what lies outside the window geometry.
     pub source_crop: SourceCrop,
     /// Whether the client leaves its decorations to the compositor. False
     /// when it asked through `xdg-decoration` or the KDE protocol to draw
@@ -341,8 +343,8 @@ pub struct WindowSnapshot {
 pub struct ChildSurface {
     pub surface: SurfaceId,
     pub kind: ChildKind,
-    /// Where the child's top-left corner sits relative to the window
-    /// surface's, in the window's surface coordinates. A popup can lie partly
+    /// Where the child's top-left corner sits relative to the window's, in
+    /// surface coordinates. A popup can lie partly
     /// or wholly outside the window.
     pub position: SurfaceOffset,
     /// The size of the child's content in surface coordinates, as
