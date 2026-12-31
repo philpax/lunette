@@ -59,7 +59,9 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local hold = holdWorkspace
     local handoff = if hold then hold() else nil
-    local options: lunette.SpawnOptions = { argv = command, cwd = application.directory }
+    -- The session's own directory is wherever the user started lunette, which means nothing to an application.
+    local directory = application.directory or lovr.filesystem.getUserDirectory()
+    local options: lunette.SpawnOptions = { argv = command, cwd = directory }
     local ok, process = pcall(lunette.spawn, options)
     if not ok then
       if handoff then

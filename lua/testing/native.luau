@@ -162,7 +162,7 @@ export type Claim = {
   setPose: (Claim) -> boolean,
   setSize: (Claim) -> boolean,
 }
-export type Process = { id: number, argv: { read [number]: string }, dead: boolean }
+export type Process = { id: number, argv: { read [number]: string }, dead: boolean, directory: string? }
 export type AudioSource = { read kind: 'system' } | { read kind: 'process', read process: Process }
 export type AudioState =
   { read kind: 'starting' | 'idle' | 'ended' }
@@ -896,6 +896,7 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       id = math.max(id, process.id + 1)
     end
     local process = fake.newProcess(id, options.argv)
+    process.directory = options.cwd
     events.spawned[#events.spawned + 1] = process
     return process
   end
@@ -1460,6 +1461,9 @@ installLovr = function(events: Events)
     return names
   end
   lovr.filesystem = {
+    getUserDirectory = function(): string?
+      return '/home/user'
+    end,
     mount = function(path: string, point: string): boolean
       if mounts[path] or #children(path) == 0 then
         return false

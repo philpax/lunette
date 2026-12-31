@@ -18,7 +18,17 @@ local function boot(): testing.Session
     init = function(context: adapter.Context, _config: {}, publish: adapter.Publisher): ()
       publish:provide(applications.capability, {
         list = function(_self: applications.Service): { applications.Application }
-          return { { id = 'editor', name = 'Editor', argv = { 'editor' }, categories = {}, terminal = false } }
+          return {
+            { id = 'editor', name = 'Editor', argv = { 'editor' }, categories = {}, terminal = false },
+            {
+              id = 'game',
+              name = 'Game',
+              argv = { 'game' },
+              categories = {},
+              terminal = false,
+              directory = '/opt/game',
+            },
+          }
         end,
         refresh = function(_self: applications.Service): () end,
         onChanged = function(
@@ -51,9 +61,9 @@ local function boot(): testing.Session
   return session
 end
 
-local function launch(session: testing.Session): native.Process
+local function launch(session: testing.Session, index: number?): native.Process
   local menus = session:observe(menu.capability).service
-  local item = assert(menus:listItems('desktop/launcher')[1])
+  local item = assert(menus:listItems('desktop/launcher')[index or 1])
   local closed = false
   expect.equal(
     menus:invokeItem(item, {
@@ -76,6 +86,13 @@ local function exists(service: workspaces.Service, id: workspaces.Id): boolean
   end
   return false
 end
+
+test('an application starts in the directory it names, or in the home directory', function(): ()
+  local session = boot()
+  expect.equal(launch(session, 1).directory, '/home/user', 'one that names none')
+  expect.equal(launch(session, 2).directory, '/opt/game', 'one that names its own')
+  session:close()
+end)
 
 test('the first adopted window opens in the workspace where the launcher started it', function()
   local session = boot()
