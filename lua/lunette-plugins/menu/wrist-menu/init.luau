@@ -25,6 +25,7 @@ local kinds = require '@self/private/kinds'
 local renamed = require '@self/private/shortcuts'
 local cursorOpening = require '@self/private/cursor-opening'
 local presence = require '@self/private/presence'
+local selectionActions = require '@self/private/selection-actions'
 
 export type Config = config.Config
 export type Settings = config.Settings
@@ -101,6 +102,7 @@ return plugin.consumer<<Config, Settings>> {
     local host = context:require(uiHost.capability)
     local components = context:require(uiComponents.capability)
     local menuService: menu.Service = context:require(menu.capability)
+    selectionActions.connect(context)
     local frameService: frame.Service = context:require(frame.capability)
     local focused: focus.Service = context:require(focus.capability)
     local offered: surfaces.Service = context:require(surfaces.capability)
@@ -115,6 +117,8 @@ return plugin.consumer<<Config, Settings>> {
       height = settings.size * 2,
       grabbable = false,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       passive = true,
       curve = WRAP_CURVE,
       curveAxis = WRAP_AXIS,
@@ -126,6 +130,8 @@ return plugin.consumer<<Config, Settings>> {
       height = expanded.height,
       grabbable = true,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       -- The mouse uses it without taking the keys from the window that the user types in.
       passive = true,
       visible = false,
@@ -135,6 +141,8 @@ return plugin.consumer<<Config, Settings>> {
       size = 'content',
       grabbable = false,
       essential = true,
+      workspaceExcluded = true,
+      openReason = 'restore',
       passive = true,
       visible = false,
     })
@@ -185,6 +193,12 @@ return plugin.consumer<<Config, Settings>> {
       list:setSize(size.width, size.height)
       settling = SETTLING
     end
+    local function showList(value: boolean): ()
+      if value ~= listShown then
+        listShown = value
+        list:setVisible(value)
+      end
+    end
     local function setOpened(value: boolean): ()
       if not live() then
         return
@@ -195,17 +209,12 @@ return plugin.consumer<<Config, Settings>> {
         list:setPlacementKey(nil)
         resize(1)
         layOut(expanded)
+        showList(false)
       end
       opened:set(value)
     end
     local function reachable(): boolean
       return tracked or detached
-    end
-    local function showList(value: boolean): ()
-      if value ~= listShown then
-        listShown = value
-        list:setVisible(value)
-      end
     end
     local function showMeters(value: boolean): ()
       if value ~= metersShown then

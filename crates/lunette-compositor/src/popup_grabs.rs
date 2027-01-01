@@ -6,8 +6,8 @@
 //! A popup's grab belongs to the seat that its client names, and both smithay
 //! and the client close the popup on a press outside it by that seat alone.
 //! GTK names the first seat the compositor advertises, whichever seat opened
-//! the menu. lunette gives the mouse and each controller a seat of its own, so
-//! that press never comes, and the open menu takes what the user types next.
+//! the menu. lunette gives each controller a seat of its own, so that press never
+//! comes, and the open menu takes what the user types next.
 
 use smithay::{
     desktop::{PopupKind, PopupManager},

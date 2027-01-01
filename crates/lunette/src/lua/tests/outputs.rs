@@ -87,6 +87,26 @@ fn an_output_that_names_no_scale_or_refresh_takes_the_defaults() {
 }
 
 #[test]
+fn a_window_limit_is_a_whole_size_that_a_device_can_show() {
+    let session = session(Vec::new());
+    let lua = lua(&session);
+
+    run::<()>(
+        &lua,
+        "lunette.setWindowLimit{ width = 4096, height = 3000 }
+         for _, wrong in { { 0, 100 }, { 100.5, 100 }, { 100, 16385 } } do
+             assert(not pcall(lunette.setWindowLimit, { width = wrong[1], height = wrong[2] }))
+         end
+         assert(not pcall(lunette.setWindowLimit, { width = 100 }))",
+    );
+
+    match only_command(&session) {
+        Command::SetWindowLimit { limit } => assert_eq!(limit, PixelSize::new(4096, 3000)),
+        other => panic!("expected a limit, found {other:?}"),
+    }
+}
+
+#[test]
 fn the_output_list_reports_what_the_snapshot_holds() {
     let session = session(Vec::new());
     session.begin(with_outputs(vec![

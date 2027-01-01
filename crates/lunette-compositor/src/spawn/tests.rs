@@ -13,6 +13,7 @@ use slotmap::DenseSlotMap;
 use crate::{
     protocol::{Argv, Pid, ProcessId, ProcessObservation},
     spawn::{
+        environment::ApplicationEnvironment,
         inspect::{ProcessInspector, find_environment_value},
         plan::{AUTH_VARIABLE, AuthToken, SpawnRequest, TOKEN_BYTES, decode_hex, is_flatpak},
         system::{DisplayEnvironment, SpawnError, SpawnPlan},
@@ -71,6 +72,7 @@ fn spawn_into(
         SpawnRequest {
             process: id,
             argv: &argv,
+            base: None,
             env: &[],
             cwd: None,
             display: &display,
@@ -196,6 +198,7 @@ fn a_caller_supplied_variable_overrides_a_toolkit_hint() {
         SpawnRequest {
             process: process(1),
             argv: &argv,
+            base: None,
             env: &[(OsString::from("GDK_BACKEND"), OsString::from("x11"))],
             cwd: None,
             display: &display,
@@ -207,6 +210,38 @@ fn a_caller_supplied_variable_overrides_a_toolkit_hint() {
         value(&spawner.log.requested()[0], "GDK_BACKEND"),
         Some(OsStr::new("x11")),
         "lunette's hint is a default, not a policy"
+    );
+}
+
+#[test]
+fn an_application_starts_from_the_environment_given_for_applications() {
+    let mut processes = Processes::with_key();
+    let mut spawner = FakeSpawner::default();
+    let argv = argv(&["foot"]);
+    let base = ApplicationEnvironment::parse(b"PATH=/usr/bin\0WAYLAND_DISPLAY=wayland-0\0")
+        .expect("well formed");
+
+    spawn_process(
+        &mut processes,
+        &mut spawner,
+        &FakeInspector::default(),
+        SpawnRequest {
+            process: process(1),
+            argv: &argv,
+            base: Some(&base),
+            env: &[],
+            cwd: None,
+            display: &display(),
+        },
+    )
+    .expect("started");
+
+    let plan = &spawner.log.requested()[0];
+    assert_eq!(plan.base.as_ref(), Some(&base));
+    assert_eq!(
+        value(plan, "WAYLAND_DISPLAY"),
+        Some(OsStr::new("wayland-20")),
+        "lunette's display still replaces the desktop's"
     );
 }
 

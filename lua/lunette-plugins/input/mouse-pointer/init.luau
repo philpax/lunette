@@ -1,8 +1,7 @@
 -- Drives one interaction pointer, the mouse cursor, from the mouse, through host input capture or the desktop window.
 -- The cursor is fixed in the world: its ray starts at the head and passes through a point that mouse motion turns about
 -- the head, by the same angle on a panel and off panels. In the desktop simulator the ray passes through the window's
--- own cursor. The pointer and its seat are made at the first movement, so a session without a mouse has no
--- extra seat and draws no cursor. The plugin also runs relative mouse mode, and shows at the cursor when the leader has
+-- own cursor. The pointer is made at the first movement, so a session without a mouse draws no cursor. The plugin also runs relative mouse mode, and shows at the cursor when the leader has
 -- armed lunette and when a key went nowhere.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -81,7 +80,6 @@ local function init(context: plugin.Context, settings: Settings): ()
   local held = buttons.new()
   local wheelX, wheelY = 0, 0
   local depthSteps = 0
-  local seat = mouseSeat.seat(context)
   local mouse: mouseSeat.Mouse? = nil
   local ray: Ray? = nil
   -- Whether the pointer is withdrawn, as while the head is untracked, and whether the cursor is only hidden, with its
@@ -101,6 +99,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local relative = false
   local diverged = false
   -- The manipulation that the mouse drives, and where in the workspace frame the cursor's ray starts until it ends.
+  local keepReleasedDepth = false
   local steadied: { read session: interaction.Session, read start: vector }? = nil
   -- The latest manipulation that the mouse drove while Shift was up.
   local released: interaction.Session? = nil
@@ -144,6 +143,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     local start = here
     if before then
+      keepReleasedDepth = session == nil
       model.reseat(cursor, scene(frames:pointToRuntime(before.start)), scene(here))
     elseif ray then
       -- The update that began the manipulation gave it this ray.
@@ -160,8 +160,12 @@ local function init(context: plugin.Context, settings: Settings): ()
   local wasArmed = false
   local comfort = plugin.connectOptional(context, 'desktop/mouse-pointer/accessibility', accessibility.capability)
 
-  -- The surface where a hidden cursor rests, and the point on it. The scene may have moved since the cursor hid.
-  local function resting(): (model.Surface?, number?, number?)
+  -- A visibility change can move a surface beneath a still cursor without sending a pointing update.
+  local function resting(fresh: boolean?): (model.Surface?, number?, number?)
+    if ray and fresh then
+      local hit, x, y = picking.pick(surfaceService:all(), ray.origin, ray.direction, math.huge)
+      return hit, x, y
+    end
     if not hidden then
       return nil, nil, nil
     end
@@ -194,7 +198,7 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function ensureMouse(): ()
     if not mouse then
-      mouse = mouseSeat.new(context, seat, settings, resting)
+      mouse = mouseSeat.new(context, settings, resting)
       aimForward()
     end
   end
@@ -232,6 +236,14 @@ local function init(context: plugin.Context, settings: Settings): ()
           relativeMouse:start(if under then under.panel else nil, current.pointer)
         end
       end,
+      onMirror = function(): boolean
+        local under = interactionService:under 'mouse'
+        return under ~= nil and under.panel.kind == 'monitor'
+      end,
+      driving = function(): boolean
+        local current = mouse
+        return current ~= nil and current.pointer.session ~= nil
+      end,
     },
     {
       claims = {
@@ -254,14 +266,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     }
   )
 
-  -- Whether a wheel movement over empty space moves the cursor in depth: no modifier but the lunette modifier is held.
+  -- The unmodified wheel changes the cursor depth over empty space.
   local function reaching(): boolean
     local held = if bound:applies('reach', 'keyboardMouse') then bound:modifiers() else nil
     if not held then
       return false
     end
-    for name, down in held do
-      if down and name ~= bound:modifier() then
+    for _, down in held do
+      if down then
         return false
       end
     end
@@ -516,9 +528,14 @@ local function init(context: plugin.Context, settings: Settings): ()
     local outward = point - origin
     local direction = if vector.magnitude(outward) > 1e-9 then vector.normalize(outward) else forwardOf(head)
     local offered = surfaceService:all()
+    if moved or wheelX ~= 0 or wheelY ~= 0 then
+      keepReleasedDepth = false
+    end
     if not holding then
       local hit, _, _, distance = picking.pick(offered, origin, direction, math.huge)
-      model.reanchor(cursor, here, direction, hit, distance, buttons.holding(held))
+      if not keepReleasedDepth or buttons.holding(held) then
+        model.reanchor(cursor, here, direction, hit, distance, buttons.holding(held))
+      end
       -- The wheel goes no further, so it is not a refused gesture on a missing panel.
       if not hit and wheelY ~= 0 and reaching() then
         push(wheelY)
@@ -563,6 +580,11 @@ local function init(context: plugin.Context, settings: Settings): ()
       dt = dt,
       moved = wasMoved,
     }, offered)
+    if not holding and driving() then
+      -- The sample that crosses the grab dead zone can move its panel before the next update.
+      model.aim(cursor, here, direction)
+      model.setDepth(cursor, vector.magnitude(point - origin))
+    end
     holdRelative(view)
   end
   frameService:onUpdate(context, { phase = 'pointing', run = update })

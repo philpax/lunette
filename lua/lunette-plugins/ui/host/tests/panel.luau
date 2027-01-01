@@ -4,6 +4,7 @@ local input = require '../private/input'
 local motion = require '../private/motion'
 local presentation = require '../private/presentation'
 local fixture = require '@testing/ui-host'
+local curved = require '@lunette-plugins/graphics/curved-surface'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -34,6 +35,9 @@ local function made(): (any, any, any, any, () -> (number, number))
       return false
     end,
     withdraw = function() end,
+    visibilityChanged = function(changed: any): ()
+      changed.sync()
+    end,
   }
   local handle, surface
   record, handle, surface = panels.new(provider, {}, { name = 'liveness', width = 0.2, height = 0.1 })
@@ -170,6 +174,41 @@ test('a size from a two-handed grab scales the panel, and hits follow the scale'
   expect.near(distance, 1, 1e-6, 'the distance is in world metres')
   surface:setSize(0)
   expect.near(record.scale, 2, 1e-9, 'a size of zero is ignored')
+end)
+
+test('an anchored resize keeps the opposite corner of a panel in place, at once and at any scale', function()
+  local _, record, handle, surface = made()
+  surface:setSize(0.4)
+  handle:setCurve(0.8, 0.3)
+  handle:setPose(lovr.math.newMat4():translate(0.2, 1.3, -1):rotate(0.5, 0, 1, 0))
+  local function corner(): vector
+    local shape = curved.surface(surface.width, surface.height, surface.curve, surface.curveAxis)
+    local x, y, z = curved.point(shape, shape.width, shape.height)
+    return vector.pack(surface.pose:mul(x, y, z))
+  end
+  local still = corner()
+  local start = { surface.pose:unpack(true) }
+  local anchor = {
+    pose = lovr.math.newMat4(surface.pose),
+    width = surface.width,
+    height = surface.height,
+    curve = surface.curve,
+    axis = surface.curveAxis,
+    edges = { horizontal = 'left', vertical = 'top' },
+  }
+  for _, size in { { 0.31, 0.12 }, { 0.07, 0.04 }, { 0.5, 0.45 } } do
+    surface:setContentSize(size[1], size[2], nil, anchor)
+    expect.near(surface.width, size[1] * record.scale, 1e-9, 'the panel takes the size at its scale')
+    expect.near(vector.magnitude(corner() - still), 0, 1e-6, 'the bottom-right corner stays')
+  end
+  surface:setContentSize(0.2, 0.1, nil, anchor)
+  for index, element in { surface.pose:unpack(true) } do
+    expect.equal(element, start[index], 'the size at the start has the pose at the start')
+  end
+  surface:setContentSize(0.3, 0.1)
+  for index, element in { surface.pose:unpack(true) } do
+    expect.equal(element, start[index], 'a size without an anchor leaves the pose')
+  end
 end)
 
 test('a resize reflows the layout into the new size at the scale the panel keeps', function()
@@ -471,6 +510,36 @@ test('an attached panel hangs below a flat target, flush with its bottom edge', 
   state.fixture:close()
 end)
 
+test('an attached panel that its owner scales stays as wide as its target and flush with its bottom edge', function()
+  local state = fixture.boot { width = 0.3, height = 0.2 }
+  local target: any = {
+    dead = false,
+    pose = lovr.math.newMat4():translate(0, 1, -1),
+    width = 0.4,
+    height = 0.3,
+  }
+  local title =
+    state.service:newPanel(state.owner, { name = 'titlebar', presentation = 'attach', target = target, height = 0.04 })
+  title:setScale(2)
+  state.fixture:step()
+  local surface = assert(title:surface())
+  expect.near(assert(surface.width), 0.4, 1e-6, 'the width of the target')
+  expect.near(assert(surface.height), 0.08, 1e-6, 'and twice the height')
+  expect.near((title:size()), 0.2, 1e-6, 'so its layout is half as wide')
+  local _, y = title:pose():getPosition()
+  expect.near(y, 1 - 0.15 - 0.04, 1e-6, 'the top edge meets the bottom edge')
+  for _, wrong in { 0, -1, math.huge, 0 / 0 } do
+    expect.raises(function(): ()
+      title:setScale(wrong)
+    end, 'positive finite factor')
+  end
+  expect.raises(function(): ()
+    state.panel:setScale(2)
+  end, 'only an attached panel')
+  title:destroy()
+  state.fixture:close()
+end)
+
 test('an attached panel stays tangent to a curved, tilted target at its bottom edge', function()
   local curved = require '@lunette-plugins/graphics/curved-surface'
   local state = fixture.boot { width = 0.3, height = 0.2 }
@@ -521,7 +590,9 @@ test('a panel with an opening place opens there facing the head, and one without
       options = { name = 'opening', opens = opens },
       pose = lovr.math.newMat4(),
     }
-    presentation.place(record, head, 0, {} :: any)
+    presentation.place(record, head, 0, {} :: any, function(): number
+      return 1.2
+    end)
     return vector.pack(record.pose:getPosition()), vector.create(record.pose:mul(0, 0, 1, 0))
   end
   local at, front = opened { distance = 0.6, drop = 0.7 }
@@ -532,7 +603,30 @@ test('a panel with an opening place opens there facing the head, and one without
   expect.near(vector.dot(parallel, front), 1, 1e-5, 'in the same plane')
   local ahead, level = opened(nil)
   expect.near(ahead.y, 1.45, 1e-5, 'without one, just below eye level')
+  expect.near(ahead.z, -1.2, 1e-5, 'at the distance that the host chooses')
   expect.near(level.y, 0, 1e-6, 'and upright')
+end)
+
+test('a panel opens before what stands on the line of sight, and never against the face', function()
+  local own: any = {}
+  local function at(distance: number?, dead: boolean?): any
+    return {
+      dead = dead == true,
+      raycast = function(): (number?, number?, number?)
+        return if distance then 0 else nil, 0, distance
+      end,
+    }
+  end
+  own.raycast = at(0.7).raycast
+  own.dead = false
+  local function opening(offered: { any }, distance: number?): number
+    return presentation.opening(offered, own, vector.zero, vector.pack(0, 0, -1), distance or 1.2)
+  end
+  expect.equal(opening { own, at(nil), at(3), at(0.8, true) }, 1.2, 'nothing stands before its place')
+  expect.near(opening { at(3), at(1) }, 0.9, 1e-6, 'a window a metre away')
+  expect.near(opening { at(0.62) }, 0.6, 1e-6, 'one that leaves little room')
+  expect.equal(opening { at(0.3) }, 1.2, 'the menu on a raised wrist does not count')
+  expect.near(opening({}, 0.4), 0.4, 1e-6, 'a user can ask for less')
 end)
 
 test('a panel opens at a pose or at a place relative to the head, not both', function()

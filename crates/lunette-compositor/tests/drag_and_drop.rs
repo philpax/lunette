@@ -240,6 +240,35 @@ fn a_drag_carries_its_data_from_one_client_s_window_to_another_s() {
 }
 
 #[test]
+fn a_seat_that_the_clients_do_not_know_drags_through_the_default_one() {
+    let mut fixture = Fixture::new();
+    // Neither client binds a seat that it did not see as it started.
+    let laser = SeatId::new(2).expect("non-zero");
+    fixture.compositor.send(Command::CreateSeat {
+        seat: laser,
+        name: "laser".to_owned(),
+        keyboard: Box::new(KeyboardConfig::default()),
+    });
+    fixture.compositor.step();
+    fixture.seat = laser;
+
+    let drag = fixture.start(Some(ICON));
+    assert_eq!(
+        fixture.drag_on(DEFAULT_SEAT),
+        None,
+        "the drag is reported for the seat that acts"
+    );
+    fixture.cross_to_target();
+    let devices = fixture.target_devices.clone();
+    fixture
+        .target
+        .accept_drag(&mut fixture.compositor, &devices, MIME);
+    fixture.button(fixture.source_sink, false);
+    fixture.await_target_event(|event| *event == DragEvent::Drop);
+    fixture.await_source_event(&drag, SourceEvent::DropPerformed);
+}
+
+#[test]
 fn a_drag_released_over_nothing_is_cancelled_and_drops_nowhere() {
     let mut fixture = Fixture::new();
     let drag = fixture.start(None);

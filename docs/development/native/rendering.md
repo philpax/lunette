@@ -8,6 +8,8 @@ Scene geometry shares projection resolution, MSAA, and depth. Composition layers
 
 Client dmabufs import zero-copy on LÖVR's device and cache per buffer using the negotiated format and modifier. A current-frame texture must not be retained across frames. `window:stabilize()` makes an owned persistent copy updated on damage and replaced after resize. Making every surface persistent would add full-resolution copies unnecessarily.
 
+A buffer in the memory of another GPU is the exception. Every sample of it crosses the bus, for each eye and on every frame, so about a dozen idle windows of a client that renders on an integrated GPU saturate a discrete one. A buffer that the driver can bind as none of a discrete device's own memory types is remote. The frame thread copies it once for each commit, and `getTexture`, child surfaces, and cursors answer with the copy. An integrated device reaches all memory over the same path, so it copies nothing. Monitor capture samples its buffers directly, wherever they lie.
+
 Monitor capture tracks underlying image identity separately because a capture texture can be reused. Supported shared-memory frames are copied and normalized before main-thread upload; pointer-only frames lack an owned descriptor and validated extent and remain unsupported. Monitor transforms apply once, with proportions from logical geometry.
 
 Consumers sample the compositor's viewport crop. Client buffer transforms are not applied by current consumers, so transformed content or crops can render incorrectly.

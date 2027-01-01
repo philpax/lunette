@@ -5,9 +5,12 @@ local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local contracts = require '@lunette-contracts/panels'
 local panel = require '@self/private/panel'
+local drawing = require '@self/private/draw'
 local listeners = require '@lunette-plugins/registration/listeners'
 local inspection = require '@lunette-contracts/inspection'
 local theme = require '@lunette-contracts/theme'
+local selection = require '@lunette-contracts/selection'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local appearance = require '@self/private/appearance'
 local frame = require '@self/private/frame'
 local clientPixels = require '@lunette-plugins/graphics/client-pixels'
@@ -101,6 +104,7 @@ end
 
 local function build(context: plugin.Context, settings: Settings): Service
   local themes = context:require(theme.capability)
+  local selectionOf = plugin.connectOptional(context, 'panels/selection-outline', selection.capability)
   local paint = appearance.prepare(themes:current(), settings)
   -- Panel poses are relative to the workspace frame, and drawing, picking, and layers are in runtime space.
   local workspace = workspaceFrame.follow(context, 'panels/workspace-frame')
@@ -127,6 +131,18 @@ local function build(context: plugin.Context, settings: Settings): Service
     end,
     settings = settings,
     paint = currentPaint,
+    selected = function(surface: vocabulary.Surface): boolean
+      local connection = selectionOf()
+      if not connection then
+        return false
+      end
+      for _, target in connection.service:targets() do
+        if target.surface == surface then
+          return true
+        end
+      end
+      return false
+    end,
     contentShader = function(opaque: boolean): Shader?
       return state.shaders.choose(opaque)
     end,
@@ -318,11 +334,11 @@ local function build(context: plugin.Context, settings: Settings): Service
       end
       return nil
     end,
-    update = function(_self: Service)
+    update = function(_self: Service, dt: number?)
       state.layerCurve = supportsLayerCurve()
       currentPaint()
       for _, target in ipairs(livePanels(state)) do
-        target:update()
+        target:update(dt)
       end
     end,
     draw = function(_self: Service, pass: Pass)
@@ -333,6 +349,28 @@ local function build(context: plugin.Context, settings: Settings): Service
           target:draw(pass)
         end
       end)
+    end,
+    drawAt = function(
+      _self: Service,
+      surface: vocabulary.Surface,
+      pass: Pass,
+      pose: Mat4,
+      scale: number,
+      opacity: number
+    ): boolean
+      assert(vocabulary.positiveSize(scale), 'panels drawAt: scale is positive and finite')
+      assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'panels drawAt: opacity is from 0 to 1')
+      if opacity == 0 or not state.active or not context:active() then
+        return false
+      end
+      for _, target in state.panels do
+        if target == surface and not target.dead and not target.source.dead then
+          local bordered = target.chrome or frame.joined(target.frame)
+          drawing.at(target, pass, pose, scale, opacity, currentPaint(), bordered, host.contentShader)
+          return true
+        end
+      end
+      return false
     end,
     isInputLocked = function(_self: Service, sink: lunette.Sink): boolean
       for _, target in ipairs(state.panels) do

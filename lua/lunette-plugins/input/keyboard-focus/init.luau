@@ -7,9 +7,12 @@ local bindings = require '@lunette-contracts/bindings'
 local focusContract = require '@lunette-contracts/focus'
 local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
+local lunette = require '@lunette'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local config = require '@self/config'
+local opening = require '@self/private/opened'
+local workspaces = require '@self/private/workspaces'
 
 type Surface = interaction.Surface
 type Pointer = interaction.Pointer
@@ -17,18 +20,22 @@ type Pointer = interaction.Pointer
 export type Config = config.Config
 export type Settings = config.Settings
 
-local SPECS: { bindings.Spec } = {
-  {
-    name = 'clear-focus',
-    title = 'Clear keyboard focus',
-    description = 'Ends the keyboard focus that the mouse gave a panel.',
-    context = 'always',
-    keyboardMouse = {
-      label = 'Primary click on empty space',
-      inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
+-- `focused` is whether anything has the keys.
+local function specs(focused: () -> boolean): { bindings.Spec }
+  return {
+    {
+      name = 'clear-focus',
+      title = 'Clear keyboard focus',
+      description = 'Ends the keyboard focus that the mouse gave a panel.',
+      context = 'always',
+      offered = focused,
+      keyboardMouse = {
+        label = 'Primary click on empty space',
+        inputs = { { kind = 'mouse', controls = { 'primary' }, surfaces = { 'empty' } } },
+      },
     },
-  },
-}
+  }
+end
 
 -- Whether the surface is a monitor mirror whose content sends input to the host desktop.
 local function mirrors(surface: Surface): boolean
@@ -60,12 +67,15 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- Whether the focused toolkit panel took focus by itself, as a menu does when it opens. It then keeps the keys on every
   -- frame, until the mouse moves onto another panel's content or presses something.
   local opened = false
+  -- The panel that the cursor rested on when a window that opened took the keys. Motion within it takes nothing back, so
+  -- the new window keeps the keys until the mouse goes somewhere else.
+  local resting: Surface? = nil
   -- Whether the mouse has pressed something in this frame, so a target that takes focus now took it from the press.
   local pressing = false
 
   -- Answers whether the surface's content has keyboard focus afterwards.
-  local function give(pointer: Pointer, surface: Surface): boolean
-    if surface.dead or surface.hidden or surface.locked then
+  local function give(pointer: Pointer?, surface: Surface, native: ((lunette.Sink) -> boolean)?): boolean
+    if surface.dead or surface.hidden or surface.locked or service:pointingSuppressed(surface) then
       return false
     end
     giving = true
@@ -74,7 +84,7 @@ local function init(context: plugin.Context, settings: Settings): ()
       local sinkOf, followFocus = surface.sink, surface.followFocus
       local sink = if sinkOf then sinkOf(surface) else nil
       if sink then
-        taken = pointer:followFocus(sink)
+        taken = if pointer then pointer:followFocus(sink) elseif native then native(sink) else false
       elseif followFocus then
         taken = followFocus(surface)
       end
@@ -88,7 +98,10 @@ local function init(context: plugin.Context, settings: Settings): ()
 
   local function onMirror(): boolean
     local under = service:under 'mouse'
-    return under ~= nil and under.part == 'content' and mirrors(under.surface)
+    return under ~= nil
+      and under.part == 'content'
+      and not service:pointingSuppressed(under.surface)
+      and mirrors(under.surface)
   end
 
   -- Whether the keys go to the host desktop because the mouse gave a mirror focus, by moving onto it or by a press.
@@ -138,6 +151,12 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
     moved = false
     local under = service:under 'mouse'
+    if resting then
+      if under and under.surface == resting and focus:focused() ~= nil then
+        return
+      end
+      resting = nil
+    end
     if not under or under.part ~= 'content' or under.surface == trail[#trail] or not give(pointer, under.surface) then
       reclaim()
       return
@@ -214,26 +233,78 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  local bound = registrations.connect(context, 'desktop/keyboard-focus/bindings', SPECS, {
-    claims = {
-      keys = function(): bindings.Claim?
-        if entered and frameUnder() == entered then
-          return 'lunette'
-        end
-        -- A mirror that a click focused keeps the typing under the click rule, and its chords end with its content.
-        local sink = focus:focusedSink()
-        return if sink and sink.domain == 'host' and (onMirror() or not lent()) then 'host' else nil
-      end,
-      mouse = function(): bindings.Claim?
-        local pointer = service:pointerOf 'mouse'
-        local under = if pointer and pointer.session == nil then service:under 'mouse' else nil
-        return if under and under.part == 'content' and mirrors(under.surface) then 'host' else nil
-      end,
-    },
+  workspaces.attach(context, service, {
+    reset = function(preservingFocus: boolean): ()
+      table.clear(trail)
+      moved, resting = false, nil
+      if not preservingFocus then
+        given, holding, entered, spared, opened = nil, nil, nil, nil, false
+      end
+    end,
+    give = function(mouse: Pointer?, surface: Surface, native: (lunette.Sink) -> boolean): boolean
+      if not give(mouse, surface, native) then
+        return false
+      end
+      table.insert(trail, surface)
+      return true
+    end,
   })
 
+  if settings.opened then
+    opening.attach(context, {
+      busy = function(): boolean
+        local pointer = service:pointerOf 'mouse'
+        return frames:isTyping() or (pointer ~= nil and pointer.session ~= nil)
+      end,
+      kept = function(): boolean
+        return opened and focus:focused() ~= nil
+      end,
+      give = function(surface: Surface, native: (lunette.Sink) -> boolean): boolean
+        if not give(service:pointerOf 'mouse', surface, native) then
+          return false
+        end
+        local under = service:under 'mouse'
+        entered, spared, opened = nil, frameUnder(), false
+        resting = if under and under.surface ~= surface then under.surface else nil
+        moved = false
+        table.insert(trail, surface)
+        return true
+      end,
+    })
+  end
+
+  local bound = registrations.connect(
+    context,
+    'desktop/keyboard-focus/bindings',
+    specs(function(): boolean
+      return focus:focused() ~= nil
+    end),
+    {
+      claims = {
+        keys = function(): bindings.Claim?
+          if entered and frameUnder() == entered then
+            return 'lunette'
+          end
+          -- A mirror that a click focused keeps the typing under the click rule, and its chords end with its content.
+          local sink = focus:focusedSink()
+          return if sink and sink.domain == 'host' and (onMirror() or not lent()) then 'host' else nil
+        end,
+        mouse = function(): bindings.Claim?
+          local pointer = service:pointerOf 'mouse'
+          local under = if pointer and pointer.session == nil then service:under 'mouse' else nil
+          return if under
+              and under.part == 'content'
+              and not service:pointingSuppressed(under.surface)
+              and mirrors(under.surface)
+            then 'host'
+            else nil
+        end,
+      },
+    }
+  )
+
   local function pressed(): ()
-    pressing, opened, spared = true, false, nil
+    pressing, opened, spared, resting = true, false, nil, nil
     entered = frameUnder()
   end
   service:onEdge(context, {

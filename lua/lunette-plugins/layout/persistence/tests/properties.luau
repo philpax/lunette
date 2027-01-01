@@ -6,6 +6,7 @@ local expect = testing.expect
 local plugin = require '@lunette-plugin'
 local adapter = require '@lunette-plugin/adapter'
 local frameContract = require '@lunette-contracts/frame'
+local interactionContract = require '@lunette-contracts/interaction'
 local panelsContract = require '@lunette-contracts/panels'
 local rulesContract = require '@lunette-contracts/rules'
 local tagsContract = require '@lunette-contracts/tags'
@@ -26,6 +27,8 @@ type Environment = {
   panels: panelsContract.Service,
   host: uiHost.Service?,
   hostOwner: testing.Context?,
+  -- With the toolkit host.
+  interaction: testing.Observed<interactionContract.Service>?,
   connect: () -> (),
   disconnect: () -> (),
 }
@@ -49,6 +52,7 @@ local function withStore(
   end
   local session = testing.boot(entries, { native = native })
   local observed = if options.uiHost then session:observe(uiHost.capability) else nil
+  local interaction = if options.uiHost then session:observe(interactionContract.capability) else nil
   local connection: any = nil
   if observed and not options.late then
     connection = { service = observed.service, owner = observed.context }
@@ -84,6 +88,7 @@ local function withStore(
           panels = panels,
           host = if observed then observed.service else nil,
           hostOwner = if observed then observed.context else nil,
+          interaction = interaction,
           connect = function(): ()
             if observed then
               connection = { service = observed.service, owner = observed.context }
@@ -139,6 +144,26 @@ test('a native commit and a native transform toggle each write panel-properties.
     expect.near(stored.curve, 0.7, 1e-9, 'the store keeps the latest curve')
     expect.truthy(stored.transformLocked, 'the store keeps the transform lock')
     expect.equal(env.native.events.writes, 0, 'no arrangement write happened')
+  end)
+end)
+
+test('a committed scale saves its curve, and a size that a restore sets leaves the saved one', function()
+  local text = versionedFile.render({
+    ['window/terminal/1'] = { curve = 0.5, curveAxis = 0, inputLocked = false, transformLocked = false },
+  }, properties.VERSION)
+  withStore({ storeText = text, uiHost = true }, function(env: Environment)
+    local panel = env.panels:fromWindow(env.context, env.native.newWindow(1), { width = 1 })
+    expect.equal(panel.curve, 0.5, 'the saved curve')
+    panel:setSize(2)
+    expect.equal(panel.curve, 0.5, 'an owner sets a size without the curve')
+    expect.equal(readStore(env.native)['window/terminal/1'].curve, 0.5, 'and saves nothing')
+    local observed = assert(env.interaction)
+    local service = assert(observed.service)
+    local control = assert(service:begin(observed.context, { target = assert(service:targetFor(panel :: any)) }))
+    control:propose { scale = 4 }
+    expect.equal(readStore(env.native)['window/terminal/1'].curve, 0.5, 'a live scale saves nothing')
+    control:commit()
+    expect.equal(readStore(env.native)['window/terminal/1'].curve, 0.25, 'the commit saves the curve at that size')
   end)
 end)
 

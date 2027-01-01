@@ -57,6 +57,22 @@ test('start adopts each accepted window once with its resolved properties, and r
       return if target.appId == 'fixture.declined' then { adopt = false } else { pose = pose(2) }
     end,
   })
+  local handedOff = false
+  local claims: { number } = {}
+  env.placement:addHandoff(env.owner, {
+    claim = function(window: Window): placementContract.LaunchHandoff?
+      claims[#claims + 1] = window.id
+      if window.id == 1 then
+        local hold = env.owner:effect(function(): () -> ()
+          return function()
+            handedOff = true
+          end
+        end)
+        return { workspaceTarget = 'launch-workspace', hold = hold }
+      end
+      return nil
+    end,
+  })
   local saved, ordinary = fake.newWindow(1), fake.newWindow(2)
   local refused, declined = fake.newWindow(3, 'fixture.refused'), fake.newWindow(4, 'fixture.declined')
   fake.events.windows = { saved, ordinary, refused, declined }
@@ -68,6 +84,10 @@ test('start adopts each accepted window once with its resolved properties, and r
   local placed = env.placement:placed()
   expect.equal(#placed, 2, 'the windows adopted')
   expect.equal(placed[1].properties.pose, pose(2), 'the resolved properties of an adopted window')
+  expect.equal(placed[1].panel.workspaceTarget, 'launch-workspace')
+  expect.equal(placed[2].panel.workspaceTarget, nil)
+  expect.equal(#claims, 2, 'filtered windows do not consume handoffs')
+  expect.truthy(handedOff, 'placement releases the workspace after registration')
 
   fake.emit('onWindowOpened', { window = saved })
   expect.equal(#env.panels:all(), 2, 'an adopted window opening again')

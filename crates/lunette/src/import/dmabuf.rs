@@ -32,7 +32,7 @@ use std::{
 };
 
 use ash::vk::{self, Handle as _};
-use lunette_protocol::{ImageHandle, ImportedImage, PixelSize};
+use lunette_protocol::{ImageHandle, ImportedImage, MemoryResidence, PixelSize};
 use parking_lot::Mutex;
 use smithay::backend::allocator::{
     Buffer as _, Fourcc,
@@ -118,8 +118,8 @@ impl DmabufImporter {
             return Err(DmabufError::NullImage);
         };
 
-        let memory = match self.bind_memory(image, dmabuf) {
-            Ok(memory) => memory,
+        let (memory, residence) = match self.bind_memory(image, dmabuf) {
+            Ok(bound) => bound,
             Err(error) => {
                 // SAFETY: as above, and no memory is bound to it.
                 unsafe { self.device.raw().destroy_image(image, None) };
@@ -132,6 +132,7 @@ impl DmabufImporter {
             ?fourcc,
             %size,
             modifier = u64::from(dmabuf.format().modifier),
+            ?residence,
             "imported a client dmabuf"
         );
 
@@ -140,6 +141,7 @@ impl DmabufImporter {
             size,
             format: fourcc,
             modifier: dmabuf.format().modifier,
+            residence,
         })
     }
 
@@ -191,12 +193,13 @@ impl DmabufImporter {
         unsafe { self.device.raw().create_image(&info, None) }.map_err(DmabufError::CreateImage)
     }
 
-    /// Allocates memory for the image from the client's descriptor and binds it.
+    /// Allocates memory for the image from the client's descriptor and binds
+    /// it, and answers where that memory lies.
     fn bind_memory(
         &self,
         image: vk::Image,
         dmabuf: &Dmabuf,
-    ) -> Result<vk::DeviceMemory, DmabufError> {
+    ) -> Result<(vk::DeviceMemory, MemoryResidence), DmabufError> {
         let requirements_info = vk::ImageMemoryRequirementsInfo2::default().image(image);
         let mut dedicated = vk::MemoryDedicatedRequirements::default();
         // Scoped so the chain releases its borrow of `dedicated`; the driver
@@ -233,6 +236,7 @@ impl DmabufImporter {
         // The lowest set bit. Vulkan orders memory types most-suitable first,
         // and every type in the intersection is a legal answer.
         let memory_type = allowed.trailing_zeros();
+        let residence = self.device.residence(allowed);
 
         debug!(
             prefers_dedicated = dedicated.prefers_dedicated_allocation == vk::TRUE,
@@ -266,7 +270,7 @@ impl DmabufImporter {
             // SAFETY: a Vulkan 1.1 core call binding this image to the memory
             // allocated for it in this function.
             match unsafe { self.device.raw().bind_image_memory2(&[bind]) } {
-                Ok(()) => Ok(memory),
+                Ok(()) => Ok((memory, residence)),
                 Err(error) => {
                     // SAFETY: the bind failed, so nothing references the
                     // allocation.

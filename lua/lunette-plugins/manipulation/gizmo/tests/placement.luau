@@ -1,5 +1,5 @@
 -- Covers where the gizmo shows and what it takes: its handles draw on the selected panel and take a press where they
--- overlap its content while the content takes presses elsewhere, the adjust binding over a handle acts on its panel,
+-- overlap its content while the content takes presses elsewhere, a handle stands for its panel,
 -- frame axes move a turned panel along the workspace frame's axes, a curved panel's gizmo stands on the chord in front
 -- of its centre, and a hidden gizmo or a transform-locked panel shows none.
 local testing = require '@testing'
@@ -70,7 +70,7 @@ test('a handle takes a press where it overlaps the content, and the content take
   env:close()
 end)
 
-test('the adjust binding over a handle acts on the panel that the gizmo stands on', function()
+test('a handle stands for its panel and Select none also works over it', function()
   local env = fixture.new { entries = { 'bindings' } }
   local panel = env:window(1)
   env:select(panel)
@@ -79,14 +79,18 @@ test('the adjust binding over a handle acts on the panel that the gizmo stands o
   local under = env.service:under 'mouse'
   local hovered = if under then under.surface else nil
   expect.truthy(hovered ~= nil and hovered ~= panel :: any, 'the cursor hovers a handle')
+  expect.equal(assert(under).panel, panel :: any, 'the handle stands for its panel')
   env.native.events.held.lgui = true
+  env.native.events.held.lshift = true
   env.native.events.held.a = true
   lovr.keypressed('lgui', 0, false)
+  lovr.keypressed('lshift', 0, false)
   lovr.keypressed('a', 0, false)
   env.native.events.held.lgui = nil
+  env.native.events.held.lshift = nil
   env.native.events.held.a = nil
   env.session:update(0.016)
-  expect.equal(#env.selection:targets(), 0, 'Super+A over the handle clears the selection of its panel')
+  expect.equal(#env.selection:targets(), 0, 'Super+Shift+A clears the selection over the handle')
   env:close()
 end)
 

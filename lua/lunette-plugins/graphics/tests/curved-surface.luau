@@ -2,6 +2,7 @@
 
 local testing = require '@testing'
 local expect = testing.expect
+local vocabulary = require '@lunette-contracts/vocabulary'
 local curved = require '../curved-surface'
 
 local test = testing.suite()
@@ -206,6 +207,97 @@ test('a kept surface is made again when any of its values changes', function()
     local made, wanted = curved.kept(held, width, height, curve, axis), curved.surface(width, height, curve, axis)
     for _, name in { 'width', 'height', 'curve', 'axis' } do
       expect.equal((made :: any)[name], (wanted :: any)[name], name)
+    end
+  end
+end)
+
+type Edges = vocabulary.ResizeEdges
+
+-- Every set of edges that a resize can move, which includes none.
+local EDGES: { Edges } = {}
+for _, horizontal in { 'none', 'left', 'right' } do
+  for _, vertical in { 'none', 'top', 'bottom' } do
+    table.insert(
+      EDGES,
+      {
+        horizontal = if horizontal == 'none' then nil else horizontal,
+        vertical = if vertical == 'none' then nil else vertical,
+      } :: any
+    )
+  end
+end
+
+-- Flat, bent both ways, about a tilted axis, and wrapped further than the cylinder goes round.
+local BENDS = { { 0, 0 }, { 0.9, 0 }, { -0.9, 0 }, { 0.7, 0.6 }, { -1.1, -2 }, { 30, 0.3 } }
+
+local function anchor(edges: Edges, curve: number, axis: number): vocabulary.Anchor
+  local pose = lovr.math.newMat4():translate(0.3, 1.4, -1.7):rotate(0.8, 0.3, 1, -0.2)
+  return { pose = pose, width = 1.2, height = 0.7, curve = curve, axis = axis, edges = edges }
+end
+
+-- The place and the facing, in the frame of the pose, of a point given by its shares of the width and the height.
+local function at(pose: Mat4, shape: curved.Surface, x: number, y: number): (vector, vector)
+  local px, py, pz, nx, ny, nz = curved.point(shape, x * shape.width, y * shape.height)
+  return vector.pack(pose:mul(px, py, pz)), vector.pack(pose:mul(nx, ny, nz, 0))
+end
+
+local function together(first: vector, second: vector, label: string): ()
+  expect.near(vector.magnitude(first - second), 0, 2e-6, label)
+end
+
+test('an anchored panel keeps the opposite edges in place at every size and bend', function()
+  for _, bend in BENDS do
+    for index, edges in EDGES do
+      local held = anchor(edges, bend[1], bend[2])
+      local before = curved.surface(held.width, held.height, held.curve, held.axis)
+      local x = if edges.horizontal == 'left' then 1 elseif edges.horizontal then 0 else 0.5
+      local y = if edges.vertical == 'top' then 1 elseif edges.vertical then 0 else 0.5
+      for _, size in { { 1.5, 0.7 }, { 0.4, 0.3 }, { 1.2, 1.1 }, { 2.3, 0.2 } } do
+        local label = `curve {bend[1]} about {bend[2]}, edges {index}, {size[1]} by {size[2]}`
+        local pose = curved.anchored(held, size[1], size[2], held.curve)
+        local after = curved.surface(size[1], size[2], held.curve, held.axis)
+        local place, facing = at(held.pose, before, x, y)
+        local kept, faces = at(pose, after, x, y)
+        together(kept, place, label .. ': the still point')
+        together(faces, facing, label .. ': and the way it faces')
+        if before.curve == after.curve then
+          -- The panel lies on one cylinder, so the whole still edge stays, wherever the size left its length alone.
+          for _, share in { 0, 1 } do
+            local along = if edges.horizontal and size[2] == held.height then { x, share } else { x, y }
+            together((at(pose, after, along[1], along[2])), (at(held.pose, before, along[1], along[2])), label)
+          end
+        end
+      end
+    end
+  end
+end)
+
+test('an anchored panel that keeps its angle as it scales keeps its orientation', function()
+  for _, bend in BENDS do
+    local held = anchor({ horizontal = 'right', vertical = 'bottom' }, bend[1], bend[2])
+    local place = at(held.pose, curved.surface(held.width, held.height, held.curve, held.axis), 0, 0)
+    for _, factor in { 0.3, 0.9, 1.7, 3 } do
+      local width, height, curve = held.width * factor, held.height * factor, held.curve / factor
+      local pose = curved.anchored(held, width, height, curve)
+      together((at(pose, curved.surface(width, height, curve, held.axis), 0, 0)), place, 'the still corner')
+      local elements, wanted = { pose:unpack(true) }, { held.pose:unpack(true) }
+      for index = 1, 12 do
+        expect.equal(elements[index], wanted[index], 'the orientation stays, exactly')
+      end
+    end
+  end
+end)
+
+test("the anchor's own size gives its exact pose, although the size was computed again", function()
+  for _, bend in BENDS do
+    for _, edges in EDGES do
+      local held = anchor(edges, bend[1], bend[2])
+      local density = 1201 / 0.77
+      local pose = curved.anchored(held, held.width * density / density, held.height / density * density, held.curve)
+      local wanted = { held.pose:unpack(true) }
+      for index, element in { pose:unpack(true) } do
+        expect.equal(element, wanted[index], `element {index}`)
+      end
     end
   end
 end)

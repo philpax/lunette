@@ -37,6 +37,8 @@ end
 
 icons.gear = document(GEAR)
 icons.menu = document(MENU)
+icons.select = document '<path fill-rule="evenodd" d="M3 3h18v18H3zM5 5v14h14V5z"/>'
+icons.deselect = document '<path fill-rule="evenodd" d="M3 3h18v18H3zM7 11l3 3 7-7 1.4 1.4-8.4 8.4-4.4-4.4z"/>'
 icons.inputLock = document(INPUT_GLYPH .. LOCK_BADGE)
 icons.transformLock = document(TRANSFORM_GLYPH .. LOCK_BADGE)
 

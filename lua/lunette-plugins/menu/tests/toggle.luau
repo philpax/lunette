@@ -94,4 +94,29 @@ test('a toggle saves through its own function when given one', function()
   expect.equal(#log.saved, 0, 'the context does not')
 end)
 
+test('a toggle can summon an open item by menu or binding without closing or saving it', function()
+  local context, menus, log = fakes()
+  local given = options(log, true)
+  local hidden = true
+  local summoned = 0
+  given.reopen = function(): boolean
+    if not hidden then
+      return false
+    end
+    hidden = false
+    summoned += 1
+    return true
+  end
+  local opened = toggle.attach(context, menus, given)
+  log.action.run()
+  expect.equal(summoned, 1, 'the menu summons the item')
+  hidden = true
+  opened:toggle()
+  expect.equal(summoned, 2, 'the binding summons the item')
+  expect.truthy(log.selected and opened:open(), 'summoning retains the open state')
+  expect.equal(#log.saved, 0, 'summoning preserves the saved state')
+  opened:toggle()
+  expect.falsy(opened:open(), 'the next action closes the now visible item')
+end)
+
 return test

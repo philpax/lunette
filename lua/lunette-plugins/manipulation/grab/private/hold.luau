@@ -133,12 +133,12 @@ end
 
 -- Whether the interactor has left the dead zone: moved by more than its distance in metres, or turned by more than
 -- the same number of radians.
-local function left(current: Hold, interactor: Mat4, tuning: Tuning): boolean
-  local displacement = facing.position(interactor) - current.origin
+function hold.outside(origin: vector, turn: Mat4, interactor: Mat4, tuning: Tuning): boolean
+  local displacement = facing.position(interactor) - origin
   if vector.dot(displacement, displacement) > tuning.grabDeadZone ^ 2 then
     return true
   end
-  local change = facing.orientation(interactor):mul(lovr.math.newMat4(current.turn):invert())
+  local change = facing.orientation(interactor):mul(lovr.math.newMat4(turn):invert())
   return (change:getOrientation()) > tuning.grabDeadZone
 end
 
@@ -180,7 +180,7 @@ function hold.follow(
 ): (Hold, Mat4?)
   local moving = current.moving
   if not moving then
-    if not left(current, interactor, tuning) then
+    if not hold.outside(current.origin, current.turn, interactor, tuning) then
       return current, nil
     end
     moving = true

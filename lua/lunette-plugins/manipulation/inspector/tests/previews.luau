@@ -74,6 +74,24 @@ test('a drag back to its start and closing the popup each revert a preview that 
   env:close()
 end)
 
+test('the popup keeps its place and size while its slider scales the panel', function()
+  local env = fixture.new()
+  env:open()
+  local function slider(): Mat4
+    return assert(env:node 'size/factor-slider', 'the factor slider'):pose()
+  end
+  local before = lovr.math.newMat4(slider())
+  assert(env:node 'size/factor-slider').props.onChange(2)
+  env.running:step()
+  env.running:step()
+  expect.near(env.window.width, 1.6, 1e-9, 'the panel is twice as wide')
+  local held, now = { before:unpack(true) }, { slider():unpack(true) }
+  for index, element in held do
+    expect.near(now[index], element, 1e-6, 'the slider stays under the pointer that drags it')
+  end
+  env:close()
+end)
+
 test('the scale factor slider previews a scale and commits it on release', function()
   local env = fixture.new()
   env:open()

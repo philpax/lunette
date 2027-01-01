@@ -78,6 +78,9 @@ impl Satellite {
                 satellite.executable.clone(),
                 vec![OsString::from(wayland_env.display_num_string())],
             ),
+            // The bridge is part of lunette, and can be on lunette's own `PATH`
+            // alone.
+            base: None,
             env: vec![(
                 OsString::from("WAYLAND_DISPLAY"),
                 OsString::from(wayland_env.wayland_display_num_string()),

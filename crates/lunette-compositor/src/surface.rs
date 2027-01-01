@@ -30,16 +30,17 @@ use smithay::{
             protocol::{wl_buffer, wl_output, wl_shm, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Size},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::{SurfaceData, with_states},
-        shell::xdg::XdgToplevelSurfaceData,
+        shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
         shm::with_buffer_contents,
     },
 };
 
 use crate::{
     config::DEFAULT_OUTPUT,
+    output::window_limit,
     protocol::{ContentType, Event, ImportedImage, PixelSize, SourceCrop, SurfaceId},
     wayvr::{SurfaceBufWithImage, comp::Application},
 };
@@ -217,20 +218,21 @@ impl Application {
     pub(crate) fn remember_committed_size(&mut self, surface: &WlSurface, id: SurfaceId) {
         self.remember_drag_icon(surface);
         self.remember_cursor_image(surface);
-        let Some((size, source_crop)) = with_states(surface, committed_view) else {
+        let Some(view) = with_states(surface, window_view) else {
             return;
         };
-        let bounds = self.output_bounds(
+        let monitor = self.output_bounds(
             self.windows
                 .by_surface(id)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
         );
+        let largest = self.config.window_limit;
         let Some(window) = self.windows.by_surface_mut(id) else {
             return;
         };
 
         // Size limits can change at any commit, so refresh them before sizing.
-        let limited = window.refresh_constraints(bounds);
+        let limited = window.refresh_constraints(window_limit(surface, monitor, largest));
         // Only a commit that acknowledged the pending configure settles it.
         let configure_serial = with_states(window.toplevel.wl_surface(), |states| {
             states
@@ -239,9 +241,10 @@ impl Application {
                 .and_then(|data| data.lock().ok().and_then(|data| data.current_serial))
         });
         let opened = window.map().then_some(window.id);
-        let resized = window.remember_committed_size(size, configure_serial);
+        let resized = window.remember_committed_size(view.size, configure_serial);
         let answered = window.settle_request();
-        let cropped = window.remember_source_crop(source_crop);
+        let cropped = window.remember_source_crop(view.source_crop)
+            | window.remember_geometry_origin(view.origin);
 
         if opened.is_some() || resized || answered || cropped || limited {
             self.touch();
@@ -360,6 +363,60 @@ pub(crate) fn committed_view(states: &SurfaceData) -> Option<(Size<i32, Logical>
     // full buffer stands in if they ever were not.
     let source_crop = SourceCrop::new(left, top, right, bottom).unwrap_or(SourceCrop::FULL);
     Some((buffer.logical_size(states), source_crop))
+}
+
+/// The part of a toplevel's surface that is its window.
+struct WindowView {
+    /// Where the part starts in the surface.
+    origin: Point<i32, Logical>,
+    size: Size<i32, Logical>,
+    /// The part of the buffer that shows it.
+    source_crop: SourceCrop,
+}
+
+/// A toplevel's window geometry within its committed surface, or the whole
+/// surface where the client declares none. A client that draws its own shadow
+/// leaves the shadow outside the geometry, and every configure size, popup
+/// position, and size limit refers to the geometry.
+fn window_view(states: &SurfaceData) -> Option<WindowView> {
+    let (surface, crop) = committed_view(states)?;
+    let whole = Rectangle::from_size(surface);
+    let declared = states
+        .cached_state
+        .get::<SurfaceCachedState>()
+        .current()
+        .geometry;
+    // A geometry can also cover subsurfaces outside the surface, which has no
+    // pixels there.
+    let shown = declared
+        .and_then(|geometry| geometry.intersection(whole))
+        .filter(|shown| !shown.is_empty())
+        .unwrap_or(whole);
+    let within = |low: f64, high: f64, edge: i32, extent: i32| {
+        (low + (high - low) * f64::from(edge) / f64::from(extent)).clamp(low, high)
+    };
+    let source_crop = SourceCrop::new(
+        within(crop.left(), crop.right(), shown.loc.x, surface.w),
+        within(crop.top(), crop.bottom(), shown.loc.y, surface.h),
+        within(
+            crop.left(),
+            crop.right(),
+            shown.loc.x + shown.size.w,
+            surface.w,
+        ),
+        within(
+            crop.top(),
+            crop.bottom(),
+            shown.loc.y + shown.size.h,
+            surface.h,
+        ),
+    )
+    .unwrap_or(crop);
+    Some(WindowView {
+        origin: shown.loc,
+        size: shown.size,
+        source_crop,
+    })
 }
 
 #[cfg(test)]

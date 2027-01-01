@@ -1,6 +1,4 @@
--- Covers the Transform section and the selection: selecting a panel opens its Settings popup at the section, which
--- offers Done while the panel is selected, and leaves keyboard focus on the panel's content; the adjust action in the
--- context menu does the same; and the gizmo's hide and frame-axes toggles sit in the section through its outlet.
+-- Covers selection without a popup, the Adjust action, and the gizmo controls in the Transform section.
 local testing = require '@testing'
 local uiHost = require '@lunette-contracts/ui-host'
 local surfaces = require '@lunette-contracts/surfaces'
@@ -11,14 +9,17 @@ local test = testing.suite()
 
 local CONTROLS = `controls/{uiHost.keyOf 'desktop/gizmo/controls'}/gizmo/`
 
-test('selecting a panel opens its Settings popup at the Transform section, whose Done clears the selection', function()
+test('the Transform section of an open popup offers Done for a selected panel', function()
   local env = fixture.new()
   expect.equal(env:node 'title', nil, 'the popup starts closed')
   local target = assert(env.service:targetFor(env.window :: any))
   assert(env.selection:select(target))
   env.running:step()
   env.running:step()
-  expect.truthy(env:node 'title', 'selecting the window opens its popup at the Transform section')
+  expect.equal(env:node 'title', nil, 'selecting the window leaves its popup closed')
+  env:click '/settings/gear'
+  env.running:step()
+  expect.truthy(env:node 'title', 'opening the popup shows the Transform section')
   expect.truthy(env:node '/settings/popup/body/transform-lock', "beside the popup's own controls")
   expect.truthy(env:node 'actions/done', 'which offers Done while the window is selected')
   env:click 'actions/done'
@@ -31,7 +32,7 @@ test('selecting a panel opens its Settings popup at the Transform section, whose
   env:close()
 end)
 
-test("selecting a panel opens its popup and leaves keyboard focus on the panel's content", function()
+test('selecting a panel leaves its popup closed and keeps keyboard focus on its content', function()
   local env = fixture.new()
   local service = assert(assert(env.running.session):observe(focus.capability).service)
   local sink = assert(env.source.sink, 'the window has a sink')
@@ -41,7 +42,7 @@ test("selecting a panel opens its popup and leaves keyboard focus on the panel's
   assert(env.selection:select(assert(env.service:targetFor(env.window :: any))))
   env.running:step()
   env.running:step()
-  expect.truthy(env:node 'title', 'selecting the window opens its popup')
+  expect.equal(env:node 'title', nil, 'selecting the window leaves its popup closed')
   expect.equal(service:focusedSink(), sink, 'and its content keeps keyboard focus')
   env:close()
 end)

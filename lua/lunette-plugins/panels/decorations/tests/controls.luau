@@ -4,6 +4,8 @@ local lunette = require '@lunette'
 local panels = require '@lunette-contracts/panels'
 local uiHost = require '@lunette-contracts/ui-host'
 local drops = require '@lunette-contracts/drops'
+local selection = require '@lunette-contracts/selection'
+local selectionPlugin = require '@lunette-plugins/manipulation/selection'
 local surfaces = require '@lunette-contracts/surfaces'
 local vrUi = require '@testing/vr-ui'
 local fixture = require '@testing/ui-host'
@@ -75,6 +77,8 @@ local function boot(chrome: boolean?, persistence: boolean?): Environment
     closeRequests = 0,
   } :: any
   local window = native.newWindow(7)
+  -- A metre of the panel is the density that windows open at, so the titlebar is at its usual size.
+  window.width, window.height = 750, 375
   function window.close(self: testing.Window): boolean
     env.closeRequests += 1
     return true
@@ -893,6 +897,37 @@ test('committing the displayed bend lowers an over-limit stored curve to the dra
     1e-9,
     'to the displayed arc'
   )
+  env.running:close()
+end)
+
+test('native window and monitor titlebar toggles act on their panels, not the titlebars', function()
+  local env = boot()
+  local provider = env.running.session:use(selectionPlugin.definition)
+  local service = assert(env.running.session:observe(selection.capability).service)
+  env.panel.source.title = string.rep('Wide window title ', 10)
+  env.panel:setSize(0.13)
+  env.running:step()
+  env.running:step()
+  expect.equal(node(env, WINDOW, 'selection').props.active, false, 'selection starts empty')
+  click(env, WINDOW, 'selection')
+  env.running:step()
+  expect.equal(service:targets()[1].surface, env.panel, 'the toggle is reachable and selects the window')
+  expect.equal(node(env, WINDOW, 'selection').props.active, true, 'the selected window marks its toggle')
+  expect.equal(env.host:find(`{WINDOW}:header/band/settings/popup`), nil, 'the toggle does not open Settings')
+  click(env, MONITOR, 'selection')
+  env.running:step()
+  expect.equal(service:targets()[2].surface, env.mirror, 'the monitor joins the window')
+  expect.equal(node(env, MONITOR, 'selection').props.active, true, 'the selected monitor marks its toggle')
+  click(env, WINDOW, 'selection')
+  expect.equal(#service:targets(), 1, 'the window leaves the group')
+  expect.equal(service:targets()[1].surface, env.mirror, 'the monitor stays selected')
+  provider:disable()
+  env.running:step()
+  expect.equal(env.host:find(`{WINDOW}:header/band/selection`), nil, 'the toggle leaves with the provider')
+  expect.truthy(node(env, WINDOW, 'close'), 'the titlebar remains active without selection')
+  provider:enable()
+  env.running:step()
+  expect.equal(node(env, WINDOW, 'selection').props.active, false, 'the toggle returns with the provider')
   env.running:close()
 end)
 

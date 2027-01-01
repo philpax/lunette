@@ -23,7 +23,7 @@ test("on a mirror's titlebar the chords and the drags are lunette's, and no key 
   physical.titlebar(f, 'mirror')
   physical.settle(f)
   physical.type(f, 'a')
-  physical.chord(f, 'lgui', '1')
+  physical.chord(f, 'lgui', 'j')
   physical.chord(f, 'lgui')
   physical.chord(f, 'lctrl', 'c')
   expect.equal(physical.received(f), '', 'a letter, unbound chords, and a tap of Super reach nobody')
@@ -90,11 +90,11 @@ test('Super pressed on a frame leads a chord on the content', function()
   physical.settle(f)
   physical.press(f, 'lgui')
   physical.point(f, 'window')
-  physical.chord(f, '1')
+  physical.chord(f, 'j')
   physical.release(f, 'lgui')
   expect.equal(
     physical.received(f),
-    'window +super, window +1, window -1, window -super',
+    'window +super, window +j, window -j, window -super',
     'the window receives the whole chord'
   )
 end)

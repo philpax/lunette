@@ -49,10 +49,10 @@ end)
 test('an unbound Super chord reaches the target whole, and a Super tap reaches it as a tap', function()
   for _, name: physical.Name in { 'window', 'mirror' } :: { physical.Name } do
     physical.focus(f, name)
-    physical.chord(f, 'lgui', 'return')
+    physical.chord(f, 'lgui', 'j')
     expect.equal(
       physical.received(f),
-      on(name, '+super, +return, -return, -super'),
+      on(name, '+super, +j, -j, -super'),
       'no stray tap precedes the chord on the ' .. name
     )
     physical.settle(f)
@@ -89,9 +89,9 @@ test('Super held through a lunette chord still reaches the window with the next 
   physical.press(f, 'lgui', 'z')
   physical.release(f, 'z')
   expect.equal(physical.received(f), '', 'the bound chord is lunette whole')
-  physical.press(f, 'return')
-  physical.release(f, 'return', 'lgui')
-  expect.equal(physical.received(f), on('window', '+super, +return, -return, -super'), 'the unbound chord is whole')
+  physical.press(f, 'j')
+  physical.release(f, 'j', 'lgui')
+  expect.equal(physical.received(f), on('window', '+super, +j, -j, -super'), 'the unbound chord is whole')
   physical.close(f)
 end)
 

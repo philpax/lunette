@@ -39,8 +39,9 @@ use smithay::{
 use crate::{
     config::CompositorConfig,
     protocol::{
-        Command, Event, ImageHandle, ImportedImage, OutputId, Pid, PixelSize, ProcessInstance,
-        ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot, Snapshot, Stream,
+        Command, Event, ImageHandle, ImportedImage, MemoryResidence, OutputId, Pid, PixelSize,
+        ProcessInstance, ProcessObservation, ProcessOutcome, ProcessSignal, ProcessSnapshot,
+        Snapshot, Stream,
     },
     satellite::XwaylandSatellite,
     spawn::{
@@ -89,13 +90,7 @@ pub fn silent_compositor() -> (CompositorHandle, SilentCompositor) {
         .spawn(move || {
             // Dropping an endpoint closes its channel, which would make the handle appear
             // disconnected. The endpoints stay alive, so the handle keeps waiting.
-            let _channels = (
-                command_channel,
-                EventSender {
-                    queue: event_sender,
-                },
-                snapshots,
-            );
+            let _channels = (command_channel, EventSender::new(event_sender), snapshots);
 
             let (flag, released) = &*parked;
             let mut stopped = flag.lock().expect("the stop flag is not poisoned");
@@ -110,7 +105,7 @@ pub fn silent_compositor() -> (CompositorHandle, SilentCompositor) {
     (
         CompositorHandle::from_parts(
             CommandSender { queue: commands },
-            EventReceiver { queue: events },
+            EventReceiver::new(events),
             reader,
             thread,
         ),
@@ -187,9 +182,7 @@ impl TestCompositor {
             }),
             inspector: Box::new(proc.clone()),
             commands: command_channel,
-            events: EventSender {
-                queue: event_sender,
-            },
+            events: EventSender::new(event_sender),
             snapshots,
         })
         .unwrap_or_else(|error| panic!("the test compositor could not be built: {error}"));
@@ -198,7 +191,7 @@ impl TestCompositor {
             event_loop,
             data,
             commands: CommandSender { queue: commands },
-            events: EventReceiver { queue: events },
+            events: EventReceiver::new(events),
             snapshots: reader,
             imports,
             spawns,
@@ -263,11 +256,25 @@ impl TestCompositor {
         self.finish_round();
     }
 
+    /// Runs one event-loop round for a frame that loaded its snapshot before it
+    /// and takes its events after it. Returns what that frame takes, and what
+    /// the next frame does.
+    pub fn step_during_frame(&mut self) -> (Vec<Event>, Vec<Event>) {
+        let loaded = self.snapshot().generation;
+        self.step();
+        let during = self.events.drain_through(loaded).collect();
+        let next = self
+            .events
+            .drain_through(self.snapshot().generation)
+            .collect();
+        (during, next)
+    }
+
     fn finish_round(&mut self) {
         self.data.state.tick_events();
         self.data.state.sweep_imports();
         self.data.state.send_frame_callbacks();
-        self.data.state.publish_if_dirty();
+        self.data.state.publish();
         drop(self.data.display.flush_clients());
     }
 
@@ -434,6 +441,7 @@ impl RecordingImporter {
             size,
             format,
             modifier: Modifier::Linear,
+            residence: MemoryResidence::Local,
         }
     }
 }

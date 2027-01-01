@@ -39,19 +39,20 @@ export type Freedom = vocabulary.Freedom
 export type Subspace = vocabulary.Subspace
 export type Session = vocabulary.Session
 export type ResizeEdges = vocabulary.ResizeEdges
+export type Anchor = vocabulary.Anchor
 
 export type ButtonState = vocabulary.ButtonState
 export type Haptic = vocabulary.Haptic
 
 -- Pointer:vibrate answers false for a pointer made without `vibrate`. The kind defaults to a controller. `resting`
 -- answers the surface under a pointer that shows no hover, such as a mouse cursor hidden while it is idle, and the
--- point on the surface.
+-- point on the surface. A fresh query asks it to pick from current geometry even while the pointer shows hover.
 export type PointerOptions = {
   read kind: InteractorKind?,
   read seat: lunette.Seat?,
   read tuning: TuningOverride?,
   read vibrate: ((Haptic) -> boolean)?,
-  read resting: (() -> (Surface?, number?, number?))?,
+  read resting: ((fresh: boolean?) -> (Surface?, number?, number?))?,
 }
 
 local inspection = require '@lunette-contracts/inspection'
@@ -79,6 +80,9 @@ export type Under = {
 -- While a button is held or a session is live, the motion counts once that ends.
 export type MotionObserver = { read run: (Pointer, Under?) -> () }
 
+-- Owns the primary press until release, cancellation, or the handler returns false.
+export type PrimaryTrack = (Input) -> boolean
+
 -- A grip, primary, or secondary press, or a scroll beyond the pointer's scroll dead zone, of a pointer without a
 -- session on the surface it hits, before the press or the scroll reaches the surface. The scroll is the input's
 -- `scrollX` and `scrollY`. `offered` answers whether a surface is offered to the pointer this frame.
@@ -95,6 +99,8 @@ export type Edge = {
   -- Withholds the edge from the remaining observers and the surface. A consumed scroll scrolls nothing. Until a consumed
   -- press is released, the pointer hovers and does nothing else, so no part of the gesture reaches the content.
   read consume: () -> (),
+  -- Consumes the primary edge and gives subsequent pointer samples to the observer while its owner lives.
+  read trackPrimary: (PrimaryTrack) -> (),
   -- Withholds the edge from the surface as `consume` does, and leaves it to the remaining observers. The function runs
   -- when none of them takes it, so a mechanism that cannot act on its own gesture reports that there.
   read claim: (() -> ()) -> (),
@@ -102,6 +108,8 @@ export type Edge = {
 
 -- What a pointer pressed or scrolled where it hit no surface.
 export type Miss = {
+  read consume: () -> (),
+  read trackPrimary: (PrimaryTrack) -> (),
   read grip: boolean,
   read primary: boolean,
   read secondary: boolean,
@@ -150,7 +158,7 @@ export type Ending =
 -- A session's phases, which a layout reads to offer slots and to decide membership. A hover follows each proposal that
 -- a session applies, with the state its target took. A drop follows a commit, with the target's state then, at the drop
 -- that lunette/drops publishes, so a commit that waits for its client drops once the client answers. A cancelled
--- session publishes no drop, and its `live` answers false once it ends.
+-- session publishes no drop, and its `live` answers false once it ends. A group commit drops each remaining member.
 export type Phase =
   { read kind: 'hover', read session: Session, read state: TargetState }
   | { read kind: 'drop', read target: Target, read state: TargetState }
@@ -202,10 +210,17 @@ export type SessionRequest = {
   -- first. While it holds key routing, a press of a key other than a modifier commits it, and the press then follows
   -- the normal routing order.
   read coalesce: boolean?,
-  -- The edges that a resize drag moves, such as a frame handle's, which the session exposes to assists.
+  -- The edges that a resize or a scale drag moves, such as a frame handle's, which the session exposes to assists. A
+  -- proposal of a size without a pose keeps the opposite edges where the session's start has them.
   read edges: ResizeEdges?,
   -- The modifier held at the press that chose this session, which the session exposes.
   read chosenBy: lunette.ModifierName?,
+  -- Answers whether a key press goes on to the bindings broker, which then takes the key's repeats and its release too.
+  -- A session without it consumes every press.
+  read passKey: ((SessionControl, frame.HostKeyEvent) -> boolean)?,
+  -- The coalescing key of the session's history entry, under which its owner can record a further change from `onEnded`,
+  -- so that one undo reverts both.
+  read historyKey: string?,
 }
 
 export type Service = {
@@ -222,8 +237,8 @@ export type Service = {
   -- Whether a live pointer hovers the surface.
   read hovered: (Service, Surface) -> boolean,
   -- What lies under a live pointer of the kind, whether it hovers there or rests there hidden, the earliest made such
-  -- pointer first, or nil. A key binding that acts on the panel under the mouse cursor reads the mouse's.
-  read under: (Service, InteractorKind) -> Under?,
+  -- pointer first, or nil. A fresh query uses the pointer's own hit query where available instead of its cached hover.
+  read under: (Service, InteractorKind, fresh: boolean?) -> Under?,
   -- The earliest made live pointer of the kind, or nil. A key binding that starts a session that the mouse drives
   -- attaches the mouse's.
   read pointerOf: (Service, InteractorKind) -> Pointer?,
@@ -232,14 +247,20 @@ export type Service = {
   read aimOf: (Service, InteractorKind) -> Aim?,
   read onPress: (Service, Owner, PressObserver) -> plugin.Effect,
   read onEdge: (Service, Owner, EdgeObserver) -> plugin.Effect,
+  -- Withholds pointer delivery to surfaces that the predicate matches. Picking and gesture observers still run.
+  read suppressPointing: (Service, Owner, (Surface) -> boolean) -> plugin.Effect,
+  read pointingSuppressed: (Service, Surface) -> boolean,
   read onMotion: (Service, Owner, MotionObserver) -> plugin.Effect,
   -- Answers the target that moves and sizes a surface, the same table for the same surface, or nil for a surface
   -- that cannot be posed.
   read targetFor: (Service, Surface) -> Target?,
+  -- Creates a rigid target over two or more distinct, visible, unlocked single targets with poses. An explicit workspace pivot permits one member.
+  read groupTarget: (Service, { read [number]: Target }, vector?) -> Target?,
+  -- A group and its members share a live session. A group also sees any overlapping session that blocks it.
   read sessionOf: (Service, Target) -> Session?,
   -- Answers nil when the target is dead, hidden, transform-locked, or already in a live session that does not
   -- coalesce, when the interactor cannot be attached, or when the request needs key routing that another session holds.
-  -- A target is identified by its surface where it has one, so two targets for one surface share one session. The
+  -- A group reserves every member. A target is identified by its surface where it has one. The
   -- session cancels with the owner reason when its owner ends.
   read begin: (Service, Owner, SessionRequest) -> SessionControl?,
   -- Tells the user that a gesture or a chord did nothing, with the reason that the target's state gives: the transform
@@ -253,7 +274,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 21 }
+local capability = plugin.capability<<Service>> { name = 'lunette/interaction', version = 25 }
 
 interaction.capability = capability
 

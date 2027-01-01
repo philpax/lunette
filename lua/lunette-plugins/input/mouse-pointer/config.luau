@@ -22,7 +22,7 @@ local descriptor = schema.object {
   -- nearer, as the exponent of the factor by which its distance changes.
   pushScale = schema.default(nonnegative)(0.1),
   -- Metres from the head where the cursor sits before it has been on a panel.
-  distance = schema.default(positive)(1.5),
+  distance = schema.default(positive)(2),
   -- The cursor's angular radius in radians, so the cursor keeps its apparent size at any distance.
   cursorAngle = schema.default(positive)(0.004),
   -- The angular width in radians of the outline around the cursor. Zero draws no outline.

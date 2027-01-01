@@ -117,10 +117,12 @@ export type Service = {
   -- beside its own controls, and answers whether a Panel with a Settings control stands for it. A popup that is
   -- already open stays as it is.
   read openSettings: (Service, vocabulary.Surface) -> boolean,
+  -- Closes that popup as a press outside it does, which reverts an uncommitted change, and answers whether it was open.
+  read closeSettings: (Service, vocabulary.Surface) -> boolean,
 }
 
 export type Capability = plugin.Capability<Service>
 
-uiComponents.capability = plugin.capability<<Service>> { name = 'lunette/ui-components', version = 2 }
+uiComponents.capability = plugin.capability<<Service>> { name = 'lunette/ui-components', version = 3 }
 
 return uiComponents

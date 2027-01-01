@@ -81,7 +81,7 @@ use crate::{
         declarations::{FunctionSpec, NullTexture, Options, Record, Type, module, record},
         keys::{KeyCodes, ModifierName, locking_modifier_names, modifier_names},
         monitor::{MonitorSelection, monitor_selection, monitors, select_monitors},
-        output::{NewOutput, new_output, outputs},
+        output::{NewOutput, WindowLimit, new_output, outputs, set_window_limit},
         seat::{
             KeyRepeat, NewSeat, SetKeymap, default_seat, new_seat, seats, set_key_repeat,
             set_keymap,
@@ -791,6 +791,11 @@ module! {
 
     /// Every output, including the default one.
     fn outputs(lua, session) -> Vec<Output<T>> { outputs(lua, session) }
+
+    /// Sets the largest size that a window is asked for, in logical pixels, in place of 8192 a side. A window can always be as large as its output. X11 windows stay within the output, because it is the size of their screen. The limit is kept across a soft reload.
+    fn setWindowLimit(_lua, session, options: Options<WindowLimit>) -> () {
+        set_window_limit(session, &options)
+    }
 
     /// Whether lunette draws a scene of its own. Latched at the next frame boundary, and kept across a soft reload.
     fn setSceneEnabled(_lua, session, enabled: bool) -> () {

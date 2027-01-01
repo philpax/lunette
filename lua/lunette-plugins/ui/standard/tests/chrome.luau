@@ -1,5 +1,7 @@
 local testing = require '@testing'
 local fixture = require '@testing/ui-host'
+local selection = require '@lunette-contracts/selection'
+local selectionPlugin = require '@lunette-plugins/manipulation/selection'
 local expect = testing.expect
 local test = testing.suite()
 
@@ -190,6 +192,65 @@ test('propertiesControl false removes the Settings control', function()
   )
   expect.equal(state.panel:find 'header/band/settings', nil, 'no Settings control is shown')
   state.fixture:close()
+end)
+
+test(
+  'a narrow toolkit header toggles selection while input locked and reports when the transform lock bars a group',
+  function()
+    local state = fixture.boot { standard = true, width = 0.13, height = 0.3, plugins = { selectionPlugin.definition } }
+    local c = assert(state.components)
+    local service = assert(state.fixture.session:observe(selection.capability).service)
+    fixture.show(state, c.Panel { title = string.rep('Long title ', 10), onClose = function() end })
+    local path = 'header/band/selection'
+    local surface = assert(state.panel:surface())
+    local target = assert(service:forSurface(surface))
+    state.panel:setLocked(true)
+    state.panel:setTransformLocked(true)
+    fixture.click(state, path .. '/face')
+    state.fixture:step()
+    expect.truthy(service:selected(target), 'both locks still allow single selection')
+    expect.truthy(assert(state.panel:find(path)).props.active, 'the header shows membership')
+    fixture.click(state, path .. '/face')
+    expect.falsy(service:selected(target), 'the selected panel can also leave the selection')
+
+    local other =
+      state.service:newPanel(state.owner, { name = 'other', pose = lovr.math.newMat4():translate(2, 1, -2) })
+    expect.truthy(service:select(assert(service:forSurface(assert(other:surface())))), 'another panel is selected')
+    state.fixture:step()
+    expect.truthy(assert(state.panel:find(path)).props.disabledReason, 'a transform lock prevents joining a group')
+    fixture.click(state, path .. '/face')
+    expect.falsy(service:selected(target), 'a refused toggle leaves membership unchanged')
+    state.panel:setTransformLocked(false)
+    state.fixture:step()
+    expect.falsy(assert(state.panel:find(path)).props.disabledReason, 'unlocking makes the toggle available')
+    fixture.click(state, path .. '/face')
+    expect.truthy(service:selected(target), 'the unlocked panel joins the group while input locked')
+    state.panel:setGrabbable(false)
+    state.fixture:step()
+    expect.equal(state.panel:find(path), nil, 'a panel that is no longer movable has no toggle')
+    state.fixture:close()
+  end
+)
+
+test('pinch and fingertip presses reach the toolkit selection toggle', function()
+  local state = fixture.boot { standard = true, width = 0.2, height = 0.2, plugins = { selectionPlugin.definition } }
+  local c = assert(state.components)
+  local service = assert(state.fixture.session:observe(selection.capability).service)
+  fixture.show(state, c.Panel { title = 'Movable' })
+  local target = assert(service:forSurface(assert(state.panel:surface())))
+  local path = 'header/band/selection/face'
+  local runner = state.fixture
+  runner.native.events.controllers.right.skeleton = {}
+  fixture.click(state, path)
+  expect.truthy(service:selected(target), 'a pinch selects the panel')
+  runner:step()
+  local pose = assert(state.panel:find(path)):pose()
+  for _, depth in { 0.06, 0.02, 0.008, -0.003, -0.005, 0.004 } do
+    runner.native.events.pokePoses['hand/right/poke'] = vector.create(pose:mul(0, 0, depth))
+    runner:step()
+  end
+  expect.falsy(service:selected(target), 'a fingertip removes the panel')
+  runner:close()
 end)
 
 return test

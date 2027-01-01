@@ -6,7 +6,7 @@ local function adoptEvery(_window: lunette.Window): boolean
 end
 
 local descriptor = schema.object {
-  -- Workspaces add an adopted window that has no workspace tag to the selected workspace.
+  -- These tags are general panel groups.
   tags = schema.default(schema.array(schema.string { minLength = 1 })) {},
   -- Whether an application's later window opens in front of the window it came from. Otherwise the saved arrangement or
   -- the layout places it, as they place the first.

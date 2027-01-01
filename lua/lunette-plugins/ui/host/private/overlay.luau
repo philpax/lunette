@@ -108,17 +108,17 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
   -- On a curved opener the overlay stays flat, tangent to the curve at its centre.
   local elevation = anchor.z + theme.elevation.raised
   -- The overlay scales with its opener: its pose drops the scale that the opener's frame carries, and its own scale
-  -- factor applies it instead.
-  record.scale = opener.scale
+  -- factor applies it instead. A sticky overlay keeps the scale that it opened at, because its scale slider would
+  -- otherwise move under the pointer that drags it.
+  local scale = if relation.sticky then relation.localScale or opener.scale else opener.scale
+  record.scale = scale
   if relation.sticky then
     -- A sticky overlay is parented to the panel its opener is attached to, or to the opener itself. Binding to the
     -- attached target means a bend that only moves the opener's surface does not move the control under the pointer,
     -- while moving or turning the panel still carries the overlay.
     local target = opener.target
     local targetPose = if target and not target.dead then target.pose else nil
-    local basis = if targetPose
-      then lovr.math.mat4(targetPose):scale(opener.scale, opener.scale, opener.scale)
-      else shape.basis(opener)
+    local basis = lovr.math.mat4(targetPose or opener.pose):scale(scale, scale, scale)
     local held: Mat4
     local existing = relation.localPose
     if existing then
@@ -126,13 +126,12 @@ function overlay.place(provider: panel.Provider, record: records.Panel): ()
     else
       local opened = shape.frame(opener, left + width / 2, top + height / 2, elevation)
       held = lovr.math.mat4(basis):invert():mul(opened)
-      relation.localPose = held
+      relation.localPose, relation.localScale = held, scale
     end
-    record.pose:set(basis:mul(held):scale(1 / opener.scale))
+    record.pose:set(basis:mul(held):scale(1 / scale))
   else
-    record.pose:set(shape.frame(opener, left + width / 2, top + height / 2, elevation):scale(1 / opener.scale))
+    record.pose:set(shape.frame(opener, left + width / 2, top + height / 2, elevation):scale(1 / scale))
   end
-  record.visible = opener.visible
   -- An overlay fades with its opener, and stops taking input with it.
   record.opacity.target = opener.opacity.target
   record.sync()

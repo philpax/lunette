@@ -64,4 +64,37 @@ function catalog.command(
   return command
 end
 
+local function program(argv: { read [number]: string }): string
+  return string.match(argv[1] or '', '[^/]*$') or ''
+end
+
+-- The terminal emulator to open by itself: the one that the setting names, without the flag that takes a command, or the
+-- first listed one. Nil when there is none.
+function catalog.terminal(
+  applications: { read [number]: contract.Application },
+  terminal: { read [number]: string }?
+): contract.Application?
+  if not terminal then
+    for _, candidate in applications do
+      if not candidate.terminal and table.find(candidate.categories :: { string }, TERMINAL_CATEGORY) then
+        return candidate
+      end
+    end
+    return nil
+  end
+  local argv = table.clone(terminal :: { string })
+  if #argv > 1 and string.sub(argv[#argv], 1, 1) == '-' then
+    table.remove(argv)
+  end
+  local name = program(argv)
+  for _, candidate in applications do
+    if program(candidate.argv) == name then
+      local found = table.clone(candidate :: any)
+      found.argv = argv
+      return found
+    end
+  end
+  return { id = name, name = name, argv = argv, categories = { TERMINAL_CATEGORY }, terminal = false }
+end
+
 return catalog

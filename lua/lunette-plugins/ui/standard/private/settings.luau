@@ -67,14 +67,16 @@ end
 
 settings.schema = schema.custom<<Controller>> { runtimeType = 'table', validate = checked }
 
--- One Settings control that stands for a surface. `open` answers false once the control's node is gone, and `live`
--- answers false once its panel is destroyed.
-type Opener = { read open: () -> boolean, read live: () -> boolean }
+-- One Settings control that stands for a surface. `open` answers false once the control's node is gone, `close` answers
+-- whether the popup was open, and `live` answers false once its panel is destroyed.
+type Opener = { read open: () -> boolean, read close: () -> boolean, read live: () -> boolean }
 
--- The Settings controls of the live panels, by the surface each stands for, which `openSettings` opens.
+-- The Settings controls of the live panels, by the surface each stands for, which `openSettings` opens and
+-- `closeSettings` closes.
 export type Openers = {
   read register: (Openers, vocabulary.Surface, Opener) -> (),
   read open: (Openers, vocabulary.Surface) -> boolean,
+  read close: (Openers, vocabulary.Surface) -> boolean,
 }
 
 -- A control registers at each expansion, so the newest expansion of the Panel that stands for a surface answers for it.
@@ -103,6 +105,10 @@ function settings.openers(): Openers
       end
       bySurface[surface] = nil
       return false
+    end,
+    close = function(_self: Openers, surface: vocabulary.Surface): boolean
+      local entry = bySurface[surface]
+      return entry ~= nil and entry.live() and entry.close()
     end,
   }
 end
@@ -232,6 +238,12 @@ function settings.control(
     act.setState(opening)
   end
 
+  -- Closing cancels a live dial drag, which restores the curvature at its start.
+  local function close(): ()
+    act.setState { settingsOpen = false }
+    bender:cancel(edited)
+  end
+
   if openers and edited then
     openers:register(edited, {
       -- The host skips an update of a removed node without calling it, so a control whose node is gone answers false.
@@ -246,13 +258,14 @@ function settings.control(
       live = function(): boolean
         return act.surface() ~= nil
       end,
+      close = function(): boolean
+        if state.settingsOpen ~= true then
+          return false
+        end
+        close()
+        return true
+      end,
     })
-  end
-
-  -- Closing cancels a live dial drag, which restores the curvature at its start.
-  local function close(): ()
-    act.setState { settingsOpen = false }
-    bender:cancel(edited)
   end
 
   local function toggle(): ()

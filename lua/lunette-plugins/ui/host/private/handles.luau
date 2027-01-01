@@ -259,12 +259,14 @@ function handles.actions(node: records.Node): uiHost.Actions
     emit = function(name: string, ...: any): ()
       node.handle:emit(name, ...)
     end,
+    -- In the metres of the panel's surface, which the Settings control bends.
     bend = function(): uiHost.Bend
+      local scale = panel.scale
       return {
-        curve = curved.curvature(panel.width, panel.height, panel.curve, panel.curveAxis),
+        curve = curved.curvature(panel.width, panel.height, panel.curve, panel.curveAxis) / scale,
         axis = panel.curveAxis,
-        width = panel.width,
-        height = panel.height,
+        width = panel.width * scale,
+        height = panel.height * scale,
       }
     end,
     curve = function(): number

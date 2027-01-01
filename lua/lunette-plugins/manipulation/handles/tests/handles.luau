@@ -1,6 +1,7 @@
 -- Covers the handles plugin with window and monitor panels: an edge drag by controller, a corner drag by a hand's
 -- pinch, and a scale drag by the mouse each start a session that the release commits, on flat, turned, and curved
--- panels; a resize enters the history once the client answers; a frame shows and takes input only while its panel is
+-- panels; the edge or corner opposite the dragged one stays in place, whatever size the client answers, and the dragged
+-- one stays under the pointer; a resize enters the history once the client answers; a frame shows and takes input only while its panel is
 -- attended, including while it is selected; a frame gives way to a neighbour's content in its plane; a monitor mirror
 -- offers only its scale handle; and a hidden or transform-locked panel has no frame.
 local testing = require '@testing'
@@ -166,6 +167,24 @@ local function drag(
   pointer:update(aim(panel, onPanel(panel, u + du, v + dv), true), all)
 end
 
+-- The place in the workspace frame of a point in panel coordinates.
+local function placed(panel: panelsContract.Panel, u: number, v: number): vector
+  local point = onPanel(panel, u, v)
+  local x, y, z = panel.pose:mul(point.x, point.y, point.z)
+  return vector.create(x, y, z)
+end
+
+local function together(actual: vector, wanted: vector, label: string): ()
+  expect.near(vector.magnitude(actual - wanted), 0, 1e-5, label)
+end
+
+-- The client answers with a size, and a frame passes for the panel and the interaction service to see it.
+local function answer(env: Environment, source: testing.Window, width: number, height: number): ()
+  source:answer(width, height)
+  env.panels:update()
+  env.session:update(0.016)
+end
+
 local function release(
   env: Environment,
   pointer: interaction.Pointer,
@@ -216,18 +235,20 @@ test(
     local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
     local u = 0.8 + BAND / 2
     drag(env, pointer, panel, u, 0.3, 0.05, 0.02)
-    expect.equal(requested(source), '900x600', 'the right edge widens by twice its travel at the kept density')
+    expect.equal(requested(source), '850x600', 'the right edge widens by its travel at the kept density')
     release(env, pointer, panel, u + 0.05, 0.32)
     expect.falsy(pointer.session, 'the release commits')
-    source:answer(900, 600)
-    env.panels:update()
-    env.session:update(0.016)
-    expect.near(panel.width, 0.9, 1e-12, 'the panel follows the committed size at the kept density')
+    expect.near((panel.pose:getPosition()), 0, 0, 'the panel stays until the client answers')
+    answer(env, source, 850, 600)
+    expect.near(panel.width, 0.85, 1e-12, 'the panel follows the committed size at the kept density')
+    expect.near((panel.pose:getPosition()), 0.025, 1e-6, 'and grows from its left edge')
     local entries = env.history:view().entries
     expect.equal(#entries, 1, 'the resize enters the history')
-    expect.equal(entries[1].label, 'resize Fixture window')
+    expect.equal(entries[1].label, 'resize Fixture window', 'as a resize, although the panel moved with it')
     expect.equal(env.history:undo().kind, 'applied', 'undo applies the resize')
     expect.equal(requested(source), '800x600', 'and requests the earlier size')
+    answer(env, source, 800, 600)
+    expect.near((panel.pose:getPosition()), 0, 0, 'which returns with its place')
     env.close()
   end
 )
@@ -239,7 +260,7 @@ test("a hand's pinch on a corner of a turned panel resizes both dimensions", fun
   local pointer = env.service:newPointer(env.pointers, { kind = 'hand' })
   local u, v = -BAND / 2, -BAND / 2
   drag(env, pointer, panel, u, v, -0.05, -0.05)
-  expect.equal(requested(source), '900x700', 'the top-left corner grows both dimensions')
+  expect.equal(requested(source), '850x650', 'the top-left corner grows both dimensions')
   release(env, pointer, panel, u - 0.05, v - 0.05)
   expect.falsy(pointer.session, 'releasing the pinch commits')
   env.close()
@@ -253,8 +274,75 @@ test('an edge of a panel curved about a tilted axis follows the arc, and a drag 
   local u, v = 0.8 + BAND / 2, 0.3
   drag(env, pointer, panel, u, v, 0.05, 0)
   local width = tonumber(string.match(requested(source), '^(%d+)')) :: number
-  expect.near(width, 900, 1, 'the right edge widens by twice its travel along the arc')
+  expect.near(width, 850, 1, 'the right edge widens by its travel along the arc')
   release(env, pointer, panel, u + 0.05, v)
+  env.close()
+end)
+
+test('the edges opposite the dragged ones stay in place, and the dragged ones stay under the pointer', function()
+  local band = BAND / 2
+  -- Each drag's press and travel in panel coordinates, and the shares of the width and height of two points that stay.
+  local drags = {
+    { 0.8 + band, 0.3, 0.05, 0.02, 0, 0, 0, 1 },
+    { -band, 0.3, -0.06, 0.02, 1, 0, 1, 1 },
+    { 0.4, -band, 0.02, 0.07, 0, 1, 1, 1 },
+    { 0.4, 0.6 + band, 0.02, -0.05, 0, 0, 1, 0 },
+    { -band, -band, 0.05, 0.03, 1, 1, 1, 1 },
+    { 0.8 + band, -band, 0.05, -0.03, 0, 1, 0, 1 },
+    { -band, 0.6 + band, -0.05, 0.03, 1, 0, 1, 0 },
+    { 0.8 + band, 0.6 - BAND * 2, 0.05, 0.03, 0, 0, 0, 0 },
+  }
+  local env = start()
+  local turned = lovr.math.newMat4():rotate(0.4, 0.3, 1, 0.2):translate(0, 0.1, -1)
+  local id = 100
+  for _, bend in { { 0, 0 }, { 0.9, 0 }, { -0.7, 0 }, { 0.8, 0.6 } } do
+    for index, given in drags do
+      id += 1
+      local label = `curve {bend[1]} about {bend[2]}, drag {index}`
+      local panel, source = window(env, id, turned, bend[1], bend[2])
+      local pointer = env.service:newPointer(env.pointers, { kind = 'controller' })
+      local u, v, du, dv = given[1], given[2], given[3], given[4]
+      local first, second = placed(panel, given[5] * 0.8, given[6] * 0.6), placed(panel, given[7] * 0.8, given[8] * 0.6)
+      local aimed = placed(panel, u + du, v + dv)
+      drag(env, pointer, panel, u, v, du, dv)
+      local last = source.requests[#source.requests]
+      answer(env, source, last.width, last.height)
+      local width, height = panel.width, panel.height
+      together(placed(panel, given[5] * width, given[6] * height), first, label .. ': what stays')
+      together(placed(panel, given[7] * width, given[8] * height), second, label .. ': to its end')
+      -- The pressed point keeps its distance from the edges that move, and stays where it was along the ones that do not.
+      local edges = assert(assert(pointer.session).edges)
+      local across = if edges.horizontal == 'right' then u + width - 0.8 elseif edges.horizontal then u else nil
+      local down = if edges.vertical == 'bottom' then v + height - 0.6 elseif edges.vertical then v else nil
+      local along = (if edges.horizontal == 'left' then width - 0.8 else 0)
+      local below = (if edges.vertical == 'top' then height - 0.6 else 0)
+      together(placed(panel, across or (u + du + along), down or (v + dv + below)), aimed, label .. ': the pointer')
+      release(env, pointer, panel, u, v)
+      panel:destroy(env.owner)
+      pointer:destroy()
+      env.session:update(0.016)
+    end
+  end
+  env.close()
+end)
+
+test('a corner drag keeps the opposite corner at every size a late client commits, and past its limits', function()
+  local env = start()
+  local panel, source = window(env, 30, nil, 0.6)
+  source.minWidth, source.minHeight = 700, 500
+  local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  local u, v = -BAND / 2, -BAND / 2
+  local corner = placed(panel, 0.8, 0.6)
+  drag(env, pointer, panel, u, v, 0.4, 0.4)
+  expect.equal(requested(source), '700x500', 'the drag stops at the least size')
+  for _, size in { { 780, 590 }, { 741, 512 }, { 700, 500 } } do
+    source.width, source.height = size[1], size[2]
+    env.panels:update()
+    together(placed(panel, panel.width, panel.height), corner, `the corner at {size[1]} by {size[2]}`)
+  end
+  release(env, pointer, panel, u, v)
+  answer(env, source, 704, 512)
+  together(placed(panel, panel.width, panel.height), corner, 'and at the size of whole cells that it answers')
   env.close()
 end)
 
@@ -262,19 +350,62 @@ test('a drag of the grip scales the panel and keeps its content size', function(
   local env = start()
   local panel, source = window(env, 4)
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
-  local offset = GRIP
-  local u, v = 0.8 + offset, 0.6 + offset
-  -- A drag away from the centre to half as far again.
-  drag(env, pointer, panel, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
+  local u, v = 0.8 + GRIP, 0.6 + GRIP
+  local corner = placed(panel, 0, 0)
+  local aimed = placed(panel, u + 0.4, v + 0.3)
+  -- A drag away from the top-left corner by half the diagonal.
+  drag(env, pointer, panel, u, v, 0.4, 0.3)
   local session = assert(pointer.session)
   expect.truthy(session.keyRouting, 'a mouse drag holds key routing')
-  expect.near(panel.width, 0.8 * 1.5, 1e-6, 'the panel scales by the ratio of distances from its centre')
+  expect.near(panel.width, 0.8 * 1.5, 1e-6, 'the panel scales by the travel over its diagonal')
+  together(placed(panel, 0, 0), corner, 'its top-left corner stays in place')
+  together(placed(panel, panel.width + GRIP, panel.height + GRIP), aimed, 'and the grip stays under the pointer')
   expect.equal(#source.requests, 0, 'a scale requests no content size')
   release(env, pointer, panel, u, v)
   expect.equal(panel.contentWidth, 800, 'the content size is kept')
-  local after = env.history:view().entries[1].changes[1].after :: { [string]: unknown }
+  local entry = env.history:view().entries[1]
+  local after = entry.changes[1].after :: { [string]: unknown }
   expect.equal(after.contentSize, nil, 'a scale records no content size')
+  expect.equal(entry.label, 'scale Fixture window', 'and is a scale, although the panel moved with it')
+  local wide = { panel.pose:unpack(true) }
+  expect.equal(env.history:undo().kind, 'applied')
+  expect.equal(panel.width, 0.8, 'undo restores the width')
+  together(placed(panel, 0, 0), corner, 'and the place')
+  expect.near((panel.pose:getPosition()), 0, 0, 'exactly')
+  expect.equal(env.history:redo().kind, 'applied')
+  for index, element in { panel.pose:unpack(true) } do
+    expect.equal(element, wide[index], 'and redo the scaled place, exactly')
+  end
   env.close()
+end)
+
+test('a drag of the grip of a bent panel keeps its corner, its orientation, and the grip under the pointer', function()
+  for _, bend in { { 0.9, 0 }, { -0.7, 0 }, { 0.8, 0.6 } } do
+    local env = start()
+    local panel = window(env, 31, lovr.math.newMat4():rotate(0.4, 0, 1, 0):translate(0, 0, -1), bend[1], bend[2])
+    local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+    local u, v = 0.8 + GRIP, 0.6 + GRIP
+    local corner = placed(panel, 0, 0)
+    local before = { panel.pose:getOrientation() }
+    local angle = panel.curve * panel.width
+    -- A panel that scales about its corner takes the grip along the chord from there to the opposite corner.
+    local reached = onPanel(panel, u, v) + (onPanel(panel, 0.8, 0.6) - onPanel(panel, 0, 0)) * 0.25
+    local input = aim(panel, reached, true)
+    drag(env, pointer, panel, u, v, 0, 0)
+    pointer:update(input, env.offered:all())
+    expect.near(panel.width, 1, 1e-5, 'the drag scales the panel by a quarter')
+    expect.near(panel.curve * panel.width, angle, 1e-9, 'which keeps the angle that it turns through')
+    together(placed(panel, 0, 0), corner, 'its top-left corner stays in place')
+    for index, value in { panel.pose:getOrientation() } do
+      expect.equal(value, before[index], 'and its orientation stays')
+    end
+    -- The grip's own few centimetres beside the corner do not scale, which bends their arc a little less.
+    local grip = placed(panel, panel.width + GRIP, panel.height + GRIP) - input.origin
+    local apart = vector.magnitude(vector.cross(grip, input.direction))
+    expect.truthy(apart < 5e-4, `the grip lies {apart} m from the pointer's ray`)
+    release(env, pointer, panel, u, v)
+    env.close()
+  end
 end)
 
 -- Holds or releases Shift on the physical keyboard.
@@ -295,9 +426,9 @@ test(
     local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
     local u, v = 0.8 + GRIP, 0.6 + GRIP
     shift(env, true)
-    drag(env, pointer, panel, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
+    drag(env, pointer, panel, u, v, 0.4, 0.3)
     expect.equal(assert(pointer.session).chosenBy, 'shift', 'the session says that Shift chose it')
-    expect.equal(requested(source), '1200x900', 'the content grows by the ratio of distances from the centre')
+    expect.equal(requested(source), '1200x900', 'the content grows by the factor that the same drag scales by')
     env.session:update(0.016)
     expect.near(panel.width, 0.8, 1e-9, 'the panel keeps its width while the client catches up')
     shift(env, false)
@@ -308,6 +439,7 @@ test(
     expect.near(panel.width, 0.8, 1e-9, 'and once it has')
     expect.near(panel.height, 0.6, 1e-9, 'in both dimensions')
     expect.equal(panel.contentWidth, 1200, 'with more content in it')
+    expect.near((panel.pose:getPosition()), 0, 0, 'where it was')
     local entries = env.history:view().entries
     expect.equal(#entries, 1, 'the change enters the history')
     expect.equal(entries[1].label, 'change density of Fixture window')
@@ -327,7 +459,7 @@ test('a Shift drag stops at the size that the client allows, and scales a mirror
   local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
   local u, v = 0.8 + GRIP, 0.6 + GRIP
   shift(env, true)
-  drag(env, pointer, panel, u, v, u - 0.4, v - 0.3)
+  drag(env, pointer, panel, u, v, 0.8, 0.6)
   expect.equal(requested(source), '1000x750', 'the proportions stay at the limit')
   release(env, pointer, panel, u, v)
   panel:destroy(env.owner)
@@ -336,7 +468,7 @@ test('a Shift drag stops at the size that the client allows, and scales a mirror
   local mirror =
     env.panels:fromMonitor(env.owner, monitor, { pose = lovr.math.newMat4():translate(0, 0, -1), width = 0.8 })
   env.session:update(0.016)
-  drag(env, pointer, mirror, u, v, (u - 0.4) * 0.5, (v - 0.3) * 0.5)
+  drag(env, pointer, mirror, u, v, 0.4, 0.3)
   expect.near(mirror.width, 1.2, 1e-6, 'the mirror scales')
   shift(env, false)
   release(env, pointer, mirror, u, v)
@@ -350,7 +482,7 @@ test('a drag beside the grip resizes in both dimensions, by the mouse and by a c
     local pointer = env.service:newPointer(env.pointers, { kind = kind })
     local u, v = 0.8 + BAND / 2, 0.6 - BAND * 2
     drag(env, pointer, panel, u, v, 0.05, 0.05)
-    expect.equal(requested(source), '900x700', 'a larger content size with the ' .. kind)
+    expect.equal(requested(source), '850x650', 'a larger content size with the ' .. kind)
     release(env, pointer, panel, u + 0.05, v + 0.05)
     env.close()
   end
@@ -366,6 +498,7 @@ test('Escape during a mouse drag of a handle returns the panel to where it start
   lovr.keypressed('escape', 0, false)
   expect.equal(pointer.session, nil, 'Escape ends the drag')
   expect.near(panel.width, 0.8, 1e-6, 'at the width it had')
+  expect.near((panel.pose:getPosition()), 0, 0, 'and the exact place')
   expect.equal(#env.history:view().entries, 0, 'without a history entry')
   env.close()
 end)

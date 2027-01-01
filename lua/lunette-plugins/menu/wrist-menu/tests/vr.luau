@@ -2,6 +2,9 @@ local testing = require '@testing'
 local adapter = require '@lunette-plugin/adapter'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
+local selection = require '@lunette-contracts/selection'
+local selectionPlugin = require '@lunette-plugins/manipulation/selection'
+local uiComponents = require '@lunette-contracts/ui-components'
 local uiHost = require '@lunette-contracts/ui-host'
 local vrUi = require '@testing/vr-ui'
 local uiPanels = require '@testing/ui-panels'
@@ -542,6 +545,67 @@ test('the configured hand, size, and offset apply, and a press pulses the pointi
   local unshifted = onWrist(bare, 'right')
   bare.running:close()
   expect.near(vector.magnitude(placed - unshifted - offset), 0, 1e-5, 'the offset moves it within the wrist frame')
+end)
+
+test('wrist actions select all and none and leave Select panels mode without clearing membership', function()
+  local env = boot()
+  local provider = env.running.session:use(selectionPlugin.definition)
+  local service = assert(env.running.session:observe(selection.capability).service)
+  local host = env.running.session:observe(uiHost.capability)
+  local c = assert(env.running.session:observe(uiComponents.capability).service)
+  local world = assert(host.service):newPanel(assert(host.context), {
+    name = 'selectable-world',
+    pose = lovr.math.newMat4():translate(-0.65, 1.5, -1.5),
+    width = 0.3,
+    height = 0.3,
+  })
+  local calls = 0
+  world.root:bind {
+    render = function(): ()
+      world.root:submit(c.Panel {
+        title = 'World panel',
+        c.Button {
+          key = 'content',
+          label = 'Content',
+          onActivate = function(): ()
+            calls += 1
+          end,
+        },
+      })
+    end,
+  }
+  local name = world.name
+  local target = assert(service:forSurface(assert(world:surface())))
+  click(env, 'open')
+  local all, none, mode = wristMenu.row 'selection/all', wristMenu.row 'selection/none', wristMenu.row 'selection/mode'
+  pick(env, all)
+  expect.equal(#service:targets(), 1, 'Select all ignores the wrist menu')
+  expect.truthy(service:selected(target), 'Select all includes the movable world panel')
+  pick(env, none)
+  expect.equal(#service:targets(), 0, 'Select none clears the selection')
+  pick(env, mode)
+  expect.truthy(service:mode(), 'the wrist action enables Select panels mode')
+  expect.truthy(assert(env.panels:node(LIST, mode)).props.selected, 'the row shows the active mode')
+  env.panels:click(env.running, name, 'content')
+  expect.truthy(service:selected(target), 'a trigger on the panel content selects it in mode')
+  expect.equal(calls, 0, 'the panel content does not receive the trigger in mode')
+  env.panels:click(env.running, name, 'header/band/selection/face')
+  expect.falsy(service:selected(target), 'pressing the header in mode toggles only once')
+  env.panels:click(env.running, name, 'header/band/selection/face')
+  expect.truthy(service:selected(target), 'the next header press restores membership')
+  pick(env, mode)
+  expect.falsy(service:mode(), 'the wrist action remains usable to leave the mode')
+  expect.truthy(service:selected(target), 'leaving the mode retains membership')
+  env.panels:click(env.running, name, 'content')
+  expect.equal(calls, 1, 'ordinary panel input resumes')
+  provider:disable()
+  env.running:step()
+  expect.falsy(env.panels:node(LIST, mode), 'selection actions leave with the provider')
+  expect.truthy(shown(env, LIST), 'the menu stays open')
+  provider:enable()
+  env.running:step()
+  expect.falsy(assert(env.panels:node(LIST, mode)).props.selected, 'selection actions return with the new provider')
+  env.running:close()
 end)
 
 return test

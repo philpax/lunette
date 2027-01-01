@@ -113,13 +113,7 @@ test("a window panel shows the lunette cursor, then the client's image with its 
   native.captureMouse { kind = 'move', x = 0, y = 0, dx = 0, dy = 0 }
   local lunette = ui.render(scene, WIDTH, HEIGHT, eye, target)
 
-  local seat: any = nil
-  for _, made in native.events.seats do
-    if made.name == 'mouse' then
-      seat = made
-    end
-  end
-  assert(seat, 'the first mouse movement makes the mouse seat')
+  local seat: any = native.events.defaultSeat
   seat.cursor = {
     kind = 'image',
     id = 7,

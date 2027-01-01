@@ -152,6 +152,7 @@ local function build(context: plugin.Context, settings: Settings): notifications
         panels += 1
         local panel = host:newPanel(context, {
           name = `notifications {panels}`,
+          workspaceExcluded = true,
           size = 'content',
           grabbable = false,
           passive = true,
@@ -184,8 +185,14 @@ local function build(context: plugin.Context, settings: Settings): notifications
     fill()
   end
 
-  local panel =
-    host:newPanel(context, { name = 'notifications', presentation = 'follow', grabbable = false, passive = true })
+  local panel = host:newPanel(context, {
+    name = 'notifications',
+    workspaceExcluded = true,
+    openReason = 'restore',
+    presentation = 'follow',
+    grabbable = false,
+    passive = true,
+  })
   mountGroup(panel, visible)
 
   frameService:onUpdate(context, {

@@ -46,8 +46,10 @@ local KEYS: { [string]: string } = {
 -- Keys that read as one name when a binding takes them all. A key that a set covers is left out of the list after it.
 local SETS: { { read name: string, read keys: { string } } } = {
   { name = 'Arrows', keys = { 'left', 'right', 'up', 'down' } },
-  { name = 'PgUp PgDn', keys = { 'pageup', 'pagedown' } },
+  { name = 'WASD', keys = { 'w', 'a', 's', 'd' } },
+  { name = 'PgUp/Dn', keys = { 'pageup', 'pagedown' } },
   { name = '0-9', keys = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' } },
+  { name = '1-9', keys = { '1', '2', '3', '4', '5', '6', '7', '8', '9' } },
 }
 
 local BUTTONS: { [bindings.MouseControl]: string } = { primary = '', secondary = 'right ', middle = 'middle ' }

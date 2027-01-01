@@ -68,13 +68,54 @@ test('a gesture with Super acts on a window panel, and the window receives nothi
   click()
   physical.release(f, 'lgui')
   expect.equal(finish(), '', 'the click')
+  local target = assert(f.selection:forSurface(f.panels.window))
+  expect.equal(
+    f.selection:toolTarget(),
+    target,
+    'the click selects the window even when Super releases in the same frame'
+  )
+  expect.falsy(
+    f.ui:node('desktop/decorations/window/1', 'header/band/settings/popup'),
+    'selection does not open Settings'
+  )
+  physical.chord(f, 'lgui', 'lshift', 'a')
 end)
 
-test('Escape right after a press cancels the drag that the leader made of it', function()
+test('additive clicks toggle members, Select all skips locked panels, and both clear gestures work', function()
+  local window = assert(f.selection:forSurface(f.panels.window))
+  local other = assert(f.selection:forSurface(f.panels.other))
+  local mirror = assert(f.selection:forSurface(f.panels.mirror))
+  local guide = assert(f.selection:forSurface(assert(f.ui:panel 'desktop/bindings'):surface() :: any))
+  assert(f.panels.mirror:setTransformLocked(f.owner :: any, true))
+  physical.focus(f, 'window')
+  physical.modifiedClick(f)
+  physical.point(f, 'other')
+  physical.modifiedClick(f, true)
+  expect.equal(#f.selection:targets(), 2, 'Shift adds a member')
+  expect.truthy(f.selection:selected(window) and f.selection:selected(other), 'both windows are selected')
+  physical.modifiedClick(f, true)
+  expect.equal(f.selection:toolTarget(), window, 'Shift removes the same member')
+  physical.chord(f, 'lgui', 'a')
+  expect.equal(#f.selection:targets(), 3, 'Select all includes the two windows and a movable toolkit panel')
+  expect.truthy(f.selection:selected(window) and f.selection:selected(other) and f.selection:selected(guide))
+  expect.falsy(f.selection:selected(mirror), 'the locked mirror is not selected')
+  physical.chord(f, 'lgui', 'lshift', 'a')
+  expect.equal(#f.selection:targets(), 0, 'Super+Shift+A clears the selection')
+  physical.chord(f, 'lgui', 'a')
+  physical.away(f)
+  physical.modifiedClick(f)
+  expect.equal(#f.selection:targets(), 0, 'Super+click in empty space clears the selection')
+  expect.equal(physical.received(f), '', 'no client receives selection input')
+  f.panels.mirror:setTransformLocked(f.owner :: any, false)
+end)
+
+test('Escape cancels a leader drag across a long frame', function()
   physical.focus(f, 'mirror')
   local before = physical.position(f, 'mirror')
   physical.chord(f, 'lgui', 'space')
   physical.button(f, 1, true)
+  physical.step()
+  f.native.captureMouse { kind = 'move', x = 60, y = 0, dx = 60, dy = 0 }
   physical.chord(f, 'escape')
   physical.move(f, 60, 0)
   physical.button(f, 1, false)

@@ -40,7 +40,10 @@ use lunette_capture::{
     tokens::{self, Loaded, TokenFile},
 };
 use lunette_compositor::{
-    keymap::Keymap, listener::listen, satellite::XwaylandSatellite, spawn::ProcFilesystem,
+    keymap::Keymap,
+    listener::listen,
+    satellite::XwaylandSatellite,
+    spawn::{ApplicationEnvironment, ProcFilesystem},
 };
 use lunette_host_backends::{
     capture::{PreferredStreams, WlxClient, WlxPortal},
@@ -63,6 +66,7 @@ use crate::{
     cli::{self, Cli},
     runtime_manifest::LoaderConfig,
     runtime_probe::{OpenVrConfig, SystemRuntimeProbe},
+    termination,
 };
 
 pub(super) fn run() -> ExitCode {
@@ -227,6 +231,9 @@ pub(super) fn run() -> ExitCode {
                 .as_deref()
                 .filter(|appdir| !appdir.is_empty()),
         )),
+        application_environment: application_environment(non_empty_path(env::var_os(
+            APPLICATION_ENVIRONMENT,
+        ))),
         barriers: BarrierPolicy::from_settings(
             env::var(IMPORT_QUEUE_FAMILY).ok().as_deref(),
             env::var(IMPORT_LAYOUT).ok().as_deref(),
@@ -275,6 +282,7 @@ pub(super) fn run() -> ExitCode {
         audio,
         Rc::new(input_capture),
     );
+    termination::install();
     boot::run(
         SessionPaths {
             config: config_directory,
@@ -591,6 +599,28 @@ unsafe fn prepare_host_display() -> Option<PathBuf> {
     socket
 }
 
+/// Reads the environment that applications start from. An unreadable file leaves them lunette's own, with which most still work.
+fn application_environment(path: Option<PathBuf>) -> Option<ApplicationEnvironment> {
+    let path = path?;
+    let block = match std::fs::read(&path) {
+        Ok(block) => block,
+        Err(error) => {
+            warn!(
+                "application environment: could not read {}: {error}; applications inherit lunette's",
+                path.display()
+            );
+            return None;
+        }
+    };
+    match ApplicationEnvironment::parse(&block) {
+        Ok(environment) => Some(environment),
+        Err(error) => {
+            warn!(path = %path.display(), "{error}; applications inherit lunette's");
+            None
+        }
+    }
+}
+
 /// Opens direct capture with the portal's PipeWire streams as its fallback.
 fn open_capture_streams(
     device: Arc<GraphicsDevice>,
@@ -684,6 +714,9 @@ const XDG_SESSION_ID: &str = "XDG_SESSION_ID";
 
 /// Disables the control socket when set to `off`. The socket evaluates Lua with session access.
 const LUNETTE_CONTROL: &str = "LUNETTE_CONTROL";
+
+/// Names a file that holds the environment for applications, as `env -0` writes it.
+const APPLICATION_ENVIRONMENT: &str = "LUNETTE_APPLICATION_ENVIRONMENT";
 
 const XDG_STATE_HOME: &str = "XDG_STATE_HOME";
 

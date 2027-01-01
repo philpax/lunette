@@ -13,7 +13,6 @@ local names = refineList(nameList)(function(value: { read [number]: string }): (
 end, 'Workspace names are unique.')
 local shape = {
   names = schema.default(names) { 'main' },
-  follow = schema.default(schema.boolean())(true),
 }
 local descriptor = schema.object<<typeof(shape)>>(shape)
 

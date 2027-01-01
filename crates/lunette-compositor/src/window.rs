@@ -9,7 +9,8 @@
 //! `tick_events`, where `size_constraints` comes from.
 
 use smithay::{
-    utils::{Logical, Size},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface},
@@ -54,6 +55,18 @@ impl Window {
             self.clamp_configure_size(Size::new(1, 1), self.bounds),
             self.clamp_configure_size(self.bounds, self.bounds),
         )
+    }
+
+    /// Records where the window geometry starts in the surface, and answers
+    /// whether that changed.
+    pub(crate) fn remember_geometry_origin(&mut self, origin: Point<i32, Logical>) -> bool {
+        replace_if_changed(&mut self.geometry_origin, origin)
+    }
+
+    /// Where the window's own surface starts in the window's coordinates, whose
+    /// origin is the corner of the window geometry.
+    pub(crate) fn surface_origin(&self) -> Point<i32, Logical> {
+        Point::default() - self.geometry_origin
     }
 
     /// Records a size request before its configure is sent.
@@ -162,6 +175,12 @@ impl WindowManager {
             .find(|window| window.surface == surface)
     }
 
+    pub(crate) fn by_wl_surface(&self, surface: &WlSurface) -> Option<&Window> {
+        self.windows
+            .values()
+            .find(|window| window.toplevel.wl_surface() == surface)
+    }
+
     pub(crate) fn by_toplevel_mut(&mut self, toplevel: &ToplevelSurface) -> Option<&mut Window> {
         let handle = self.find_window_handle(toplevel)?;
         self.windows.get_mut(handle)
@@ -199,7 +218,7 @@ pub(crate) struct WindowIds {
 }
 
 /// Reads the current size limits from the surface's cached xdg state. An empty
-/// minimum means one pixel, and an empty maximum means the supplied output bound.
+/// minimum means one pixel, and an empty maximum means the largest size a window is asked for.
 pub(crate) fn size_constraints(
     toplevel: &ToplevelSurface,
     bounds: Size<i32, Logical>,

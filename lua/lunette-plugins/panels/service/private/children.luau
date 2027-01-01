@@ -10,7 +10,8 @@ local shape = require './shape'
 
 local children = {}
 
--- How far apart in depth successive layers of a window are drawn, in metres. Coplanar quads z-fight.
+-- How far apart successive layers of a window are drawn, in metres out from the panel's surface. Coplanar layers
+-- z-fight.
 children.SEPARATION = 0.0002
 
 export type Target = { read width: number, read height: number, read curve: number, read curveAxis: number }
@@ -29,16 +30,17 @@ type Entry = { mesh: Mesh, key: string }
 export type Cache = { [number]: Entry }
 
 local area: ({ geometry.Point }) -> number
-local meshFor: (Drawing, lunette.ChildSurface) -> Entry?
+local meshFor: (Drawing, lunette.ChildSurface, number) -> Entry?
 
 -- The mesh of a child clipped to the panel's `polygon`, in panel metres from the top-left, with texture
--- coordinates in the child's crop. Nothing when no part of the child lies inside the polygon.
+-- coordinates in the child's crop, `depth` metres out from the panel's surface. Nothing when no part of the child lies inside the polygon.
 function children.geometry(
   target: Target,
   polygon: { geometry.Point },
   windowWidth: number,
   windowHeight: number,
-  child: Placed
+  child: Placed,
+  depth: number
 ): ({ { number } }?, { number }?)
   if not (windowWidth > 0 and windowHeight > 0 and child.width > 0 and child.height > 0) then
     return nil, nil
@@ -54,7 +56,7 @@ function children.geometry(
   if area(clipped) <= 0 then
     return nil, nil
   end
-  local vertices, indices = shape.rounded(target.width, target.height, target.curve, target.curveAxis, clipped)
+  local vertices, indices = shape.rounded(target.width, target.height, target.curve, target.curveAxis, clipped, depth)
   if #indices == 0 then
     return nil, nil
   end
@@ -102,14 +104,14 @@ function children.draw(
       continue
     end
     layer += 1
-    local entry = meshFor(drawing, child)
+    local depth = children.SEPARATION * (if below then layer - count - 1 else layer)
+    local entry = meshFor(drawing, child, depth)
     local shader = drawing.shader(child.opaque)
     if entry and shader then
       drawn[#drawn + 1] = child.id
-      local depth = children.SEPARATION * (if below then layer - count - 1 else layer)
       pass:setShader(shader)
       pass:setMaterial(child.texture)
-      pass:draw(entry.mesh, lovr.math.mat4(drawing.pose):translate(0, 0, depth))
+      pass:draw(entry.mesh, drawing.pose)
     end
   end
 end
@@ -142,7 +144,7 @@ area = function(polygon: { geometry.Point }): number
   return math.abs(twice) / 2
 end
 
-meshFor = function(drawing: Drawing, child: lunette.ChildSurface): Entry?
+meshFor = function(drawing: Drawing, child: lunette.ChildSurface, depth: number): Entry?
   local crop = child.crop
   local key = table.concat({
     drawing.shapeKey,
@@ -160,13 +162,14 @@ meshFor = function(drawing: Drawing, child: lunette.ChildSurface): Entry?
     crop.y,
     crop.width,
     crop.height,
+    depth,
   }, ',')
   local cached = drawing.cache[child.id]
   if cached and cached.key == key then
     return cached
   end
   local vertices, indices =
-    children.geometry(drawing.target, drawing.polygon, drawing.windowWidth, drawing.windowHeight, child)
+    children.geometry(drawing.target, drawing.polygon, drawing.windowWidth, drawing.windowHeight, child, depth)
   local entry: Entry? = nil
   if vertices and indices then
     entry = { mesh = drawing.newMesh(vertices, indices), key = key }

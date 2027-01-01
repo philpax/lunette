@@ -1,7 +1,6 @@
--- Gives native panels without their own chrome a titlebar: a toolkit panel attached below the window or monitor
--- panel, which moves it when grabbed and offers its close request, its monitor actions, and the panel's context menu,
--- inside a joined outline. The menu control opens the context menu for every input method, and the context menu
--- binding opens it from the mouse.
+-- Gives each window or monitor a titlebar: an attached toolkit panel with a joined outline. The titlebar scales with
+-- its panel, moves it when grabbed, and offers selection, close, monitor actions, and the panel's context menu. The menu
+-- control opens the context menu for every input method, and the context menu binding opens it from the mouse.
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
 local bindings = require '@lunette-contracts/bindings'
@@ -18,6 +17,7 @@ local ui = require '@lunette-plugins/ui/react'
 local registrations = require '@lunette-plugins/input/binding-registrations'
 local closing = require '@self/private/closing'
 local config = require '@self/config'
+local band = require '@self/private/band'
 local controls = require '@self/private/controls'
 
 export type Config = config.Config
@@ -51,7 +51,7 @@ local SPECS: { bindings.Spec } = {
   },
 }
 
-local function closeSpec(run: () -> ()): bindings.Spec
+local function closeSpec(run: () -> (), offered: () -> boolean): bindings.Spec
   return {
     name = 'close',
     title = 'Close',
@@ -66,6 +66,7 @@ local function closeSpec(run: () -> ()): bindings.Spec
     run = function(_press: bindings.Press): ()
       run()
     end,
+    offered = offered,
   }
 end
 
@@ -104,7 +105,21 @@ type Entry = {
   options: ui.WritableStore<controls.Options>,
   menu: ui.WritableStore<boolean>,
   attachment: vocabulary.FrameAttachment?,
+  -- The scale that the titlebar and its outline were last given.
+  scale: number,
 }
+
+-- The outline that goes around a panel and its titlebar at a scale.
+local function outline(theme: uiHost.Theme, height: number, scale: number): vocabulary.FrameStyle
+  return {
+    headerHeight = height * scale,
+    headerGap = theme.spacing.sm * scale,
+    headerRadius = theme.radii.panel * scale,
+    borderThickness = theme.sizes.headerRule * scale,
+    borderDepth = theme.elevation.panelDepth,
+    borderColor = table.clone(theme.colors.header),
+  }
+end
 
 return plugin.consumer<<Config, Settings>> {
   name = 'desktop/decorations',
@@ -146,6 +161,7 @@ return plugin.consumer<<Config, Settings>> {
           continue
         end
         live[target] = true
+        local scale = band.scale(target:magnification(), theme)
         local entry = entries[target]
         local options = if entry and controls.current(entry.options:get(), target)
           then nil
@@ -169,30 +185,32 @@ return plugin.consumer<<Config, Settings>> {
           local panel = host:newPanel(context, {
             name = `desktop/decorations/{target.kind}/{target.source.id}`,
             presentation = 'attach',
+            openReason = 'restore',
             target = surface,
             height = height,
           })
+          panel:setScale(scale)
           -- The outline joins the titlebar where the panel service can draw it, around a flat panel.
           local attachment = if target.attachFrame
-            then target:attachFrame(context, {
-              headerHeight = height,
-              headerRadius = theme.radii.panel,
-              borderThickness = theme.sizes.headerRule,
-              borderDepth = theme.elevation.panelDepth,
-              borderColor = table.clone(theme.colors.header),
-            })
+            then target:attachFrame(context, outline(theme, height, scale))
             else nil
           ui.mount(panel, Titlebar { options = store, menu = menu }, { components = components, owner = context })
-          entries[target] = { panel = panel, options = store, menu = menu, attachment = attachment }
+          entries[target] = { panel = panel, options = store, menu = menu, attachment = attachment, scale = scale }
         end
         local current = entries[target]
+        if current.scale ~= scale then
+          current.scale = scale
+          current.panel:setScale(scale)
+          if current.attachment then
+            current.attachment:update(outline(theme, height, scale))
+          end
+        end
         -- The titlebar follows its target's curve and axis without committing, so the bar and the panel wrap
-        -- together.
-        current.panel:setCurve(target.curve, target.curveAxis, false)
+        -- together. Its own curve is in the metres of its layout.
+        current.panel:setCurve(target.curve * scale, target.curveAxis, false)
         -- A titlebar outside a joined outline leaves a small gap below its panel.
         local joined = current.attachment ~= nil and current.attachment:isJoined()
-        current.panel:setGap(if joined then 0 else theme.spacing.sm)
-        current.panel:setVisible(not target.hidden)
+        current.panel:setGap(if joined then 0 else theme.spacing.sm * scale)
       end
       for target in entries do
         if not live[target] then
@@ -247,10 +265,13 @@ return plugin.consumer<<Config, Settings>> {
           end
           return nil
         end
+        local function closing(): vocabulary.Surface?
+          local under = service:under 'mouse'
+          return if under then under.panel else focused()
+        end
         registrations.connect(child, 'desktop/decorations/close/bindings', {
           closeSpec(function(): ()
-            local under = service:under 'mouse'
-            local target = if under then under.panel else focused()
+            local target = closing()
             local requestClose = if target and not target.dead then target.requestClose else nil
             if target and requestClose and requestClose(target) then
               for _, panel in registry:all() do
@@ -259,6 +280,10 @@ return plugin.consumer<<Config, Settings>> {
                 end
               end
             end
+          end, function(): boolean
+            -- Over empty space the binding closes the focused panel, which a list cannot tell the user in a word.
+            local under = service:under 'mouse'
+            return under ~= nil and not under.panel.dead and under.panel.requestClose ~= nil
           end),
         })
       end,

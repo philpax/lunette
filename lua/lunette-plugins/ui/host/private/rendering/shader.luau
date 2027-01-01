@@ -17,7 +17,7 @@ shader.BATCH = 128
 -- keeps the block that it was sent. `renderer.settings` writes it.
 local PANEL = [[
   uniform Panel {
-    // The width and the height.
+    // The width, the height, and how far the whole panel is faded out.
     vec4 panelSize;
     // The curve, whether boxes are drawn on the grid that bends, and the axis's cosine and sine.
     vec4 panelCurve;
@@ -143,7 +143,7 @@ shader.boxFragment = substitute [[
       discard;
     }
     color.rgb = mix(color.rgb, panelScrim.rgb, panelScrim.a);
-    return vec4(gammaToLinear(color.rgb), color.a);
+    return vec4(gammaToLinear(color.rgb), color.a * (1. - panelSize.z));
   }
 ]]
 
@@ -234,7 +234,7 @@ local GLYPH_FRAGMENT = PANEL
     }
     // Instance colours are sRGB, as box colours are, and the pass blends in linear space.
     vec3 tinted = mix(glyphColor.rgb, panelScrim.rgb, panelScrim.a);
-    return vec4(gammaToLinear(tinted), glyphColor.a * alpha);
+    return vec4(gammaToLinear(tinted), glyphColor.a * alpha * (1. - panelSize.z));
   }
 ]]
 
@@ -261,6 +261,7 @@ shader.imageFragment = PANEL
     }
     // The tint and texture are linear here, so the scrim's sRGB colour is converted first.
     color.rgb = mix(color.rgb, gammaToLinear(panelScrim.rgb), panelScrim.a);
+    color.a *= 1. - panelSize.z;
     return color;
   }
 ]]

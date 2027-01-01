@@ -21,7 +21,9 @@ export type Provider = {
   read env: records.Environment,
   read router: input.Router,
   read offer: (records.Panel, vocabulary.Surface) -> (),
-  read release: (records.Panel) -> (),
+  read release: (records.Panel, uiHost.RemovalReason) -> (),
+  read opened: (uiHost.Panel) -> (),
+  read visibilityChanged: (records.Panel) -> (),
   -- A committed property change on a top-level panel, and the content cancellation an engaging input lock runs.
   read changed: (records.Panel) -> (),
   read cancelContent: (records.Panel) -> (),
@@ -31,6 +33,8 @@ export type Provider = {
   read surfaceOf: (records.Panel) -> vocabulary.Surface?,
   -- Gives the panel keyboard focus because the mouse moved onto its content, and answers whether it has focus then.
   read follow: (records.Panel) -> boolean,
+  -- Gives the panel keyboard focus at its owner's request.
+  read takeKeys: (records.Panel) -> boolean,
   -- Ends the keyboard focus of a panel that no longer shows, so the keys do not go to what nobody can see.
   read withdraw: (records.Panel) -> (),
 }
@@ -59,11 +63,16 @@ local CONTENT_LIMITS: vocabulary.ContentLimits = table.freeze {
   whole = false,
 }
 
+-- A scale changes the curve that a surface reports, which rounds. A curve within this share of the reported one is that
+-- curve, such as one that a session restores or commits, so the panel keeps the exact curve it was given.
+local CURVE_ROUNDING = 1e-12
+
 -- Builds the panel record, its handle, and its surface.
 function panel.new(
   provider: Provider,
   owner: plugin.Owner,
-  options: uiHost.PanelOptions
+  options: uiHost.PanelOptions,
+  persistenceKey: string?
 ): (records.Panel, uiHost.Panel, vocabulary.Surface)
   assert(type(options) == 'table', 'ui: panel options are a table')
   assert(type(options.name) == 'string' and options.name ~= '', 'ui: a panel has a name')
@@ -156,8 +165,12 @@ function panel.new(
     handle:setPose(pose)
   end)
   handle = {
+    kind = 'toolkit',
     name = record.name,
+    persistenceKey = persistenceKey,
+    workspaceExcluded = options.workspaceExcluded == true or record.target ~= nil or record.parent ~= nil,
     dead = false,
+    hidden = false,
     root = mount,
     pose = function(_self: uiHost.Panel): Mat4
       return lovr.math.mat4(record.pose)
@@ -171,6 +184,9 @@ function panel.new(
     end,
     size = function(_self: uiHost.Panel): (number, number)
       return record.width, record.height
+    end,
+    takeKeys = function(_self: uiHost.Panel): boolean
+      return provider.takeKeys(record)
     end,
     setSize = function(_self: uiHost.Panel, width: number?, height: number?): ()
       positive(width, 'width')
@@ -233,21 +249,27 @@ function panel.new(
       assert(type(gap) == 'number' and gap >= 0 and gap < math.huge, 'ui: a gap is a non-negative length')
       record.gap = gap
     end,
+    setScale = function(_self: uiHost.Panel, scale: number): ()
+      assert(record.presentation == 'attach', 'ui: only an attached panel takes a scale from its owner')
+      assert(vocabulary.positiveSize(scale), 'ui: a scale is a positive finite factor')
+      if scale ~= record.scale and not record.dead then
+        record.scale = scale
+        record.sync()
+      end
+    end,
     setOpacity = function(_self: uiHost.Panel, opacity: number): ()
       assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: an opacity is from 0 to 1')
       record.opacity.target = opacity
-      -- A panel fading out gives up its focus as a hidden one does.
-      if opacity <= 0 then
-        provider.withdraw(record)
-      end
-      record.sync()
+      provider.visibilityChanged(record)
     end,
     setVisible = function(_self: uiHost.Panel, visible: boolean): ()
       record.visible = visible == true
-      if not record.visible then
-        provider.withdraw(record)
+      provider.visibilityChanged(record)
+    end,
+    requestOpen = function(_self: uiHost.Panel): ()
+      if not record.dead then
+        provider.opened(handle)
       end
-      record.sync()
     end,
     destroy = function(_self: uiHost.Panel): ()
       panel.destroy(provider, record)
@@ -257,10 +279,12 @@ function panel.new(
     end,
   }
   record.handle = handle
+  local handleFields = handle :: any
   local syncSurface = record.sync
   record.sync = function(): ()
-    (handle :: any).dead = record.dead
+    handleFields.dead = record.dead
     syncSurface()
+    handleFields.hidden = surface.hidden
   end
   record.sync()
   provider.offer(record, surface)
@@ -319,7 +343,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       return u, v, if distance then distance * record.scale else nil
     end,
     -- A scale changes the panel's physical size: the width it asks for, in world metres, sets a uniform scale factor
-    -- and keeps the layout.
+    -- and keeps the layout. The panel's own curve is in layout metres, so the scale keeps its bend too.
     setSize = function(_self: vocabulary.Surface, width: number?, _height: number?): ()
       if record.dead or not width or not (width > 0) or width == math.huge or not (record.width > 0) then
         return
@@ -328,10 +352,17 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       record.sync()
     end,
     -- A resize reflows the layout into a fixed layout size at the current scale, or at the scale that a width in metres
-    -- gives the new size. An attached panel takes its size from its target, so it does not resize.
+    -- gives the new size. The size is final at once, and so is the pose that an anchor gives it. An attached panel takes
+    -- its size from its target, so it does not resize.
     setContentSize = if record.presentation == 'attach'
       then nil
-      else function(_self: vocabulary.Surface, width: number, height: number, metres: number?): ()
+      else function(
+        self: vocabulary.Surface,
+        width: number,
+        height: number,
+        metres: number?,
+        anchor: vocabulary.Anchor?
+      ): ()
         if
           record.dead
           or not vocabulary.positiveSize(width)
@@ -344,10 +375,16 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
         record.maxWidth, record.maxHeight = nil, nil
         record.width, record.height = width, height
         if metres then
-          record.scale = metres / width
+          -- A change of density keeps the size in metres, and so the radius.
+          local scale = metres / width
+          record.curve *= scale / record.scale
+          record.scale = scale
         end
         record.revision += 1
         record.sync()
+        if anchor and setPose then
+          setPose(curved.anchored(anchor, self.width :: number, self.height :: number, self.curve or 0))
+        end
       end,
     contentLimits = if record.presentation == 'attach'
       then nil
@@ -358,10 +395,13 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     -- An attached panel takes its curve from its target, so it does not bend.
     setCurvature = if record.presentation == 'attach'
       then nil
-      else function(_self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean): ()
-        if not record.dead then
-          record.setCurve(record, curvature.curve, curvature.axis, commit)
+      else function(self: vocabulary.Surface, curvature: vocabulary.Curvature, commit: boolean): ()
+        if record.dead then
+          return
         end
+        local shown = self.curve or 0
+        local kept = math.abs(curvature.curve - shown) <= CURVE_ROUNDING * math.abs(shown)
+        record.setCurve(record, if kept then record.curve else curvature.curve * record.scale, curvature.axis, commit)
       end,
     resizing = false,
     triggerGrabs = function(_self: vocabulary.Surface, x: number, y: number): boolean
@@ -377,7 +417,7 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
       return provider.follow(record)
     end,
     onPointer = function(_self: vocabulary.Surface, event: vocabulary.PointerEvent): ()
-      if not record.dead then
+      if not record.dead and (motion.shown(record) or event.kind == 'leave' or event.kind == 'cancel') then
         input.surface(provider.router, record, env, event)
       end
     end,
@@ -402,8 +442,10 @@ function panel.surface(provider: Provider, record: records.Panel, setPose: ((Mat
     local measured = record.width > 0 and record.height > 0
     fields.contentWidth = if measured then record.width else nil
     fields.contentHeight = if measured then record.height else nil
-    fields.curve, fields.curveAxis = record.curve, record.curveAxis
+    -- The surface's curve is in the metres of its width, as every reader of the two expects.
+    fields.curve, fields.curveAxis = record.curve / record.scale, record.curveAxis
     fields.grabbable = record.grabbable
+    fields.selectable = record.presentation == 'world' and record.grabbable and not record.essential
     fields.placementKey = record.placementKey
     -- Input lock stays off the surface: the host routers refuse content only, so a header and its Settings control
     -- remain usable. A transform lock is a surface property the shared grab path reads.
@@ -454,6 +496,7 @@ function panel.record(
     sync = function(): () end,
     options = nil,
     handle = nil,
+    ownership = nil,
     locked = false,
     transformLocked = false,
     setCurve = function(): () end,
@@ -468,6 +511,7 @@ function panel.record(
     closing = false,
     essential = false,
     suppressed = false,
+    hiders = {},
     inputMethod = false,
     passive = false,
     presentation = 'world',
@@ -569,12 +613,12 @@ function panel.commit(provider: Provider, record: records.Panel): ()
   record.sync()
 end
 
-function panel.destroy(provider: Provider, record: records.Panel): ()
+function panel.destroy(provider: Provider, record: records.Panel, reason: uiHost.RemovalReason?): ()
   if record.dead then
     return
   end
   record.dead = true
-  record.sync()
+  provider.visibilityChanged(record)
   local mount = record.mount
   if mount.adapter and mount.adapter.unmount then
     local unmount = mount.adapter.unmount
@@ -586,7 +630,7 @@ function panel.destroy(provider: Provider, record: records.Panel): ()
   tree.submit(record, provider.env, nil)
   mount.rendering = false
   mount.adapter = nil
-  provider.release(record)
+  provider.release(record, reason or 'explicit')
 end
 
 -- Finds a node by its key path from the content root, such as 'controls/enabled'. Unkeyed nodes are addressed by

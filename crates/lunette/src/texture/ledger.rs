@@ -170,6 +170,7 @@ impl<T> TextureLedger<T> {
                 description,
                 dead: false,
                 stable: None,
+                requested: false,
                 damaged: true,
                 commit: self.commits,
             },
@@ -231,6 +232,9 @@ impl<T> TextureLedger<T> {
 
     /// Resolves a handle against the frame it is being used in.
     ///
+    /// The texture is the client's buffer, or for a remote buffer the copy that
+    /// [`TextureLedger::refresh_copies`] made of it.
+    ///
     /// Death is checked before staleness. A handle to a window whose client
     /// exited two frames ago is both dead and stale, and answering `Dead`
     /// keeps the documented "every method returns false without raising"
@@ -243,11 +247,18 @@ impl<T> TextureLedger<T> {
         &self,
         reference: TextureRef,
         current: FrameGeneration,
-    ) -> Result<&T, TextureUnavailable> {
-        admit(self.entries.get(&reference.surface), reference, current)?
-            .texture
-            .as_ref()
-            .ok_or(TextureUnavailable::Unknown)
+    ) -> Result<&T, TextureUnavailable>
+    where
+        T: CopyableTexture,
+    {
+        let entry = admit(self.entries.get(&reference.surface), reference, current)?;
+        let source = entry.texture.as_ref().ok_or(TextureUnavailable::Unknown)?;
+        // A copy that could not be refreshed shows an older frame, and the
+        // client's buffer is only slow.
+        match &entry.stable {
+            Some(copy) if source.is_remote() && !entry.damaged => Ok(copy),
+            _ => Ok(source),
+        }
     }
 
     /// What is known about a surface, alive or dead.
@@ -284,7 +295,7 @@ impl<T> TextureLedger<T> {
     /// [`TextureLedger::lookup`] cannot serve this path. The copy is brought
     /// up to date here when the source has been damaged since it was last
     /// written, so the first call in a frame returns something current
-    /// whether or not [`TextureLedger::refresh_stable`] has run.
+    /// whether or not [`TextureLedger::refresh_copies`] has run.
     ///
     /// The cost is a full-surface copy on every damaged frame, which for a 4K
     /// mirror at 90 Hz is around 3 GB/s. `docs/development/native/rendering.md` records why that
@@ -307,6 +318,7 @@ impl<T> TextureLedger<T> {
         let Some(source) = entry.texture.as_ref() else {
             return Err(TextureUnavailable::Unknown);
         };
+        entry.requested = true;
 
         if entry.stable.is_none() {
             entry.stable = Some(
@@ -330,12 +342,19 @@ impl<T> TextureLedger<T> {
         Ok(stable)
     }
 
-    /// Brings every stabilised copy up to date with the buffer behind it.
+    /// Brings every copy up to date with the buffer behind it, and copies each
+    /// remote buffer whether or not anything asked for a copy.
+    ///
+    /// A scene samples a window's texture for each eye on every frame. A read
+    /// of a remote buffer crosses the bus, so a few windows that a client
+    /// rendered on another GPU saturate it while nothing in them changes. A
+    /// copy crosses once for each commit.
     ///
     /// Runs once a frame, after the frame's buffers have been installed and
-    /// before anything draws. A surface that has not been damaged since its
-    /// copy was last written is skipped, so an idle window costs nothing.
-    pub fn refresh_stable(&mut self)
+    /// acquired and before anything draws. A surface that has not been damaged
+    /// since its copy was last written is skipped, so an idle window costs
+    /// nothing.
+    pub fn refresh_copies(&mut self)
     where
         T: CopyableTexture,
     {
@@ -343,8 +362,22 @@ impl<T> TextureLedger<T> {
             if entry.dead || !entry.damaged {
                 continue;
             }
-            let (Some(source), Some(stable)) = (entry.texture.as_ref(), entry.stable.as_ref())
-            else {
+            let Some(source) = entry.texture.as_ref() else {
+                continue;
+            };
+            let remote = source.is_remote();
+            // A copy that only a remote buffer needed is left as it is once the
+            // client commits a local one.
+            if !remote && !entry.requested {
+                continue;
+            }
+            if entry.stable.is_none() && remote {
+                entry.stable = source.allocate_copy();
+                if entry.stable.is_none() {
+                    warn!(%surface, "a remote buffer could not be given a copy");
+                }
+            }
+            let Some(stable) = entry.stable.as_ref() else {
                 continue;
             };
 
@@ -413,16 +446,18 @@ struct Entry<T> {
     texture: Option<T>,
     description: TextureDescription,
     dead: bool,
-    /// The lunette-owned copy `window:stabilize()` hands out, present only once
-    /// something has asked for one.
+    /// The lunette-owned copy, which `window:stabilize()` hands out and which
+    /// stands in for a remote buffer. Present only once either needs it.
     stable: Option<T>,
+    /// Whether `window:stabilize()` has asked for the copy.
+    requested: bool,
     /// Whether the source has been replaced since the copy was last written.
     /// Set by every install, including the first, because a copy is as
     /// current as the last buffer it was given.
     damaged: bool,
     /// Which install produced the texture this entry holds. The blit path
     /// compares it against what it last copied; `damaged` cannot serve both,
-    /// because [`TextureLedger::refresh_stable`] clears it.
+    /// because [`TextureLedger::refresh_copies`] clears it.
     commit: SurfaceCommit,
 }
 
@@ -490,6 +525,12 @@ impl<T> IntoIterator for Released<T> {
 /// is something [`TextureLedger`] can do for an arbitrary `T`, so both are
 /// asked of the texture, and the tests answer with a counter.
 pub trait CopyableTexture: Sized {
+    /// Whether every read of this texture crosses a bus, so that a copy is
+    /// worth its cost.
+    fn is_remote(&self) -> bool {
+        false
+    }
+
     /// Allocates a texture with this one's shape, to be copied into.
     ///
     /// `None` when the device refused.

@@ -11,6 +11,7 @@
 
 #[cfg(test)]
 mod attribution_tests;
+mod environment;
 mod inspect;
 mod plan;
 mod system;
@@ -24,6 +25,7 @@ mod tests;
 #[cfg(any(test, feature = "test-fakes"))]
 pub(crate) use crate::spawn::system::Liveness;
 pub use crate::spawn::{
+    environment::{ApplicationEnvironment, MalformedEntry},
     inspect::{ProcFilesystem, ProcessInspector},
     system::{
         ChildProcess, DisplayEnvironment, ProcessSpawner, SpawnError, SpawnPlan, SystemSpawner,

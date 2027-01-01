@@ -80,6 +80,7 @@ search.List = ui.component('MenuSearch', function(props: Props): ui.Child
           key = entry.key,
           ref = props.face(index),
           title = entry.title,
+          trailing = item.trailing,
           -- What Enter chooses.
           selected = query ~= '' and index == 1,
           onActivate = function(): ()

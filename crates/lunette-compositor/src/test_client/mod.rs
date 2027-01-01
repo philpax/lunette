@@ -335,6 +335,28 @@ impl TestClient {
         self.buffers.push(buffer);
     }
 
+    /// Sends a commit with a shared-memory buffer of `size` and leaves the compositor to the test.
+    pub fn send_buffer(&mut self, size: PixelSize) {
+        let buffer = self.shm_buffer(size);
+        let surface = self.surface.clone().expect("a toplevel was opened first");
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.buffers.push(buffer);
+        self.send();
+    }
+
+    /// Sends a commit that unmaps the toplevel and leaves the compositor to the test.
+    pub fn send_detach(&mut self) {
+        let surface = self.surface.clone().expect("a toplevel was opened first");
+        surface.attach(None, 0, 0);
+        surface.commit();
+        self.send();
+    }
+
+    fn send(&self) {
+        self.queue.flush().expect("the socket has room");
+    }
+
     /// Declares the toplevel's buffer transform, which its next commit applies.
     pub fn set_buffer_transform(&mut self, transform: OutputTransform) {
         self.surface
@@ -1078,6 +1100,22 @@ impl TestClient {
         let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
         toplevel.set_min_size(minimum.0, minimum.1);
         toplevel.set_max_size(maximum.0, maximum.1);
+    }
+
+    /// Declares the part of the surface that is the window, `(x, y, width,
+    /// height)`, which its next commit applies. The rest is a margin, such as a
+    /// shadow that the client draws.
+    pub fn set_window_geometry(&mut self, geometry: (i32, i32, i32, i32)) {
+        let (x, y, width, height) = geometry;
+        self.xdg_surface
+            .as_ref()
+            .expect("a toplevel was opened first")
+            .set_window_geometry(x, y, width, height);
+    }
+
+    pub fn request_fullscreen(&mut self) {
+        let toplevel = self.toplevel.as_ref().expect("a toplevel was opened first");
+        toplevel.set_fullscreen(None);
     }
 
     pub fn close_toplevel(&mut self, compositor: &mut TestCompositor) {

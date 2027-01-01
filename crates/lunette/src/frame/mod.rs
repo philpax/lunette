@@ -19,6 +19,7 @@ use lunette_compositor::{
     config::CompositorConfig,
     listener::{WaylandEnv, WaylandSocket},
     satellite::XwaylandSatellite,
+    spawn::ApplicationEnvironment,
     thread::{self, CompositorHandle, PanicPolicy, StartError, TrySendError},
 };
 use lunette_lovr::raw::lovrGraphicsIsInitialized;
@@ -44,6 +45,8 @@ pub struct Startup {
     pub display: WaylandEnv,
     /// Where to find xwayland-satellite. Absent means X11 clients are not served.
     pub satellite: Option<XwaylandSatellite>,
+    /// The environment that applications start from. Absent lets them inherit lunette's own.
+    pub application_environment: Option<ApplicationEnvironment>,
     /// How the import barrier's open questions are answered for this run.
     pub barriers: BarrierPolicy,
     /// The host's own screens, or `None` when lunette cannot reach them.
@@ -212,13 +215,14 @@ impl FrameDriver {
 
         let barriers = self.barriers;
         self.session.with_textures(|ledger| {
-            ledger.refresh_stable();
             for texture in ledger.textures() {
                 // SAFETY: this is the frame thread, LÖVR's graphics module is initialised because a texture exists, and `lovr.draw` has not run yet.
                 if !unsafe { texture.acquire(barriers) } {
                     warn!("an imported texture could not be acquired for this frame");
                 }
             }
+            // After the acquire barriers, because a copy reads the imported texture.
+            ledger.refresh_copies();
         });
 
         // A mirrored monitor's texture needs the same acquire as a client's.
@@ -432,7 +436,9 @@ impl FrameDriver {
             return;
         };
 
-        for event in compositor.handle.events().drain() {
+        // Only the events of the snapshot that this frame reads. A window that a later one adds would reach Lua as a dead handle, and nothing would announce it again.
+        let generation = self.session.snapshot().generation;
+        for event in compositor.handle.events().drain_through(generation) {
             self.apply(&event);
             if let Some(event) = LuaEvent::from_compositor(&event) {
                 self.session.push_event(event);
@@ -593,6 +599,7 @@ fn start(startup: Startup, graphics: &Graphics) -> Result<CompositorHandle, Star
         socket,
         display: name,
         satellite,
+        application_environment,
         barriers: _,
         // Lifted out by `FrameDriver::new`, because it outlives this start.
         host: _,
@@ -605,6 +612,7 @@ fn start(startup: Startup, graphics: &Graphics) -> Result<CompositorHandle, Star
         dmabuf: graphics.device.dmabuf_support(),
         display: Some(name),
         satellite,
+        application_environment,
         host_selection: clipboard.map(|source| Box::new(source) as _),
         keymap_defaults,
         ..CompositorConfig::default()

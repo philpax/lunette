@@ -2,7 +2,7 @@
 local schema = require '@lunette-plugin/schema'
 
 local descriptor = schema.object {
-  -- Metres; the theme's header height when unset.
+  -- Metres on a panel at its usual size; the theme's header height when unset.
   height = schema.optional(schema.number { positive = true }),
 }
 

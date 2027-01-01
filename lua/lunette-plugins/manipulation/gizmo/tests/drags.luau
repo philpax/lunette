@@ -143,4 +143,48 @@ test('the done handle clears the selection, which hides the gizmo', function()
   env:close()
 end)
 
+test('a pointer drags one gizmo for the group and keeps dragging after the selection shrinks', function()
+  local env = fixture.new()
+  local left = env:window(1, lovr.math.newMat4():translate(-0.65, 0, -1):rotate(0.35, 0, 1, 0))
+  local right = env:window(2, lovr.math.newMat4():translate(0.65, 0, -1):rotate(-0.35, 0, 1, 0))
+  local a = assert(env.service:targetFor(left :: any))
+  local b = assert(env.service:targetFor(right :: any))
+  assert(env.selection:replace { a, b })
+  env.session:update(0.016)
+  expect.equal(env:gizmos(), 1, 'the selection offers one set of handles')
+  table.clear(env.native.events.draw)
+  env.session:draw()
+  local cones = 0
+  for _, call in env.native.events.draw do
+    if call[1] == 'cone' then
+      cones += 1
+    end
+  end
+  expect.equal(cones, 3, 'one set of translation arrows draws')
+
+  local pointer = env.service:newPointer(env.pointers, { kind = 'mouse' })
+  local x = vector.pack(1, 0, 0)
+  local from = vector.pack(math.tan(fixture.ANGLE) * 0.89, 0, -1)
+  env:point(pointer, from, false)
+  env:point(pointer, from, true)
+  local session = assert(pointer.session, 'the arrow at the group centre starts a drag')
+  expect.equal(session.target, env.selection:toolTarget(), 'the drag acts on the tool target')
+  expect.equal(env.service:sessionOf(a), session, 'the left member shares the drag')
+  expect.equal(env.service:sessionOf(b), session, 'the right member shares the drag')
+  env:point(pointer, from + x * 0.05, true)
+  near(facing.position(left.pose), vector.pack(-0.6, 0, -1), 'the left member moves along workspace x')
+  near(facing.position(right.pose), vector.pack(0.7, 0, -1), 'the right member moves by the same amount')
+
+  right:setHidden(env.owner, true)
+  env.session:update(0.016)
+  expect.equal(env.selection:toolTarget(), a, 'the remaining selection has a different tool target')
+  expect.equal(pointer.session, session, 'retiring the group gizmo does not end the drag')
+  env:point(pointer, from + x * 0.1, true)
+  near(facing.position(left.pose), vector.pack(-0.55, 0, -1), 'the drag continues along its original track')
+  near(facing.position(right.pose), vector.pack(0.7, 0, -1), 'the hidden member stops moving')
+  env:point(pointer, from + x * 0.1, false)
+  expect.falsy(session.live, 'release commits the surviving drag')
+  env:close()
+end)
+
 return test

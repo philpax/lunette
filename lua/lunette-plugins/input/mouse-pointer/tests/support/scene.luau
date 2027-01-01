@@ -248,14 +248,9 @@ function scene.cursor(state: Scene): vector?
   return vector.pack(last[2] :: number, last[3] :: number, last[4] :: number)
 end
 
--- The mouse's own seat, which the plugin makes at the first mouse movement, or nil before it.
-function scene.seat(state: Scene): testing.Seat?
-  for _, seat in state.native.events.seats do
-    if seat.name == 'mouse' then
-      return seat
-    end
-  end
-  return nil
+-- The mouse's seat, which is the default one.
+function scene.seat(state: Scene): testing.Seat
+  return state.native.events.defaultSeat
 end
 
 -- The head's pose in runtime space.

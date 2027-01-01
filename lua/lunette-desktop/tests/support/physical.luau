@@ -6,13 +6,17 @@ local adapter = require '@lunette-plugin/adapter'
 local desktop = require '@lunette-desktop'
 local keys = require '@lunette-contracts/keys'
 local focus = require '@lunette-contracts/focus'
+local history = require '@lunette-contracts/history'
 local interaction = require '@lunette-contracts/interaction'
+local selection = require '@lunette-contracts/selection'
 local panels = require '@lunette-contracts/panels'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
 local theme = require '@lunette-contracts/theme'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local uiHost = require '@lunette-contracts/ui-host'
+local components = require '@lunette-contracts/ui-components'
+local workspaces = require '@lunette-contracts/workspaces'
 local gizmo = require '@lunette-plugins/manipulation/gizmo-geometry'
 local uiPanels = require '@testing/ui-panels'
 local vrUi = require '@testing/vr-ui'
@@ -34,6 +38,7 @@ export type Fixture = {
   monitor: any,
   focus: focus.Service,
   interaction: interaction.Service,
+  selection: selection.Service,
   menu: menu.Service,
   notifications: notifications.Service,
   frames: workspaceFrame.Service,
@@ -100,17 +105,17 @@ local function record(f: Fixture, name: string, sink: any): ()
   end
 end
 
--- Records the native focus that a seat gives and takes, by the name of the sink.
+-- Records the native focus that a seat gives and takes, by the name of the sink. A window that a test opens has none.
 local function watch(f: Fixture, seat: any, names: { [any]: string }): ()
   local setFocus = seat.setFocus
   function seat.setFocus(self: any, sink: any): boolean
     local before = self.focus
     if before ~= sink then
       if before then
-        table.insert(f.changes, names[before] .. ' out')
+        table.insert(f.changes, (names[before] or 'opened window') .. ' out')
       end
       if sink then
-        table.insert(f.changes, names[sink] .. ' in')
+        table.insert(f.changes, (names[sink] or 'opened window') .. ' in')
       end
     end
     return setFocus(self, sink)
@@ -151,16 +156,22 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
             requires = {
               focus.capability,
               interaction.capability,
+              selection.capability,
               panels.capability,
               menu.capability,
               notifications.capability,
               workspaceFrame.capability,
               theme.capability,
+              uiHost.capability,
+              components.capability,
+              workspaces.capability,
+              history.capability,
             },
             init = function(context: adapter.Context): ()
               f.owner = context
               f.focus = context:require(focus.capability)
               f.interaction = context:require(interaction.capability)
+              f.selection = context:require(selection.capability)
               f.menu = context:require(menu.capability)
               f.notifications = context:require(notifications.capability)
               f.frames = context:require(workspaceFrame.capability)
@@ -196,6 +207,7 @@ function physical.boot(options: { read captured: boolean?, read settings: { [str
     physical.move(f, 1, 0)
     physical.move(f, -1, 0)
   end
+  watch(f, native.events.defaultSeat, { [window.sink] = 'window', [other.sink] = 'other' })
   for _, seat in native.events.seats do
     watch(f, seat, { [window.sink] = 'window', [other.sink] = 'other' })
   end
@@ -274,6 +286,19 @@ function physical.click(f: Fixture, button: number?): ()
   physical.button(f, button or 1, true)
   physical.step()
   physical.button(f, button or 1, false)
+  physical.step()
+end
+
+function physical.modifiedClick(f: Fixture, additive: boolean?): ()
+  physical.press(f, 'lgui')
+  if additive then
+    physical.press(f, 'lshift')
+  end
+  physical.click(f)
+  if additive then
+    physical.release(f, 'lshift')
+  end
+  physical.release(f, 'lgui')
   physical.step()
 end
 

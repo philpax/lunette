@@ -48,6 +48,7 @@ test('a dropped window keeps its pose as others close, and the next session rest
   local dropped = assert(panels:forSource(first))
   dropped:setPose(lovr.math.newMat4():translate(3, 2, -4))
   session:drop(dropped)
+  session:update()
   expect.equal(events.writes, 1, 'the drop saves the arrangement')
 
   second.dead = true
@@ -96,6 +97,7 @@ test('a moved monitor mirror returns where it was left, present at startup or ar
   local mirror = mirrorOf(session, native, 'monitor-a')
   mirror:setPose(lovr.math.newMat4():translate(-2, 1.8, -3))
   session:drop(mirror)
+  session:update()
   local saved = native.events.saved
   session:close()
 
@@ -125,6 +127,7 @@ test('a resized window restores its density, even where its client refuses the s
   window:answer(1200, 800)
   panels:update()
   session:drop(panel)
+  session:update()
   local saved = native.events.saved
   session:close()
 
@@ -157,6 +160,7 @@ test('a window never resized restores its size in metres and asks its client for
   panels:update()
   panel:setSize(1.5)
   session:drop(panel)
+  session:update()
   local saved = native.events.saved
   session:close()
 
@@ -178,6 +182,7 @@ test('a mirror restores its width whatever the host monitor reports next time', 
   local mirror = mirrorOf(session, native, 'monitor-a')
   mirror:setSize(2.4)
   session:drop(mirror)
+  session:update()
   local saved = native.events.saved
   session:close()
 
@@ -203,6 +208,7 @@ test('a save while a mirrored monitor or an application is absent keeps its save
   local windowPanel = assert(panels:forSource(window))
   windowPanel:setPose(lovr.math.newMat4():translate(2, 1.4, -2))
   session:drop(mirror)
+  session:update()
   local saved = native.events.saved
   session:close()
 
@@ -213,6 +219,7 @@ test('a save while a mirrored monitor or an application is absent keeps its save
   native.events.windows = { other }
   native.emit('onWindowOpened', { window = other })
   session:drop(assert(panels:forSource(other)))
+  session:update()
   saved = native.events.saved
   session:close()
 

@@ -93,10 +93,16 @@ return plugin.consumer<<Config, Settings>> {
       label = 'Performance',
       group = 'Development',
       visible = settings.visible,
-      show = function(): ()
+      show = function(requested: boolean): ()
         local store = ui.store(readout.snapshot(metrics.new(HISTORY), {}))
         local effects = { timing(context), sample(context, frames, store) }
-        local shown = host:newPanel(context, { name = 'Performance', width = 0.5, height = 0.5 })
+        local shown = host:newPanel(context, {
+          name = 'Performance',
+          persistenceKey = 'performance',
+          openReason = if requested then 'explicit' else 'restore',
+          width = 0.5,
+          height = 0.5,
+        })
         ui.mount(
           shown,
           panel.Performance {
@@ -111,6 +117,14 @@ return plugin.consumer<<Config, Settings>> {
           { components = components, owner = context }
         )
         open = { panel = shown, effects = effects }
+      end,
+      reopen = function(): boolean
+        local current = if open then open.panel else nil
+        if current and not current.dead and current.hidden then
+          current:requestOpen()
+          return true
+        end
+        return false
       end,
       hide = function(): ()
         local held = open

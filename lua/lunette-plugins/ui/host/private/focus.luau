@@ -149,6 +149,8 @@ export type Actions = {
   read clear: (records.Node) -> (),
   -- Closes the innermost open overlay of the panel's chain, answering whether one closed.
   read dismiss: (records.Panel) -> boolean,
+  -- Tells the owner of a panel that closes when the user backs out of it, answering whether it is one.
+  read leave: (records.Panel) -> boolean,
 }
 
 -- Delivers a key to the panel's focused node, and applies traversal when no node consumes it. Answers whether the
@@ -199,6 +201,10 @@ function focus.key(env: records.Environment, actions: Actions, panel: records.Pa
       return true
     end
     if actions.dismiss(panel) then
+      return true
+    end
+    -- The key that left a control can still be held down.
+    if not isRepeat and actions.leave(panel) then
       return true
     end
     if node then

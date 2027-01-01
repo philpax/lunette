@@ -16,11 +16,10 @@ end
 -- The live session of a target, after ending one whose target has been hidden or has died.
 function coalescing.current(current: State, key: unknown): Record?
   local record = current.byKey[key]
-  if record and (record.target.hidden or record.target.dead) then
+  if record and not record.ending then
     endings.settle(current, record)
-    return nil
   end
-  return record
+  return current.byKey[key]
 end
 
 -- Answers whether a target is free for a new session, after committing a coalescing session on it.

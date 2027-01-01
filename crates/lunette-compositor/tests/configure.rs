@@ -19,6 +19,7 @@
 mod harness;
 
 use harness::{WINDOW_SIZE, only_window, with_one_window};
+use lunette_compositor::test_client::DecorationMode;
 use lunette_protocol::{Command, PixelSize, ResizeRequest, ToplevelStates, WindowId};
 use pretty_assertions::assert_eq;
 
@@ -141,13 +142,47 @@ fn a_commit_that_changes_only_the_size_hints_publishes_them() {
 }
 
 #[test]
+fn a_window_can_be_larger_than_its_monitor() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor);
+    assert_eq!(window.max_size, Some(PixelSize::new(8192, 8192)));
+
+    compositor.send(Command::ConfigureWindow {
+        window: window.window,
+        size: Some(PixelSize::new(3000, 4000)),
+        states: ToplevelStates::new(),
+        request: ResizeRequest::new(1).expect("non-zero"),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((3000, 4000))
+    });
+}
+
+#[test]
+fn a_new_window_limit_applies_to_open_windows_but_never_below_the_monitor() {
+    let (mut compositor, mut client) = with_one_window();
+    client.attach_buffer(&mut compositor, PixelSize::new(3000, 2000));
+    compositor.send(Command::SetWindowLimit {
+        limit: PixelSize::new(2800, 100),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((2800, 1440))
+    });
+    assert_eq!(
+        only_window(&compositor).max_size,
+        Some(PixelSize::new(2800, 1440)),
+        "a fullscreen window still fits its monitor"
+    );
+}
+
+#[test]
 fn the_published_size_limits_are_those_a_configure_is_held_within() {
     let (mut compositor, mut client) = with_one_window();
     let window = only_window(&compositor).window;
 
-    // The compositor never asks for less than 160 pixels, and never for more
-    // than its output's bounds, whatever the client's hints say.
-    client.set_size_hints((4000, 1), (100, 100));
+    // The compositor never holds a client to less than 160 pixels, and never
+    // asks for more than its own limit, whatever the client's hints say.
+    client.set_size_hints((9000, 1), (100, 100));
     client.commit_toplevel(&mut compositor);
     let limits = only_window(&compositor);
 
@@ -163,8 +198,8 @@ fn the_published_size_limits_are_those_a_configure_is_held_within() {
 
     let minimum = limits.min_size.expect("a window reports its limits");
     let maximum = limits.max_size.expect("a window reports its limits");
-    assert_eq!(minimum, PixelSize::new(2560, 1));
-    assert_eq!(maximum, PixelSize::new(2560, 160));
+    assert_eq!(minimum, PixelSize::new(8192, 1));
+    assert_eq!(maximum, PixelSize::new(8192, 160));
     assert_eq!(
         (
             u32::try_from(asked.0).expect("a configure size is positive"),
@@ -202,5 +237,67 @@ fn a_commit_that_acknowledges_a_configure_settles_it() {
         client.driver().configure_serials().len(),
         sent + 1,
         "the acknowledged configure is no longer pending, so a new request is sent"
+    );
+}
+
+/// A client that draws its own shadow commits a surface larger than its window geometry, which is
+/// what a configure sizes. A window reported with its shadow would grow by it at every request.
+#[test]
+fn a_request_for_the_size_of_a_window_with_a_shadow_keeps_that_size() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+    client.set_size_hints((300, 200), (2000, 1000));
+    client.set_window_geometry((26, 26, 800, 600));
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
+
+    let shown = only_window(&compositor);
+    assert_eq!(shown.size, REQUESTED);
+    assert_eq!(shown.min_size, Some(PixelSize::new(300, 200)));
+    assert_eq!(shown.max_size, Some(PixelSize::new(2000, 1000)));
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
+    let answered = only_window(&compositor);
+    assert_eq!(answered.size, REQUESTED);
+    assert_eq!(answered.acknowledged, ResizeRequest::new(1));
+}
+
+#[test]
+fn a_new_window_limit_keeps_the_size_of_a_window_with_a_shadow() {
+    let (mut compositor, mut client) = with_one_window();
+    client.set_window_geometry((26, 26, 800, 600));
+    client.attach_buffer(&mut compositor, PixelSize::new(852, 652));
+
+    compositor.send(Command::SetWindowLimit {
+        limit: PixelSize::new(6000, 4000),
+    });
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+}
+
+/// Each configure carries the whole state, so a client that answers the latest one has seen the size
+/// that an earlier one asked for.
+#[test]
+fn the_answer_to_a_later_configure_answers_a_size_request() {
+    let (mut compositor, mut client) = with_one_window();
+    let window = only_window(&compositor).window;
+
+    compositor.send(configure(window));
+    client.settle(&mut compositor, |driver| {
+        driver.toplevel_size == Some((800, 600))
+    });
+    client.request_decoration(&mut compositor, DecorationMode::ClientSide);
+    client.acknowledge_toplevel_configure();
+    client.attach_buffer(&mut compositor, REQUESTED);
+
+    assert_eq!(
+        only_window(&compositor).acknowledged,
+        ResizeRequest::new(1),
+        "the decoration's configure came after the size request"
     );
 }

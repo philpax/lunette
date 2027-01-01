@@ -159,9 +159,10 @@ export type Window = {
   -- clients. Nil when attribution is unavailable. A closed window retains its
   -- last-known association.
   read process: Process?,
-  -- The size the client last committed in surface coordinates, which pointer
-  -- positions use, not the size last asked of it. The texture can be larger
-  -- when the client scales it down.
+  -- The size of the window that the client last committed in surface
+  -- coordinates, which pointer positions use, not the size last asked of it.
+  -- The texture can be larger when the client scales it down or draws a shadow
+  -- around the window, which `getSourceCrop` leaves out.
   read width: number,
   read height: number,
   -- The least size a resize request asks of the client, in surface coordinates:
@@ -203,8 +204,9 @@ export type Window = {
   -- across frames.
   read getTexture: (self: Textured) -> Texture | false,
   -- The part of the texture the window shows, as `x, y, width, height`
-  -- fractions of the texture's size. A client crops with `wp_viewport`; an
-  -- uncropped window answers `0, 0, 1, 1`.
+  -- fractions of the texture's size. A client crops with `wp_viewport`, and a
+  -- shadow that it draws around the window is left out; a window that fills its
+  -- texture answers `0, 0, 1, 1`.
   read getSourceCrop: (self: Window) -> (number, number, number, number),
   -- Returns a persistent texture copy, updated whenever the surface is damaged.
   read stabilize: (self: Window) -> Texture | false,
@@ -474,6 +476,12 @@ export type KeyRepeatOptions = {
   delay: number,
   -- Repeats per second once a held key repeats. Zero turns repeating off.
   rate: number,
+}
+
+-- The largest size that a window is asked for.
+export type WindowLimitOptions = {
+  width: number,
+  height: number,
 }
 
 -- A drag a client started from a press of a seat's pointer, carrying the icon
@@ -1027,6 +1035,11 @@ export type Lunette = {
   read newOutput: (options: OutputOptions) -> Output,
   -- Every output, including the default one.
   read outputs: () -> { Output },
+  -- Sets the largest size that a window is asked for, in logical pixels, in
+  -- place of 8192 a side. A window can always be as large as its output. X11
+  -- windows stay within the output, because it is the size of their screen. The
+  -- limit is kept across a soft reload.
+  read setWindowLimit: (options: WindowLimitOptions) -> (),
   -- Whether lunette draws a scene of its own. Latched at the next frame
   -- boundary, and kept across a soft reload.
   read setSceneEnabled: (enabled: boolean) -> (),

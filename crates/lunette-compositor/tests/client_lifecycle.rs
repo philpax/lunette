@@ -57,6 +57,43 @@ fn a_toplevel_appears_in_the_snapshot_once_it_has_committed_content() {
     assert_eq!(window.output, DEFAULT_OUTPUT);
 }
 
+/// A frame can load the snapshot while the compositor handles the commit that maps a window. The
+/// event would name a window that the frame does not have, and nothing would announce it again.
+#[test]
+fn a_frame_hears_about_a_window_only_with_a_snapshot_that_shows_the_change() {
+    let mut compositor = TestCompositor::new();
+    let mut client = TestClient::connect(&mut compositor);
+    client.open_toplevel(&mut compositor);
+    drop(compositor.drain_events());
+
+    client.send_buffer(WINDOW_SIZE);
+    let (during, next) = compositor.step_during_frame();
+    let opened = |events: &[Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::WindowOpened { .. }))
+    };
+    assert!(!opened(&during), "the frame's snapshot has no window yet");
+    assert!(opened(&next), "the snapshot that has it brings the event");
+    let window = only_window(&compositor).window;
+
+    client.send_detach();
+    let closed = |events: &[Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::WindowClosed { window: gone } if *gone == window))
+    };
+    let (during, next) = compositor.step_during_frame();
+    assert!(
+        !closed(&during),
+        "the frame's snapshot still has the window"
+    );
+    assert!(
+        closed(&next) && compositor.snapshot().windows.is_empty(),
+        "the first snapshot without the window brings the event"
+    );
+}
+
 #[test]
 fn a_title_change_is_reported_and_reaches_the_snapshot() {
     let (mut compositor, mut client) = with_one_window();

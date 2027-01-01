@@ -37,7 +37,7 @@ local function over(options: Over): { testing.DrawCall }
   panel.locked = options.locked
   scene.capture(state)
   scene.move(state, 0, 0, 'capture')
-  assert(scene.seat(state)).cursor = options.cursor :: any
+  scene.seat(state).cursor = options.cursor :: any
   scene.frame(state)
   scene.frame(state)
   local calls = table.clone(state.native.events.draw)
@@ -153,7 +153,7 @@ test('a new crop rebuilds the image quad and releases the old one', function()
   scene.panel(state, 'ahead', { kind = 'window', at = vector.pack(0, 0, -2) })
   scene.capture(state)
   scene.move(state, 0, 0, 'capture')
-  local seat = assert(scene.seat(state))
+  local seat = scene.seat(state)
   seat.cursor = image() :: any
   scene.frame(state)
   local first = assert(images(state.native.events.draw)[1], 'the image draws')[2] :: any
@@ -196,13 +196,14 @@ test('a manipulation shows the lunette cursor over a window whose client hides i
   scene.panel(state, 'ahead', { kind = 'window', at = vector.pack(0, 0, -2) })
   scene.capture(state)
   scene.move(state, 0, 0, 'capture')
-  assert(scene.seat(state)).cursor = { kind = 'hidden' }
+  scene.seat(state).cursor = { kind = 'hidden' }
   scene.frame(state)
   expect.equal(#scene.spheres(state), 0, 'the hidden cursor shows nothing')
   local native = state.native
   native.captureKey('lgui', 'press', { super = true })
   native.captureMouse { kind = 'press', x = 0, y = 0, button = 1 }
   scene.frame(state)
+  scene.move(state, 20, 0, 'capture')
   scene.frame(state)
   expect.equal(#scene.spheres(state), 2, 'the client does not follow the grab, so the lunette cursor shows')
   native.captureMouse { kind = 'release', x = 0, y = 0, button = 1 }

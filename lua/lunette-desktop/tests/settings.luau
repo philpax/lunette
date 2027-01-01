@@ -3,7 +3,7 @@ local testing = require '@testing'
 local expect = testing.expect
 local desktop = require '@lunette-desktop'
 local panelsContract = require '@lunette-contracts/panels'
-local tagsContract = require '@lunette-contracts/tags'
+local workspaces = require '@lunette-contracts/workspaces'
 
 type ConfigValue = boolean | number | string | vector | { [string | number]: ConfigValue }
 type Entries = typeof(desktop.compose())
@@ -57,18 +57,20 @@ test('each setting is the configuration patch for the entry of its key', functio
   sameEntries(desktop.compose { settings = CONFIGS }, desktop.compose { patches = patches })
 end)
 
-test('a workspaces patch puts an adopted window in the selected workspace', function()
+test('a workspaces patch puts an adopted window in the active workspace', function()
   local session = testing.boot(desktop.compose {
     patches = { { id = 'desktop/workspaces', config = { names = { 'work', 'web' } } } },
   })
   local native = session.native
   local panels = session:observe(panelsContract.capability).service
-  local tags = session:observe(tagsContract.capability).service
+  local workspace = session:observe(workspaces.capability).service
   local window = native.newWindow(1)
   native.events.windows = { window }
   native.emit('onWindowOpened', { window = window })
   local panel = assert(panels:forSource(window))
-  expect.truthy(assert(tags:find 'work'):has(panel), 'the window joins the selected workspace')
+  local active = workspace:active()
+  expect.equal(active.name, 'work', 'the patch sets the initial workspace')
+  expect.truthy(workspace:memberships(panel)[active.id], 'the window joins the active workspace')
   expect.falsy(panel.hidden, 'the window is shown')
   session:close()
 end)

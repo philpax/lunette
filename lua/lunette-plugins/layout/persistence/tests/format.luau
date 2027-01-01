@@ -4,6 +4,7 @@ local expect = testing.expect
 local plugin = require '@lunette-plugin'
 local adapter = require '@lunette-plugin/adapter'
 local frameContract = require '@lunette-contracts/frame'
+local migration = require '@lunette-contracts/arrangement-migration'
 local format = require '../private/format'
 local persist = require '../private/state'
 local panelsContract = require '@lunette-contracts/panels'
@@ -16,7 +17,7 @@ local test = testing.suite()
 
 type Native = testing.Native
 type Binding = { read save: (Binding) -> (boolean, string?), read restore: (Binding) -> number }
-type BindingCallback = (Binding, plugin.Context, panelsContract.Service, Native) -> ()
+type BindingCallback = (Binding, plugin.Context, panelsContract.Service, Native, migration.Service) -> ()
 
 local POSE = vocabulary.encodePose(lovr.math.newMat4():translate(1, 1.5, -2))
 
@@ -42,7 +43,7 @@ test('an arrangement round-trips placement through render and read, sizes to the
     for _, field in { 'kind', 'key', 'slot', 'pose', 'width', 'height' } do
       expect.equal(entry[field], original[field], 'the ' .. field .. ' of entry ' .. index)
     end
-    expect.equal(entry.locked, nil, 'version three writes no input lock')
+    expect.equal(entry.locked, nil, 'the current version writes no input lock')
     expect.equal(table.concat(entry.tags, ','), table.concat(original.tags, ','), 'the tags of entry ' .. index)
   end
   expect.equal(#loaded.file.entries, 2, 'the entries')
@@ -53,7 +54,7 @@ local function withBinding(text: string?, run: BindingCallback): Native
   local native = testing.native()
   local saveFile = lunette.saveFile
   native.events.saved = text
-  local state = persist.new(persist.FILE)
+  local state = persist.new(persist.FILE, 30)
   local session = testing.start { 'theme', 'panels', 'tags', 'rules', 'frame', 'placement' }
   session:use(adapter.define {
     name = 'arrangement-test',
@@ -67,7 +68,7 @@ local function withBinding(text: string?, run: BindingCallback): Native
     init = function(context: plugin.Context)
       local panels = context:require(panelsContract.capability)
       local tags = context:require(tagsContract.capability)
-      local binding = state:bind(
+      local binding, bridge = state:bind(
         context,
         panels,
         tags,
@@ -75,7 +76,7 @@ local function withBinding(text: string?, run: BindingCallback): Native
         context:require(frameContract.capability),
         nil
       )
-      run(binding, context, panels, native)
+      run(binding, context, panels, native, bridge)
     end,
   })
   session:close()
@@ -206,7 +207,6 @@ test('a malformed entry is refused and named while the rest loads', function()
 end)
 
 test('the input lock lives only in versions one and two and migrates into the store', function()
-  expect.equal(format.VERSION, 4, 'frame-relative placement data is version four')
   local function text(version: number, lock: string): string
     return 'return { version = '
       .. version
@@ -225,16 +225,37 @@ test('the input lock lives only in versions one and two and migrates into the st
     expect.equal(#invalid.file.entries, 0, 'a missing or nonboolean v2 lock is refused')
     expect.equal(#invalid.skipped, 1, 'the malformed lock is reported')
   end
-  for version = 3, 4 do
+  for version = 3, 6 do
     local current = format.read(text(version, 'locked = true,'))
     expect.equal(current.file.entries[1].locked, nil, `version {version} has no lock to migrate`)
   end
 end)
 
-test('a version five file is refused as from the future', function()
-  local loaded = format.read 'return { version = 5, entries = {} }'
+test('version six keeps what recognises a window, and earlier versions have none', function()
+  local entry: format.Entry = {
+    kind = 'window',
+    key = 'firefox',
+    slot = 1,
+    pose = POSE,
+    tags = {},
+    title = '0123456789abcdef',
+    workspace = 'w3',
+  }
+  local text = format.render { entries = { entry } }
+  local loaded = format.read(text)
+  expect.equal(loaded.file.entries[1].title, '0123456789abcdef', 'the title fingerprint')
+  expect.equal(loaded.file.entries[1].workspace, 'w3', 'the workspace')
+  expect.equal(format.render(loaded.file), text, 'the text is stable')
+  local older = format.read((text:gsub('version = 6', 'version = 5')))
+  expect.equal(older.file.entries[1].title, nil, 'version five has no titles')
+  local malformed = format.read((text:gsub('title = "0123456789abcdef"', 'title = 7')))
+  expect.equal(#malformed.skipped, 1, 'a title that is not a string is refused')
+end)
+
+test('a version seven file is refused as from the future', function()
+  local loaded = format.read 'return { version = 7, entries = {} }'
   expect.equal(loaded.kind, 'fromTheFuture', 'the kind')
-  expect.equal(loaded.found, 5, 'the version')
+  expect.equal(loaded.found, 7, 'the version')
 end)
 
 test('version four keeps content size and density, and earlier poses read unchanged in the default frame', function()
@@ -289,18 +310,39 @@ test('a v2 input lock migrates into the store on first bind', function()
     .. "', tags = {}, locked = true }, { kind = 'monitor', key = 'screen-a', slot = 1, pose = '"
     .. POSE
     .. "', tags = {}, locked = false } } }"
-  withBinding(text, function(binding: Binding, context: plugin.Context, panels: panelsContract.Service, native: Native)
-    local window = panels:fromWindow(context, native.newWindow(1))
-    expect.truthy(window.locked, 'the migrated lock applies to the matching panel')
-    local monitor = panels:fromMonitor(context, native.newMonitor 'screen-a')
-    expect.falsy(monitor.locked, 'a migrated false lock stays unlocked')
-    local stored = native.events.files['panel-properties.saved']
-    expect.truthy(stored, 'the migration writes the store')
-    expect.truthy(stored:find('inputLocked = true', 1, true), 'the true lock is stored')
-    expect.truthy(stored:find('curveAxis = 0', 1, true), 'the migrated axis is zero')
-    expect.equal(binding:save(), true, 'the arrangement saves after the migration')
-    expect.truthy(native.events.saved:find('version = 4', 1, true), 'the arrangement then writes version four')
-  end)
+  withBinding(
+    text,
+    function(
+      binding: Binding,
+      context: plugin.Context,
+      panels: panelsContract.Service,
+      native: Native,
+      bridge: migration.Service
+    )
+      local window = panels:fromWindow(context, native.newWindow(1))
+      expect.truthy(window.locked, 'the migrated lock applies to the matching panel')
+      local monitor = panels:fromMonitor(context, native.newMonitor 'screen-a')
+      expect.falsy(monitor.locked, 'a migrated false lock stays unlocked')
+      local stored = native.events.files['panel-properties.saved']
+      expect.truthy(stored, 'the migration writes the store')
+      expect.truthy(stored:find('inputLocked = true', 1, true), 'the true lock is stored')
+      expect.truthy(stored:find('curveAxis = 0', 1, true), 'the migrated axis is zero')
+      expect.equal(binding:save(), true, 'placement saves after the input lock is durable')
+      expect.equal(
+        format.pendingMigration(format.read(native.events.saved).file),
+        true,
+        'workspace migration remains pending'
+      )
+      expect.equal(
+        bridge:migrate({}, function(_entries: { migration.LegacyEntry }): (boolean, string?)
+          return true, nil
+        end),
+        true,
+        'the arrangement migrates after the properties are saved'
+      )
+      expect.truthy(native.events.saved:find('version = 6', 1, true), 'the arrangement then writes version six')
+    end
+  )
 end)
 
 test('a failed migration write leaves the v2 arrangement untouched', function()
@@ -309,8 +351,8 @@ test('a failed migration write leaves the v2 arrangement untouched', function()
     .. "', tags = {}, locked = true } } }"
   local native = testing.native()
   native.events.saved = text
-  native.events.saveFailure = 'the fixture refuses the store'
-  local state = persist.new(persist.FILE)
+  native.events.saveFailure = 'the fixture refuses the first store write'
+  local state = persist.new(persist.FILE, 30)
   local session = testing.start { 'theme', 'panels', 'tags', 'rules', 'frame', 'placement' }
   session:use(adapter.define {
     name = 'arrangement-test',
@@ -322,7 +364,7 @@ test('a failed migration write leaves the v2 arrangement untouched', function()
     },
     init = function(context: plugin.Context)
       local panels = context:require(panelsContract.capability)
-      local binding = state:bind(
+      local binding, bridge = state:bind(
         context,
         panels,
         context:require(tagsContract.capability),
@@ -330,8 +372,13 @@ test('a failed migration write leaves the v2 arrangement untouched', function()
         context:require(frameContract.capability),
         nil
       )
-      local saved, message = binding:save()
-      expect.equal(saved, false, 'the arrangement save is refused')
+      native.events.saveFailure = 'the fixture refuses the properties write during save'
+      expect.equal(binding:save(), false, 'a placement save cannot discard an uncommitted input lock')
+      native.events.saveFailure = 'the fixture refuses the store again'
+      local saved, message = bridge:migrate({}, function(_entries: { migration.LegacyEntry }): (boolean, string?)
+        error 'workspace callback must wait for input locks'
+      end)
+      expect.equal(saved, false, 'the workspace migration is refused')
       expect.truthy(message and message:find('panel properties', 1, true), tostring(message))
     end,
   })

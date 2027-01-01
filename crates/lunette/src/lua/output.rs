@@ -145,6 +145,35 @@ pub(crate) fn outputs<T: LuaTexture>(
         .collect())
 }
 
+/// `lunette.setWindowLimit{ width = 8192, height = 8192 }`: the largest size that a window is asked
+/// for, where its output is smaller.
+///
+/// # Errors
+///
+/// The call fails when a dimension is not a whole pixel count that a client's buffer can have, or
+/// when an option is not one this call takes.
+pub(crate) fn set_window_limit<T: LuaTexture>(
+    session: &Rc<Session<T>>,
+    options: &Options<WindowLimit>,
+) -> mlua::Result<()> {
+    let options = options.table();
+    let limit = pixel_size(
+        options.get("width")?,
+        options.get("height")?,
+        "window size in pixels",
+    )?;
+    if limit.width.max(limit.height) > LARGEST_LIMIT {
+        return Err(mlua::Error::runtime(format!(
+            "lunette: setWindowLimit: a window is at most {LARGEST_LIMIT} pixels a side, not {limit}"
+        )));
+    }
+    session.queue(Command::SetWindowLimit { limit });
+    Ok(())
+}
+
+/// The largest side of an image that common graphics devices accept.
+const LARGEST_LIMIT: u32 = 16_384;
+
 /// Changes the output mode while preserving fields omitted from the options.
 fn set_mode<T: LuaTexture>(output: &Output<T>, options: &Options<SetMode>) -> mlua::Result<bool> {
     let current = *output.mode.borrow();
@@ -228,6 +257,14 @@ record! {
         height: Option<f64>,
         scale: Option<f64>,
         refresh: Option<f64>,
+    }
+}
+
+record! {
+    /// The largest size that a window is asked for.
+    options WindowLimit as WindowLimitOptions {
+        width: f64,
+        height: f64,
     }
 }
 

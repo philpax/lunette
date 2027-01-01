@@ -161,7 +161,7 @@ export type Panel = {
   computed: boolean,
   sizing: 'fixed' | 'content',
   maxWidth: number?,
-  -- An attached panel's least width: its target's width.
+  -- An attached panel's least width: its target's width, in layout metres.
   minWidth: number?,
   maxHeight: number?,
   width: number,
@@ -176,6 +176,7 @@ export type Panel = {
   -- The options the panel was made with, nil for an overlay panel, and the public handle of a top-level panel.
   options: uiHost.PanelOptions?,
   handle: uiHost.Panel?,
+  ownership: plugin.Effect?,
   -- The panel's shared properties. A commit notifies the properties listeners; a preview does not. A preview is a
   -- curve change the Settings control shows while its slider is held; the value is applied but not saved.
   locked: boolean,
@@ -215,11 +216,12 @@ export type Panel = {
   ghosts: { Ghost },
   -- Set while a panel fades out before it is destroyed; it takes no hits.
   closing: boolean,
-  -- An essential panel stays shown while panels are hidden together; a suppressed one is hidden by that.
+  -- An essential panel stays shown while panels are hidden together.
   essential: boolean,
   -- The surface that an overlay takes input over: the panel that its opener is attached to, or the opener.
   above: vocabulary.Surface?,
   suppressed: boolean,
+  hiders: { [plugin.Owner]: plugin.Effect },
   -- An input method's presses dismiss no overlays, and dialogs do not block it.
   inputMethod: boolean,
   -- The mouse moving over a passive panel leaves keyboard focus where it is.
@@ -303,10 +305,11 @@ export type Overlay = {
   hit: boolean,
   -- A sticky overlay is parented to the panel its opener is attached to, or to the opener: it keeps the local pose it
   -- opened at, so moving or turning that panel carries it along while a bend that only moves the opener's surface
-  -- neither moves nor turns it. Its contents may change, such as a Settings bend while the panel bends.
+  -- neither moves nor turns it, and a scale leaves it as it is. Its contents may change, such as a Settings bend while the panel bends.
   sticky: boolean,
-  -- The opening pose in that parent's basis, which a sticky overlay keeps.
+  -- The opening pose in that parent's basis and the opener's scale then, which a sticky overlay keeps.
   localPose: Mat4?,
+  localScale: number?,
 }
 
 export type Environment = {

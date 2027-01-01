@@ -16,6 +16,14 @@ export type Kind = 'window' | 'monitor'
 -- request a content size in logical pixels, which puts it at the density that `width` gives, or `height` without a
 -- width, so its size in metres follows its content in both dimensions.
 export type Options = {
+  -- Only a creator can opt its panel out of workspace membership.
+  read workspaceExcluded: boolean?,
+  -- A launcher can request the workspace of its first window.
+  read workspaceTarget: string?,
+  -- An automatic opening can restore membership instead of joining the active workspace.
+  read workspaceRestore: boolean?,
+  -- This panel can return on its own at the next startup.
+  read workspaceReturns: boolean?,
   read pose: Mat4?,
   read width: number?,
   read height: number?,
@@ -32,7 +40,22 @@ export type Options = {
   read transformLocked: boolean?,
 }
 
+-- What a panel has asked its client for: the content size, and the size in metres and the pose that go with it.
+export type Awaited = {
+  read contentWidth: number,
+  read contentHeight: number,
+  read width: number,
+  read height: number,
+  read pose: Mat4,
+}
+
 type PanelFields = {
+  read workspaceExcluded: boolean,
+  read workspaceTarget: string?,
+  read workspaceRestore: boolean,
+  read workspaceReturns: boolean,
+  -- Whether closure or explicit removal, rather than the end of the creation owner, removed the panel.
+  read explicitlyRemoved: boolean,
   read attachFrame: ((Surface, Owner, vocabulary.FrameStyle) -> vocabulary.FrameAttachment)?,
   read requestClose: (Surface) -> boolean,
   read pose: Mat4,
@@ -68,15 +91,23 @@ type PanelFields = {
   read setSize: (Surface, number?, number?) -> (),
   -- A window panel requests a content size within its client's size hints, and a monitor mirror has neither, because
   -- its content size is fixed. `vocabulary.Surface` states both.
-  read setContentSize: ((Surface, number, number, number?) -> ())?,
+  read setContentSize: ((Surface, number, number, number?, vocabulary.Anchor?) -> ())?,
   read contentLimits: ((Surface) -> vocabulary.ContentLimits)?,
   read abandonResize: ((Surface) -> ())?,
+  -- What the panel waits for while `resizing`, or nil.
+  read awaited: (Panel) -> Awaited?,
+  -- How many times larger the panel shows its content than a panel at its usual size does, which is the density that
+  -- windows open at, or the width that a mirror opened at. A scale changes it, and a resize does not.
+  read magnification: (Panel) -> number,
   -- Sets the curve and, when given, the axis. A commit notifies listeners, and a preview does not. Answers whether
   -- anything changed.
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
-  read update: (Panel) -> (),
+  -- Takes the seconds since the last update.
+  read update: (Panel, number?) -> (),
   read draw: (Panel, Pass) -> (),
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
+  -- A hide does not displace or get displaced by another owner's visibility override.
+  read hide: (Panel, Owner) -> plugin.Effect,
   read setLocked: (Panel, Owner, boolean) -> boolean,
   read setTransformLocked: (Panel, Owner, boolean) -> boolean,
   -- Requests window closure or dismisses and removes a monitor panel; the caller must be live.
@@ -109,8 +140,13 @@ export type Service = {
   read fromMonitor: (Service, Owner, lunette.Monitor, Options?) -> MonitorPanel,
   read all: (Service) -> { Panel },
   read forSource: (Service, Source) -> Panel?,
-  read update: (Service) -> (),
+  -- Takes the seconds since the last update.
+  read update: (Service, number?) -> (),
   read draw: (Service, Pass) -> (),
+  -- Draws a live panel, even if hidden, without layers or placement changes. The pose is in pass coordinates,
+  -- scale is a positive finite multiplier, and opacity is in [0, 1]. Inherits the pass's depth state.
+  -- Returns true when it submits a draw, including a placeholder when the source has no texture.
+  read drawAt: (Service, vocabulary.Surface, Pass, Mat4, number, number) -> boolean,
   read isInputLocked: (Service, lunette.Sink) -> boolean,
   read onLockChanged: (Service, Owner, AddedListener) -> plugin.Effect,
   read onCurveChanged: (Service, Owner, AddedListener) -> plugin.Effect,
@@ -123,7 +159,7 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 9 }
+local capability = plugin.capability<<Service>> { name = 'lunette/panels', version = 13 }
 
 panels.capability = capability
 

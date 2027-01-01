@@ -30,6 +30,8 @@ Set `LOVR_OPENVR_INPUT_TRACE=1` for a test launch to record the active controlle
 
 The flake provides a development shell, not a package output. Flake sources need `submodules=1` to include vendored trees. direnv preserves the caller's `SHELL`; `nix develop` changes it, and spawned terminals inherit that value.
 
+The shell's variables, such as `LD_LIBRARY_PATH` and `TMPDIR`, are for lunette and not for the applications that it starts. Under direnv, `make run` writes the environment from before the shell loaded to a file in `XDG_RUNTIME_DIR` and names it in `LUNETTE_APPLICATION_ENVIRONMENT`, and applications start from it. `nix develop` does not record that environment, so applications inherit the shell's there. A package that wraps lunette in variables of its own can use the same variable; the file holds the output of `env -0`. `xwayland-satellite` keeps lunette's environment, because the shell can be the only place that has it.
+
 On NixOS, an XR runtime from the system profile loads into the lunette process and uses the shell's glibc. A shell whose glibc is older than the runtime's cannot load it, and the session falls back to the simulator with the dynamic linker's error in the log. Updating the flake's nixpkgs to a revision at least as new as the system's resolves this.
 
 ## Module roots

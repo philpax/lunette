@@ -7,6 +7,7 @@ local placementContract = require '@lunette-contracts/placement'
 local panelsContract = require '@lunette-contracts/panels'
 local tagsContract = require '@lunette-contracts/tags'
 local builtinEntries = require '@testing/builtin-entries'
+local workspacesContract = require '@lunette-contracts/workspaces'
 
 type Probe = {
   owner: adapter.Context,
@@ -128,5 +129,84 @@ test(
     session:close()
   end
 )
+
+test('workspaces arrange separately and only the active group includes pinned windows', function()
+  local session = testing.boot {
+    'frame',
+    'drops',
+    'theme',
+    'panels',
+    'tags',
+    'rules',
+    'placement',
+    'layouts',
+    {
+      id = 'workspaces',
+      definition = require('@lunette-plugins/workspace/service').definition,
+      config = { names = { 'one', 'two' } },
+    },
+    {
+      id = 'desktop/arrange',
+      definition = require('../').definition,
+      config = { layout = 'line', tags = { 'included' } },
+    },
+  }
+  local ws = session:observe(workspacesContract.capability).service
+  local placement = session:observe(placementContract.capability)
+  local layouts = session:observe(layoutsContract.capability)
+  local active = ws:active().id
+  local other: workspacesContract.Id?
+  for _, workspace in ws:list() do
+    if workspace.id ~= active then
+      other = workspace.id
+      break
+    end
+  end
+  assert(other)
+  local groups: { [number]: string } = {}
+  layouts.service:register(layouts.context, {
+    name = 'line',
+    apply = function(members: { layoutsContract.Panel }): ()
+      local ids: { number } = {}
+      for _, member in members do
+        ids[#ids + 1] = (member :: panelsContract.WindowPanel).source.id
+      end
+      local group = table.concat(ids, ',')
+      for _, id in ids do
+        groups[id] = group
+      end
+    end,
+  })
+  local function placed(id: number, tag: string, saved: boolean?): panelsContract.WindowPanel
+    local window = session.native.newWindow(id)
+    if saved then
+      window:setProperty('lunette.pose', 'saved')
+    end
+    return placement.service:place(placement.context, { window = window, defaults = { tags = { tag } } }).panel
+  end
+  placed(1, 'included')
+  local pinned = placed(2, 'included')
+  assert(ws:pin(pinned))
+  local moved = placed(3, 'included')
+  table.clear(groups)
+  assert(ws:assign(moved, other))
+  expect.equal(groups[3], '3', 'an inactive workspace still has its own layout')
+  placed(4, 'different')
+  local scratchpad = placed(5, 'included')
+  assert(ws:assign(scratchpad, nil))
+  local dropped = placed(6, 'included')
+  session:drop(dropped)
+  placed(7, 'included', true)
+  table.clear(groups)
+  assert(ws:activate(other))
+  expect.equal(groups[1], '1', 'the former active workspace is arranged on its own')
+  expect.equal(groups[2], '2,3', 'the pinned window is arranged in the new active workspace')
+  expect.equal(groups[3], '2,3', 'the new active workspace includes its own windows')
+  expect.equal(groups[4], nil, 'tags still restrict candidates')
+  expect.equal(groups[5], nil, 'windows without membership are not arranged')
+  expect.equal(groups[6], nil, 'dropped windows are not rearranged')
+  expect.equal(groups[7], nil, 'saved poses are not rearranged')
+  session:close()
+end)
 
 return test

@@ -10,7 +10,9 @@ local contracts = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
 local panelsContract = require '@lunette-contracts/panels'
 local surfacesContract = require '@lunette-contracts/surfaces'
+local workspaces = require '@lunette-contracts/workspaces'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
+local sessions = require './sessions'
 
 local manipulationHistory = {}
 
@@ -62,7 +64,7 @@ export type Host = {
 export type Producer = {
   -- The history child activation, which registers the kind's handler and connects the producer while it runs.
   read definition: plugin.Definition<{}>,
-  read committed: (Target, { read before: TargetState, read after: TargetState }) -> (),
+  read committed: ({ read [number]: sessions.Change }, boolean, string?) -> (),
   read seen: (Surface) -> (),
   read removed: (Surface) -> (),
 }
@@ -72,6 +74,7 @@ type Connection = {
   read owner: plugin.Context,
   -- The surfaces service while one is connected.
   read surfaces: () -> plugin.Connection<surfacesContract.Service>?,
+  read workspaces: () -> plugin.Connection<workspaces.Service>?,
 }
 
 -- The stable identity of the panel a surface shows, or nil for a surface without one.
@@ -110,10 +113,16 @@ local function stateOf(values: Values): TargetState
 end
 
 -- A width in metres computed from a content size and a density can differ from the width that set the density in its
--- last place, so a scale compares within a relative tolerance far below any change a user makes.
-local SCALE_TOLERANCE = 1e-9
+-- last place, and so can the curve of a toolkit panel, which follows its scale. Both compare within a relative
+-- tolerance far below any change a user makes.
+local TOLERANCE = 1e-9
 
--- Whether the target holds every component that the values name: exactly, apart from the scale's tolerance.
+local function near(first: number, second: number): boolean
+  return math.abs(first - second) <= TOLERANCE * math.max(math.abs(first), math.abs(second))
+end
+
+-- Whether the target holds every component that the values name: exactly, apart from the tolerance of a scale and a
+-- curve.
 local function holds(values: Values, current: TargetState): boolean
   local pose = values.pose
   if pose then
@@ -136,11 +145,11 @@ local function holds(values: Values, current: TargetState): boolean
     end
   end
   local scale, held = values.scale, current.scale
-  if scale ~= nil and (held == nil or math.abs(scale - held) > SCALE_TOLERANCE * math.max(scale, held)) then
+  if scale ~= nil and (held == nil or not near(scale, held)) then
     return false
   end
   local curvature, bent = values.curvature, current.curvature
-  return curvature == nil or (bent ~= nil and bent.curve == curvature.curve and bent.axis == curvature.axis)
+  return curvature == nil or (bent ~= nil and near(bent.curve, curvature.curve) and bent.axis == curvature.axis)
 end
 
 -- The values of the components that `applied` names, as the target holds them.
@@ -154,12 +163,20 @@ local function taken(applied: Values, current: TargetState): Values
   }
 end
 
-local function labelOf(surface: Surface, values: Values): string
+-- The pose of an anchored change follows from its size, so the label leaves it out.
+local function labelOf(surface: Surface, values: Values, anchored: boolean): string
   local verbs: { string } = {}
   -- A content size with a width is a change of density.
   local dense = values.scale ~= nil and values.contentSize ~= nil
+  -- A curvature with a width is the scale's own, which keeps the bend.
+  local scaled = values.scale ~= nil and not dense
   for _, component in ORDER do
-    if (values :: { [string]: unknown })[component] == nil or (dense and component == 'scale') then
+    if
+      (values :: { [string]: unknown })[component] == nil
+      or (dense and component == 'scale')
+      or (scaled and component == 'curvature')
+      or (anchored and component == 'pose')
+    then
       continue
     end
     table.insert(verbs, if dense and component == 'contentSize' then 'change density of' else VERBS[component])
@@ -251,7 +268,12 @@ function manipulationHistory.new(host: Host): Producer
       known[subject] = nil
       return history.CLOSED
     elseif surface.hidden then
-      return history.refused 'the panel is hidden'
+      local active = current()
+      local workspace = if active then active.workspaces() else nil
+      return history.refused(
+        (if workspace then workspaces.otherWorkspaceReason(workspace.service, surface) else nil)
+          or 'the panel is hidden'
+      )
     elseif surface.transformLocked then
       return history.refused 'the panel is locked'
     end
@@ -302,6 +324,7 @@ function manipulationHistory.new(host: Host): Producer
     init = function(child: plugin.Context, _settings: {}): ()
       local service: history.Service = child:require(history.capability)
       local surfaces = plugin.connectOptional(child, 'interaction/history/surfaces', surfacesContract.capability)
+      local workspace = plugin.connectOptional(child, 'interaction/history/workspaces', workspaces.capability)
       service:handle(child, KIND, {
         check = check,
         apply = apply,
@@ -312,7 +335,8 @@ function manipulationHistory.new(host: Host): Producer
         end,
       })
       child:effect(function(): () -> ()
-        local connected: Connection = table.freeze { service = service, owner = child, surfaces = surfaces }
+        local connected: Connection =
+          table.freeze { service = service, owner = child, surfaces = surfaces, workspaces = workspace }
         connection = connected
         sweep()
         return function(): ()
@@ -327,23 +351,32 @@ function manipulationHistory.new(host: Host): Producer
   return table.freeze {
     definition = definition,
     -- An entry is recorded at the commit, with the state the target took.
-    committed = function(target: Target, ending: { read before: TargetState, read after: TargetState }): ()
-      local surface = target.surface
-      local subject = if surface then manipulationHistory.subjectOf(surface) else nil
+    committed = function(changes: { read [number]: sessions.Change }, grouped: boolean, key: string?): ()
       local active = current()
-      if surface == nil or subject == nil or active == nil then
+      if active == nil then
         return
       end
       protected.call('interaction: history record', function(): ()
-        known[subject] = surface
+        local recorded: { history.Change } = {}
+        local seen: { [string]: boolean } = {}
+        local label = 'transform selection'
         sweep()
-        local before, after = valuesOf(ending.before), valuesOf(ending.after)
-        active.service:record(active.owner, {
-          label = labelOf(surface, after),
-          changes = {
-            history.change(KIND, { subject = subject, before = before, after = after }),
-          },
-        })
+        for _, change in changes do
+          local surface = change.target.surface
+          local subject = if surface then manipulationHistory.subjectOf(surface) else nil
+          if surface == nil or subject == nil or closed(surface) or seen[subject] then
+            continue
+          end
+          local before, after = valuesOf(change.before), valuesOf(change.after)
+          known[subject], seen[subject] = surface, true
+          recorded[#recorded + 1] = history.change(KIND, { subject = subject, before = before, after = after })
+          if not grouped then
+            label = labelOf(surface, after, change.anchored == true)
+          end
+        end
+        if #recorded > 0 then
+          active.service:record(active.owner, { label = label, changes = recorded, coalesce = key })
+        end
       end)
     end,
     seen = function(surface: Surface): ()

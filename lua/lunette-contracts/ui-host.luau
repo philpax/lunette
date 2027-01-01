@@ -224,7 +224,8 @@ export type Layout =
     read textStyle: (props: Props, theme: Theme) -> lunette.LayoutTextStyle,
   }
 
--- The bend the panel is drawn at: the curve it was given, clamped by the shared half-turn limit, and the axis.
+-- The bend the panel is drawn at: the curve it was given, clamped by the shared half-turn limit, and the axis. The curve
+-- and the size are in the metres of the panel's surface, which include its scale.
 export type Bend = {
   read curve: number,
   read axis: number,
@@ -406,26 +407,40 @@ export type Contribution = {
 -- at one distance and drop stand beside each other.
 export type Opening = { read distance: number, read drop: number, read side: number? }
 
+export type OpenReason = 'explicit' | 'restore'
+export type RemovalReason = 'explicit' | 'owner-ended'
+
 export type PanelOptions = {
   read name: string,
+  -- A non-empty key unique among this entry's live panels. The host scopes it to the creator's root entry id.
+  read persistenceKey: string?,
+  -- Excludes the panel from workspace membership independently of whether it is essential.
+  read workspaceExcluded: boolean?,
+  -- An omitted reason is explicit. Startup restoration does not request reassignment to the active workspace.
+  read openReason: OpenReason?,
   -- Fixed sizes in metres; a content-sized panel takes its content's size, up to these when given.
   read width: number?,
   read height: number?,
   read size: ('fixed' | 'content')?,
-  -- A world panel without a pose opens ahead of the head and stays there until it is moved. A grabbable world panel
-  -- that a grab left somewhere in an earlier session opens there instead.
+  -- A world panel without a pose opens ahead of the head, at the host's `distance` or before what stands nearer, and
+  -- stays there until it is moved. A grabbable world panel that a grab left somewhere in an earlier session opens there
+  -- instead.
   read pose: Mat4?,
   -- Where a world panel without a pose opens instead of straight ahead.
   read opens: Opening?,
   read grabbable: boolean?,
   -- A panel created hidden shows when setVisible is called.
   read visible: boolean?,
+  -- Runs when Escape, or a controller's upper face button, backs out of the panel while it has the keys and no control is
+  -- engaged and no overlay is open, for a panel that closes then. Without it, backing out clears the panel's focus.
+  read onDismiss: (() -> ())?,
   -- 'world' stays where it is put; 'follow' lazily follows the head, as toasts do; 'dialog' floats in front of its
   -- parent panel, or in front of the head without one, and is modal.
   read presentation: ('world' | 'follow' | 'dialog' | 'attach')?,
   -- Bends the panel as a cylinder of radius 1 / |curve| metres: towards the viewer when positive, and away when negative,
   -- as a band wraps a wrist. Zero is flat. The arc wraps at most half a turn either side of the centre line, and a
-  -- tighter curve is drawn and hit at that limit.
+  -- tighter curve is drawn and hit at that limit. The metres are those of the layout, as the panel's width is, so a
+  -- scale keeps the bend; the panel's surface reports the curve in the metres that the scale gives.
   read curve: number?,
   -- Radians the cylinder's axis turns anticlockwise from the panel's vertical; zero bends the panel's width.
   read curveAxis: number?,
@@ -452,13 +467,24 @@ export type PanelOptions = {
 }
 
 export type Panel = {
+  read kind: 'toolkit',
   read name: string,
+  read persistenceKey: string?,
+  -- Attachments and parented dialogs always follow their target instead of joining independently.
+  read workspaceExcluded: boolean,
   read dead: boolean,
+  -- The panel is withdrawn from input. It can still be fading out.
+  read hidden: boolean,
   read root: Mount,
   read pose: (Panel) -> Mat4,
   read setPose: (Panel, Mat4) -> (),
   read size: (Panel) -> (number, number),
   read setVisible: (Panel, boolean) -> (),
+  -- Gives the panel the keys without focusing a control or showing the virtual keyboard, and answers whether it has them.
+  -- Traversal then starts at its first control. A panel that does not show yet takes none.
+  read takeKeys: (Panel) -> boolean,
+  -- Announces an explicit open or reopen without changing the owner's visibility or any hide effect.
+  read requestOpen: (Panel) -> (),
   -- Fades a visible panel toward an opacity from 0 to 1 with the theme's motion, or at once under reduced motion. A
   -- panel that is fading out, or that is nearly transparent, takes no pointer, touch, or focus input.
   read setOpacity: (Panel, number) -> (),
@@ -472,7 +498,7 @@ export type Panel = {
   read transformLocked: (Panel) -> boolean,
   read setTransformLocked: (Panel, boolean, boolean?) -> (),
   read grabbable: (Panel) -> boolean,
-  -- The surface that the panel offers for pointing, which pointer edges name, or nil once the panel is destroyed.
+  -- The same surface for the lifetime of the panel, including while hidden. Returns nil after destruction.
   read surface: (Panel) -> vocabulary.Surface?,
   -- The shared value the properties store saves and restores.
   read properties: (Panel) -> panelProperties.PanelProperties,
@@ -480,8 +506,11 @@ export type Panel = {
   read setSize: (Panel, number?, number?) -> (),
   -- Whether the grip and a header's trigger drag move a world or attached panel.
   read setGrabbable: (Panel, boolean) -> (),
-  -- Sets the gap between an attached panel and its target.
+  -- Sets the gap in metres between an attached panel and its target.
   read setGap: (Panel, number) -> (),
+  -- Scales an attached panel, which starts at a scale of one. It stays as wide as its target, so its layout gets wider
+  -- or narrower instead. The gap does not scale. A panel of another presentation scales through its surface.
+  read setScale: (Panel, number) -> (),
   -- Sets or clears the name placement memory remembers the panel by. A grabbable world panel starts with its own name.
   read setPlacementKey: (Panel, string?) -> (),
   read destroy: (Panel) -> (),
@@ -494,6 +523,17 @@ export type Service = {
   -- The live top-level panels and their creation options. Overlay panels have no handle and are excluded.
   read panels: (Service) -> { PanelEntry },
   read onPanelAdded: (Service, Owner, PanelAddedListener) -> plugin.Effect,
+  read onPanelRemoved: (Service, Owner, PanelRemovedListener) -> plugin.Effect,
+  read onPanelOpened: (Service, Owner, PanelOpenedListener) -> plugin.Effect,
+  -- Each owner can hide a panel independently. Passing false or disposing its effect releases only its own hide.
+  read setPanelHidden: (Service, Owner, Panel, boolean) -> plugin.Effect,
+  -- Acquires the same owner-scoped hide by surface identity. Returns nil for a foreign or ended surface.
+  read hideSurface: (Service, Owner, vocabulary.Surface) -> plugin.Effect?,
+  -- Draws a live panel with the panels attached to it, even while an effect hides it, without changing its placement.
+  -- For a surface of another service, it draws only the panels attached to it, such as a window's titlebar. The pose is
+  -- in pass coordinates, scale is a positive finite multiplier, and opacity is in [0, 1]. Inherits the pass's depth
+  -- state. Returns true when it submits a draw, which it does not for a panel that its owner keeps invisible.
+  read drawAt: (Service, vocabulary.Surface, Pass, Mat4, number, number) -> boolean,
   read onPropertiesChanged: (Service, Owner, PropertiesChangedListener) -> plugin.Effect,
   -- Hides every panel that is not essential, including panels made while it holds, until the effect is disposed or
   -- its owner ends. Hidden panels give up their focus and take no input.
@@ -542,6 +582,16 @@ export type PanelAddedListener = {
   read run: (Panel, PanelOptions) -> (),
 }
 
+-- A listener for removal. The panel is dead and no longer enumerated when the listener runs.
+export type PanelRemovedListener = {
+  read run: (Panel, RemovalReason) -> (),
+}
+
+-- A listener for an explicit creation (after added) or a call to requestOpen on a live panel.
+export type PanelOpenedListener = {
+  read run: (Panel) -> (),
+}
+
 -- A listener for a committed property change on a top-level panel: a curve or axis commit, or either lock toggle.
 export type PropertiesChangedListener = {
   read run: (Panel) -> (),
@@ -563,7 +613,7 @@ export type AccessibilityOptions = {
 
 export type Capability = plugin.Capability<Service>
 
-uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 5 }
+uiHost.capability = plugin.capability<<Service>> { name = 'lunette/ui-host', version = 9 }
 
 local function highest(list: { [any]: any }): number
   local count = 0

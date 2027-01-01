@@ -52,6 +52,24 @@ test('a gizmo pivots at the centre, stands in front of a flat panel, and keeps i
   expect.near(far.size / 3, placement.size, 1e-9, 'three times as far, it is three times as large')
 end)
 
+test('a gizmo without a surface stands at its pivot and can omit the scale handle', function()
+  local pivot = vector.pack(0, 0, -1)
+  local placement = gizmo.place({ pose = lovr.math.newMat4():translate(pivot) }, {
+    head = HEAD,
+    angle = ANGLE,
+    frameAxes = true,
+    scaleHandle = false,
+  })
+  near(placement.pivot, pivot, 'the group pivots at its centre')
+  near(placement.centre, pivot, 'the handles have no lift')
+  expect.near(placement.size, math.tan(ANGLE), 1e-9, 'the angle is measured at the group centre')
+  local scale = handle('scale', 0)
+  local point = centreOf(gizmo.shape(placement, scale))
+  expect.falsy(gizmo.visible(placement, scale), 'the scale handle does not draw')
+  expect.equal(aimed(placement, point), nil, 'a ray passes through where scale would be')
+  expect.equal(gizmo.touch(placement, point), nil, 'a fingertip does not press it either')
+end)
+
 test("its axes follow the target's by default and the workspace frame's with frame axes", function()
   local turned = lovr.math.newMat4():translate(0.5, 0.2, -1):rotate(0.6, 0, 1, 0):rotate(0.3, 1, 0, 0)
   local own = place(flat(turned))

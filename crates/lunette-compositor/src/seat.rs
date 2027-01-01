@@ -16,7 +16,7 @@
 //! The construction of each seat follows `WvrServerState::new` in WayVR's
 //! `backend/wayvr/mod.rs`; `PROVENANCE.md` records it.
 
-use std::{error::Error, fmt, sync::Arc};
+use std::{error::Error, fmt, sync::Arc, time::Duration};
 
 use smithay::{
     input::{
@@ -32,9 +32,11 @@ use crate::{
     drag::ActiveDrag,
     keymap::{self, Keymap, KeymapError},
     protocol::{
-        DragId, KeyModifier, KeyboardConfig, KeymapConfig, KeymapDefaults, KeymapText,
-        ModifierState, PixelPoint, PointerButton, SeatId, SeatSnapshot, WindowId,
+        DEFAULT_SEAT, DragId, KeyModifier, KeyboardConfig, KeymapConfig, KeymapDefaults,
+        KeymapText, ModifierState, PixelPoint, PointerButton, SeatCursor, SeatId, SeatSnapshot,
+        SinkId, WindowId,
     },
+    stand_in::Lent,
     wayvr::comp::Application,
 };
 
@@ -48,9 +50,19 @@ pub(crate) struct SeatRegistry {
     chosen: KeymapConfig,
     /// How many drags have started, which mints each drag's identifier.
     drags: u64,
+    /// The seats that act through the default seat.
+    lent: Lent,
 }
 
 impl SeatRegistry {
+    pub(crate) const fn lent(&self) -> Lent {
+        self.lent
+    }
+
+    pub(crate) const fn lent_mut(&mut self) -> &mut Lent {
+        &mut self.lent
+    }
+
     pub(crate) const fn chosen_keymap(&self) -> &KeymapConfig {
         &self.chosen
     }
@@ -123,6 +135,8 @@ impl SeatRegistry {
             keymap,
             uploaded: None,
             mouse: None,
+            moved: Duration::ZERO,
+            focus: None,
             pressed: Vec::new(),
             drag: None,
             cursor: CursorRequest::default(),
@@ -136,17 +150,30 @@ impl SeatRegistry {
     ///
     /// The registry does not own the bridge; [`crate::selection::SelectionBridge`]
     /// supplies its identifier.
+    ///
+    /// While another seat acts through the default seat, the drag and the cursor
+    /// of the default seat are that seat's.
     pub(crate) fn snapshot(&self, bridge: Option<SeatId>) -> Vec<SeatSnapshot> {
         self.seats
             .iter()
-            .map(|entry| SeatSnapshot {
-                seat: entry.id,
-                name: entry.seat.name().to_owned(),
-                keymap: Arc::clone(entry.keymap().text()),
-                modifiers: held(entry.seat_keyboard.modifier_state()),
-                clipboard_bridge: bridge == Some(entry.id),
-                drag: entry.drag.as_ref().map(ActiveDrag::snapshot),
-                cursor: entry.cursor.snapshot(),
+            .map(|entry| {
+                let carrier = match self.lent.pointer {
+                    Some(holder) if holder == entry.id => self.get(DEFAULT_SEAT),
+                    Some(_) if entry.id == DEFAULT_SEAT => None,
+                    _ => Some(entry),
+                };
+                SeatSnapshot {
+                    seat: entry.id,
+                    name: entry.seat.name().to_owned(),
+                    keymap: Arc::clone(entry.keymap().text()),
+                    modifiers: held(entry.seat_keyboard.modifier_state()),
+                    clipboard_bridge: bridge == Some(entry.id),
+                    drag: carrier
+                        .and_then(|carrier| carrier.drag.as_ref())
+                        .map(ActiveDrag::snapshot),
+                    cursor: carrier
+                        .map_or(SeatCursor::Default, |carrier| carrier.cursor.snapshot()),
+                }
             })
             .collect()
     }
@@ -240,6 +267,10 @@ pub(crate) struct SeatEntry {
     uploaded: Option<Arc<KeymapText>>,
     /// The window and pixel position currently hovered by this seat's pointer.
     mouse: Option<MouseState>,
+    /// The compositor clock when that last changed.
+    moved: Duration,
+    /// The sink this seat last gave its keyboard focus to.
+    focus: Option<SinkId>,
     /// The window each held button was pressed on. Its release goes to the
     /// same window, wherever the pointer has moved since.
     pressed: Vec<(PointerButton, WindowId)>,
@@ -278,8 +309,26 @@ impl SeatEntry {
         self.mouse
     }
 
-    pub(crate) const fn set_mouse(&mut self, mouse: Option<MouseState>) {
+    /// Records where the pointer is, and answers whether that changed.
+    pub(crate) fn set_mouse(&mut self, mouse: Option<MouseState>, now: Duration) -> bool {
+        if self.mouse == mouse {
+            return false;
+        }
         self.mouse = mouse;
+        self.moved = now;
+        true
+    }
+
+    pub(crate) const fn moved(&self) -> Duration {
+        self.moved
+    }
+
+    pub(crate) const fn focus(&self) -> Option<SinkId> {
+        self.focus
+    }
+
+    pub(crate) const fn set_focus(&mut self, focus: Option<SinkId>) {
+        self.focus = focus;
     }
 
     pub(crate) const fn seat(&self) -> &Seat<Application> {
@@ -317,6 +366,11 @@ impl SeatEntry {
     /// Whether `button` is held on `window`.
     pub(crate) fn pressed_on(&self, button: PointerButton, window: WindowId) -> bool {
         self.pressed.contains(&(button, window))
+    }
+
+    /// The windows that held buttons were pressed on.
+    pub(crate) fn pressed_windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.pressed.iter().map(|(_, window)| *window)
     }
 
     /// The window the earliest held button was pressed on.

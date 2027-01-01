@@ -1,10 +1,11 @@
 -- The geometry of the frame around a panel: where its edges, corners, and scale handle lie in the panel's coordinates,
--- which region a point falls in, and the content size or width that a drag from one point to another gives. Panel
--- coordinates are metres from the panel's top-left corner, x right and y down, measured along the arc of a curved
--- panel. The frame lies outside the panel and below the surfaces attached to its bottom edge, such as a titlebar. A
--- shape's built geometry holds what hit tests and drawing reuse while the shape stays the same.
+-- which region a point falls in, the content size that a drag from one point to another gives, and the factor that a drag
+-- of the scale handle gives. Panel coordinates are metres from the panel's top-left corner, x right and y down, measured
+-- along the arc of a curved panel. The frame lies outside the panel and below the surfaces attached to its bottom edge,
+-- such as a titlebar. A shape's built geometry holds what hit tests and drawing reuse while the shape stays the same.
 
 local curved = require '@lunette-plugins/graphics/curved-surface'
+local facing = require '@lunette-plugins/manipulation/facing'
 local interaction = require '@lunette-contracts/interaction'
 
 local geometry = {}
@@ -44,6 +45,14 @@ export type Built = {
   read radius: number,
 }
 
+-- The straight line that the pressed point of the scale handle follows as the panel scales about its top-left corner,
+-- in the panel's frame: the eye's view of the point, the line's unit direction, and the distance that doubles the panel.
+export type Track = {
+  read view: facing.View,
+  read along: vector,
+  read length: number,
+}
+
 -- The scale handle's diameter in frame thicknesses, a little more than the frame's own, which a hit and the drawing
 -- share.
 local SCALE_DIAMETER = 1.25
@@ -55,9 +64,11 @@ geometry.LINE = 1 / 8
 local CORNER, CORNER_SHARE = 3, 0.25
 -- How far around the frame a pointer still counts as on its way to a handle, in frame thicknesses.
 local NEARBY = 2
+-- The least factor that a drag of the scale handle gives, for a pointer at or beyond the still corner.
+local LEAST_FACTOR = 1e-3
 
--- Which way each resize region moves the right and bottom edges: -1 moves the left or top edge, 1 the right or bottom
--- edge, and 0 leaves the dimension alone.
+-- Which way each region moves the panel's edges: -1 moves the left or top edge, 1 the right or bottom edge, and 0 leaves
+-- the dimension alone.
 local DIRECTIONS: { [Region]: { number } } = {
   left = { -1, 0 },
   right = { 1, 0 },
@@ -67,14 +78,12 @@ local DIRECTIONS: { [Region]: { number } } = {
   ['top-right'] = { 1, -1 },
   ['bottom-left'] = { -1, 1 },
   ['bottom-right'] = { 1, 1 },
+  scale = { 1, 1 },
 }
 
--- The edges of the panel that a drag of a resize region moves, or nil for the scale handle.
-function geometry.edges(region: Region): ResizeEdges?
+-- The edges of the panel that a drag of a region moves, while the opposite ones stay in place.
+function geometry.edges(region: Region): ResizeEdges
   local direction = DIRECTIONS[region]
-  if direction == nil then
-    return nil
-  end
   local horizontal: ('left' | 'right')? = if direction[1] < 0 then 'left' elseif direction[1] > 0 then 'right' else nil
   local vertical: ('top' | 'bottom')? = if direction[2] < 0 then 'top' elseif direction[2] > 0 then 'bottom' else nil
   return table.freeze { horizontal = horizontal, vertical = vertical }
@@ -148,8 +157,8 @@ function geometry.hit(shape: Shape, built: Built, origin: vector, direction: vec
 end
 
 -- The content size that a drag of a resize region from one point to another gives, from the content size and the
--- content units per metre at the start. The panel grows about its centre, so the dragged edge follows the pointer
--- when the content changes by twice the pointer's travel.
+-- content units per metre at the start. The opposite edge stays in place, so the dragged edge follows the pointer when the
+-- content changes by the pointer's travel.
 function geometry.resize(
   region: Region,
   from: vector,
@@ -158,22 +167,29 @@ function geometry.resize(
   density: number
 ): (number, number)
   local direction = DIRECTIONS[region]
-  if direction == nil then
-    return content.width, content.height
-  end
   local travel = to - from
-  return content.width + 2 * direction[1] * travel.x * density, content.height + 2 * direction[2] * travel.y * density
+  return content.width + direction[1] * travel.x * density, content.height + direction[2] * travel.y * density
 end
 
--- The width in metres that a drag of the scale handle from one point to another gives: the start width scaled by the
--- ratio of the point's distance from the panel's centre to its distance at the start.
-function geometry.scale(shape: Shape, from: vector, to: vector): number?
-  local centre = vector.create(shape.width / 2, shape.height / 2, 0)
-  local start = vector.magnitude(from - centre)
-  if start < 1e-6 then
+-- The track of a press of the scale handle at a point in panel coordinates, for an eye in the panel's frame, or nil for
+-- an eye at the point. The panel's far corner, which what hangs below the panel moves with it, leaves the top-left corner
+-- along the chord between them, and the handle keeps its place beside that corner.
+function geometry.track(shape: Shape, built: Built, from: vector, eye: vector): Track?
+  local corner = geometry.place(built.surface, vector.create(shape.width, bottom(shape), 0))
+  local chord = corner - geometry.place(built.surface, vector.zero)
+  local length = vector.magnitude(chord)
+  local view = facing.view(geometry.place(built.surface, from), eye)
+  if view == nil or length < 1e-6 then
     return nil
   end
-  return shape.width * vector.magnitude(to - centre) / start
+  return table.freeze { view = view, along = chord / length, length = length }
+end
+
+-- The factor by which a drag of the scale handle scales the panel, for a ray with a unit direction in the panel's frame
+-- at the start: the one that puts the pressed point where the ray passes nearest to its track.
+function geometry.scale(track: Track, origin: vector, direction: vector): number
+  local travel = facing.rayOnLine(track.view, track.along, origin, direction) - track.view.pivot
+  return math.max(1 + vector.dot(travel, track.along) / track.length, LEAST_FACTOR)
 end
 
 -- The points of the frame's edges in panel coordinates, as lines from one point to the next, which a curved panel

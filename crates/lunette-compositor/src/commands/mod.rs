@@ -34,7 +34,7 @@ use tracing::{debug, info};
 pub(crate) use crate::commands::input::{KeymapUploadError, WheelDelta};
 use crate::{
     config::DEFAULT_OUTPUT,
-    output::logical_size,
+    output::{logical_size, window_limit},
     protocol::{Command, Event, PixelSize, ResizeRequest, ToplevelState, ToplevelStates, WindowId},
     spawn,
     thread::SnapshotParts,
@@ -87,6 +87,7 @@ impl Application {
             Command::ResetSeat { seat, keyboard } => self.reset_seat(seat, keyboard.as_deref()),
             Command::SetRepeat { seat, repeat } => self.set_repeat(seat, repeat),
             Command::SetKeymap { keymap } => self.set_keymap_choice(*keymap),
+            Command::SetWindowLimit { limit } => self.set_window_limit(limit),
             Command::SetClipboardBridge { seat } => self.set_clipboard_bridge(seat),
             Command::Key { seat, key, pressed } => self.press_key(seat, key, pressed),
             Command::Modifiers { seat, modifiers } => self.set_modifiers(seat, &modifiers),
@@ -123,6 +124,7 @@ impl Application {
         }
         // A window the drain dropped may be the one a drag started from.
         self.cancel_orphaned_drags();
+        self.return_unneeded_loans();
     }
 
     /// Registers a new toplevel as a window and sends its initial configure.
@@ -140,14 +142,15 @@ impl Application {
         });
         toplevel.send_configure();
 
-        let (min_size, max_size) = size_constraints(&toplevel, output_bounds);
+        let limit = window_limit(&wl_surface, output_bounds, self.config.window_limit);
+        let (min_size, max_size) = size_constraints(&toplevel, limit);
         let surface = self.surfaces.id_for(&wl_surface);
         let process = self.process_of(&wl_surface);
         let output = self.output_of(&wl_surface);
         let handle = self.windows.create_window(CreateWindowParams {
             toplevel: Rc::new(toplevel.clone()),
             process,
-            bounds: output_bounds,
+            bounds: limit,
             min_size,
             max_size,
             size_x: 0,
@@ -244,11 +247,12 @@ impl Application {
         states: &ToplevelStates,
         request: ResizeRequest,
     ) {
-        let bounds = self.output_bounds(
+        let monitor = self.output_bounds(
             self.windows
                 .get(window)
                 .map_or(DEFAULT_OUTPUT, |window| window.output),
         );
+        let largest = self.config.window_limit;
         let Some(tracked) = self.windows.get_mut(window) else {
             debug!(%window, "a configure was asked for a window that is already gone");
             return;
@@ -262,11 +266,18 @@ impl Application {
             }
         });
         tracked.note_request(request);
-        tracked.request_size(size.map_or(bounds, logical_size), bounds);
+        let limit = window_limit(tracked.toplevel.wl_surface(), monitor, largest);
+        tracked.request_size(size.map_or(monitor, logical_size), limit);
     }
 
-    pub(crate) fn publish_if_dirty(&mut self) {
+    /// Sends the events that this iteration reported, and publishes the snapshot
+    /// that reflects them if it changed.
+    pub(crate) fn publish(&mut self) {
         self.refresh_surface_trees();
+        let reflected_in = self.snapshots.generation(self.dirty);
+        if self.events.flush(reflected_in).is_err() {
+            debug!("the main thread is gone; dropping its events");
+        }
         if !self.dirty {
             return;
         }
@@ -301,10 +312,9 @@ impl Application {
         self.image_importer.sweep();
     }
 
+    /// Reports an event to the main thread at the end of this iteration.
     pub(crate) fn report(&self, event: Event) {
-        if self.events.send(event).is_err() {
-            debug!("the main thread is gone; dropping an event");
-        }
+        self.events.hold(event);
     }
 }
 

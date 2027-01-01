@@ -121,6 +121,81 @@ local function appendPolygon(
   end
 end
 
+-- Maps a polygon inside the panel onto the flat strips that the panel's content is drawn with, `depth` metres out from
+-- the surface, and appends its triangles. The strips divide the panel, not the polygon, and every point lies on its
+-- strip's flat, so the layers of a window stay the same distance apart. Strips cut at other places would cross, because a
+-- flat strip dips below the curve by more than the layers are apart.
+local function appendLayer(
+  vertices: { { number } },
+  indices: { number },
+  width: number,
+  height: number,
+  curve: number,
+  axis: number,
+  polygon: { geometry.Point },
+  segments: number,
+  depth: number
+): ()
+  if #polygon < 3 then
+    return
+  end
+  local surface = curved.surface(width, height, curve, axis)
+  local minA: number, maxA: number, minB: number, maxB: number = math.huge, -math.huge, math.huge, -math.huge
+  local bendPoints: { geometry.Point } = {}
+  for index, point in polygon do
+    local a, b = curved.bendOf(surface, point.x, point.y)
+    bendPoints[index] = { x = a, y = b }
+    minA, maxA = math.min(minA, a) :: number, math.max(maxA, a) :: number
+    minB, maxB = math.min(minB, b) :: number, math.max(maxB, b) :: number
+  end
+  local span = curved.across(width, height, axis)
+  local strips = if surface.curve ~= 0 and span > 0 then segments else 1
+  local breadth = span / strips
+  local function edge(a: number, b: number): (number, number, number)
+    local u, v = curved.panelOf(surface, a, b)
+    local x, y, z, nx, ny, nz = curved.point(surface, u, v)
+    return x + nx * depth, y + ny * depth, z + nz * depth
+  end
+  for strip = 0, strips - 1 do
+    local left = -span / 2 + breadth * strip
+    -- The outer strips take what rounding puts beyond the panel's edge.
+    local from = if strip == 0 then math.min(left, minA) else left
+    local to = if strip == strips - 1 then math.max(left + breadth, maxA) else left + breadth
+    if to <= minA or from >= maxA then
+      continue
+    end
+    local clipped = if strips == 1
+      then bendPoints
+      else geometry.clip(bendPoints, { x = from, y = minB, width = to - from, height = maxB - minB })
+    local points, triangles = geometry.triangles(clipped)
+    local offset = #vertices
+    for _, point in points do
+      local a, b = point[1], point[2]
+      local u, v = curved.panelOf(surface, a, b)
+      local _, _, _, nx, ny, nz = curved.point(surface, u, v)
+      local x0, y0, z0 = edge(left, b)
+      local x1, y1, z1 = edge(left + breadth, b)
+      local t = if breadth > 0 then (a - left) / breadth else 0
+      vertices[#vertices + 1] = {
+        x0 + (x1 - x0) * t,
+        y0 + (y1 - y0) * t,
+        z0 + (z1 - z0) * t,
+        nx,
+        ny,
+        nz,
+        u / width,
+        v / height,
+      }
+    end
+    -- Source coordinates are y-down, whereas native panel coordinates are y-up.
+    for index = 1, #triangles, 3 do
+      indices[#indices + 1] = offset + triangles[index]
+      indices[#indices + 1] = offset + triangles[index + 2]
+      indices[#indices + 1] = offset + triangles[index + 1]
+    end
+  end
+end
+
 -- The vertices and triangle indices of the panel's rectangle on the surface, as LÖVR's default mesh format takes
 -- them: position, normal out of the surface, and texture coordinate with the origin at the top-left.
 function shape.arc(
@@ -132,26 +207,27 @@ function shape.arc(
 ): ({ { number } }, { number })
   local vertices: { { number } } = {}
   local indices: { number } = {}
-  appendPolygon(vertices, indices, width, height, curve, axis, {
+  appendLayer(vertices, indices, width, height, curve, axis, {
     { x = 0, y = 0 },
     { x = width, y = 0 },
     { x = width, y = height },
     { x = 0, y = height },
-  }, segments)
+  }, segments, 0)
   return vertices, indices
 end
 
--- Rounded polygons are split before cylindrical mapping so no triangle spans multiple arc strips.
+-- The mesh of a polygon inside the panel, `depth` metres out from the surface towards the front, or on it by default.
 function shape.rounded(
   width: number,
   height: number,
   curve: number,
   axis: number,
-  polygon: { geometry.Point }
+  polygon: { geometry.Point },
+  depth: number?
 ): ({ { number } }, { number })
   local vertices: { { number } } = {}
   local indices: { number } = {}
-  appendPolygon(vertices, indices, width, height, curve, axis, polygon, shape.SEGMENTS)
+  appendLayer(vertices, indices, width, height, curve, axis, polygon, shape.SEGMENTS, depth or 0)
   return vertices, indices
 end
 

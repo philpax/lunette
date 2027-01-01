@@ -26,6 +26,7 @@ local rules = require '@lunette-plugins/window/rule-resolver'
 local placement = require '@lunette-plugins/window/placement'
 local adoption = require '@lunette-plugins/window/adoption'
 local windowCapture = require '@lunette-plugins/window/capture'
+local windowSize = require '@lunette-plugins/window/size'
 local layouts = require '@lunette-plugins/layout/catalog'
 local arc = require '@lunette-plugins/layout/arc'
 local errorStream = require '@lunette-plugins/diagnostics/error-stream'
@@ -57,7 +58,11 @@ local wristMenu = require '@lunette-plugins/menu/wrist-menu'
 local actions = require '@lunette-plugins/session/menu-actions'
 local errors = require '@lunette-plugins/diagnostics/error-display'
 local recovery = require '@lunette-plugins/diagnostics/recovery'
-local workspaces = require '@lunette-plugins/workspace/controller'
+local workspaces = require '@lunette-plugins/workspace/service'
+local workspaceMenu = require '@lunette-plugins/workspace/menu'
+local workspaceGrid = require '@lunette-plugins/workspace/grid'
+local workspaceSlide = require '@lunette-plugins/workspace/slide'
+local workspaceCube = require '@lunette-plugins/workspace/cube'
 local defaultRules = require '@lunette-plugins/window/configured-rules'
 local arrangement = require '@lunette-plugins/layout/persistence'
 local placementMemory = require '@lunette-plugins/layout/placement-memory'
@@ -131,14 +136,19 @@ local DEFAULT: { plugin.Entry } = plugin.compose {
   { id = 'desktop/launcher', definition = launcher.definition },
   { id = 'desktop/errors', definition = errors.definition },
   { id = 'diagnostics/recovery', definition = recovery.definition },
-  { id = 'desktop/workspaces', definition = workspaces.definition },
-  { id = 'desktop/monitors', definition = monitors.definition },
   { id = 'desktop/rules', definition = defaultRules.definition },
   { id = 'desktop/persistence', definition = arrangement.definition },
+  { id = 'desktop/workspaces', definition = workspaces.definition },
+  { id = 'desktop/workspace-menu', definition = workspaceMenu.definition },
+  { id = 'desktop/workspace-grid', definition = workspaceGrid.definition },
+  { id = 'desktop/workspace-slide', definition = workspaceSlide.definition },
+  { id = 'desktop/workspace-cube', definition = workspaceCube.definition },
+  { id = 'desktop/monitors', definition = monitors.definition },
   { id = 'desktop/placement-memory', definition = placementMemory.definition },
   { id = 'desktop/arrange', definition = arrange.definition },
   { id = 'desktop/adoption', definition = adoptionConsumer.definition },
   { id = 'desktop/window-capture', definition = windowCapture.definition },
+  { id = 'desktop/window-size', definition = windowSize.definition },
   { id = 'desktop/pacing', definition = pacing.definition },
   { id = 'desktop/scale', definition = scale.definition },
   { id = 'desktop/backdrop', definition = backdrop.definition },

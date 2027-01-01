@@ -11,6 +11,8 @@ local SCHEMA = schema.object {
   -- panel made with that name still opens there until placement memory saves a newer placement; the host no longer
   -- writes it.
   placed = schema.default(schema.map(PLACEMENT)) {},
+  -- Metres ahead of the head at which a panel opens that does not say where it opens.
+  distance = schema.default(schema.number { minimum = 0.3, maximum = 5 })(1.2),
   -- Tracked bare fingertips press nodes by touch.
   touch = schema.default(schema.boolean())(true),
   -- A controller's thumbstick and face buttons traverse the panel that holds session focus.

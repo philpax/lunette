@@ -11,6 +11,8 @@ local uiPanels = {}
 
 -- The thumbstick deflection that reveal scrolls with.
 local SCROLL = 0.6
+-- Metres by which a box's content exceeds a box that fits it, because the sizes of a long list round.
+local ROUNDING = 1e-4
 
 export type Recorder = {
   -- The replacement for the host's definition, under the entry id `ui-host`.
@@ -124,7 +126,7 @@ function uiPanels.new(frame: (() -> Mat4)?): Recorder
     local box = target.parent
     while box do
       local _, contentHeight = box:contentSize()
-      if contentHeight > box.bounds.height + 1e-6 then
+      if contentHeight > box.bounds.height + ROUNDING then
         break
       end
       box = box.parent

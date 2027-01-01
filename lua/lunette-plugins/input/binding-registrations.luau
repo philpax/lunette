@@ -24,6 +24,8 @@ export type Set = {
   read modifiers: (Set) -> { [lunette.ModifierName]: boolean }?,
   -- Whether the leader has armed lunette for the next chord or mouse gesture.
   read armed: (Set) -> boolean,
+  -- Whether the bindings service would run a binding of the context for this press now. False while no provider runs.
+  read runsIn: (Set, bindings.Context, bindings.Press) -> boolean,
   -- The claim on a route now, or nil without one or while no bindings provider runs.
   read claimed: (Set, bindings.Route) -> bindings.Claim?,
   -- Holds the context active for exactly the named input methods, including across restarts of the bindings
@@ -146,6 +148,10 @@ function registrations.connect(context: plugin.Context, name: string, specs: { b
     armed = function(_self: Set): boolean
       local current = connection
       return current ~= nil and current.owner:active() and current.service:armed()
+    end,
+    runsIn = function(_self: Set, name: bindings.Context, press: bindings.Press): boolean
+      local current = connection
+      return current ~= nil and current.owner:active() and current.service:runsIn(name, press)
     end,
     claimed = function(_self: Set, route: bindings.Route): bindings.Claim?
       local current = connection

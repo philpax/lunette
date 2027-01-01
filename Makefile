@@ -49,8 +49,16 @@ all: build
 build:
 	$(CARGO) build --profile $(PROFILE) --workspace
 
+# Applications start from the environment that the caller had before direnv
+# loaded the development shell, because its libraries are for lunette alone.
+# `nix develop` does not record that environment, so there they inherit the
+# shell's.
+application_environment := $(if $(DIRENV_DIFF),$(if $(XDG_RUNTIME_DIR),$(XDG_RUNTIME_DIR)/lunette-application-environment))
+make_variables := MAKEFLAGS MAKELEVEL MFLAGS MAKE_TERMOUT MAKE_TERMERR LUNETTE_PREFIX LUNETTE_SYSCONFDIR
+
 run:
-	LUNETTE_STDLIB_PATH="$(CURDIR)/lua" LUNETTE_CONFIG_PATH="$(CURDIR)/dev" $(CARGO) run -p lunette --bin lunette -- $(ARGS)
+	$(if $(application_environment),@umask 077 && direnv exec / env $(addprefix -u ,$(make_variables)) -0 > "$(application_environment)")
+	LUNETTE_APPLICATION_ENVIRONMENT="$(application_environment)" LUNETTE_STDLIB_PATH="$(CURDIR)/lua" LUNETTE_CONFIG_PATH="$(CURDIR)/dev" $(CARGO) run -p lunette --bin lunette -- $(ARGS)
 
 # BENCH_ARGS accepts the custom harness options, such as --rounds 9 --frames 1200.
 bench-desktop:

@@ -1,10 +1,10 @@
 -- Keyboard manipulation in the manner of Blender's modal transforms. The transform move, rotate, and scale chords start
--- a session that holds key routing on the selected target, or on the panel under the mouse cursor when nothing is
--- selected, with the mouse attached so that its motion drives the session and the cursor's precision modifier and
+-- a session on the selection, on the panel under the cursor, or on the arrangement over empty space. The session holds
+-- key routing and attaches the mouse so its motion drives the session and the cursor's precision modifier and
 -- increment snapping apply. Inside the session, the axis and plane keys constrain it, typed text sets an exact value,
 -- and Enter or the primary button commits it while the secondary button cancels it, as Escape cancels every session that
--- holds key routing. A readout below the target shows the session's state. With a selection, the nudge chords move each selected target by one increment
--- through a coalescing session. See README.md.
+-- holds key routing. A readout below the target shows the session's state. The nudge chords move the selection by one
+-- increment through a coalescing session. See README.md.
 local plugin = require '@lunette-plugin'
 local interaction = require '@lunette-contracts/interaction'
 local selectionContract = require '@lunette-contracts/selection'
@@ -106,7 +106,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local follower = workspaceFrame.follow(context, 'desktop/chords/workspace-frame')
   local bound: registrations.Set
   local current: Modal? = nil
-  local nudges: { [Target]: Nudge } = {}
+  local nudges: { [interaction.Session]: Nudge } = {}
   local refused = refusal.new()
 
   local function applies(name: string): boolean
@@ -122,15 +122,29 @@ local function init(context: plugin.Context, settings: Settings): ()
     return follower:pointToFrame(vector.create(x, y, z))
   end
 
-  -- The selected target, the oldest first, or else the target of the panel under the mouse cursor.
-  local function chosen(): Target?
-    for _, target in selection:targets() do
-      if not target.dead and not target.hidden then
-        return target
-      end
+  -- When a group pivots about the head, its centre still gives the mouse a track away from the ray origin.
+  local function chosen(mode: modal.Mode, eyes: vector?): (Target?, vector?)
+    local target = selection:toolTarget()
+    if target then
+      return target, nil
     end
     local under = service:under 'mouse'
-    return if under then service:targetFor(under.panel) else nil
+    if under then
+      return selection:forSurface(under.panel), nil
+    end
+    local members = selection:allTargets()
+    local pivot = if mode ~= 'move' then eyes else nil
+    if not pivot then
+      return if #members == 1 then members[1] else service:groupTarget(members), nil
+    end
+    local centre = vector.zero
+    for _, member in members do
+      local pose = member:state().pose
+      if pose then
+        centre += facing.position(pose)
+      end
+    end
+    return service:groupTarget(members, pivot), if #members > 0 then centre / #members else nil
   end
 
   local function propose(
@@ -288,7 +302,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   end
 
   -- Answers whether the manipulation started.
-  local function start(mode: modal.Mode, target: Target?): boolean
+  local function start(mode: modal.Mode, target: Target?, eyes: vector?, centre: vector?): boolean
     local component: interaction.Component = if mode == 'scale' then 'scale' else 'pose'
     if target == nil or target.supports[component] ~= true then
       return false
@@ -299,12 +313,19 @@ local function init(context: plugin.Context, settings: Settings): ()
       return false
     end
     -- Without a tracked head, or with the head at the target, the target's front stands for the direction to the head.
-    local pivot = facing.position(pose)
-    local eyes = head()
-    local view = if eyes then facing.view(pivot, eyes) else nil
+    local track = centre or facing.position(pose)
+    local view = if eyes then facing.view(track, eyes) else nil
     if view == nil then
       local x, y, z = facing.orientation(pose):mul(0, 0, 1, 0)
-      view = facing.view(pivot, pivot + vector.pack(x, y, z))
+      if centre and eyes then
+        -- The arrangement can surround the head, so its centre need not provide a viewing direction.
+        local aim = service:aimOf 'mouse'
+        local forward = if aim then follower:directionToFrame(aim.direction) else vector.pack(-x, -y, -z)
+        track = eyes + vector.normalize(forward)
+        view = facing.view(track, eyes)
+      else
+        view = facing.view(track, track + vector.pack(x, y, z))
+      end
     end
     if view == nil then
       return false
@@ -343,8 +364,10 @@ local function init(context: plugin.Context, settings: Settings): ()
     if not context:active() then
       return
     end
-    local target = chosen()
-    if start(mode, target) then
+    local aim = service:aimOf 'mouse'
+    local eyes = head() or (if aim then follower:pointToFrame(aim.origin) else nil)
+    local target, centre = chosen(mode, eyes)
+    if start(mode, target, eyes, centre) then
       refusal.clear(refused)
     else
       refusal.begin(refused)
@@ -372,47 +395,68 @@ local function init(context: plugin.Context, settings: Settings): ()
     end,
   })
 
-  -- Moves each selected target by one increment along a direction in its own axes, through a coalescing session that a
-  -- burst of nudges extends. The session stays open while the key stays held, so a held key whose first repeat comes
-  -- after the coalescing interval still gives one session, and the interval runs from the key's release.
+  -- After a member closes or hides, sessionOf prunes it before the burst is matched to the selection.
+  local function matches(held: Target, target: Target): boolean
+    if held == target then
+      return true
+    end
+    local members = held.members
+    local selected = target.members or { target }
+    if members == nil or #members ~= #selected then
+      return false
+    end
+    for _, member in selected do
+      if table.find(members, member) == nil then
+        return false
+      end
+    end
+    return true
+  end
+
+  local function beginNudge(target: Target): Nudge?
+    local control = service:begin(context, {
+      target = target,
+      coalesce = true,
+      onEnded = function(ended: Control, _ending: interaction.Ending): ()
+        nudges[ended.session] = nil
+      end,
+    })
+    if control == nil then
+      service:refused(context, { action = 'move', target = target })
+      return nil
+    end
+    local entry: Nudge = { control = control, offset = vector.zero, key = nil }
+    nudges[control.session] = entry
+    return entry
+  end
+
+  -- Moves the tool target by one increment in its starting axes. A burst extends the coalescing session, which stays
+  -- open until the held key is released even when the first repeat comes after the coalescing interval.
   local function nudge(direction: specs.Nudge, key: KeyCode): ()
     if not context:active() then
       return
     end
-    for _, target in selection:targets() do
-      local entry = nudges[target]
-      if entry == nil or not entry.control.session.live then
-        local control = service:begin(context, {
-          target = target,
-          coalesce = true,
-          onEnded = function(ended: Control, _ending: interaction.Ending): ()
-            local held = nudges[target]
-            if held and held.control == ended then
-              nudges[target] = nil
-            end
-          end,
-        })
-        if control == nil then
-          service:refused(context, { action = 'move', target = target })
-          continue
-        end
-        local made: Nudge = { control = control, offset = vector.zero, key = nil }
-        entry = made
-        nudges[target] = made
-      end
-      local nudging = entry :: Nudge
-      local start = nudging.control.session.start.pose
-      if start then
-        local orientation = facing.orientation(start)
-        local unit = NUDGES[direction]
-        local x, y, z = orientation:mul(unit.x, unit.y, unit.z, 0)
-        nudging.offset += vector.pack(x, y, z) * settings.nudge
-        nudging.control:propose({
-          pose = facing.place(facing.position(start) + nudging.offset, orientation, facing.scale(start)),
-        }, 'exact')
-        nudging.key = key
-        nudging.control:holdOpen(true)
-      end
+    local target = selection:toolTarget()
+    if target == nil then
+      return
+    end
+    local live = service:sessionOf(target)
+    local held = if live and live.live and matches(live.target, target) then nudges[live] else nil
+    local entry = held or beginNudge(target)
+    if entry == nil then
+      return
+    end
+    local start = entry.control.session.start.pose
+    if start then
+      local orientation = facing.orientation(start)
+      local unit = NUDGES[direction]
+      local x, y, z = orientation:mul(unit.x, unit.y, unit.z, 0)
+      entry.offset += vector.pack(x, y, z) * settings.nudge
+      entry.control:propose({
+        pose = facing.place(facing.position(start) + entry.offset, orientation, facing.scale(start)),
+      }, 'exact')
+      entry.key = key
+      entry.control:holdOpen(true)
     end
   end
 

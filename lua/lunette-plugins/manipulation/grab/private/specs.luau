@@ -2,23 +2,31 @@
 local bindings = require '@lunette-contracts/bindings'
 
 local PANEL: { bindings.SurfaceClass } = { 'content', 'titlebar', 'frame-edge', 'handle' }
+local DRAG: { bindings.SurfaceClass } = { 'content', 'titlebar', 'frame-edge', 'handle', 'empty' }
 
 local specs: { bindings.Spec } = {
   {
     name = 'grab',
     title = 'Move',
-    description = 'Grabs a grabbable surface and carries it with the interactor.',
+    description = 'Carries a panel or its selection. A mouse drag over empty space carries the selection or every movable panel.',
     context = 'always',
     subject = 'panel',
     keyboardMouse = {
-      label = 'Super+primary drag anywhere on a panel',
+      label = 'Super+primary drag',
       inputs = {
         {
           kind = 'mouse',
           controls = { 'primary' },
           gestures = { 'drag' },
           modifiers = { 'lunette' },
-          surfaces = PANEL,
+          surfaces = DRAG,
+        },
+        {
+          kind = 'mouse',
+          controls = { 'primary' },
+          gestures = { 'drag' },
+          modifiers = { 'lunette', 'shift' },
+          surfaces = DRAG,
         },
       },
     },
@@ -62,19 +70,18 @@ local specs: { bindings.Spec } = {
   {
     name = 'rotate',
     title = 'Rotate',
-    description = "Rotates the panel under the cursor: horizontal motion turns it about the workspace frame's up, and "
-      .. 'vertical motion pitches it.',
+    description = 'Rotates a panel or its selection. Over empty space without a selection, rotates every movable panel about the head.',
     context = 'always',
     subject = 'panel',
     keyboardMouse = {
-      label = 'Super+secondary drag over a panel',
+      label = 'Super+secondary drag',
       inputs = {
         {
           kind = 'mouse',
           controls = { 'secondary' },
           gestures = { 'drag' },
           modifiers = { 'lunette' },
-          surfaces = PANEL,
+          surfaces = DRAG,
         },
       },
     },

@@ -58,14 +58,15 @@ end
 
 -- Every vertex lies on the cylinder the panel bends over, with its normal facing out of the front face, and unrolling
 -- the cylinder puts the vertex at its texture coordinate: the arc length across the axis and the distance along it
--- are the panel offsets.
+-- are the panel offsets. With `strips`, a vertex lies on the flat of its strip, between the two arc points at its ends.
 local function checkVertices(
   vertices: { { number } },
   width: number,
   height: number,
   curve: number,
   axis: number,
-  where: string
+  where: string,
+  strips: number?
 ): ()
   local effective = curved.surface(width, height, curve, axis).curve
   -- The cylinder's axis lies in the panel plane, anticlockwise from vertical, and `across` is perpendicular to it.
@@ -88,11 +89,20 @@ local function checkVertices(
     else
       local radius = 1 / effective
       local depth = radius - vertex[3]
-      expect.near(across * across + depth * depth, radius * radius, 1e-6, at .. ': on the cylinder')
-      local sine, cosine = across / radius, depth / radius
-      local angle = (flatX * acrossX + flatY * acrossY) * effective
-      expect.near(sine, math.sin(angle), 1e-6, at .. ': the arc length across the axis')
-      expect.near(cosine, math.cos(angle), 1e-6, at .. ': the arc length across the axis, depth')
+      local offset = flatX * acrossX + flatY * acrossY
+      local angle = offset * effective
+      local sine, cosine = math.sin(angle), math.cos(angle)
+      local wantedAcross, wantedDepth = radius * sine, radius * cosine
+      if strips then
+        local span = curved.across(width, height, axis)
+        local place = (offset + span / 2) / span * strips
+        local strip = math.clamp(math.floor(place), 0, strips - 1)
+        local from, to = (strip / strips - 0.5) * span * effective, ((strip + 1) / strips - 0.5) * span * effective
+        wantedAcross = radius * math.lerp(math.sin(from), math.sin(to), place - strip)
+        wantedDepth = radius * math.lerp(math.cos(from), math.cos(to), place - strip)
+      end
+      expect.near(across, wantedAcross, 1e-6, at .. ': the arc length across the axis')
+      expect.near(depth, wantedDepth, 1e-6, at .. ': the arc length across the axis, depth')
       expect.near(vertex[4], -sine * acrossX, 1e-6, at .. ': normal x')
       expect.near(vertex[5], -sine * acrossY, 1e-6, at .. ': normal y')
       expect.near(vertex[6], cosine, 1e-6, at .. ': normal z')
@@ -251,16 +261,16 @@ test('every vertex of the drawn arc lies on the cylinder', function()
   end
 end)
 
-test('tilted and signed arc, rounded, and outline vertices lie on the cylinder, unrolled to their texture', function()
+test('tilted and signed arc, rounded, and outline vertices lie on their strips, unrolled to their texture', function()
   for _, axis in AXES do
     for _, curve in CURVES do
       local where = `axis {axis}, curve {curve}`
       local arcVertices, arcIndices = shape.arc(WIDTH, HEIGHT, curve, axis, 16)
-      checkVertices(arcVertices, WIDTH, HEIGHT, curve, axis, where .. ': arc')
+      checkVertices(arcVertices, WIDTH, HEIGHT, curve, axis, where .. ': arc', 16)
       checkWinding(arcVertices, arcIndices, where .. ': arc')
 
       local roundedVertices, roundedIndices = shape.rounded(WIDTH, HEIGHT, curve, axis, roundedPolygon())
-      checkVertices(roundedVertices, WIDTH, HEIGHT, curve, axis, where .. ': rounded')
+      checkVertices(roundedVertices, WIDTH, HEIGHT, curve, axis, where .. ': rounded', shape.SEGMENTS)
       checkWinding(roundedVertices, roundedIndices, where .. ': rounded')
 
       local points, triangles = outline()
@@ -322,7 +332,7 @@ test('a tilted panel past the half-turn limit wraps once', function()
     { x = 0, y = 1 },
   })
   expect.truthy(#roundedVertices > 0, 'the rounded mesh has vertices')
-  checkVertices(roundedVertices, width, 1, curve, axis, 'the clamped rounded mesh')
+  checkVertices(roundedVertices, width, 1, curve, axis, 'the clamped rounded mesh', shape.SEGMENTS)
 end)
 
 test('a flat mesh maps to the plane and keeps its UV endpoints', function()

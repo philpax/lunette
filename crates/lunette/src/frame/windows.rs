@@ -219,7 +219,7 @@ impl FrameDriver {
 
         if graphics_ready {
             self.session.resolve_layers();
-            self.session.with_textures(TextureLedger::refresh_stable);
+            self.session.with_textures(TextureLedger::refresh_copies);
             submit_window_layers(
                 &self.session,
                 &self.layers,

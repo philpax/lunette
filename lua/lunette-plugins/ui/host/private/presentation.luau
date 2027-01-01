@@ -3,9 +3,11 @@
 -- when they first show.
 
 local uiHost = require '@lunette-contracts/ui-host'
+local vocabulary = require '@lunette-contracts/vocabulary'
 local workspaceFrame = require '@lunette-contracts/workspace-frame'
 local curved = require '@lunette-plugins/graphics/curved-surface'
 local records = require './records'
+local motion = require './motion'
 
 local presentation = {}
 
@@ -15,8 +17,14 @@ local FOLLOW_DROP = 0.18
 -- It moves to a new target only when the head turns this far from the current one, so it does not swim.
 local FOLLOW_THRESHOLD = math.rad(25)
 local FOLLOW_RATE = 6
--- A dialog without a parent opens this far ahead of the head.
-local DIALOG_DISTANCE = 0.6
+-- A panel opens no nearer to the head than this, unless its owner says so, and otherwise at this share of the distance to
+-- what stands before its place, so that nothing covers it.
+local NEAREST, BEFORE = 0.6, 0.9
+-- Metres below eye level at which a panel opens that does not say where.
+local DROP = 0.05
+-- A target that scales with its attachment leaves the attachment's layout width alone but for rounding, which would
+-- otherwise lay it out again on every frame.
+local WIDTH_ROUNDING = 1e-6
 
 export type Head = { position: vector, forward: vector }
 
@@ -49,58 +57,96 @@ local function leaning(point: vector, head: vector): Mat4
   return facing(point, head):rotate(-math.atan2(head.y - point.y, level), 1, 0, 0)
 end
 
+-- How far ahead of the head a panel opens: the distance asked for, or nearer where another surface stands before that on
+-- the level line of sight. The ray is in runtime space. A surface nearer than any panel opens, such as a menu on a raised
+-- wrist, does not count.
+function presentation.opening(
+  offered: { read [number]: vocabulary.Surface },
+  own: vocabulary.Surface?,
+  origin: vector,
+  direction: vector,
+  distance: number
+): number
+  local clear = distance
+  for _, surface in offered do
+    if surface ~= own and not surface.dead then
+      local _, _, at = surface:raycast(origin, direction)
+      if at and at > NEAREST and at * BEFORE < clear then
+        clear = at * BEFORE
+      end
+    end
+  end
+  return math.max(clear, math.min(distance, NEAREST))
+end
+
 local function ahead(head: Head, distance: number, drop: number): vector
   local point = head.position + head.forward * distance
   return vector.pack(point.x, point.y - drop, point.z)
 end
 
-function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
-  local target = record.target
-  local pose = if target then target.pose else nil
-  if not target or target.dead or not pose then
-    return false
-  end
-  -- The panel sits tangent to the target's bottom edge, including when the target is curved.
+-- Writes where the panel hangs from a target at a pose: tangent to the target's bottom edge, including when it is curved.
+function presentation.hang(
+  record: records.Panel,
+  target: vocabulary.Surface,
+  pose: Mat4,
+  theme: uiHost.Theme,
+  into: Mat4
+): ()
   local width, height = target.width or 0, target.height or 0
   local surface = curved.kept(record.targetShape, width, height, target.curve or 0, target.curveAxis or 0)
   local held = if surface == record.targetShape then record.targetEdge else nil
   local edge = held or curved.frame(surface, width / 2, height, 0)
   record.targetShape, record.targetEdge = surface, edge
-  local below = record.gap + record.height / 2
-  record.pose:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
+  local below = record.gap + record.height * record.scale / 2
+  into:set(pose):mul(edge):translate(0, -below, theme.elevation.contentOffset)
+end
+
+function presentation.attach(record: records.Panel, theme: uiHost.Theme): boolean
+  local target = record.target
+  local pose = if target then target.pose else nil
+  if not target or target.dead or target.hidden or not pose then
+    return false
+  end
+  presentation.hang(record, target, pose, theme, record.pose)
   return true
 end
 
 -- Advances one panel's presentation by a frame.
-function presentation.place(record: records.Panel, head: Head?, dt: number, theme: uiHost.Theme): ()
+function presentation.place(
+  record: records.Panel,
+  head: Head?,
+  dt: number,
+  theme: uiHost.Theme,
+  opening: (records.Panel, Head) -> number
+): ()
   if record.presentation == 'attach' then
     if not presentation.attach(record, theme) then
-      record.visible = false
-      record.sync()
       return
     end
     local target = record.target
-    record.minWidth = if target then target.width or record.minWidth else record.minWidth
+    local width = if target and target.width then target.width / record.scale else nil
+    if width and math.abs(width - (record.minWidth or 0)) > WIDTH_ROUNDING then
+      record.minWidth = width
+    end
   elseif record.presentation == 'world' then
     -- A world panel made without a pose opens ahead of the head, as a dialog without a parent does, and then stays
     -- where it opened until it is moved.
-    if record.placeAhead and record.visible and head then
+    if record.placeAhead and motion.drawn(record) and head then
       record.placeAhead = nil
       local opens = if record.options then record.options.opens else nil
       record.pose:set(
         if opens
           then leaning(ahead(head, opens.distance, opens.drop), head.position):translate(opens.side or 0, 0, 0)
-          else facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+          else facing(ahead(head, opening(record, head), DROP), head.position)
       )
     end
   elseif record.presentation == 'dialog' then
     local parent = record.parent
     if parent and not parent.dead then
       record.pose:set(parent.pose):translate(0, 0, theme.elevation.dialog)
-      record.visible = parent.visible
     elseif record.followTarget == nil and head then
       -- A dialog without a parent opens ahead of the head and then stays where it opened.
-      local target = facing(ahead(head, DIALOG_DISTANCE, 0.05), head.position)
+      local target = facing(ahead(head, opening(record, head), DROP), head.position)
       record.followTarget = lovr.math.newMat4(target)
       record.pose:set(target)
     end
@@ -145,7 +191,7 @@ function presentation.blocked(panel: records.Panel, panels: { records.Panel }): 
     return false
   end
   for _, other in panels do
-    if other.presentation == 'dialog' and not other.dead and other ~= owner then
+    if other.presentation == 'dialog' and motion.shown(other) and other ~= owner then
       if other.modality == 'session' or other.parent == owner then
         return true
       end

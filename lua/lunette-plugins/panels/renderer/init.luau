@@ -42,8 +42,8 @@ return plugin.consumer<<Config, Settings>> {
     context:child(offering)
     frameService:onUpdate(context, {
       phase = 'scene',
-      run = function(_dt: number)
-        panelService:update()
+      run = function(dt: number)
+        panelService:update(dt)
       end,
     })
     frameService:onDraw(context, {

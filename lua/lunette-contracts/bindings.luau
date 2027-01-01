@@ -21,6 +21,7 @@ export type Context =
   | 'session'
   | 'grab'
   | 'payload'
+  | 'selecting-panels'
   | 'selection'
   | 'focused-control'
   | 'always'
@@ -60,6 +61,11 @@ bindings.CONTEXTS = table.freeze {
     name = 'payload',
     title = 'While carrying a drag payload',
     description = 'While the mouse cursor carries a drag payload, such as an application pulled from the launcher.',
+  },
+  table.freeze {
+    name = 'selecting-panels',
+    title = 'While selecting panels',
+    description = 'While Select panels mode is on.',
   },
   table.freeze {
     name = 'selection',
@@ -213,6 +219,10 @@ export type Spec = {
   -- The binding holds a reserved input, such as a recovery input, which the reservation then admits. Every input must be
   -- reserved.
   read recovery: boolean?,
+  -- Whether the binding would do something now, such as an undo while there is a change to undo. A list that shows the user
+  -- what to press leaves a binding out while this answers false. It changes neither when the binding applies nor what it
+  -- does, and a binding without it is always offered. It runs often, so it only reads state.
+  read offered: (() -> boolean)?,
 }
 
 export type Registration = {
@@ -299,6 +309,10 @@ export type Service = {
   read inspect: (Service) -> inspection.Snapshot,
   -- Lists what inspection reports with each binding's inputs and the context descriptions. Invokes no callbacks.
   read list: (Service) -> Listing,
+  -- Whether the binding with the id would do something now through the input method: its spec offers it, and no binding
+  -- of a more specific context shadows it. An owner that raises offers it, and an unknown id is not offered. A claim of
+  -- the host desktop does not count, because the leader gets past it.
+  read offered: (Service, string, Method) -> boolean,
   -- Raises for a malformed spec, or for a name that the entry already registered. A conflict does not raise: the
   -- registration is refused and reported.
   read register: (Service, Owner, Spec) -> Registration,
@@ -308,6 +322,9 @@ export type Service = {
   read enter: (Service, Owner, Context, { read [number]: Method }) -> plugin.Effect,
   -- Whether the context is active for the input method now.
   read entered: (Service, Context, Method) -> boolean,
+  -- Whether the broker would run a binding of the context for this press now. A session that holds key routing asks it
+  -- before it leaves a press to the broker.
+  read runsIn: (Service, Context, Press) -> boolean,
   read onChanged: (Service, Owner, ChangedListener) -> plugin.Effect,
   -- Asks the owner, at each event, whether it claims the route now, and for whom. The first claim in composition order
   -- decides. An owner that raises claims nothing. While the payload context is active for the mouse, the mouse carries
@@ -328,6 +345,6 @@ export type Service = {
 
 export type Capability = plugin.Capability<Service>
 
-bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 8 }
+bindings.capability = plugin.capability<<Service>> { name = 'lunette/bindings', version = 11 }
 
 return bindings

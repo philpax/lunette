@@ -140,7 +140,11 @@ return plugin.consumer<<config.Config, config.Settings>> {
       group = 'Appearance',
       visible = settings.visible,
       show = function(requested: boolean): ()
-        local made = host:newPanel(context, { name = 'Accessibility' })
+        local made = host:newPanel(context, {
+          name = 'Accessibility',
+          persistenceKey = 'accessibility',
+          openReason = if requested then 'explicit' else 'restore',
+        })
         ui.mount(
           made,
           SettingsPanel {
@@ -156,6 +160,14 @@ return plugin.consumer<<config.Config, config.Settings>> {
         if requested then
           host:nextPanel()
         end
+      end,
+      reopen = function(): boolean
+        local current = open
+        if current and not current.dead and current.hidden then
+          current:requestOpen()
+          return true
+        end
+        return false
       end,
       hide = function(): ()
         if open then

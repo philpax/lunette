@@ -1,5 +1,4 @@
--- Arranges unposed placements unless the user has dropped them or they carry a persisted pose. Each tag is arranged
--- separately.
+-- Arranges unposed placements in separate workspaces unless the user has dropped them or they carry a persisted pose.
 local plugin = require '@lunette-plugin'
 local drops = require '@lunette-contracts/drops'
 local frame = require '@lunette-contracts/frame'
@@ -8,6 +7,7 @@ local panels = require '@lunette-contracts/panels'
 local placement = require '@lunette-contracts/placement'
 local tags = require '@lunette-contracts/tags'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local workspaces = require '@lunette-contracts/workspaces'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 
 local config = require '@self/config'
@@ -15,6 +15,7 @@ local config = require '@self/config'
 export type Config = config.Config
 export type Settings = config.Settings
 
+local NAME = 'desktop/arrange'
 local UPDATE_ORDER = -10
 
 local required: plugin.Declaration = {
@@ -36,7 +37,7 @@ local function define(): plugin.Definition<Config>
   -- Dropped panels stay excluded while they remain live.
   local dropped: { [panels.Panel]: boolean } = setmetatable({} :: { [panels.Panel]: boolean }, { __mode = 'k' })
   return plugin.consumer<<Config, Settings>>({
-    name = 'desktop/arrange',
+    name = NAME,
     requires = required,
     schema = config.schema,
     init = function(context: plugin.Context, settings: Settings): ()
@@ -46,6 +47,8 @@ local function define(): plugin.Definition<Config>
       local panelService: panels.Service = context:require(panels.capability)
       local placementService: placement.Service = context:require(placement.capability)
       local tagService: tags.Service = context:require(tags.capability)
+      local workspaceService: workspaces.Service?
+      local workspaceDisconnected = false
 
       local function chosen(): { tags.Tag }
         if #settings.tags == 0 then
@@ -84,13 +87,69 @@ local function define(): plugin.Definition<Config>
         return selected
       end
 
+      local function arrangeByWorkspace(service: workspaces.Service, waiting: { panels.WindowPanel }): ()
+        local active = service:active().id
+        local ids: { workspaces.Id } = {}
+        for _, workspace in service:list() do
+          if workspace.id ~= active then
+            ids[#ids + 1] = workspace.id
+          end
+        end
+        table.sort(ids)
+        local included = if #settings.tags > 0 then chosen() else nil
+        local groups: { [workspaces.Id]: { layouts.Panel } } = {}
+        for _, panel in ipairs(waiting) do
+          if included then
+            local tagged = false
+            for _, tag in ipairs(included) do
+              if tag:has(panel) then
+                tagged = true
+                break
+              end
+            end
+            if not tagged then
+              continue
+            end
+          end
+          local memberships = service:memberships(panel)
+          local id: workspaces.Id?
+          if service:isPinned(panel) or memberships[active] then
+            id = active
+          else
+            for _, other in ipairs(ids) do
+              if memberships[other] then
+                id = other
+                break
+              end
+            end
+          end
+          if id then
+            local group = groups[id] or {}
+            group[#group + 1] = panel
+            groups[id] = group
+          end
+        end
+        table.insert(ids, 1, active)
+        for _, id in ipairs(ids) do
+          local members = groups[id]
+          if members then
+            layoutService:apply { name = settings.layout, panels = members }
+          end
+        end
+      end
+
       local function arrange(): ()
-        local waiting = candidates()
-        local done: { [panels.Panel]: boolean } = {}
         local layout = settings.layout
         if layoutService:get(layout) == nil then
           return
         end
+        local waiting = candidates()
+        local service = workspaceService
+        if service then
+          arrangeByWorkspace(service, waiting)
+          return
+        end
+        local done: { [panels.Panel]: boolean } = {}
         for _, tag in ipairs(ordered()) do
           local members: { layouts.Panel } = {}
           for _, panel in ipairs(waiting) do
@@ -131,6 +190,23 @@ local function define(): plugin.Definition<Config>
       placementService:onPlaced(context, { run = arrange })
       layoutService:onChanged(context, { run = arrange })
       tagService:onChanged(context, { run = arrange })
+      context:child(plugin.consumer<<{}, {}>>({
+        name = NAME .. '/workspaces',
+        requires = { workspaces.capability },
+        init = function(child: plugin.Context, _settings: {}): ()
+          local service = child:require(workspaces.capability)
+          child:effect(function(): () -> ()
+            workspaceService = service
+            workspaceDisconnected = false
+            return function(): ()
+              workspaceService = nil
+              workspaceDisconnected = true
+            end
+          end)
+          service:onChanged(child, { run = arrange })
+          arrange()
+        end,
+      }).definition)
       local reported: { [string]: boolean } = {}
       frameService:onUpdate(context, {
         phase = 'scene',
@@ -148,7 +224,8 @@ local function define(): plugin.Definition<Config>
               then 'no layout is registered'
               else 'the registered layouts are ' .. table.concat(names, ', ')
             logging.report('desktop/arrange: ' .. name .. ' is not a registered layout; ' .. known, 'warn')
-          elseif entry and entry.continuous then
+          elseif entry and (entry.continuous or workspaceDisconnected) then
+            workspaceDisconnected = false
             arrange()
           end
         end,

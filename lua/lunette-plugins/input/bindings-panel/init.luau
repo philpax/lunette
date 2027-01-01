@@ -1,7 +1,7 @@
--- Shows the mouse and keyboard bindings on a panel in VR, from the bindings service's own listing, so it follows the
--- configuration and the plugins that run. The panel switches to the bindings of a manipulation while the mouse or the
--- keyboard drives one, and says whether lunette has the mouse and keyboard and what the keys go to. It is open until the
--- user closes it. See README.md.
+-- Shows the mouse and keyboard bindings that do something now on a panel in VR, from the bindings service's own listing, so
+-- it follows the configuration and the plugins that run. The list follows what the cursor is on, the selection, and a
+-- manipulation that the mouse or the keyboard drives. The panel says whether lunette has the mouse and keyboard and what
+-- the keys go to. It is open until the user closes it. See README.md.
 
 local lunette = require '@lunette'
 local plugin = require '@lunette-plugin'
@@ -10,6 +10,7 @@ local focus = require '@lunette-contracts/focus'
 local interaction = require '@lunette-contracts/interaction'
 local frame = require '@lunette-contracts/frame'
 local menu = require '@lunette-contracts/menu'
+local selection = require '@lunette-contracts/selection'
 local theme = require '@lunette-contracts/theme'
 local uiComponents = require '@lunette-contracts/ui-components'
 local uiHost = require '@lunette-contracts/ui-host'
@@ -36,8 +37,12 @@ local PASSING = 0.6
 -- LÖVR's numbers for the buttons that bindings name.
 local BUTTONS: { [number]: bindings.MouseControl } = { 'primary', 'secondary', 'middle' }
 
--- Seconds between two readings of what the keys go to. No signal covers every claim on them.
+-- Seconds between two readings of what the keys go to and of what the user can act on. No signal covers either.
 local INTERVAL = 0.1
+
+-- Seconds that what the user can act on stays the same before the list follows it, so that the cursor crosses a panel or a
+-- gap without a change.
+local SETTLED = 0.2
 
 local function init(context: plugin.Context, settings: Settings): ()
   local host: uiHost.Service = context:require(uiHost.capability)
@@ -48,10 +53,70 @@ local function init(context: plugin.Context, settings: Settings): ()
   local focused: focus.Service = context:require(focus.capability)
   local themes: theme.Service = context:require(theme.capability)
   local pointing: interaction.Service = context:require(interaction.capability)
+  local selected = plugin.connectOptional(context, NAME .. '/selection', selection.capability)
 
-  -- The bindings, until they change, and the view of those that apply outside a manipulation.
+  local function entered(name: bindings.Context): boolean
+    return service:entered(name, 'keyboardMouse')
+  end
+  local function any(names: { bindings.Context }): boolean
+    for _, name in names do
+      if entered(name) then
+        return true
+      end
+    end
+    return false
+  end
+  local function offered(id: string): boolean
+    return service:offered(id, 'keyboardMouse')
+  end
+
+  local function leader(current: bindings.Listing): string
+    for _, listed in current.bindings do
+      local described = listed.keyboardMouse
+      if listed.id == 'bindings.leader' and described then
+        return notation.of(described, current.modifier)
+      end
+    end
+    return 'the leader'
+  end
+
+  -- What the user can act on now.
+  local function situated(current: bindings.Listing): content.Situation
+    local under = pointing:under 'mouse'
+    local connection = selected()
+    local picked = if connection then connection.service else nil
+    local members = if picked then picked:targets() else {}
+    local target = if picked and under then picked:forSurface(under.panel) else nil
+    local onMember = picked ~= nil and target ~= nil and picked:selected(target)
+    return {
+      surface = if under then under.class else 'empty',
+      subject = if #members > 0 and (under == nil or onMember)
+        then (if #members > 1 then 'The selection' else 'The selected panel')
+        elseif under then 'This panel'
+        else 'Everything here',
+      -- While the host desktop has an input whole, lunette takes only what follows the leader.
+      detail = if service:claimed 'mouse' == 'host'
+        then 'After ' .. leader(current)
+        elseif service:claimed 'keys' == 'host' then 'Keys after ' .. leader(current)
+        else '',
+      entered = entered,
+      offered = offered,
+    }
+  end
+
+  -- What a manipulation's view says it is for. A session that moves no panel, such as the open cube switcher's, speaks
+  -- for itself.
+  local function manipulated(): string
+    local pointer = pointing:pointerOf 'mouse'
+    local session = if pointer then pointer.session else nil
+    local moves = any(content.CERTAIN) or (session ~= nil and session.target.supports.pose == true)
+    return if moves then 'While moving a panel' else ''
+  end
+
+  -- The bindings, until they change, the view of those that apply outside a manipulation, and what it was made for.
   local listing: bindings.Listing? = service:list()
-  local general = content.general(listing :: bindings.Listing)
+  local general = content.general(listing :: bindings.Listing, situated(listing :: bindings.Listing))
+  local made = content.signature(listing :: bindings.Listing, situated(listing :: bindings.Listing))
   local detail = ui.store(general.detail)
   local columns = {}
   for index = 1, content.COLUMNS do
@@ -74,6 +139,9 @@ local function init(context: plugin.Context, settings: Settings): ()
   -- view changes as the user grabs a panel, when a long frame would show.
   local turning: { read to: content.View, column: number }? = nil
   local height = ui.store(content.height(general))
+  -- The most lines that a view has needed, without a selection and with one. The panel keeps room for them, so that it
+  -- does not change size as the cursor moves.
+  local tallest: { [boolean]: number } = {}
   local size = ui.store(themes:current().type.value.size)
   local lines = ui.store({ capture = '', keys = '', capturing = false } :: view.Status)
   local panel: uiHost.Panel? = nil
@@ -85,16 +153,41 @@ local function init(context: plugin.Context, settings: Settings): ()
   local lasted = 0
   local sinceStatus = INTERVAL
 
-  local function entered(name: bindings.Context): boolean
-    return service:entered(name, 'keyboardMouse')
+  -- The situation that the next general view waits for, and for how long it has lasted.
+  local awaited, waited = '', 0
+  local sinceGlance = 0
+
+  local function fit(view: content.View, keep: boolean): ()
+    local picking = entered 'selection'
+    local needed = math.max(tallest[picking] or 0, content.height(view), if keep then height:get() else 0)
+    if not keep then
+      tallest[picking] = needed
+    end
+    lengthen(needed)
+    height:set(needed)
   end
-  local function any(names: { bindings.Context }): boolean
-    for _, name in names do
-      if entered(name) then
+  fit(general, false)
+
+  local function holding(): boolean
+    for _, use in using.uses do
+      if use.held then
         return true
       end
     end
     return false
+  end
+
+  -- Answers whether what the user can act on has changed and settled. A held key or button keeps the list, so that the line
+  -- it lights stays where it is.
+  local function moved(current: bindings.Listing, dt: number): boolean
+    sinceGlance += dt
+    if sinceGlance < INTERVAL then
+      return false
+    end
+    local signature = content.signature(current, situated(current))
+    waited = if signature == awaited then waited + sinceGlance else 0
+    awaited, sinceGlance = signature, 0
+    return signature ~= made and waited >= SETTLED and not holding()
   end
 
   local function turn(): ()
@@ -115,22 +208,30 @@ local function init(context: plugin.Context, settings: Settings): ()
     local certain = any(content.CERTAIN)
     lasted = if certain or any(content.PASSING) then lasted + dt else 0
     local wanted = lasted >= (if certain then GRABBED else PASSING)
-    local current = listing
-    if current and wanted == manipulating and not (wanted and stale) then
-      return
-    end
-    if current == nil then
-      current = service:list()
-      listing = current
-      general = content.general(current)
-      lengthen(content.height(general))
-      height:set(content.height(general))
+    local current = listing or service:list()
+    local relisted = listing == nil
+    listing = current
+    if wanted then
+      if not manipulating or stale or relisted then
+        local situation = situated(current)
+        local view = content.manipulation(current, {
+          surface = situation.surface,
+          subject = situation.subject,
+          detail = manipulated(),
+          entered = entered,
+          offered = offered,
+        })
+        fit(view, true)
+        turning = { to = view, column = 1 }
+      end
+    elseif manipulating or relisted or moved(current, dt) then
+      local situation = situated(current)
+      made = content.signature(current, situation)
+      general = content.general(current, situation)
+      fit(general, false)
+      turning = { to = general, column = 1 }
     end
     stale, manipulating = false, wanted
-    turning = {
-      to = if wanted then content.manipulation(current :: bindings.Listing, entered) else general,
-      column = 1,
-    }
   end
 
   -- Lights the inputs in use, and the names of their actions.
@@ -277,11 +378,13 @@ local function init(context: plugin.Context, settings: Settings): ()
     label = 'Mouse and keyboard',
     group = 'System',
     visible = settings.visible,
-    show = function(_requested: boolean): ()
+    show = function(requested: boolean): ()
       refreshView(0)
       refreshStatus()
       local made = host:newPanel(context, {
         name = NAME,
+        persistenceKey = 'bindings',
+        openReason = if requested then 'explicit' else 'restore',
         opens = { distance = settings.distance, drop = settings.drop },
         -- The mouse passes over it on the way to a window, and it takes no keys itself.
         passive = true,
@@ -311,6 +414,14 @@ local function init(context: plugin.Context, settings: Settings): ()
       )
       panel = made
     end,
+    reopen = function(): boolean
+      local current = panel
+      if current and not current.dead and current.hidden then
+        current:requestOpen()
+        return true
+      end
+      return false
+    end,
     hide = function(): ()
       local current = panel
       panel = nil
@@ -327,7 +438,7 @@ local function init(context: plugin.Context, settings: Settings): ()
     context = 'always',
     keyboardMouse = { inputs = { { kind = 'key', controls = { '/' }, modifiers = { 'lunette' } } } },
     run = function(_press: bindings.Press): ()
-      control:set(not control:open())
+      control:toggle()
     end,
   })
 end

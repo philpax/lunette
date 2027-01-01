@@ -13,7 +13,7 @@ export type Application = {
   read categories: { read [number]: string },
   -- Whether the application expects to run inside a terminal emulator.
   read terminal: boolean,
-  -- The working directory, or nil for the session's.
+  -- The working directory, or nil when the application names none.
   read directory: string?,
 }
 

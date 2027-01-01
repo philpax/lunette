@@ -39,7 +39,9 @@ function ui.boot(definitions: { any }, requires: { any }, setup: (adapter.Contex
   -- Settings such as the theme's chosen mode save through write, which keeps nothing, so a page rendered in light
   -- mode does not change the next fixture's start.
   lovr.filesystem = {
-    read = host.readFile,
+    read = function(path: string): string?
+      return if string.sub(path, 1, 1) == '@' then host.readFile(path) else nil
+    end,
     write = function(): boolean
       return true
     end,

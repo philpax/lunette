@@ -32,7 +32,7 @@ local function visible(env: Environment): boolean
       return registration.details.visible == true
     end
   end
-  error 'the form has no panel'
+  return false
 end
 
 local function boot(): Environment

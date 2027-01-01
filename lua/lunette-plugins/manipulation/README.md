@@ -3,11 +3,11 @@
 Manipulation holds the mechanisms that move and shape targets. Each plugin turns input into proposed states through manipulation sessions, which the [interaction service](../interaction/pointers/README.md) owns. A configuration disables or replaces one mechanism through a desktop patch without replacing the interaction service or the other mechanisms. [Manipulation](../../../docs/development/ui/manipulation.md) records the design, its terms, and its rationale. The [manipulation contract guarantees](../../lunette-contracts/docs/manipulation.md) define sessions, selection, the workspace frame, and binding registration, and the [history guarantees](../../lunette-contracts/docs/history.md) define undo.
 
 - [Grab](grab/README.md), entry `desktop/grab`: direct grab policy for controller, hand, and mouse interactors.
-- [Chords](chords/README.md), entry `desktop/chords`: keyboard modal sessions and nudges.
-- [Selection](selection/README.md), entry `selection`: the `lunette/selection` provider, which holds the targets that the precise tools act on.
-- [Gizmo](gizmo/README.md), entry `desktop/gizmo`: translation, rotation, and scale handles on the selected target.
-- [Inspector](inspector/README.md), entry `desktop/inspector`: the Transform section that it contributes to the panel Settings popup.
-- [Snapping](snapping/README.md), entry `desktop/snapping`: the alignment and increment constraint stages.
+- [Chords](chords/README.md), entry `desktop/chords`: keyboard modal sessions and nudges on single targets and groups.
+- [Selection](selection/README.md), entry `selection`: the `lunette/selection` provider, which presents selected members as a single tool target.
+- [Gizmo](gizmo/README.md), entry `desktop/gizmo`: translation, rotation, and scale handles on the tool target.
+- [Inspector](inspector/README.md), entry `desktop/inspector`: the Transform section for the individual panel of a Settings popup.
+- [Snapping](snapping/README.md), entry `desktop/snapping`: the alignment and increment assists. Groups support increment snapping.
 - [Handles](handles/README.md), entry `desktop/handles`: resize handles on a panel's frame edges and corners, and the handle for scale and density.
 
 The [workspace frame provider](../session/workspace-frame/README.md) is in the session category, because the frame is a reference for the whole session rather than a mechanism.

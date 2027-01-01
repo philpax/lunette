@@ -41,6 +41,8 @@ return plugin.consumer<<Config, Settings>> {
     local state = ui.store({ mode = 'new', page = 1 } :: view.State)
     local panel = host:newPanel(context, {
       name = PANEL,
+      workspaceExcluded = true,
+      openReason = 'restore',
       pose = lovr.math.newMat4():translate(settings.position),
       width = settings.width,
       height = MAX_HEIGHT,

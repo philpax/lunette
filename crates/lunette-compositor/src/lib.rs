@@ -28,6 +28,7 @@ pub(crate) mod seat;
 pub(crate) mod selection;
 pub mod shm;
 pub mod spawn;
+pub(crate) mod stand_in;
 pub(crate) mod surface;
 pub(crate) mod surface_tree;
 pub(crate) mod task_queue;

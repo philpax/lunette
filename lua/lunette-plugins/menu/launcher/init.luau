@@ -8,11 +8,13 @@ local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local menu = require '@lunette-contracts/menu'
 local notifications = require '@lunette-contracts/notifications'
+local placement = require '@lunette-contracts/placement'
 local rules = require '@lunette-contracts/rules'
 local surfaces = require '@lunette-contracts/surfaces'
 local uiComponents = require '@lunette-contracts/ui-components'
 local uiHost = require '@lunette-contracts/ui-host'
 local vocabulary = require '@lunette-contracts/vocabulary'
+local workspaces = require '@lunette-contracts/workspaces'
 local logging = require '@lunette-plugins/diagnostics/desktop-logging'
 local catalog = require '@self/private/catalog'
 local launches = require '@self/private/launches'
@@ -37,6 +39,7 @@ local function init(context: plugin.Context, settings: Settings): ()
   local notified = plugin.connectOptional(context, NAME .. '/notifications', notifications.capability)
   local pending: launches.Launches = {}
   local ended: { launches.Ended } = {}
+  local holdWorkspace: (() -> placement.LaunchHandoff)?
 
   local function warn(title: string, body: string?): ()
     local connection = notified()
@@ -47,20 +50,42 @@ local function init(context: plugin.Context, settings: Settings): ()
     end
   end
 
-  local function launch(application: applications.Application, origin: menu.Origin): ()
+  -- `pose` is where the first window opens, or nil where the ordinary rules place it.
+  local function launch(application: applications.Application, pose: Mat4?): boolean
     local command = catalog.command(application, installed:list(), settings.terminal)
     if not command then
       warn(`Could not start {application.name}`, 'It runs in a terminal, and no terminal emulator was found.')
-      return
+      return false
     end
-    local process = lunette.spawn { argv = command, cwd = application.directory }
+    local hold = holdWorkspace
+    local handoff = if hold then hold() else nil
+    -- The session's own directory is wherever the user started lunette, which means nothing to an application.
+    local directory = application.directory or lovr.filesystem.getUserDirectory()
+    local options: lunette.SpawnOptions = { argv = command, cwd = directory }
+    local ok, process = pcall(lunette.spawn, options)
+    if not ok then
+      if handoff then
+        handoff.hold:dispose()
+      end
+      error(process, 0)
+    end
     local program = string.match(application.argv[1] or '', '[^/]*$') or ''
     launches.add(pending, process.id, {
       name = application.name,
       ids = { string.lower(application.id), string.lower(program) },
-      pose = origin.pose,
+      pose = pose,
+      handoff = handoff,
     })
-    origin.close()
+    return true
+  end
+
+  local function openTerminal(pose: Mat4?): ()
+    local terminal = catalog.terminal(installed:list(), settings.terminal)
+    if terminal then
+      launch(terminal, pose)
+    else
+      warn('Could not open a terminal', 'No terminal emulator was found.')
+    end
   end
 
   local function items(): { menu.Item }
@@ -71,7 +96,9 @@ local function init(context: plugin.Context, settings: Settings): ()
         label = application.name,
         group = catalog.category(application.categories),
         run = function(origin: menu.Origin): ()
-          launch(application, origin)
+          if launch(application, origin.pose) then
+            origin.close()
+          end
         end,
       }
     end
@@ -104,7 +131,34 @@ local function init(context: plugin.Context, settings: Settings): ()
       uiComponents.capability,
     },
     init = function(child: plugin.Context, _settings: {}): ()
-      panel.attach(child, NAME)
+      panel.attach(child, NAME, openTerminal)
+    end,
+  }).definition)
+
+  context:child(plugin.consumer<<{}, {}>>({
+    name = NAME .. '/workspace-handoff',
+    requires = { placement.capability, workspaces.capability },
+    init = function(child: plugin.Context, _settings: {}): ()
+      local placements = child:require(placement.capability)
+      local workspaceService = child:require(workspaces.capability)
+      placements:addHandoff(child, {
+        claim = function(window: lunette.Window): placement.LaunchHandoff?
+          local process = window.process
+          return launches.takeHandoff(pending, if process then process.id else nil, window.appId, window.id)
+        end,
+      })
+      child:effect(function(): () -> ()
+        holdWorkspace = function(): placement.LaunchHandoff
+          local id = workspaceService:active().id
+          return { workspaceTarget = id, hold = workspaceService:hold(child, id) }
+        end
+        return function()
+          holdWorkspace = nil
+          for _, launched in pending do
+            launched.handoff = nil
+          end
+        end
+      end)
     end,
   }).definition)
 

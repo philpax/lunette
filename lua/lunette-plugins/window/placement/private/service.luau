@@ -9,6 +9,7 @@ local tagsContract = require '@lunette-contracts/tags'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local listeners = require '@lunette-plugins/registration/listeners'
 local inspection = require '@lunette-contracts/inspection'
+local workspaces = require '@lunette-contracts/workspaces'
 local config = require '../config'
 
 local service = {}
@@ -28,9 +29,11 @@ type State = {
   settings: Settings,
   placements: { Record },
   listeners: listeners.Listeners<(contract.Placement) -> ()>,
+  handoffs: listeners.Listeners<contract.HandoffSource>,
 }
 
 local REQUEST_KEYS: { string } = { 'window', 'properties', 'defaults' }
+local HANDOFF_KEYS: { string } = { 'claim' }
 
 local function report(message: string, level: ('info' | 'warn')?): ()
   local log = lovr.log
@@ -90,6 +93,16 @@ local function joinTags(
       report('a tag is named by a string, not a ' .. type(named))
     end
   end
+end
+
+local function claimWorkspace(state: State, window: lunette.Window): contract.LaunchHandoff?
+  local handoff: contract.LaunchHandoff?
+  state.handoffs:each('placement: a launch handoff source', function(source: contract.HandoffSource): ()
+    handoff = source.claim(window)
+  end, function(): boolean
+    return handoff == nil
+  end)
+  return handoff
 end
 
 local function acquire(
@@ -154,12 +167,18 @@ local function acquire(
     end
   end
   local panel, acquired = context:resource(owner, function(): (panelsContract.WindowPanel, () -> ())
+    local claimed = claimWorkspace(state, window)
     local ok, result = pcall(function(): panelsContract.WindowPanel
       -- schema.callback uses PanelOptions; naming it avoids comparing the schema's cloned recursive types.
       local panelOptions = state.settings.panelOptions :: config.PanelOptions
       local options = panelOptions(properties, window, service.panelOptions)
       if type(options) ~= 'table' then
         error('placement: panelOptions answered a ' .. type(options) .. ', not panel options')
+      end
+      if claimed then
+        local targeted = table.clone(options) :: { workspaceTarget: workspaces.Id? }
+        targeted.workspaceTarget = claimed.workspaceTarget
+        options = targeted :: panelsContract.Options
       end
       local panel = panels:fromWindow(context, window, options)
       created = panel
@@ -171,12 +190,20 @@ local function acquire(
       end
       return panel
     end)
-    if not ok then
+    local released, releaseFailure = true, nil
+    if claimed then
+      released, releaseFailure = pcall(claimed.hold.dispose, claimed.hold)
+    end
+    if not ok or not released then
+      local failure = if ok then tostring(releaseFailure) else tostring(result)
+      if not ok and not released then
+        failure ..= '; release launch workspace: ' .. tostring(releaseFailure)
+      end
       local cleaned, cleanupFailure = pcall(cleanup)
       if not cleaned then
-        error('placement: acquisition: ' .. tostring(result) .. '; ' .. tostring(cleanupFailure))
+        failure ..= '; ' .. tostring(cleanupFailure)
       end
-      error(result)
+      error('placement: acquisition: ' .. failure, 0)
     end
     return result, cleanup
   end)
@@ -215,6 +242,7 @@ function service.build(context: plugin.Context, settings: Settings): contract.Se
     settings = settings,
     placements = {},
     listeners = listeners.new<<(contract.Placement) -> ()>>(context),
+    handoffs = listeners.new<<contract.HandoffSource>>(context),
   }
 
   local function announce(placed: contract.Placement): ()
@@ -228,6 +256,9 @@ function service.build(context: plugin.Context, settings: Settings): contract.Se
   local implementation: contract.Service = {
     inspect = function(_self: contract.Service): inspection.Snapshot
       local result = state.listeners:inspect 'placement.onPlaced'
+      for _, entry in ipairs(state.handoffs:inspect 'placement.addHandoff') do
+        result[#result + 1] = entry
+      end
       for _, record in ipairs(state.placements) do
         local owner, placed = record.owner, record.placement
         local target = placed.panel
@@ -281,6 +312,14 @@ function service.build(context: plugin.Context, settings: Settings): contract.Se
         end
       end
       return result
+    end,
+    addHandoff = function(_self: contract.Service, owner: Owner, source: contract.HandoffSource): plugin.Effect
+      plugin.rejectUnknownFields('placement addHandoff', source, HANDOFF_KEYS, 2)
+      local claim = source.claim
+      if type(claim) ~= 'function' then
+        error('placement addHandoff: claim is a function, not a ' .. type(claim), 2)
+      end
+      return state.handoffs:add(owner, table.freeze { claim = claim })
     end,
     onPlaced = function(_self: contract.Service, owner: Owner, listener: contract.PlacedListener): plugin.Effect
       listeners.check('placement onPlaced', listener)

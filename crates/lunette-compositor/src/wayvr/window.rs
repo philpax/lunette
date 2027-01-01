@@ -10,14 +10,15 @@
 //! monotonically beside the slotmap handles and never reused, the assigned
 //! output, the title and app id, the toplevel states, the content-type hint,
 //! the source crop, whether current imported content maps the window, the
-//! popups and subsurfaces the snapshot reports, and the latest size request
-//! and the latest one the client answered.
+//! popups and subsurfaces the snapshot reports, the latest size request and
+//! the latest one the client answered, and where the window geometry starts.
+//! The sizes are those of the geometry. The answer to a later configure settles a pending one.
 //! `crate::window` holds lunette's methods over them.
 
 use std::rc::Rc;
 
 use slotmap::{DenseSlotMap, new_key_type};
-use smithay::utils::{Logical, Serial, Size};
+use smithay::utils::{Logical, Point, Serial, Size};
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
 use crate::protocol::{
@@ -39,6 +40,9 @@ pub struct Window {
     pub bounds: Size<i32, Logical>,
     pub size_x: u32,
     pub size_y: u32,
+    /// Where the window geometry starts in the client's surface. What lies
+    /// outside the geometry, such as a shadow, is not part of the window.
+    pub geometry_origin: Point<i32, Logical>,
     pub toplevel: Rc<ToplevelSurface>,
     pub process: Option<ProcessId>,
 
@@ -81,6 +85,7 @@ impl Window {
             max_size: max_size.clamp(Size::new(160, 160), bounds),
             size_x: 0,
             size_y: 0,
+            geometry_origin: Point::default(),
             toplevel,
             process,
             pending_configure: None,
@@ -129,7 +134,6 @@ impl Window {
         }
 
         self.toplevel.with_pending_state(|state| {
-            state.bounds = Some(bounds);
             state.size = Some(clamped_size);
         });
 
@@ -161,7 +165,10 @@ impl Window {
 
         if self
             .pending_configure
-            .is_some_and(|pending| Some(pending.serial) == configure_serial)
+            // A client can answer a later configure without answering this one, and
+            // each configure carries the whole state, so that answers this one too.
+            .zip(configure_serial)
+            .is_some_and(|(pending, answered)| answered.is_no_older_than(&pending.serial))
         {
             self.pending_configure = None;
         }

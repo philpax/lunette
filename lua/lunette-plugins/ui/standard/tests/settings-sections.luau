@@ -68,6 +68,13 @@ test("the popup places the contributed sections with the panel's surface, and an
   expect.equal(state.panel:curve(), previewed, 'and keeps its uncommitted preview')
   fixture.click(state, 'body/text')
   expect.equal(state.panel:curve(), 0, 'so closing it still reverts the preview')
+  state.fixture:step()
+  expect.falsy(components:closeSettings(surface), 'a closed popup has nothing to close')
+  expect.truthy(components:openSettings(surface))
+  state.fixture:step()
+  expect.truthy(components:closeSettings(surface), 'another plugin closes the popup too')
+  state.fixture:step()
+  expect.falsy(components:closeSettings(surface), 'once')
   state.fixture:close()
 end)
 

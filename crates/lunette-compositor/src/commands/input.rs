@@ -24,7 +24,7 @@ use tracing::{debug, info, warn};
 use crate::{
     keymap::{self, Keymap, XKB_KEYCODE_OFFSET},
     protocol::{
-        KeyboardConfig, Keycode, KeymapConfig, KeymapText, ModifierState, PixelPoint,
+        DEFAULT_SEAT, KeyboardConfig, Keycode, KeymapConfig, KeymapText, ModifierState, PixelPoint,
         PointerButton, RepeatPolicy, ScrollAxis, ScrollDelta, SeatId, SinkId,
     },
     seat::{self, MouseState},
@@ -58,54 +58,59 @@ impl Application {
     /// and the compositor must not swallow a key before the configuration sees
     /// it.
     pub(crate) fn press_key(&mut self, seat: SeatId, key: Keycode, pressed: bool) {
-        let Some(mut compositor) = self.seat_view(seat) else {
+        if self.seats.get(seat).is_none() {
             warn!(%seat, "a key was addressed to a seat that does not exist");
             return;
+        }
+        let key = xkb_keycode(key);
+        let wire = if pressed {
+            self.act_with_keyboard(seat)
+        } else {
+            self.release_wire(seat, key)
         };
-
-        compositor.send_key(xkb_keycode(key), pressed);
+        if let Some(mut compositor) = self.seat_view(wire) {
+            compositor.send_key(key, pressed);
+        }
         self.touch();
     }
 
     /// A key sent to a seat without focus reaches no client.
     pub(crate) fn set_focus(&mut self, seat: SeatId, sink: Option<SinkId>) {
-        let Some(keyboard) = self
-            .seats
-            .get(seat)
-            .map(|entry| entry.seat_keyboard.clone())
-        else {
+        if let Some(sink) = sink
+            && self.windows.by_sink(sink).is_none()
+        {
+            debug!(%sink, "focus was asked for a sink that is already gone");
+            return;
+        }
+        let Some(entry) = self.seats.get_mut(seat) else {
             warn!(%seat, "focus was addressed to a seat that does not exist");
             return;
         };
-
-        let surface = match sink {
-            Some(sink) => match self.windows.by_sink(sink) {
-                Some(window) => Some(window.toplevel.wl_surface().clone()),
-                None => {
-                    debug!(%sink, "focus was asked for a sink that is already gone");
-                    return;
-                }
-            },
-            None => None,
-        };
-
-        let serial = SERIAL_COUNTER.next_serial();
-        keyboard.set_focus(self, surface, serial);
+        entry.set_focus(sink);
+        self.apply_focus(seat);
     }
 
     /// Updates the modifier mask without synthesising key presses, which would
     /// misreport the state and send unsolicited key events.
     pub(crate) fn set_modifiers(&mut self, seat: SeatId, modifiers: &ModifierState) {
-        let Some(handle) = self.seats.get(seat).map(|entry| entry.seat().clone()) else {
+        if self.seats.get(seat).is_none() {
             warn!(%seat, "modifiers were addressed to a seat that does not exist");
             return;
-        };
-        let Some(mut compositor) = self.seat_view(seat) else {
+        }
+        for wire in self.modifier_wires(seat, modifiers) {
+            self.apply_modifiers_on(wire, modifiers);
+        }
+        self.touch();
+    }
+
+    /// Updates the modifier mask of one `wl_keyboard`.
+    pub(crate) fn apply_modifiers_on(&mut self, wire: SeatId, modifiers: &ModifierState) {
+        let Some(handle) = self.seats.get(wire).map(|entry| entry.seat().clone()) else {
             return;
         };
-
-        compositor.apply_modifiers(&handle, modifiers);
-        self.touch();
+        if let Some(mut compositor) = self.seat_view(wire) {
+            compositor.apply_modifiers(&handle, modifiers);
+        }
     }
 
     /// Types text the seat's layout may not be able to express.
@@ -119,8 +124,12 @@ impl Application {
     /// layout remains tracked, so later requests can repair it before native
     /// typing.
     pub(crate) fn type_text(&mut self, seat: SeatId, text: &str) {
-        let Some(entry) = self.seats.get(seat) else {
+        if self.seats.get(seat).is_none() {
             warn!(%seat, "text was addressed to a seat that does not exist");
+            return;
+        }
+        let seat = self.act_with_keyboard(seat);
+        let Some(entry) = self.seats.get(seat) else {
             return;
         };
         let handle = entry.seat().clone();
@@ -197,6 +206,13 @@ impl Application {
         }
 
         self.cancel_drag(seat);
+        // What the seat holds down goes with it, unless another seat carries it.
+        if self.seats.lent().pointer == Some(seat) {
+            self.release_buttons(seat);
+        }
+        if self.seats.lent().keyboard == Some(seat) {
+            self.release_keys(seat);
+        }
         self.move_pointer(seat, None);
         self.set_focus(seat, None);
         match self.seats.destroy(&self.display_handle, seat) {
@@ -243,7 +259,8 @@ impl Application {
         if held.is_empty() {
             return;
         }
-        if let Some(mut compositor) = self.seat_view(seat) {
+        let wire = self.pointer_wire(seat);
+        if let Some(mut compositor) = self.seat_view(wire) {
             for button in held {
                 compositor.send_pointer_button(button, false);
             }
@@ -251,9 +268,16 @@ impl Application {
     }
 
     fn release_keys(&mut self, seat: SeatId) {
+        self.release_keys_on(seat);
+        if self.seats.lent().keyboard == Some(seat) {
+            self.release_keys_on(DEFAULT_SEAT);
+        }
+    }
+
+    fn release_keys_on(&mut self, wire: SeatId) {
         let Some(keyboard) = self
             .seats
-            .get(seat)
+            .get(wire)
             .map(|entry| entry.seat_keyboard.clone())
         else {
             return;
@@ -265,7 +289,7 @@ impl Application {
             .map(|key| key.raw())
             .collect();
         held.sort_unstable();
-        if let Some(mut compositor) = self.seat_view(seat) {
+        if let Some(mut compositor) = self.seat_view(wire) {
             for key in held {
                 compositor.send_key(key, false);
             }
@@ -368,8 +392,6 @@ impl Application {
             return;
         };
 
-        let focus = target.and_then(|(sink, position)| self.focus_at(sink, position));
-
         let hovered = target.and_then(|(sink, position)| {
             Some(MouseState {
                 hovered: self.windows.by_sink(sink)?.id,
@@ -383,15 +405,30 @@ impl Application {
             ),
             _ => DVec2::ZERO,
         };
-        if let Some(entry) = self.seats.get_mut(seat) {
-            entry.set_mouse(hovered);
-        }
+        let now = self.elapsed();
+        let moved = self
+            .seats
+            .get_mut(seat)
+            .is_some_and(|entry| entry.set_mouse(hovered, now));
 
+        if let Some(wire) = self.route_motion(seat, moved) {
+            self.send_motion(wire, target, delta);
+        }
+    }
+
+    /// Moves the pointer of one `wl_seat`.
+    pub(crate) fn send_motion(
+        &mut self,
+        wire: SeatId,
+        target: Option<(SinkId, PixelPoint)>,
+        delta: DVec2,
+    ) {
+        let focus = target.and_then(|(sink, position)| self.focus_at(sink, position));
         let global_pos = target.map_or(DVec2::new(-1.0, -1.0), |(_, position)| {
             DVec2::new(position.x, position.y)
         });
 
-        if let Some(mut compositor) = self.seat_view(seat) {
+        if let Some(mut compositor) = self.seat_view(wire) {
             compositor.send_mouse_move(focus, global_pos, delta, delta);
         }
     }
@@ -404,8 +441,13 @@ impl Application {
         let toplevel = window.toplevel.wl_surface().clone();
 
         let size = window.size();
-        let context =
-            hit_test::build_hit_context(&toplevel, &self.popup_manager, [size.width, size.height]);
+        let surface_origin = window.surface_origin();
+        let context = hit_test::build_hit_context(
+            &toplevel,
+            &self.popup_manager,
+            [size.width, size.height],
+            surface_origin,
+        );
 
         #[expect(
             clippy::cast_possible_truncation,
@@ -414,7 +456,10 @@ impl Application {
         let client_pos = Vec2::new(position.x as f32, position.y as f32);
 
         match context.hit_target_at(client_pos)? {
-            WvrHitTarget::Toplevel { .. } => Some((toplevel, Vec2::ZERO)),
+            WvrHitTarget::Toplevel { .. } => {
+                let origin = Vec2::new(surface_origin.x as f32, surface_origin.y as f32);
+                Some((toplevel, origin))
+            }
             WvrHitTarget::Surface {
                 surface, origin, ..
             }
@@ -452,14 +497,28 @@ impl Application {
         if !held_here && !self.pointer_over(seat, sink, what) {
             return;
         }
-        if pressed {
-            self.close_popups_of_other_seats(seat);
-        }
+        let wire = if pressed {
+            let Some(wire) = self.act_with_pointer(seat) else {
+                return;
+            };
+            self.close_popups_of_other_seats(wire);
+            wire
+        } else {
+            // Another seat acts through the default seat, so the press that this
+            // release belongs to was never delivered.
+            if seat == DEFAULT_SEAT && self.pointer_holder() != seat {
+                return;
+            }
+            self.pointer_wire(seat)
+        };
         if let (Some(window), Some(entry)) = (window, self.seats.get_mut(seat)) {
             entry.remember_press(button, window, pressed);
         }
-        if let Some(mut compositor) = self.seat_view(seat) {
+        if let Some(mut compositor) = self.seat_view(wire) {
             compositor.send_pointer_button(button, pressed);
+        }
+        if !pressed {
+            self.settle_pointer(seat);
         }
     }
 
@@ -480,7 +539,10 @@ impl Application {
         if !self.pointer_over(seat, sink, "a scroll was sent") {
             return;
         }
-        let Some(mut compositor) = self.seat_view(seat) else {
+        let Some(wire) = self.act_with_pointer(seat) else {
+            return;
+        };
+        let Some(mut compositor) = self.seat_view(wire) else {
             return;
         };
 

@@ -66,17 +66,23 @@ test('a manipulation in the simulator holds relative mode, Shift slows it, and i
   lovr.mousemoved(x, y, 0, 0)
   frame(scene)
   local start = cursorYaw(scene)
+  local originalX = x
 
   -- The lunette modifier with the primary button grabs the panel.
   events.held.lgui = true
   lovr.mousepressed(x, y, 1)
   frame(scene)
+  expect.equal(events.window.mouseMode, 'normal', 'a stationary press starts no manipulation')
+  x += 16
+  lovr.mousemoved(x, y, 16, 0)
+  frame(scene)
+  local crossing = cursorYaw(scene)
   expect.equal(events.window.mouseMode, 'relative', 'the manipulation holds the window in relative mode')
   events.held.lshift = true
   lovr.mousemoved(x, y, 40, 0)
   frame(scene)
   local slowed = cursorYaw(scene)
-  expect.near(slowed - start, 40 * 0.002 * 0.25, 1e-5, 'Shift turns the cursor a quarter of the way')
+  expect.near(slowed - crossing, 40 * 0.002 * 0.25, 1e-5, 'Shift turns the cursor a quarter of the way')
   events.held.lshift = nil
   lovr.mousemoved(x, y, 40, 0)
   frame(scene)
@@ -99,7 +105,7 @@ test('a manipulation in the simulator holds relative mode, Shift slows it, and i
     lovr.mousemoved(x + 20 + step * 20, y, 20, 0)
     lovr.mousemoved(x + step * 20, y, -20, 0)
   end
-  lovr.mousemoved(x, y, 0, 0)
+  lovr.mousemoved(originalX, y, 0, 0)
   frame(scene)
   expect.near(cursorYaw(scene), start, 1e-3, 'and closes in on the window cursor as it moves')
   scene.state.fixture:close()

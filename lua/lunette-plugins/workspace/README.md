@@ -1,5 +1,7 @@
 # Workspace
 
-Workspace separates shared panel groups from visibility policy. [Tags](tags/README.md) stores named groups without defining visibility. [Controller](controller/README.md) selects a configured workspace and hides panels assigned elsewhere, preserving hiding owned by other plugins.
+[Workspaces](service/README.md) owns workspace identity, membership, and visibility. [Tags](tags/README.md) stores named groups independently of workspaces. The `desktop/workspace-menu` entry adds the searchable Workspaces submenu and the workspace editor. It saves only the display order, by workspace ID. New workspaces appear after the saved entries, and absent workspaces are removed from the order. The provider owns workspace identity, names, and activation independently of the switcher.
 
-The [tags contract](../../lunette-contracts/tags.luau) and [policy guarantees](../../lunette-contracts/policy-services.md) define memberships. The controller uses [panels](../../lunette-contracts/panels.luau), [placement](../../lunette-contracts/placement.luau), and [menu](../../lunette-contracts/menu.luau). [Workspace workflows](../../../docs/users/desktop-configuration.md#windows-monitors-and-workspaces) define controls and follow behavior. [Shipped plugins](../README.md) defines public imports.
+Three further entries arrange workspaces in space, and each can be disabled or replaced alone. [Grid](grid/README.md), entry `desktop/workspace-grid`, gives each workspace a cell. [Cube](cube/README.md), entry `desktop/workspace-cube`, shows the cells as miniatures and switches between them. [Slide](slide/README.md), entry `desktop/workspace-slide`, animates the switches that the cube makes.
+
+[Policy guarantees](../../lunette-contracts/policy-services.md#workspaces) · [Workspace workflow](../../../docs/users/desktop-configuration.md#windows-monitors-and-workspaces)

@@ -11,28 +11,28 @@ local layout = {}
 export type Kind = 'move' | 'plane' | 'turn' | 'scale' | 'done'
 export type Handle = { read kind: Kind, read axis: number }
 
--- The target a gizmo stands on: its pose, its size in metres, and its bend, as a surface reports them.
+-- A target's pose and, for placement in front of a surface, its size in metres and bend.
 export type Target = {
   read pose: Mat4,
-  read width: number,
-  read height: number,
-  read curve: number,
-  read curveAxis: number,
+  read width: number?,
+  read height: number?,
+  read curve: number?,
+  read curveAxis: number?,
 }
 
 -- `head` is the head's position, or nil without a tracked head, where the size is measured at one metre. `angle` is
 -- the angle in radians that an arrow subtends at the head. `frameAxes` aligns the handles with the workspace frame's
--- axes rather than the target's.
+-- axes rather than the target's. `scaleHandle = false` omits the scale handle.
 export type Options = {
   read head: vector?,
   read angle: number,
   read frameAxes: boolean,
+  read scaleHandle: boolean?,
 }
 
--- `pivot` is the target's centre, which a turn and a scale keep. `centre` is where the handles stand, in front of the
--- target's surface. `axes` are the three unit axes of the handles, right-handed. `view` is the unit direction from the
--- centre to the head, or nil without a tracked head. `shapes` holds each handle's shape in the order of `HANDLES`, so
--- hit tests and drawing on one placement share them.
+-- `pivot` is the target's centre, which a turn and a scale keep. `centre` is where the handles stand, at the pivot or
+-- in front of a surface. `axes` are the three unit axes of the handles, right-handed. `view` is the unit direction from
+-- the centre to the head, or nil without a tracked head. `shapes` uses the order of `HANDLES` for drawing and hit tests.
 export type Placement = {
   read pivot: vector,
   read centre: vector,
@@ -40,6 +40,7 @@ export type Placement = {
   read size: number,
   read view: vector?,
   read shapes: { read [number]: Shape },
+  read scaleHandle: boolean,
 }
 
 -- The geometry of one handle in metres, which hit tests and drawing share. An arrow runs from `from` to `tip`, with
@@ -188,13 +189,14 @@ local function shapeAt(centre: vector, axes: { read [number]: vector }, size: nu
   }
 end
 
--- Places a gizmo on a target. It pivots at the target's centre and stands a little in front of the target's surface,
--- or of the chord through a curved panel's edges where that lies in front of the centre.
+-- Places a gizmo at the target's centre, or in front of its surface or curved panel chord when it has dimensions.
 function layout.place(target: Target, options: Options): Placement
   local pose = target.pose
   local pivot = facing.position(pose)
   local normal = column(pose, 0, 0, 1)
-  local base = pivot + normal * math.max(layout.chord(target.width, target.height, target.curve, target.curveAxis), 0)
+  local width, height = target.width, target.height
+  local chord = if width and height then layout.chord(width, height, target.curve or 0, target.curveAxis or 0) else 0
+  local base = pivot + normal * math.max(chord, 0)
   local head = options.head
   local distance = if head then math.max(vector.magnitude(head - base), NEAREST) else 1
   local size = math.tan(options.angle) * distance
@@ -203,7 +205,7 @@ function layout.place(target: Target, options: Options): Placement
       then { vector.create(1, 0, 0), vector.create(0, 1, 0), vector.create(0, 0, 1) }
       else { column(pose, 1, 0, 0), column(pose, 0, 1, 0), normal }
   )
-  local centre = base + normal * (size * LIFT)
+  local centre = if width and height then base + normal * (size * LIFT) else pivot
   local toward = if head then head - centre else nil
   local shapes: { Shape } = {}
   for index, which in layout.HANDLES do
@@ -216,6 +218,7 @@ function layout.place(target: Target, options: Options): Placement
     size = size,
     view = if toward and vector.magnitude(toward) > 1e-9 then vector.normalize(toward) else nil,
     shapes = table.freeze(shapes),
+    scaleHandle = options.scaleHandle ~= false,
   }
 end
 
@@ -224,6 +227,10 @@ function layout.shape(placement: Placement, which: Handle): Shape
   local index = INDEX[which]
   assert(index, 'gizmo: a handle is one of the listed handles')
   return placement.shapes[index]
+end
+
+function layout.visible(placement: Placement, which: Handle): boolean
+  return which.kind ~= 'scale' or placement.scaleHandle
 end
 
 -- Whether the head sees a handle too nearly edge on to follow a ray on it: a plane handle whose plane lies within

@@ -73,7 +73,7 @@ export type Output = {
   height: number,
   scale: number,
   refresh: number,
-  setMode: (Output, { read scale: number? }) -> boolean,
+  setMode: (Output, lunette.OutputMode) -> boolean,
 }
 export type Window = {
   id: number,
@@ -162,7 +162,7 @@ export type Claim = {
   setPose: (Claim) -> boolean,
   setSize: (Claim) -> boolean,
 }
-export type Process = { id: number, argv: { read [number]: string }, dead: boolean }
+export type Process = { id: number, argv: { read [number]: string }, dead: boolean, directory: string? }
 export type AudioSource = { read kind: 'system' } | { read kind: 'process', read process: Process }
 export type AudioState =
   { read kind: 'starting' | 'idle' | 'ended' }
@@ -269,8 +269,12 @@ export type Events = {
   subscriptions: { [string]: { Subscription } },
   claims: { Claim },
   seats: { Seat },
+  -- The seat that lives with the compositor, which `seats` leaves out because no plugin makes it.
+  defaultSeat: Seat,
   -- The last policy `lunette.setKeyRepeat` received.
   keyRepeat: lunette.KeyRepeatOptions?,
+  -- The latest window limit, or nil before anything sets one.
+  windowLimit: lunette.WindowLimitOptions?,
   -- The last keymap `lunette.setKeymap` received.
   keymap: lunette.KeymapOptions?,
   windows: { Window },
@@ -336,7 +340,7 @@ export type Events = {
   safeModeRestarts: number,
   time: number,
   rates: { { window: number, rate: number? } },
-  modes: { { output: number, scale: number? } },
+  modes: { { output: number, scale: number?, width: number?, height: number? } },
   pauses: { { monitor: string, paused: boolean } },
   capture: CaptureFake,
   textures: number?,
@@ -423,6 +427,7 @@ function native.new(): Fake
     claims = {},
     seats = {},
     keyRepeat = nil,
+    windowLimit = nil,
     keymap = nil,
     windows = {},
     monitors = {},
@@ -532,8 +537,10 @@ function native.new(): Fake
 
   function fake.newOutput(id: number, scale: number?): Output
     local output = { id = id, dead = false, width = 1920, height = 1080, scale = scale or 1, refresh = 60 }
-    function output.setMode(self: Output, mode: { read scale: number? }): boolean
-      events.modes[#events.modes + 1] = { output = self.id, scale = mode.scale }
+    function output.setMode(self: Output, mode: lunette.OutputMode): boolean
+      events.modes[#events.modes + 1] =
+        { output = self.id, scale = mode.scale, width = mode.width, height = mode.height }
+      self.width, self.height = mode.width or self.width, mode.height or self.height
       if mode.scale then
         self.scale = mode.scale
       end
@@ -889,8 +896,12 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       id = math.max(id, process.id + 1)
     end
     local process = fake.newProcess(id, options.argv)
+    process.directory = options.cwd
     events.spawned[#events.spawned + 1] = process
     return process
+  end
+  lunette.setWindowLimit = function(options: lunette.WindowLimitOptions): ()
+    events.windowLimit = table.clone(options)
   end
   lunette.setKeyRepeat = function(options: lunette.KeyRepeatOptions): ()
     events.keyRepeat = table.clone(options)
@@ -901,21 +912,21 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
   end
   lunette.setKeymap = function(options: lunette.KeymapOptions): ()
     events.keymap = table.clone(options)
+    events.defaultSeat.layout = chosenLayout()
     for _, seat in events.seats do
       if not seat.ownLayout then
         seat.layout = chosenLayout()
       end
     end
   end
-  lunette.newSeat = function(options: lunette.SeatOptions): Seat
+  local function makeSeat(id: number, options: lunette.SeatOptions): Seat
     local seat: Seat = {
-      id = #events.seats + 1,
+      id = id,
       name = options.name,
       dead = false,
       ownLayout = options.layout,
       layout = options.layout or chosenLayout(),
     } :: any
-    events.seats[#events.seats + 1] = seat
     function seat.getCursor(self: Seat): lunette.SeatCursor?
       if self.dead then
         return nil
@@ -948,6 +959,15 @@ installNative = function(fake: Fake, events: Events, subscribe: Subscribe, clear
       return true
     end
     return seat
+  end
+  lunette.newSeat = function(options: lunette.SeatOptions): Seat
+    local seat = makeSeat(#events.seats + 1, options)
+    events.seats[#events.seats + 1] = seat
+    return seat
+  end
+  events.defaultSeat = makeSeat(0, { name = 'lunette' })
+  lunette.defaultSeat = function(): Seat
+    return events.defaultSeat
   end
   lunette.claimLayer = function(options: lunette.ClaimOptions): Claim
     local claim = { dead = false, granted = false, layer = false, width = options.width, height = options.height }
@@ -1441,6 +1461,9 @@ installLovr = function(events: Events)
     return names
   end
   lovr.filesystem = {
+    getUserDirectory = function(): string?
+      return '/home/user'
+    end,
     mount = function(path: string, point: string): boolean
       if mounts[path] or #children(path) == 0 then
         return false
@@ -1473,7 +1496,8 @@ installLovr = function(events: Events)
         return events.hostFiles[real]
       end
       if type(path) == 'string' and string.sub(path, -6) ~= '.state' then
-        return events.files[path]
+        local name = string.match(path, '^/fixture/([^/]+)$') or path
+        return events.files[name]
       end
       events.reads += 1
       return events.saved

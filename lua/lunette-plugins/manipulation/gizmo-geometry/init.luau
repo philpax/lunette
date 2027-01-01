@@ -25,6 +25,7 @@ return table.freeze {
   place = layout.place,
   shape = layout.shape,
   muted = layout.muted,
+  visible = layout.visible,
   hit = hits.hit,
   touch = hits.touch,
   distance = hits.distance,

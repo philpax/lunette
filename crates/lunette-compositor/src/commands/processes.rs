@@ -38,6 +38,7 @@ impl Application {
         let plan = SpawnRequest {
             process: request.process,
             argv: &request.argv,
+            base: self.config.application_environment.as_ref(),
             env: &request.env,
             cwd: request.cwd.as_deref(),
             display: &self.environment,

@@ -80,8 +80,8 @@ local function click(env: Environment, path: string): ()
   env.running:step()
 end
 
--- Presses the mouse's secondary button on the node at the path and releases it, along the node's inward normal.
-local function secondary(env: Environment, pointer: interaction.Pointer, path: string): ()
+-- Presses and releases a mouse button along the node's inward normal.
+local function mouseClick(env: Environment, pointer: interaction.Pointer, path: string, button: 'left' | 'right'): ()
   local node = assert(find(env, path), `no node at {path}`)
   local pose = node:pose()
   local x, y, z = pose:getPosition()
@@ -94,7 +94,7 @@ local function secondary(env: Environment, pointer: interaction.Pointer, path: s
       origin = origin,
       direction = direction,
       pose = lovr.math.newMat4():translate(ox, oy, oz),
-      buttons = { right = pressed },
+      buttons = { [button] = pressed },
       grip = false,
       dt = 0.016,
     }, assert(offered.service):all())
@@ -131,7 +131,7 @@ end)
 test('the secondary mouse button on a titlebar opens its context menu, and not with a modifier held', function()
   local env = boot()
   local mouse = assert(env.interaction.service):newPointer(assert(env.interaction.context), { kind = 'mouse' })
-  secondary(env, mouse, `{WINDOW}:header/band/title`)
+  mouseClick(env, mouse, `{WINDOW}:header/band/title`, 'right')
   expect.truthy(find(env, `{MENU}/popup`), 'the secondary button opens the menu')
   expect.truthy(find(env, row 'selection/adjust'), "with the window's actions")
   local control = assert(find(env, `{MENU}/control`))
@@ -140,7 +140,7 @@ test('the secondary mouse button on a titlebar opens its context menu, and not w
   expect.equal(find(env, `{MENU}/popup`), nil, 'the menu control closes it again')
   for _, key in { 'lgui', 'ralt' } :: { KeyCode } do
     env.running.native.events.held[key] = true
-    secondary(env, mouse, `{WINDOW}:header/band/title`)
+    mouseClick(env, mouse, `{WINDOW}:header/band/title`, 'right')
     env.running.native.events.held[key] = nil
     env.running:step()
     expect.equal(find(env, `{MENU}/popup`), nil, `{key} makes the press another binding, so the menu stays shut`)
@@ -166,10 +166,23 @@ test('without a menu provider the secondary button on a titlebar opens nothing a
     end,
   }).definition)
   local mouse = assert(env.interaction.service):newPointer(assert(env.interaction.context), { kind = 'mouse' })
-  secondary(env, mouse, `{WINDOW}:header/band/title`)
+  mouseClick(env, mouse, `{WINDOW}:header/band/title`, 'right')
   expect.equal(seen, 1, 'the press is not consumed')
   local control = find(env, `{MENU}/control`)
   expect.truthy(control == nil or not control.props.active, 'and no menu opens')
+  env.running:close()
+end)
+
+test('a mouse click on the selection toggle adds and removes its window', function()
+  local env = boot()
+  local service = assert(env.running.session:observe(selection.capability).service)
+  local target = assert(service:forSurface(env.panel))
+  local mouse = assert(env.interaction.service):newPointer(assert(env.interaction.context), { kind = 'mouse' })
+  local path = `{WINDOW}:header/band/selection/face`
+  mouseClick(env, mouse, path, 'left')
+  expect.truthy(service:selected(target), 'the mouse selects the window')
+  mouseClick(env, mouse, path, 'left')
+  expect.falsy(service:selected(target), 'the mouse removes it again')
   env.running:close()
 end)
 

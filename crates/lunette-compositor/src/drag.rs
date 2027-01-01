@@ -28,8 +28,10 @@ use tracing::debug;
 
 use crate::{
     protocol::{
-        DragIcon, DragId, DragSnapshot, PixelSize, SeatId, SurfaceId, SurfaceOffset, WindowId,
+        DEFAULT_SEAT, DragIcon, DragId, DragSnapshot, PixelSize, SeatId, SurfaceId, SurfaceOffset,
+        WindowId,
     },
+    seat::SeatEntry,
     surface::committed_view,
     wayvr::comp::Application,
 };
@@ -86,12 +88,18 @@ impl Application {
             (surface, id)
         });
         let id = self.seats.mint_drag();
+        let presser = if seat == DEFAULT_SEAT {
+            self.pointer_holder()
+        } else {
+            seat
+        };
+        let origin = self.seats.get(presser).and_then(SeatEntry::pressed_window);
         let Some(entry) = self.seats.get_mut(seat) else {
             return;
         };
         let drag = ActiveDrag {
             id,
-            origin: entry.pressed_window(),
+            origin,
             source,
             icon,
             offset: SurfaceOffset::default(),
@@ -146,6 +154,15 @@ impl Application {
     /// source. The seat's pointer then returns to the window Lua last put it
     /// over.
     pub(crate) fn cancel_drag(&mut self, seat: SeatId) {
+        // The drag belongs to the seat that carries it, and the position to the
+        // seat that acts.
+        let actor = if seat == DEFAULT_SEAT {
+            self.pointer_holder()
+        } else {
+            seat
+        };
+        let seat = self.pointer_wire(actor);
+        let mouse = self.seats.get(actor).and_then(SeatEntry::mouse);
         let Some(entry) = self.seats.get(seat) else {
             return;
         };
@@ -153,7 +170,6 @@ impl Application {
             return;
         }
         let pointer = entry.seat_pointer.clone();
-        let mouse = entry.mouse();
 
         if let Some(mut compositor) = self.seat_view(seat) {
             compositor.send_mouse_move(None, DVec2::new(-1.0, -1.0), DVec2::ZERO, DVec2::ZERO);
@@ -170,7 +186,7 @@ impl Application {
             window.mapped.then_some((window.sink, mouse.position))
         });
         if hovered.is_some() {
-            self.move_pointer(seat, hovered);
+            self.move_pointer(actor, hovered);
         }
     }
 

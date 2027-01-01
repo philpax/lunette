@@ -41,17 +41,17 @@ test('a controller that rests on the table leaves the host cursor to the mouse',
     physical.move(f, 3, 0)
     physical.move(f, 3, 0)
   end
-  expect.equal(sent(move), 'laser.right mouse', 'both send positions while the controller is in use')
+  expect.equal(sent(move), 'laser.right lunette', 'both send positions while the controller is in use')
   for _ = 1, 40 do
     f.controls:step(0.1)
   end
-  expect.equal(sent(move), 'mouse', 'only the mouse does once the controller rests')
+  expect.equal(sent(move), 'lunette', 'only the mouse does once the controller rests')
   aim(0.9)
   expect.equal(
     sent(function(): ()
       physical.run(f, 2)
     end),
-    'laser.right mouse',
+    'laser.right lunette',
     'and picking it up brings its ray back'
   )
 end)
@@ -81,7 +81,7 @@ test('in relative mouse mode, a ray over the mirror moves the host cursor only t
   expect.equal(pressed, 'laser.right', 'a press goes where the ray points')
   expect.truthy(string.find(physical.received(f), 'mirror +left button', 1, true), 'and reaches the mirror')
   physical.chord(f, 'lgui', 'space')
-  expect.equal(sent(wave), 'laser.right mouse', 'the ray moves the cursor again after the mode')
+  expect.equal(sent(wave), 'laser.right lunette', 'the ray moves the cursor again after the mode')
   physical.close(f)
 end)
 

@@ -8,6 +8,7 @@ local plugin = require '@lunette-plugin'
 local panelsContract = require '@lunette-contracts/panels'
 local interaction = require '@lunette-contracts/interaction'
 local history = require '@lunette-contracts/history'
+local workspaces = require '@lunette-contracts/workspaces'
 local drops = require '@lunette-contracts/drops'
 local surfaces = require '@lunette-contracts/surfaces'
 local expect = testing.expect
@@ -25,13 +26,18 @@ type Environment = {
   windows: number,
 }
 
-local function start(): Environment
+local function start(withWorkspaces: boolean?): Environment
   local native = testing.native()
   local seat = lunette.newSeat { name = 'history-producer' }
   lunette.defaultSeat = function(): lunette.Seat
     return seat
   end
-  local session = testing.start { 'theme', 'panels', 'drops', 'focus', 'surfaces', 'interaction', 'history' }
+  local entries: { testing.Entry } = { 'theme', 'panels', 'drops', 'focus', 'surfaces', 'interaction', 'history' }
+  if withWorkspaces then
+    table.insert(entries, 'frame')
+    table.insert(entries, 'desktop/workspaces')
+  end
+  local session = testing.start(entries)
   local env: Environment = {
     session = session,
     native = native,
@@ -162,6 +168,23 @@ test('a commit records its changed components, and undo and redo apply as sessio
   expect.equal(values.pose, nil, 'and not the pose')
   expect.equal(entry.label, 'move Fixture window')
   expect.equal(env.history:view().entries[2].label, 'scale Fixture window')
+  env.session:close()
+end)
+
+test('manipulation undo and redo identify an inactive workspace', function(): ()
+  local env = start(true)
+  local ws = assert(env.session:observe(workspaces.capability).service)
+  local main = ws:active().id
+  local hidden = ws:create().id
+  local moved = panel(env)
+  move(env, moved :: any, 1)
+  ws:activate(main)
+  expect.equal(reason(env.history:undo()), 'the panel is in an unnamed workspace')
+  ws:activate(hidden)
+  expect.equal(env.history:undo().kind, 'applied')
+  ws:rename(hidden, 'Writing')
+  ws:activate(main)
+  expect.equal(reason(env.history:redo()), "the panel is in workspace 'Writing'")
   env.session:close()
 end)
 
@@ -303,6 +326,44 @@ test('an undo commits a coalescing session first and then reverts its change', f
   expect.equal(outcome.kind, 'applied', 'the undo applies the coalesced change')
   expect.falsy(control.session.live, 'the coalescing session committed first')
   expect.near((moved.pose:getPosition()), 0, 1e-6, 'and the undo reverted it')
+  env.session:close()
+end)
+
+test('a group records identified members together and undo refuses the whole entry while one is hidden', function()
+  local env = start()
+  local service = assert(env.interaction.service)
+  local owner = assert(env.interaction.context)
+  local panelsOwner = assert(env.panels.context)
+  local left, right, anonymous = panel(env), panel(env), toolkit(nil)
+  left:setPose(lovr.math.newMat4():translate(-1, 0, -2))
+  right:setPose(lovr.math.newMat4():translate(1, 0, -2))
+  local group = assert(service:groupTarget {
+    assert(service:targetFor(left :: any)),
+    assert(service:targetFor(right :: any)),
+    assert(service:targetFor(anonymous :: any)),
+  })
+  local control = assert(service:begin(owner, { target = group }))
+  control:propose { pose = lovr.math.newMat4():translate(3, 0, -2) }
+  control:commit()
+  local entries = env.history:view().entries
+  expect.equal(#entries, 1)
+  expect.equal(#entries[1].changes, 2, 'the entry omits the member without a stable identity')
+  expect.equal(env.drops, 3, 'even the anonymous surface reports its drop')
+  local hidden = right:setHidden(panelsOwner, true)
+  expect.equal(reason(env.history:undo()), 'the panel is hidden')
+  expect.equal(x(left :: any), 2, 'undo does not apply the earlier, ready member')
+  expect.equal(x(right :: any), 4)
+  expect.equal(env.drops, 3, 'a refused undo publishes no drop')
+  hidden:dispose()
+  expect.equal(env.history:undo().kind, 'applied')
+  expect.equal(x(left :: any), -1)
+  expect.equal(x(right :: any), 1)
+  expect.equal(x(anonymous :: any), 3)
+  expect.equal(env.drops, 5)
+  expect.equal(env.history:redo().kind, 'applied')
+  expect.equal(x(left :: any), 2)
+  expect.equal(x(right :: any), 4)
+  expect.equal(env.drops, 7)
   env.session:close()
 end)
 

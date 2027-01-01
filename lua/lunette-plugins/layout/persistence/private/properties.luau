@@ -18,14 +18,14 @@ local properties = {}
 properties.FILE = 'panel-properties.saved'
 properties.VERSION = 1
 
+local DEFAULTS: panelProperties.PanelProperties =
+  table.freeze { curve = 0, curveAxis = 0, inputLocked = false, transformLocked = false }
 local FIELDS: { [string]: boolean } = { curve = true, curveAxis = true, inputLocked = true, transformLocked = true }
 
 export type Source = {
   -- The arrangement file as it first loaded, whose version 1 or 2 entries carry the input lock to migrate.
   read loaded: { format.Entry },
   read held: slots.Slots,
-  read declined: () -> string?,
-  read refuse: (string) -> (),
   read report: (string) -> (),
 }
 
@@ -38,6 +38,10 @@ export type Store = {
     (() -> plugin.Connection<uiHostContract.Service>?)?
   ) -> (),
   read restore: (Store) -> number,
+  read migrateLocks: (Store) -> (boolean, string?),
+  read saved: (Store, panelProperties.PanelId) -> panelProperties.PanelProperties?,
+  -- Gives a panel whose slot changed the properties of its new slot, or the defaults, without writing the file.
+  read adopt: (Store, panelsContract.Panel, panelProperties.PanelProperties?) -> (),
   read save: (Store) -> (boolean, string?),
   read close: (Store) -> (),
 }
@@ -128,18 +132,7 @@ function properties.new(source: Source): Store
     if not service then
       return nil
     end
-    local key = source.held:key(panel)
-    if not key then
-      return nil
-    end
-    local slot = capture.slotOf(source.held, service, panel)
-    if not slot then
-      return nil
-    end
-    if panel.kind == 'window' then
-      return { kind = 'window', appId = key, slot = slot }
-    end
-    return { kind = 'monitor', key = key, slot = slot }
+    return capture.panelId(source.held, service, panel)
   end
 
   local function recordNative(panel: panelsContract.Panel): ()
@@ -323,54 +316,51 @@ function properties.new(source: Source): Store
     end
   end
 
-  -- The arrangement's version 1 and 2 input locks move into the store once per id. A store that cannot take them
-  -- refuses the arrangement save, so the old file survives until the locks are written.
-  local function migrate(): ()
-    local missing = false
-    for _, entry in source.loaded do
-      if entry.locked ~= nil then
-        local id: panelProperties.PanelId = if entry.kind == 'window'
-          then { kind = 'window', appId = entry.key, slot = entry.slot }
-          else { kind = 'monitor', key = entry.key, slot = entry.slot }
-        local key = panelProperties.encodeId(id)
-        if entries[key] == nil then
-          entries[key] = {
-            curve = 0,
-            curveAxis = 0,
-            inputLocked = entry.locked,
-            transformLocked = false,
-          }
-          missing = true
-        end
+  -- Keep pending locks in memory after a failed write so the bridge can retry before replacing the old arrangement.
+  local pendingLocks = false
+  for _, entry in source.loaded do
+    if entry.locked ~= nil then
+      local id: panelProperties.PanelId = if entry.kind == 'window'
+        then { kind = 'window', appId = entry.key, slot = entry.slot }
+        else { kind = 'monitor', key = entry.key, slot = entry.slot }
+      local key = panelProperties.encodeId(id)
+      if entries[key] == nil then
+        entries[key] = {
+          curve = 0,
+          curveAxis = 0,
+          inputLocked = entry.locked,
+          transformLocked = false,
+        }
+        pendingLocks = true
       end
     end
-    if missing then
-      local written, message = writeFile()
-      if not written then
-        local refusal = message
-          or `{properties.FILE} could not be written, so the arrangement is left alone until the input locks are saved`
-        source.refuse(refusal)
-      end
+  end
+
+  local function migrateLocks(_self: Store): (boolean, string?)
+    if pendingLocks then
+      return writeFile()
     end
+    return true, nil
   end
 
   writeFile = function(): (boolean, string?)
     if declined then
       return false, declined
     end
-    local ctx = context
-    if not ctx or not ctx:active() then
+    -- The arrangement's unload flush writes before the binding is cleared, after its context becomes inactive.
+    if not context then
       return false, 'panel properties: the provider is inactive'
     end
     local ok, failure = pcall(versionedFile.write, properties.FILE, properties.VERSION, entries)
     if not ok then
       return false, `panel properties: {properties.FILE} could not be written: {tostring(failure)}`
     end
+    pendingLocks = false
     return true, nil
   end
 
   local function bind(
-    _self: Store,
+    self: Store,
     ctx: plugin.Context,
     service: panelsContract.Service,
     frame: frameContract.Service,
@@ -407,7 +397,10 @@ function properties.new(source: Source): Store
     })
     local previous = applying
     applying = true
-    migrate()
+    local written, message = migrateLocks(self)
+    if not written and message then
+      source.report(message)
+    end
     restoreNative()
     poll()
     applying = previous
@@ -433,6 +426,21 @@ function properties.new(source: Source): Store
   return {
     bind = bind,
     restore = restore,
+    migrateLocks = migrateLocks,
+    saved = function(_self: Store, id: panelProperties.PanelId): panelProperties.PanelProperties?
+      return entries[panelProperties.encodeId(id)]
+    end,
+    adopt = function(_self: Store, panel: panelsContract.Panel, value: panelProperties.PanelProperties?): ()
+      local id = nativeId(panel)
+      if not id then
+        return
+      end
+      entries[panelProperties.encodeId(id)] = value
+      local previous = applying
+      applying = true
+      applyNative(panel, value or DEFAULTS)
+      applying = previous
+    end,
     save = function(_self: Store): (boolean, string?)
       return writeFile()
     end,

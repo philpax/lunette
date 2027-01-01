@@ -8,9 +8,12 @@
 //! and waits for capacity so state-changing events are not discarded. A
 //! blocking command send could deadlock when dispatch emits events before it
 //! drains commands. Snapshots cross the boundary as immutable values published
-//! through an [`ArcSwap`].
+//! through an [`ArcSwap`]. Each event carries the generation of the first
+//! snapshot that reflects it, so the main thread handles an event in the frame
+//! that first reads such a snapshot, whenever that frame loads it.
 
 use std::{
+    cell::RefCell,
     error::Error,
     fmt, io,
     sync::{Arc, mpsc},
@@ -96,9 +99,7 @@ pub fn spawn_with(
                         spawner,
                         inspector,
                         commands: command_channel,
-                        events: EventSender {
-                            queue: event_sender,
-                        },
+                        events: EventSender::new(event_sender),
                         snapshots,
                     },
                     &started,
@@ -115,7 +116,7 @@ pub fn spawn_with(
     match startup.recv() {
         Ok(Ok(())) => Ok(CompositorHandle {
             commands: CommandSender { queue: commands },
-            events: EventReceiver { queue: events },
+            events: EventReceiver::new(events),
             snapshots: reader,
             thread,
         }),
@@ -208,12 +209,42 @@ impl CommandSender {
 
 #[derive(Debug)]
 pub struct EventReceiver {
-    pub(crate) queue: mpsc::Receiver<Event>,
+    queue: mpsc::Receiver<StampedEvent>,
+    /// The first event that [`Self::drain_through`] found to be too new.
+    /// Generations never decrease, so every later event is still queued.
+    ahead: RefCell<Option<StampedEvent>>,
 }
 
 impl EventReceiver {
-    pub fn drain(&self) -> mpsc::TryIter<'_, Event> {
-        self.queue.try_iter()
+    pub(crate) const fn new(queue: mpsc::Receiver<StampedEvent>) -> Self {
+        Self {
+            queue,
+            ahead: RefCell::new(None),
+        }
+    }
+
+    /// Takes every event that has been sent, whichever snapshot reflects it.
+    pub fn drain(&self) -> impl Iterator<Item = Event> + '_ {
+        self.ahead
+            .take()
+            .into_iter()
+            .chain(self.queue.try_iter())
+            .map(|stamped| stamped.event)
+    }
+
+    /// Takes the events that a snapshot of `generation` reflects, and leaves
+    /// the rest for a later snapshot. Load the snapshot first. A window that
+    /// opened is then in the snapshot, and a window that closed is absent from
+    /// it for the first time.
+    pub fn drain_through(&self, generation: Generation) -> impl Iterator<Item = Event> + '_ {
+        std::iter::from_fn(move || {
+            let stamped = self.ahead.take().or_else(|| self.queue.try_recv().ok())?;
+            if stamped.reflected_in <= generation {
+                return Some(stamped.event);
+            }
+            self.ahead.replace(Some(stamped));
+            None
+        })
     }
 
     /// Waits up to `timeout` for one event.
@@ -222,8 +253,12 @@ impl EventReceiver {
     /// nonblocking because the compositor can block here while dispatch is
     /// waiting to drain its command channel.
     pub fn wait(&self, timeout: Duration) -> Result<Event, WaitError> {
+        if let Some(stamped) = self.ahead.take() {
+            return Ok(stamped.event);
+        }
         self.queue
             .recv_timeout(timeout)
+            .map(|stamped| stamped.event)
             .map_err(|error| match error {
                 mpsc::RecvTimeoutError::Timeout => WaitError::TimedOut,
                 mpsc::RecvTimeoutError::Disconnected => WaitError::Disconnected,
@@ -252,15 +287,47 @@ impl fmt::Display for WaitError {
 
 impl Error for WaitError {}
 
+/// An event with the first snapshot that shows its effect.
+#[derive(Debug)]
+pub(crate) struct StampedEvent {
+    reflected_in: Generation,
+    event: Event,
+}
+
+/// Holds the events of a loop iteration until the iteration knows which
+/// snapshot reflects them.
 #[derive(Debug)]
 pub(crate) struct EventSender {
-    pub(crate) queue: mpsc::SyncSender<Event>,
+    queue: mpsc::SyncSender<StampedEvent>,
+    held: RefCell<Vec<Event>>,
 }
 
 impl EventSender {
-    /// Sends an event, waiting for capacity so state-changing events are not discarded.
-    pub(crate) fn send(&self, event: Event) -> Result<(), Disconnected> {
-        self.queue.send(event).map_err(|_| Disconnected)
+    pub(crate) const fn new(queue: mpsc::SyncSender<StampedEvent>) -> Self {
+        Self {
+            queue,
+            held: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Keeps an event for the next [`Self::flush`], in order.
+    pub(crate) fn hold(&self, event: Event) {
+        self.held.borrow_mut().push(event);
+    }
+
+    /// Sends the held events, waiting for capacity so state-changing events are not discarded. Call it
+    /// before the snapshot of `reflected_in` is published, so that whoever loads that snapshot finds
+    /// its events in the channel.
+    pub(crate) fn flush(&self, reflected_in: Generation) -> Result<(), Disconnected> {
+        for event in self.held.take() {
+            self.queue
+                .send(StampedEvent {
+                    reflected_in,
+                    event,
+                })
+                .map_err(|_| Disconnected)?;
+        }
+        Ok(())
     }
 }
 
@@ -283,6 +350,15 @@ pub(crate) struct SnapshotPublisher {
 }
 
 impl SnapshotPublisher {
+    /// The generation of the latest snapshot, or of the one that [`Self::publish`] would publish now.
+    pub(crate) const fn generation(&self, publishing: bool) -> Generation {
+        if publishing {
+            self.published.next()
+        } else {
+            self.published
+        }
+    }
+
     pub(crate) fn publish(&mut self, parts: SnapshotParts) {
         let SnapshotParts {
             windows,
@@ -388,7 +464,7 @@ fn run(ingredients: Ingredients, started: &mpsc::Sender<Result<(), StartError>>)
         data.state.tick_events();
         data.state.sweep_imports();
         data.state.send_frame_callbacks();
-        data.state.publish_if_dirty();
+        data.state.publish();
         if let Err(error) = data.display.flush_clients() {
             warn!(%error, "could not flush clients");
         }
@@ -501,7 +577,7 @@ pub(crate) fn build(ingredients: Ingredients) -> Result<(CompositorLoop, LoopDat
 
     // Publish before acknowledging startup so readers never observe the
     // placeholder as initial state.
-    state.publish_if_dirty();
+    state.publish();
 
     Ok((event_loop, LoopData { display, state }))
 }
@@ -758,11 +834,12 @@ mod tests {
     #[test]
     fn an_event_sent_to_a_full_channel_waits_for_room_rather_than_dropping() {
         let (queue, channel) = mpsc::sync_channel(1);
-        let sender = EventSender { queue };
+        let sender = EventSender::new(queue);
         let surface = crate::protocol::SurfaceId::new(1).expect("non-zero");
 
+        sender.hold(Event::SurfaceDamaged { surface });
         sender
-            .send(Event::SurfaceDamaged { surface })
+            .flush(Generation::INITIAL)
             .expect("the channel starts empty");
 
         let (progress, watch) = mpsc::channel();
@@ -770,8 +847,9 @@ mod tests {
             progress
                 .send(Progress::Sending)
                 .expect("the test is watching");
+            sender.hold(Event::SurfaceDamaged { surface });
             sender
-                .send(Event::SurfaceDamaged { surface })
+                .flush(Generation::INITIAL)
                 .expect("the channel is alive");
             progress.send(Progress::Sent).expect("the test is watching");
         });
@@ -795,6 +873,31 @@ mod tests {
             .try_recv()
             .expect("the waiting event was delivered, not dropped");
         waiter.join().expect("the sending thread finished cleanly");
+    }
+
+    #[test]
+    fn an_event_waits_for_the_snapshot_that_reflects_it() {
+        let (queue, channel) = mpsc::sync_channel(8);
+        let (sender, receiver) = (EventSender::new(queue), EventReceiver::new(channel));
+        let taken = |generation| -> Vec<u64> {
+            receiver
+                .drain_through(generation)
+                .map(|event| match event {
+                    Event::SurfaceDamaged { surface } => surface.get(),
+                    other => panic!("an event that was not sent: {other:?}"),
+                })
+                .collect()
+        };
+        let shown = Generation::INITIAL.next();
+        for (id, reflected_in) in [(1, shown), (2, shown.next()), (3, shown.next())] {
+            let surface = crate::protocol::SurfaceId::new(id).expect("non-zero");
+            sender.hold(Event::SurfaceDamaged { surface });
+            sender.flush(reflected_in).expect("the channel has room");
+        }
+
+        assert_eq!(taken(shown), [1]);
+        assert!(taken(shown).is_empty(), "the others wait");
+        assert_eq!(taken(shown.next()), [2, 3], "in order with their snapshot");
     }
 
     #[test]

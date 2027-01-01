@@ -141,8 +141,10 @@ local function define(): plugin.Definition<Config>
           title = 'Undo',
           description = 'Reverts the last change in the history.',
           context = 'always',
-          subject = 'panel',
           keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette' } } } },
+          offered = function(): boolean
+            return state.position > 0
+          end,
           run = function(): ()
             if context:active() then
               provided:undo()
@@ -154,8 +156,10 @@ local function define(): plugin.Definition<Config>
           title = 'Redo',
           description = 'Applies the last undone change again.',
           context = 'always',
-          subject = 'panel',
           keyboardMouse = { inputs = { { kind = 'key', controls = { 'z' }, modifiers = { 'lunette', 'shift' } } } },
+          offered = function(): boolean
+            return state.position < #state.entries
+          end,
           run = function(): ()
             if context:active() then
               provided:redo()

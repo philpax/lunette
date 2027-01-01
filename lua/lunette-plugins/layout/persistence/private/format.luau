@@ -1,6 +1,7 @@
--- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 poses are relative to
--- the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity, migrates them
--- unchanged.
+-- Reads and writes versioned arrangement files. File chunks run in an empty environment. Version 4 and later poses are
+-- relative to the workspace frame; earlier poses are in runtime space, and the default frame, which is the identity,
+-- migrates them unchanged. Version 5 separates general tags from the tags that still need workspace migration. Version 6
+-- adds what recognises a window that its application opens again.
 
 local vocabulary = require '@lunette-contracts/vocabulary'
 
@@ -20,12 +21,18 @@ export type Entry = {
   contentHeight: number?,
   density: number?,
   tags: { string },
+  -- The fingerprint of a window's title, while the window is open or its application can still open it again, and the
+  -- workspace property that the window had. Absent for a title that does not tell the window apart.
+  title: string?,
+  workspace: string?,
+  -- The original tags of an entry that still needs workspace migration. An empty list marks an untagged legacy panel.
+  legacyTags: { string }?,
   -- A version 1 or 2 input lock, read only to migrate it into the properties store. Never written.
   locked: boolean?,
 }
 export type File = { read entries: { Entry } }
 export type Loaded =
-  { read kind: 'arrangement', read file: File, read skipped: { string } }
+  { read kind: 'arrangement', read version: number, read file: File, read skipped: { string } }
   | { read kind: 'fromTheFuture', read found: number }
   | { read kind: 'broken', read message: string }
 
@@ -33,7 +40,18 @@ local quote: (string | number) -> string
 local renderEntry: (Entry) -> string
 local readEntry: (any, number) -> (Entry?, string?)
 
-format.VERSION = 4
+format.VERSION = 6
+
+local function isList(list: { [any]: any }): boolean
+  local length, count = #list, 0
+  for key in list do
+    if type(key) ~= 'number' or key < 1 or key > length or key ~= math.floor(key) then
+      return false
+    end
+    count += 1
+  end
+  return count == length
+end
 
 -- Malformed entries are refused and named in `skipped`; the rest load.
 function format.read(text: string): Loaded
@@ -65,6 +83,9 @@ function format.read(text: string): Loaded
 
   local entries: { Entry } = {}
   local skipped: { string } = {}
+  if not isList(held.entries) then
+    return { kind = 'broken', message = 'the file holds no dense entry list' }
+  end
   for _, stored in ipairs(held.entries) do
     local entry, refused = readEntry(stored, version)
     if entry then
@@ -73,7 +94,17 @@ function format.read(text: string): Loaded
       skipped[#skipped + 1] = refused :: string
     end
   end
-  return { kind = 'arrangement', file = { entries = entries }, skipped = skipped }
+  return { kind = 'arrangement', version = version, file = { entries = entries }, skipped = skipped }
+end
+
+-- Whether any entry still holds tags from before workspaces, which a workspace provider has yet to migrate.
+function format.pendingMigration(file: File): boolean
+  for _, entry in file.entries do
+    if entry.legacyTags then
+      return true
+    end
+  end
+  return false
 end
 
 function format.render(file: File): string
@@ -99,6 +130,14 @@ quote = function(value: string | number): string
   return string.format('%.17g', value)
 end
 
+local function renderTags(names: { string }): string
+  local quoted: { string } = {}
+  for index, name in ipairs(names) do
+    quoted[index] = quote(name)
+  end
+  return '{ ' .. table.concat(quoted, ', ') .. ' }'
+end
+
 -- Fixed field order keeps unchanged arrangements byte-for-byte stable. An absent size stays absent.
 renderEntry = function(entry: Entry): string
   local fields = {
@@ -122,16 +161,39 @@ renderEntry = function(entry: Entry): string
   if entry.density then
     fields[#fields + 1] = 'density = ' .. quote(entry.density)
   end
-  local tags: { string } = {}
-  for index, name in ipairs(entry.tags) do
-    tags[index] = quote(name)
+  fields[#fields + 1] = 'tags = ' .. renderTags(entry.tags)
+  if entry.title then
+    fields[#fields + 1] = 'title = ' .. quote(entry.title)
   end
-  fields[#fields + 1] = 'tags = { ' .. table.concat(tags, ', ') .. ' }'
+  if entry.workspace then
+    fields[#fields + 1] = 'workspace = ' .. quote(entry.workspace)
+  end
+  if entry.legacyTags then
+    fields[#fields + 1] = 'legacyTags = ' .. renderTags(entry.legacyTags)
+  end
   return '    { ' .. table.concat(fields, ', ') .. ' },'
 end
 
 local function size(value: unknown): boolean
   return value == nil or (type(value) == 'number' and value > 0 and value < math.huge)
+end
+
+local function readTags(value: unknown, label: string): ({ string }?, string?)
+  if type(value) ~= 'table' then
+    return nil, 'has no ' .. label .. ' list'
+  end
+  local list = value :: { unknown }
+  if not isList(list) then
+    return nil, 'has no dense ' .. label .. ' list'
+  end
+  local tags: { string } = {}
+  for index, name in ipairs(list) do
+    if type(name) ~= 'string' then
+      return nil, 'has a ' .. label .. ' ' .. index .. ' that is not a name'
+    end
+    tags[index] = name
+  end
+  return tags, nil
 end
 
 -- The parameter is `any` because narrowing `unknown` reaches `table` and no further.
@@ -151,7 +213,7 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     return nil, "the entry for '" .. key .. "' " .. reason
   end
   local slot = stored.slot
-  if type(slot) ~= 'number' or slot < 1 or slot ~= math.floor(slot) then
+  if type(slot) ~= 'number' or slot < 1 or slot >= math.huge or slot ~= math.floor(slot) then
     return refuse 'has no slot'
   end
   if not vocabulary.decodePose(stored.pose) then
@@ -173,15 +235,28 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
   if version < 3 and version >= 2 and type(stored.locked) ~= 'boolean' then
     return refuse 'has no boolean input lock'
   end
-  if type(stored.tags) ~= 'table' then
-    return refuse 'has no tag list'
-  end
-  local tags: { string } = {}
-  for index, name in ipairs(stored.tags) do
-    if type(name) ~= 'string' then
-      return refuse('has a tag ' .. index .. ' that is not a name')
+  local recognised = version >= 6 and kind == 'window'
+  if recognised then
+    for _, field in { 'title', 'workspace' } do
+      local value = stored[field]
+      if value ~= nil and type(value) ~= 'string' then
+        return refuse(`has a {field} that is not a string`)
+      end
     end
-    tags[index] = name
+  end
+  local tags, tagFailure = readTags(stored.tags, 'tag')
+  if not tags then
+    return refuse(assert(tagFailure))
+  end
+  local legacyTags: { string }? = nil
+  if version < 5 then
+    legacyTags, tags = tags, {}
+  elseif stored.legacyTags ~= nil then
+    local names, legacyFailure = readTags(stored.legacyTags, 'legacy tag')
+    if not names then
+      return refuse(assert(legacyFailure))
+    end
+    legacyTags = names
   end
   return {
     kind = kind,
@@ -194,6 +269,9 @@ readEntry = function(stored: any, version: number): (Entry?, string?)
     contentHeight = if current then stored.contentHeight else nil,
     density = if current then stored.density else nil,
     tags = tags,
+    title = if recognised then stored.title else nil,
+    workspace = if recognised then stored.workspace else nil,
+    legacyTags = legacyTags,
     -- Only the versions that had an input lock carry one for the migration.
     locked = if version < 3 then version >= 2 and stored.locked == true else nil,
   }

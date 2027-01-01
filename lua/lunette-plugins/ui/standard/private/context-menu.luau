@@ -25,6 +25,12 @@ local function row(descriptor: menu.PanelDescriptor, invoke: (menu.PanelDescript
       invoke(descriptor)
     end,
     element('lunette/text', { key = 'label', text = descriptor.label, style = 'body', wrap = false }),
+    if descriptor.trailing
+      then element(
+        'lunette/text',
+        { key = 'trailing', text = descriptor.trailing, style = 'caption', color = 'muted', wrap = false }
+      )
+      else nil,
     if reason
       then element('lunette/text', { key = 'reason', text = reason, style = 'caption', color = 'muted', wrap = false })
       else nil,

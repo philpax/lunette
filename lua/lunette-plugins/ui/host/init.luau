@@ -11,6 +11,9 @@ local vocabulary = require '@lunette-contracts/vocabulary'
 local inspection = require '@lunette-contracts/inspection'
 local protected = require '@lunette-plugins/diagnostics/protected-call'
 local themeContract = require '@lunette-contracts/theme'
+local selection = require '@lunette-contracts/selection'
+local panelOutline = require '@lunette-plugins/graphics/panel-outline'
+local geometry = require '@lunette-plugins/graphics/rounded-geometry'
 local config = require '@self/config'
 local records = require '@self/private/records'
 local registry = require '@self/private/registry'
@@ -29,6 +32,7 @@ local outlets = require '@self/private/outlets'
 local placements = require '@self/private/placements'
 local pack = require '@self/private/rendering/pack'
 local renderer = require '@self/private/rendering/renderer'
+local shape = require '@self/private/shape'
 local poke = require '@self/private/poke'
 local listeners = require '@lunette-plugins/registration/listeners'
 local workspaceFrame = require '@lunette-plugins/session/workspace-frame-follower'
@@ -130,6 +134,7 @@ type Live = {
   -- The creation options of a top-level panel; an overlay panel has none and no public handle.
   options: uiHost.PanelOptions?,
   packed: pack.Packed,
+  selectionOutline: panelOutline.Cache?,
   -- What an error in the panel's draw is reported under.
   label: string,
 }
@@ -141,6 +146,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   local interactionService = context:require(interaction.capability)
   local traverse: traversal.Traversal
   local themeService = context:require(themeContract.capability)
+  local selectionOf = plugin.connectOptional(context, 'ui-host/selection-outline', selection.capability)
   local current = themeService:current()
   local kinds = registry.new(context)
   local contributions = outlets.new()
@@ -178,6 +184,8 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
   }
   local panelAdded = listeners.new<<(uiHost.Panel, uiHost.PanelOptions) -> ()>>(context)
+  local panelRemoved = listeners.new<<(uiHost.Panel, uiHost.RemovalReason) -> ()>>(context)
+  local panelOpened = listeners.new<<(uiHost.Panel) -> ()>>(context)
   local propertiesChanged = listeners.new<<(uiHost.Panel) -> ()>>(context)
   local resources: renderer.Resources? = nil
   local releaseResources: (() -> ())? = nil
@@ -287,19 +295,47 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end,
   }
 
-  -- Live hidePanels effects. While any holds, every panel that is not essential is suppressed.
   local hiders = 0
   local function suppress(record: records.Panel): ()
-    local suppressed = hiders > 0 and not record.essential
-    if suppressed == record.suppressed then
-      return
-    end
-    record.suppressed = suppressed
-    if suppressed then
-      traversal.withdraw(traverse, record)
-    end
-    record.sync()
+    record.suppressed = next(record.hiders) ~= nil or (hiders > 0 and not record.essential)
   end
+
+  local function visibilityChanged(rememberFocus: boolean?): ()
+    local withdrawn: { records.Panel } = {}
+    -- Parents are offered before their attachments. Publish the entire visibility change before invoking callbacks.
+    for _, entry in live do
+      local record, surface = entry.record, entry.surface
+      local wasShown = not surface.dead
+      record.sync()
+      if wasShown and surface.dead then
+        withdrawn[#withdrawn + 1] = record
+      end
+    end
+    for _, record in withdrawn do
+      if not motion.shown(record) then
+        traversal.withdraw(traverse, record, rememberFocus)
+        input.cancelContent(router, env, record, function(_node: records.Node): boolean
+          return true
+        end)
+        for name, hand in touching.hands do
+          if hand.panel == record then
+            poke.reset(hand)
+            touching.markers[name] = nil
+          end
+        end
+      end
+    end
+  end
+
+  local function opened(handle: uiHost.Panel): ()
+    panelOpened:each('ui: panel opened listener', function(listener: (uiHost.Panel) -> ()): ()
+      if not handle.dead then
+        listener(handle)
+      end
+    end)
+  end
+
+  local noHide: plugin.Effect = table.freeze { dispose = function(_self: plugin.Effect): () end }
 
   provider = {
     env = env,
@@ -313,6 +349,11 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         label = `ui: panel '{record.name}' draw`,
       })
       suppress(record)
+      record.sync()
+    end,
+    opened = opened,
+    visibilityChanged = function(_record: records.Panel): ()
+      visibilityChanged()
     end,
     resolve = function(handle: uiHost.Panel): records.Panel
       return assert(recordsOf[handle], 'ui: the panel was not made by this host')
@@ -334,17 +375,38 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     follow = function(record: records.Panel): boolean
       return traversal.follow(traverse, record)
     end,
+    takeKeys = function(record: records.Panel): boolean
+      return traversal.takeKeys(traverse, record)
+    end,
     withdraw = function(record: records.Panel): ()
       traversal.withdraw(traverse, record)
     end,
-    release = function(record: records.Panel): ()
+    release = function(record: records.Panel, reason: uiHost.RemovalReason): ()
       traversal.release(record)
       for index, entry in live do
         if entry.record == record then
+          panelOutline.release(entry.selectionOutline)
           renderer.release(entry.packed)
           table.remove(live, index)
           break
         end
+      end
+      for _, effect in table.clone(record.hiders) do
+        effect:dispose()
+      end
+      local ownership = record.ownership
+      record.ownership = nil
+      if ownership then
+        ownership:dispose()
+      end
+      local handle = record.handle
+      if handle then
+        panelRemoved:each(
+          'ui: panel removed listener',
+          function(listener: (uiHost.Panel, uiHost.RemovalReason) -> ()): ()
+            listener(handle, reason)
+          end
+        )
       end
     end,
   }
@@ -392,9 +454,11 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   context:effect(function(): () -> ()
     return function(): ()
       for _, entry in table.clone(live) do
-        panels.destroy(provider, entry.record)
+        panels.destroy(provider, entry.record, 'owner-ended')
       end
       panelAdded:clear()
+      panelRemoved:clear()
+      panelOpened:clear()
       propertiesChanged:clear()
       if releaseResources then
         releaseResources()
@@ -432,17 +496,33 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     end
   end
 
+  -- How far ahead of the head a panel opens that does not say where.
+  local function opening(record: records.Panel, head: presentation.Head): number
+    local shared = workspace:shared()
+    local x, y, z = shared:mul(head.position.x, head.position.y, head.position.z)
+    local dx, dy, dz = shared:mul(head.forward.x, head.forward.y, head.forward.z, 0)
+    return presentation.opening(
+      surfaceService:all(),
+      record.surface,
+      vector.pack(x, y, z),
+      vector.normalize(vector.pack(dx, dy, dz)),
+      settings.distance
+    )
+  end
+
   frameService:onUpdate(context, {
     phase = 'scene',
     order = -100,
     run = function(dt: number): ()
       -- Overlays opened during this loop are appended to the list and committed after their openers.
+      -- An external attachment target can change independently of the host.
+      visibilityChanged()
       local head = presentation.head(workspace:shared())
       local faded: { records.Panel } = {}
       local index = 1
       while index <= #live do
         local entry = live[index]
-        presentation.place(entry.record, head, dt, current)
+        presentation.place(entry.record, head, dt, current, opening)
         panels.commit(provider, entry.record)
         overlay.place(provider, entry.record)
         -- Reduced motion snaps every channel to its target.
@@ -497,7 +577,9 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       run = function(dt: number): ()
         local panels: { records.Panel } = {}
         for _, entry in live do
-          panels[#panels + 1] = entry.record
+          if not interactionService:pointingSuppressed(entry.surface) then
+            panels[#panels + 1] = entry.record
+          end
         end
         touch.update(touching, panels, env, router, dt, function(hand: 'left' | 'right', near: boolean): ()
           interactionService:reportNear(context, hand, near)
@@ -510,7 +592,35 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
     return registry.visuals(kinds, name)
   end
 
-  local function drawPanel(entry: Live, pass: Pass, held: renderer.Resources, drawn: { records.Panel }): ()
+  local function clearSelection(entry: Live): ()
+    local held = entry.selectionOutline
+    entry.selectionOutline = nil
+    panelOutline.release(held)
+  end
+
+  local function drawSelection(entry: Live, pass: Pass, selected: { [vocabulary.Surface]: boolean }): ()
+    if not entry.surface.selectable or not selected[entry.surface] then
+      clearSelection(entry)
+      return
+    end
+    local record = entry.record
+    local opacity = record.opacity.value * (if record.fade then record.fade.value else 1)
+    local x, y, z = workspace:shared():mul(record.pose:getPosition())
+    entry.selectionOutline = panelOutline.draw(pass, entry.selectionOutline, shape.surface(record), {
+      bounds = { x = 0, y = 0, width = record.width, height = record.height },
+      profile = geometry.uniform(current.radii.panel),
+      margin = 0,
+      elevation = 0,
+    }, entry.packed.centre, vector.pack(x, y, z), current.colors, math.clamp(opacity, 0, 1))
+  end
+
+  local function drawPanel(
+    entry: Live,
+    pass: Pass,
+    held: renderer.Resources,
+    drawn: { records.Panel },
+    selected: { [vocabulary.Surface]: boolean }
+  ): ()
     local record, packed = entry.record, entry.packed
     -- A grab can move the target during pointing, after its attachment was placed for hit testing.
     if record.presentation == 'attach' and not presentation.attach(record, current) then
@@ -527,6 +637,40 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       end
     end
     renderer.draw(held, pass, record, packed, current, presentation.blocked(record, drawn), protected.call)
+    drawSelection(entry, pass, selected)
+  end
+
+  local function acquired(): renderer.Resources
+    if not resources then
+      -- A glyph the atlas cannot generate draws nothing and is reported once.
+      resources, releaseResources = renderer.acquire(function(failure: string): ()
+        protected.call('ui: glyph atlas', function(): ()
+          error(failure, 0)
+        end)
+      end)
+    end
+    return assert(resources)
+  end
+
+  -- Draws a panel at a transform of its centre in pass coordinates, and answers whether it drew.
+  local function drawElsewhere(entry: Live, pass: Pass, centre: Mat4, opacity: number): boolean
+    local record, packed = entry.record, entry.packed
+    if record.closing or not record.visible or not record.root or record.width <= 0 or record.height <= 0 then
+      return false
+    end
+    local held = acquired()
+    return protected.call(entry.label, function(): ()
+      layout.place(record)
+      if pack.refresh(packed, record, env, visualsOf, held.glyphs, held.epoch) then
+        renderer.forget(packed)
+      end
+      packed.count = packed.own
+      passState.withRestore(pass, function(): ()
+        -- The packed drawing places itself at the panel's own pose, which this takes back out.
+        pass:transform(lovr.math.mat4(centre):mul(lovr.math.mat4(record.pose):invert()))
+        renderer.draw(held, pass, record, packed, current, false, protected.call, opacity)
+      end)
+    end)
   end
 
   frameService:onDraw(context, {
@@ -536,15 +680,16 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       if #live == 0 then
         return
       end
-      if not resources then
-        -- A glyph the atlas cannot generate draws nothing and is reported once.
-        resources, releaseResources = renderer.acquire(function(failure: string): ()
-          protected.call('ui: glyph atlas', function(): ()
-            error(failure, 0)
-          end)
-        end)
+      local held = acquired()
+      local selected: { [vocabulary.Surface]: boolean } = {}
+      local connection = selectionOf()
+      if connection then
+        for _, target in connection.service:targets() do
+          if target.surface then
+            selected[target.surface] = true
+          end
+        end
       end
-      local held = assert(resources)
       renderer.beginFrame(held)
       passState.withRestore(pass, function(): ()
         pass:transform(workspace:shared())
@@ -554,8 +699,10 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         end
         for _, entry in live do
           local record = entry.record
-          if record.visible and not record.suppressed and record.root and record.width > 0 and record.height > 0 then
-            protected.call(entry.label, drawPanel, entry, pass, held, drawn)
+          if motion.drawn(record) and record.root and record.width > 0 and record.height > 0 then
+            protected.call(entry.label, drawPanel, entry, pass, held, drawn, selected)
+          else
+            clearSelection(entry)
           end
         end
       end)
@@ -567,10 +714,26 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
   service = {
     newPanel = function(_self: uiHost.Service, owner: plugin.Owner, options: uiHost.PanelOptions): uiHost.Panel
       context:checkOwner(owner)
+      assert(type(options) == 'table', 'ui: panel options are a table')
+      local key = options.persistenceKey
+      assert(key == nil or (type(key) == 'string' and key ~= ''), 'ui: a persistence key is a non-empty string')
+      assert(
+        options.workspaceExcluded == nil or type(options.workspaceExcluded) == 'boolean',
+        'ui: workspace exclusion is a boolean'
+      )
+      local reason = options.openReason
+      assert(reason == nil or reason == 'explicit' or reason == 'restore', 'ui: an open reason is explicit or restore')
+      local entryId = if key then assert(plugin.ownerEntry(owner), 'ui: a persisted panel has a creator entry') else nil
+      local scopedKey = if entryId then `{#entryId}:{entryId}{key}` else nil
       for _, entry in live do
-        assert(entry.record.name ~= options.name, `ui: the panel name '{options.name}' is in use`)
+        local other = entry.record.handle
+        if other and not other.dead then
+          assert(other.name ~= options.name, `ui: the panel name '{options.name}' is in use`)
+          assert(scopedKey == nil or other.persistenceKey ~= scopedKey, `ui: the persistence key '{key}' is in use`)
+        end
       end
-      local record, handle = panels.new(provider, owner, options)
+      options = table.freeze(table.clone(options))
+      local record, handle = panels.new(provider, owner, options, scopedKey)
       recordsOf[handle] = record
       -- Placements saved before placement memory existed still open a panel where it was left; placement memory
       -- replaces them once the panel is next dropped.
@@ -581,14 +744,17 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         record.pose:set(lovr.math.mat4():translate(saved.position):rotate(angle, ax, ay, az))
         record.placeAhead = nil
       end
-      context:acquire(owner, function(): () -> ()
+      record.ownership = context:acquire(owner, function(): () -> ()
         return function(): ()
-          handle:destroy()
+          panels.destroy(provider, record, 'owner-ended')
         end
       end)
       panelAdded:each('ui: panel added listener', function(listener: (uiHost.Panel, uiHost.PanelOptions) -> ())
         listener(handle, options)
       end)
+      if not handle.dead and reason ~= 'restore' then
+        opened(handle)
+      end
       return handle
     end,
     panels = function(_self: uiHost.Service): { uiHost.PanelEntry }
@@ -613,6 +779,94 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
       )
       return panelAdded:add(owner, listener.run)
     end,
+    onPanelRemoved = function(
+      _self: uiHost.Service,
+      owner: plugin.Owner,
+      listener: uiHost.PanelRemovedListener
+    ): plugin.Effect
+      listeners.check('ui: panel removed listener', listener)
+      return panelRemoved:add(owner, listener.run)
+    end,
+    onPanelOpened = function(
+      _self: uiHost.Service,
+      owner: plugin.Owner,
+      listener: uiHost.PanelOpenedListener
+    ): plugin.Effect
+      listeners.check('ui: panel opened listener', listener)
+      return panelOpened:add(owner, listener.run)
+    end,
+    setPanelHidden = function(
+      _self: uiHost.Service,
+      owner: plugin.Owner,
+      handle: uiHost.Panel,
+      hidden: boolean
+    ): plugin.Effect
+      context:checkOwner(owner)
+      assert(type(hidden) == 'boolean', 'ui: panel hiding is a boolean')
+      local record = provider.resolve(handle)
+      local held = record.hiders[owner]
+      if not hidden then
+        if held then
+          held:dispose()
+        end
+        return noHide
+      end
+      if held or record.dead then
+        return held or noHide
+      end
+      local effect = context:acquire(owner, function(): () -> ()
+        return function(): ()
+          record.hiders[owner] = nil
+          if not record.dead then
+            suppress(record)
+            visibilityChanged()
+          end
+        end
+      end)
+      record.hiders[owner] = effect
+      suppress(record)
+      visibilityChanged(true)
+      return effect
+    end,
+    hideSurface = function(self: uiHost.Service, owner: plugin.Owner, surface: vocabulary.Surface): plugin.Effect?
+      context:checkOwner(owner)
+      for _, entry in live do
+        local handle = entry.record.handle
+        if entry.surface == surface and handle and not entry.record.dead then
+          return self:setPanelHidden(owner, handle, true)
+        end
+      end
+      return nil
+    end,
+    drawAt = function(
+      _self: uiHost.Service,
+      surface: vocabulary.Surface,
+      pass: Pass,
+      pose: Mat4,
+      scale: number,
+      opacity: number
+    ): boolean
+      assert(vocabulary.positiveSize(scale), 'ui: drawAt takes a positive finite scale')
+      assert(type(opacity) == 'number' and opacity >= 0 and opacity <= 1, 'ui: drawAt takes an opacity from 0 to 1')
+      if opacity == 0 or not context:active() then
+        return false
+      end
+      local centre = lovr.math.mat4(pose):scale(scale, scale, scale)
+      local drew = false
+      for _, entry in live do
+        local record = entry.record
+        if record.dead then
+          continue
+        elseif entry.surface == surface then
+          drew = drawElsewhere(entry, pass, centre, opacity) or drew
+        elseif record.target == surface then
+          local hung = lovr.math.mat4()
+          presentation.hang(record, surface, centre, current, hung)
+          drew = drawElsewhere(entry, pass, hung, opacity) or drew
+        end
+      end
+      return drew
+    end,
     onPropertiesChanged = function(
       _self: uiHost.Service,
       owner: plugin.Owner,
@@ -631,6 +885,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
         for _, entry in live do
           suppress(entry.record)
         end
+        visibilityChanged()
       end
       return context:acquire(owner, function(): () -> ()
         hiders += 1
@@ -832,7 +1087,7 @@ local function build(context: plugin.Context, settings: Settings): uiHost.Servic
             width = record.width,
             height = record.height,
             nodes = count,
-            visible = record.visible,
+            visible = motion.drawn(record),
             -- Whether the panel takes input, which it does not while hidden or faded out.
             pressable = motion.shown(record),
             presentation = record.presentation,

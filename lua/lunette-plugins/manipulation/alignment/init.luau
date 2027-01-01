@@ -136,13 +136,19 @@ function alignment.snapIn(target: Panel, scene: Scene, view: View, subspace: Sub
   }
 end
 
--- Snaps a resize that keeps the target's centre: each edge that `edges` names meets an edge or the centre of a nearby
--- panel of the scene, within the tuning's distance, and the guide of each alignment that holds is answered. The
--- target's width and height are the proposed size in metres, and its pose stays as it is.
-function alignment.resize(target: Panel, scene: Scene, edges: Edges, tuning: Tuning): Resized
-  local proposed = shape.of(target, target.pose)
-  local others, nearness = neighbours(proposed, scene, tuning)
-  return resize.snap(target, others, nearness, edges, tuning)
+-- Snaps a resize of the target from the place and size that it starts at to a proposed width and height in metres. Each
+-- edge that `edges` names meets an edge or the centre of a nearby panel of the scene, within the tuning's distance, while
+-- the opposite edge stays in place, and the guide of each alignment that holds is answered.
+function alignment.resize(
+  target: Panel,
+  width: number,
+  height: number,
+  scene: Scene,
+  edges: Edges,
+  tuning: Tuning
+): Resized
+  local others, nearness = neighbours(resize.shape(target, width, height, edges), scene, tuning)
+  return resize.snap(target, width, height, others, nearness, edges, tuning)
 end
 
 -- The panels near the target, and how near each is, from one for a panel beside it to zero.

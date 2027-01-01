@@ -6,9 +6,11 @@ local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
 local uiComponents = require '@lunette-contracts/ui-components'
 local menu = require '@lunette-contracts/menu'
+local frame = require '@lunette-contracts/frame'
 local interaction = require '@lunette-contracts/interaction'
 local vocabulary = require '@lunette-contracts/vocabulary'
 local structure = require '@self/private/structure'
+local selectionControl = require '@self/private/selection-control'
 local settings = require '@self/private/settings'
 local bending = require '@self/private/bending'
 local display = require '@self/private/display'
@@ -52,7 +54,7 @@ local function build(context: plugin.Context): uiComponents.Service
     end
   end
   add(display.register(host, context))
-  add(structure.register(host, context, menus, openers, bender))
+  add(structure.register(host, context, menus, openers, bender, selectionControl.connect(context)))
   for _, family in { actions, choices, values, collections, overlays, fields, markdown, scrollView } do
     add(family.register(host, context))
   end
@@ -62,13 +64,19 @@ local function build(context: plugin.Context): uiComponents.Service
     end
     return openers:open(surface)
   end
+  published.closeSettings = function(_self: uiComponents.Service, surface: vocabulary.Surface): boolean
+    if type(surface) ~= 'table' then
+      error('ui standard: closeSettings takes a surface, not a ' .. type(surface), 2)
+    end
+    return openers:close(surface)
+  end
   return table.freeze(published) :: any
 end
 
 return plugin.provider<<{}, {}, uiComponents.Service>> {
   name = 'ui-standard',
   capability = uiComponents.capability,
-  requires = { uiHost.capability },
+  requires = { uiHost.capability, frame.capability },
   build = function(context: plugin.Context): uiComponents.Service
     return build(context)
   end,

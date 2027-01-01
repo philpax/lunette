@@ -3,6 +3,9 @@
 local testing = require '@testing'
 local lunette = require '@lunette'
 local uiHost = require '@lunette-contracts/ui-host'
+local nativePanels = require '@lunette-contracts/panels'
+local selection = require '@lunette-contracts/selection'
+local themeContract = require '@lunette-contracts/theme'
 local ui = require './support/ui'
 local pack = require '@lunette-plugins/ui/host/private/rendering/pack'
 local renderer = require '@lunette-plugins/ui/host/private/rendering/renderer'
@@ -439,6 +442,78 @@ test('images retain panel placement, UV, tint, and clipping through poses and en
   texture:release()
   source:release()
   release()
+  scene.fixture:close()
+end)
+
+test('selected toolkit and native panels keep an accent outline at a distance', function()
+  local toolkit: uiHost.Panel
+  local scene = ui.boot({
+    require('@lunette-plugins/panels/service').definition,
+    require('@lunette-plugins/panels/renderer').definition,
+    require('@lunette-plugins/manipulation/selection').definition,
+  }, {}, function(context: any): ()
+    local service = context:require(uiHost.capability)
+    kinds(service, context)
+    toolkit = service:newPanel(context, {
+      name = 'selected-toolkit',
+      width = 0.8,
+      height = 0.44,
+      pose = lovr.math.newMat4():translate(-0.55, 0, 0),
+    })
+    toolkit:setCurve(-2.2, math.pi / 5)
+    toolkit.root:bind {
+      render = function(): ()
+        toolkit.root:submit(element('test/panel', {}))
+      end,
+    }
+  end)
+  local session = assert(scene.fixture.session)
+  local native = session:observe(nativePanels.capability)
+  local mirror = native.service:fromMonitor(native.context, scene.fixture.native.newMonitor 'selected-mirror', {
+    width = 0.8,
+    height = 0.44,
+    pose = lovr.math.newMat4():translate(0.55, 0, 0),
+  })
+  local themes = session:observe(themeContract.capability).service
+  themes:setOptions { highContrast = true }
+  themes:setMode 'light'
+  themes:setAccent { 0.9, 0.3, 0.55, 1 }
+  local colors = themes:current().colors
+  local selected = session:observe(selection.capability).service
+  local eye, at = vector.pack(0, 0, 5), vector.zero
+  ui.render(scene, 384, 288, eye, at)
+  testing.expect.truthy(
+    selected:replace {
+      assert(selected:forSurface(assert(toolkit:surface()))),
+      assert(selected:forSurface(mirror)),
+    },
+    'both panels are selected'
+  )
+
+  local function matches(image: Image, x1: number, x2: number, color: themeContract.Color): number
+    local found = 0
+    for y = 0, 287 do
+      for x = x1, x2 do
+        local r, g, b = image:getPixel(x, y)
+        if math.max(math.abs(r - color[1]), math.abs(g - color[2]), math.abs(b - color[3])) < 3 / 255 then
+          found += 1
+        end
+      end
+    end
+    return found
+  end
+
+  local image = ui.render(scene, 384, 288, eye, at)
+  testing.expect.truthy(matches(image, 0, 191, colors.accent) > 90, 'the distant tilted toolkit panel draws in accent')
+  testing.expect.truthy(matches(image, 192, 383, colors.accent) > 90, 'the distant flat native panel draws in accent')
+  local selectedEdges = matches(image, 192, 383, colors.accentInk)
+  selected:clear()
+  local cleared = ui.render(scene, 384, 288, eye, at)
+  testing.expect.equal(matches(cleared, 0, 383, colors.accent), 0, 'deselection removes the outlines')
+  testing.expect.truthy(
+    selectedEdges - matches(cleared, 192, 383, colors.accentInk) > 25,
+    'the accent has contrasting edges'
+  )
   scene.fixture:close()
 end)
 

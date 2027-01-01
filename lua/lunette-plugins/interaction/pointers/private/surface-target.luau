@@ -14,6 +14,7 @@ type Target = contracts.Target
 type TargetState = contracts.TargetState
 type ContentSize = contracts.ContentSize
 type Curvature = contracts.Curvature
+type Anchor = contracts.Anchor
 
 -- A surface scales while it has a width and a way to set it, which can change during its life.
 local function scalable(surface: Surface): boolean
@@ -91,6 +92,18 @@ local function limited(surface: Surface, size: ContentSize): ContentSize
   return table.freeze { width = width, height = height }
 end
 
+-- An anchor that gives a surface the pose at every size, for a pose that belongs to a content size.
+local function centred(surface: Surface, pose: Mat4): Anchor
+  return table.freeze {
+    pose = lovr.math.newMat4(pose),
+    width = surface.width or 1,
+    height = surface.height or 1,
+    curve = surface.curve or 0,
+    axis = surface.curveAxis or 0,
+    edges = {},
+  }
+end
+
 -- Answers nil for a surface without a pose or a way to set one. The target holds the surface strongly, so a cache of
 -- targets is weak in its values as well as its keys.
 function surfaceTarget.new(surface: Surface): Target?
@@ -134,28 +147,44 @@ function surfaceTarget.new(surface: Surface): Target?
       end
       return table.freeze { pose = state.pose, scale = state.scale, contentSize = within, curvature = wrapped }
     end,
-    -- The content size applies first, so a scale given with it sets the size of one content unit from that size.
-    apply = function(_self: Target, state: TargetState): ()
-      local size, scale = state.contentSize, state.scale
-      local setContentSize = surface.setContentSize
-      if size ~= nil and setContentSize and not surface.dead then
-        local current = contentOf(surface)
-        local unchanged = current ~= nil and current.width == size.width and current.height == size.height
-        if not unchanged or scale ~= nil or surface.resizing then
-          setContentSize(surface, size.width, size.height, scale)
+    -- The content size applies before a scale, so a scale given with it sets the size of one content unit from that size.
+    -- The pose applies last, because an anchored scale places the surface at the size and the curve that it took.
+    apply = function(_self: Target, state: TargetState, anchor: Anchor?): ()
+      local size, scale, pose = state.contentSize, state.scale, state.pose
+      local function bend(): ()
+        local curvature, setCurvature = state.curvature, surface.setCurvature
+        if curvature ~= nil and setCurvature and not surface.dead then
+          setCurvature(surface, curvature, false)
         end
       end
-      local setSize = surface.setSize
-      if scale ~= nil and setSize and size == nil and scale ~= surface.width and not surface.dead then
-        setSize(surface, scale)
+      local setContentSize, setSize, setPose = surface.setContentSize, surface.setSize, surface.setPose
+      if size ~= nil then
+        -- A bend ends the anchor of a request, so it applies before the request.
+        bend()
+        local current = contentOf(surface)
+        local unchanged = current ~= nil and current.width == size.width and current.height == size.height
+        if setContentSize and not surface.dead and (not unchanged or scale ~= nil or surface.resizing) then
+          -- The pose belongs to the content size, which a client can take its time to commit, so the two arrive together,
+          -- or at once where the surface has that size already.
+          local placed = anchor or (if pose then centred(surface, pose) else nil)
+          if unchanged and pose ~= nil and setPose then
+            setPose(surface, pose)
+          end
+          setContentSize(surface, size.width, size.height, scale, placed)
+          pose = nil
+        end
+      else
+        if scale ~= nil and setSize and scale ~= surface.width and not surface.dead then
+          setSize(surface, scale)
+        end
+        bend()
+        local width, height = surface.width, surface.height
+        if pose == nil and anchor and scale ~= nil and width and height then
+          pose = curved.anchored(anchor, width, height, surface.curve or 0)
+        end
       end
-      local pose, setPose = state.pose, surface.setPose
       if pose ~= nil and setPose and not surface.dead then
         setPose(surface, pose)
-      end
-      local curvature, setCurvature = state.curvature, surface.setCurvature
-      if curvature ~= nil and setCurvature and not surface.dead then
-        setCurvature(surface, curvature, false)
       end
     end,
     -- A curve is a property its owner saves, so a committed one is kept as a commit.

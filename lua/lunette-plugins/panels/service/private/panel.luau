@@ -7,6 +7,7 @@ local layer = require './layer'
 local shape = require './shape'
 local drawing = require './draw'
 local passState = require '@lunette-plugins/graphics/pass-state'
+local panelOutline = require '@lunette-plugins/graphics/panel-outline'
 local cleanup = require '@lunette-plugins/lifecycle/cleanup'
 local appearance = require './appearance'
 local vocabulary = require '@lunette-contracts/vocabulary'
@@ -34,6 +35,7 @@ export type Host = {
   read acquire: (Owner, () -> () -> ()) -> plugin.Effect,
   read settings: Settings,
   read paint: () -> appearance.Paint,
+  read selected: (vocabulary.Surface) -> boolean,
   -- The activation's colour conversion shader for opaque or premultiplied captured content.
   read contentShader: (boolean) -> Shader?,
   -- Called once a panel is dead and its claim released.
@@ -56,6 +58,12 @@ type Override = {
 }
 
 type PanelData = {
+  workspaceExcluded: boolean,
+  workspaceTarget: string?,
+  workspaceRestore: boolean,
+  workspaceReturns: boolean,
+  explicitlyRemoved: boolean,
+  hides: { plugin.Effect },
   pose: Mat4,
   width: number,
   height: number,
@@ -63,12 +71,15 @@ type PanelData = {
   sizeAxis: content.SizeAxis,
   sourceAspect: number,
   density: number?,
+  openedWidth: number,
   seenWidth: number?,
   seenHeight: number?,
   contentWidth: number?,
   contentHeight: number?,
   requested: content.Request?,
   resizing: boolean,
+  anchor: vocabulary.Anchor?,
+  anchorRest: number,
   priority: number,
   title: string?,
   chrome: boolean,
@@ -96,6 +107,7 @@ type PanelData = {
   meshTransform: string?,
   meshCrop: drawing.Crop?,
   outline: drawing.Outline?,
+  selectionOutline: panelOutline.Cache?,
   childMeshes: children.Cache?,
   contour: silhouette.Cache?,
   frame: frame.Record?,
@@ -109,15 +121,18 @@ type PanelMethods = {
   read setPose: (vocabulary.Surface, Mat4) -> (),
   read setSize: (vocabulary.Surface, number?, number?) -> (),
   read setCurvature: (vocabulary.Surface, vocabulary.Curvature, boolean) -> (),
-  read setContentSize: ((vocabulary.Surface, number, number, number?) -> ())?,
+  read setContentSize: ((vocabulary.Surface, number, number, number?, vocabulary.Anchor?) -> ())?,
   read contentLimits: ((vocabulary.Surface) -> vocabulary.ContentLimits)?,
   read abandonResize: ((vocabulary.Surface) -> ())?,
+  read awaited: (Panel) -> contracts.Awaited?,
   read raycast: (vocabulary.Surface, vector, vector, boolean?) -> (number?, number?, number?),
   read sink: (vocabulary.Surface) -> lunette.Sink?,
-  read update: (Panel) -> (),
+  read update: (Panel, number?) -> (),
   read draw: (Panel, Pass) -> (),
   read setHidden: (Panel, Owner, boolean) -> plugin.Effect,
+  read hide: (Panel, Owner) -> plugin.Effect,
   read setLocked: (Panel, Owner, boolean) -> boolean,
+  read magnification: (Panel) -> number,
   read setCurve: (Panel, number, number?, boolean?) -> boolean,
   read setTransformLocked: (Panel, Owner, boolean) -> boolean,
   read close: (Panel, Owner) -> boolean,
@@ -143,6 +158,12 @@ local function checkAxis(axis: unknown, level: number): number
   return curved.normalizeAxis(axis :: number)
 end
 
+-- Whether a composition layer can hold a window's shape: a flat window whatever its axis, or an untilted positive curve
+-- where the compositor has cylinder layers. Any other shape draws in the scene.
+local function layerable(target: State): boolean
+  return target.curve == 0 or (target.curve > 0 and target.curveAxis == 0 and target.host.layerCurve())
+end
+
 -- Draws a panel that is alive and shown, with its outline and its title in a chrome of its own.
 local function drawPanel(target: State, pass: Pass, paint: appearance.Paint, font: Font?): ()
   pass:setShader()
@@ -165,22 +186,23 @@ local function drawPanel(target: State, pass: Pass, paint: appearance.Paint, fon
     drawing.chrome(target, pass, paint.style, font)
   end
   local host = target.host
-  if
-    not host.active()
-    or target.dead
-    or target.hidden
-    or target.source.dead
-    or host.paint() ~= paint
-    or target.granted
-  then
+  if not host.active() or target.dead or target.hidden or target.source.dead or host.paint() ~= paint then
     return
   end
-  if target.chrome or frame.joined(target.frame) then
-    drawing.border(target, pass, paint.style)
-  else
-    drawing.clearOutline(target)
+  if not target.granted then
+    if target.chrome or frame.joined(target.frame) then
+      drawing.border(target, pass, paint.style)
+    else
+      drawing.clearOutline(target)
+    end
+    drawing.content(target, pass, paint.style, host.contentShader)
   end
-  drawing.content(target, pass, paint.style, host.contentShader)
+  if host.selected(target) then
+    local centre = host.pointToRuntime(vector.pack(target.pose:getPosition()))
+    drawing.selection(target, pass, paint, target.chrome, centre)
+  else
+    drawing.clearSelection(target)
+  end
 end
 
 function panel.new(host: Host, owner: Owner, source: Source, options: Options?): State
@@ -205,6 +227,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       return created.source:close()
     end
     created.source:dismiss()
+    created.explicitlyRemoved = true
     return panel.retire(created)
   end
   local function bend(curve: number, axis: number?, commit: boolean): boolean
@@ -217,9 +240,14 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     if not changed and not commit then
       return false
     end
-    created.curve, created.curveAxis = value, angle
-    -- The next update re-decides whether the layer or the scene draws the curve.
-    if created.claim then
+    if changed then
+      created.curve, created.curveAxis = value, angle
+      -- A bend keeps the panel's centre in place, so an anchor's edges no longer lie where it has them.
+      created.anchor = nil
+    end
+    -- A layer that can hold the new curve takes it at the next update, so a panel that a scale bends anew every frame
+    -- does not change between the layer and the scene.
+    if created.claim and not layerable(created) then
       layer.release(created)
     end
     if commit then
@@ -243,6 +271,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     end,
     setPose = function(_self: vocabulary.Surface, pose: Mat4)
       created.pose:set(pose)
+      created.anchor = nil
     end,
     setSize = function(_self: vocabulary.Surface, width: number?, height: number?)
       content.resize(created, width, height)
@@ -253,8 +282,14 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     end,
     -- A monitor mirror's content size is fixed, so it scales and does not resize.
     setContentSize = if source.kind == 'window'
-      then function(_self: vocabulary.Surface, width: number, height: number, metres: number?)
-        content.request(created, width, height, metres)
+      then function(
+        _self: vocabulary.Surface,
+        width: number,
+        height: number,
+        metres: number?,
+        anchor: vocabulary.Anchor?
+      )
+        content.request(created, width, height, metres, anchor)
       end
       else nil,
     contentLimits = if source.kind == 'window'
@@ -267,6 +302,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
         content.abandon(created)
       end
       else nil,
+    awaited = function(_self: Panel): contracts.Awaited?
+      return content.awaited(created)
+    end,
     raycast = function(
       _self: vocabulary.Surface,
       origin: vector,
@@ -284,8 +322,8 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       end
       return created.source.sink
     end,
-    update = function(_self: Panel)
-      panel.update(created)
+    update = function(_self: Panel, dt: number?)
+      panel.update(created, dt or 0)
     end,
     draw = function(_self: Panel, pass: Pass)
       if created.dead or created.hidden or created.source.dead then
@@ -300,6 +338,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       end
       return panel.setHidden(created, caller, hidden)
     end,
+    hide = function(_self: Panel, caller: Owner): plugin.Effect
+      return panel.hide(created, caller)
+    end,
     setLocked = function(_self: Panel, caller: Owner, locked: boolean): boolean
       if type(locked) ~= 'boolean' then
         error('panels setLocked: locked is a boolean, not a ' .. type(locked), 2)
@@ -311,6 +352,9 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
       created.locked = locked
       host.lockChanged(created)
       return true
+    end,
+    magnification = function(_self: Panel): number
+      return content.magnification(created)
     end,
     setCurve = function(_self: Panel, curve: number, axis: number?, commit: boolean?): boolean
       return bend(curve, axis, commit == true)
@@ -354,18 +398,27 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
   local target = {
     kind = source.kind,
     source = source.source,
+    workspaceExcluded = settings.workspaceExcluded == true,
+    workspaceTarget = settings.workspaceTarget,
+    workspaceRestore = settings.workspaceRestore == true,
+    workspaceReturns = settings.workspaceReturns == true,
+    explicitlyRemoved = false,
+    hides = {},
     pose = pose,
     width = 0,
     height = 0,
     sizeAxis = 'fixed',
     sourceAspect = host.settings.aspect,
     density = nil,
+    openedWidth = 0,
     seenWidth = nil,
     seenHeight = nil,
     contentWidth = nil,
     contentHeight = nil,
     requested = nil,
     resizing = false,
+    anchor = nil,
+    anchorRest = 0,
     priority = priority,
     title = settings.title,
     chrome = chrome,
@@ -413,6 +466,7 @@ function panel.new(host: Host, owner: Owner, source: Source, options: Options?):
     content.request(created, contentWidth, contentHeight, metres)
   end
   content.follow(created)
+  created.openedWidth = created.width
   return created
 end
 
@@ -437,6 +491,9 @@ function panel.release(target: State): boolean
       drawing.clearOutline(target)
     end,
     function(): ()
+      drawing.clearSelection(target)
+    end,
+    function(): ()
       drawing.clearChildren(target)
     end,
     function(): ()
@@ -455,6 +512,13 @@ function panel.release(target: State): boolean
       operations[#operations + 1] = function(): ()
         effect:dispose()
       end
+    end
+  end
+  local hides = table.clone(target.hides)
+  table.clear(target.hides)
+  for _, effect in hides do
+    operations[#operations + 1] = function(): ()
+      effect:dispose()
     end
   end
   operations[#operations + 1] = function(): ()
@@ -490,15 +554,36 @@ end
 -- once so the compositor does not draw it for another frame.
 local function settle(target: State): ()
   local top = target.overrides[#target.overrides]
-  local hidden = if top then top.hidden else false
+  local hidden = #target.hides > 0 or (if top then top.hidden else false)
   if target.hidden == hidden then
     return
   end
   target.hidden = hidden
   if hidden then
+    drawing.clearSelection(target)
     layer.release(target)
   end
   target.host.hiddenChanged(target)
+end
+
+function panel.hide(target: State, caller: Owner): plugin.Effect
+  local acquired: plugin.Effect
+  acquired = target.host.acquire(caller, function(): () -> ()
+    return function(): ()
+      local position = table.find(target.hides, acquired)
+      if position then
+        table.remove(target.hides, position)
+        settle(target)
+      end
+    end
+  end)
+  if not target.dead then
+    table.insert(target.hides, acquired)
+    settle(target)
+  else
+    acquired:dispose()
+  end
+  return acquired
 end
 
 function panel.setHidden(target: State, caller: Owner, hidden: boolean): plugin.Effect
@@ -609,16 +694,11 @@ function panel.claim(target: State)
   if target.dead or target.hidden or target.source.dead or target.host.settings.rendering ~= 'layer' then
     return
   end
-  -- The layer holds an untilted positive curve, and a flat window whatever its axis. A negative or tilted curve,
-  -- or a compositor without cylinder layers, draws in the scene.
-  if target.kind == 'window' then
-    local curve, axis = target.curve, target.curveAxis
-    if curve < 0 or (curve > 0 and (axis ~= 0 or not target.host.layerCurve())) then
-      if target.claim then
-        layer.release(target)
-      end
-      return
+  if target.kind == 'window' and not layerable(target) then
+    if target.claim then
+      layer.release(target)
     end
+    return
   end
   local described: drawing.Source = target
   if described.kind == 'window' and #described.source:getChildSurfaces() > 0 then
@@ -637,7 +717,7 @@ function panel.claim(target: State)
   end
 end
 
-function panel.update(target: State)
+function panel.update(target: State, dt: number)
   if target.dead then
     return
   end
@@ -648,6 +728,7 @@ function panel.update(target: State)
   target.host.paint()
   content.followAspect(target)
   content.follow(target)
+  content.rest(target, dt)
   if target.hidden then
     if target.claim then
       layer.release(target)

@@ -31,6 +31,8 @@ test('a drag of the bend dial keeps the cursor while the panel bends in front of
   for _ = 1, 20 do
     physical.step(1)
   end
+  -- At its usual size for its width, so that the popup is too, and hangs where the bent panel reaches in front of it.
+  panel.source.width, panel.source.height = 1200, 600
   panel:setSize(1.6)
   physical.run(f, 10)
   f.ui:click(f.controls, TITLEBAR, 'header/band/settings')

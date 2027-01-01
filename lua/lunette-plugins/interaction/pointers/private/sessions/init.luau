@@ -13,6 +13,7 @@ local pipeline = require './pipeline'
 local requests = require './requests'
 local subspace = require './subspace'
 local targetState = require './target-state'
+local groupTarget = require './group-target'
 local state = require '@self/state'
 local endings = require '@self/endings'
 local routing = require '@self/routing'
@@ -30,8 +31,10 @@ type Constraint = contracts.Constraint
 type Record = state.Record
 
 export type Host = state.Host
+export type Change = state.Change
 
 export type Sessions = {
+  read groupTarget: ({ read [number]: Target }, vector?) -> Target?,
   read begin: (Owner, contracts.SessionRequest) -> Control?,
   read sessionOf: (Target) -> Session?,
   read addStage: (Owner, contracts.Stage) -> plugin.Effect,
@@ -86,12 +89,14 @@ function sessions.new(host: Host): Sessions
     if endings.settle(current, record) then
       local target = record.target
       local function live(): boolean
-        return record.live and not record.ending and not target.dead
+        return record.live and not record.ending and endings.settle(current, record)
       end
       record.proposing = true
-      local ok, result = pcall(pipeline.propose, {
+      local ok, result, shaped = pcall(pipeline.propose, {
         session = record.view,
         target = target,
+        reference = record.reference,
+        anchor = record.anchor,
         touched = record.touched,
         kind = kind,
         constraints = table.clone(record.constraints),
@@ -104,6 +109,9 @@ function sessions.new(host: Host): Sessions
         error(result, 0)
       elseif result then
         record.last = result
+        if shaped then
+          record.reference = result
+        end
         if record.live and current.host.observed() then
           current.host.hover(record.view, targetState.pick(result, targetState.ALL))
         end
@@ -298,14 +306,26 @@ function sessions.new(host: Host): Sessions
     local constraints = if request.constraints == nil then {} else requests.constraints(request.constraints, 'begin')
     local interactor = request.interactor
     local key = state.keyOf(target)
+    local group = current.groups[target]
+    local keys = { key }
+    if group then
+      for _, member in target.members or {} do
+        keys[#keys + 1] = state.keyOf(member)
+      end
+    end
     local function refused(): boolean
       return target.dead or target.hidden or target.transformLocked
     end
-    if refused() or not coalescing.free(current, key) then
+    if refused() then
       return nil
     end
-    -- A resize that waits for its client is published first, so its entry precedes this session's.
-    endings.flush(current, key)
+    for _, held in keys do
+      if not coalescing.free(current, held) then
+        return nil
+      end
+      -- A pending resize is published first, so its entry precedes this session's.
+      endings.flush(current, held)
+    end
     local kind = if interactor ~= nil then host.kindOf(interactor) else nil
     if interactor ~= nil and kind == nil then
       return nil
@@ -315,8 +335,16 @@ function sessions.new(host: Host): Sessions
       return nil
     end
     local start = targetState.pick(targetState.checked(target:state(), "a target's state"), targetState.ALL)
-    if refused() or coalescing.current(current, key) or (wantsKeys and current.routed ~= nil) then
+    if refused() or (wantsKeys and current.routed ~= nil) then
       return nil
+    end
+    for _, held in keys do
+      if current.byKey[held] then
+        return nil
+      end
+    end
+    if group then
+      start = group.start()
     end
     local record: Record = {
       control = nil :: any,
@@ -324,6 +352,8 @@ function sessions.new(host: Host): Sessions
       owner = owner,
       target = target,
       key = key,
+      keys = {},
+      group = group,
       request = request,
       live = true,
       ending = false,
@@ -331,6 +361,8 @@ function sessions.new(host: Host): Sessions
       kind = nil,
       start = start,
       last = targetState.pick(start, targetState.ALL),
+      reference = start,
+      anchor = targetState.anchor(target, start, request.edges),
       touched = {},
       interactors = {},
       interactorView = EMPTY,
@@ -344,7 +376,10 @@ function sessions.new(host: Host): Sessions
       lost = {},
     }
     record.view, record.control = handles(record)
-    current.byKey[key] = record
+    for _, held in keys do
+      record.keys[held] = true
+      current.byKey[held] = record
+    end
     current.byView[record.view] = record
     current.records[#current.records + 1] = record
     if wantsKeys then
@@ -371,13 +406,55 @@ function sessions.new(host: Host): Sessions
   end
 
   return {
+    groupTarget = function(given: { read [number]: Target }, pivot: vector?): Target?
+      if pivot ~= nil then
+        assert(
+          typeof(pivot) == 'vector' and vector.magnitude(pivot) < math.huge,
+          'interaction: a group pivot is a finite vector'
+        )
+      end
+      if type(given) ~= 'table' or #given < (if pivot then 1 else 2) then
+        return nil
+      end
+      local members: { Target } = {}
+      local seen: { [unknown]: boolean } = {}
+      for _, candidate in given do
+        local member = requests.target(candidate)
+        local key = state.keyOf(member)
+        if
+          seen[key]
+          or member.members
+          or member.dead
+          or member.hidden
+          or member.transformLocked
+          or not member.supports.pose
+          or not member:state().pose
+        then
+          return nil
+        end
+        seen[key] = true
+        members[#members + 1] = member
+      end
+      local target, group = groupTarget.new(table.freeze(members), pivot)
+      current.groups[target] = group
+      return target
+    end,
     begin = begin,
     sessionOf = function(target: Target): Session?
       if type(target) ~= 'table' then
         error('interaction: sessionOf takes a target, not a ' .. type(target), 3)
       end
       local record = coalescing.current(current, state.keyOf(target))
-      return if record then record.view else nil
+      if record then
+        return record.view
+      end
+      for _, member in target.members or {} do
+        local held = coalescing.current(current, state.keyOf(member))
+        if held then
+          return held.view
+        end
+      end
+      return nil
     end,
     addStage = function(owner: Owner, stage: contracts.Stage): plugin.Effect
       context:checkOwner(owner)
@@ -447,7 +524,11 @@ function sessions.new(host: Host): Sessions
     surfaceRemoved = function(surface: contracts.Surface): ()
       local record = current.byKey[surface]
       if record then
-        endings.cancel(current, record, 'target')
+        if record.group then
+          endings.settle(current, record, surface)
+        else
+          endings.cancel(current, record, 'target')
+        end
       end
     end,
     surfaceChanged = function(surface: contracts.Surface): ()
